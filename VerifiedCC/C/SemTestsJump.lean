@@ -306,6 +306,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
+  case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-- The memory after `y`'s allocation in `switch_enters_scope`. -/
 def mY (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
@@ -355,6 +356,9 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case stmtExprUB => cases plug_val ‹Plug _ _ _ _›
+  case atomicUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
+  case atomicVolUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
+  case atomicUBSome => cases plug_val ‹Plug _ _ _ _›; cases ‹AtomicUBSome _ _ _›
   case exprAggUB => cases plug_val ‹Plug _ _ _ _›
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
@@ -362,6 +366,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
+  case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-! ### `switch` from its statement -/
 

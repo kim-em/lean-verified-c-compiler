@@ -479,6 +479,10 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
   | asmUB _ hrs hok => exact hbad hrs hok
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
 
 /-- **An output whose object is dead** (C11 6.2.4p2, 6.3.2.1p1) is
 undefined when the block would start. -/
@@ -866,6 +870,11 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
@@ -930,6 +939,9 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
@@ -1400,6 +1412,9 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
@@ -1429,6 +1444,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | atomicVol _ hp hv => cases hp; cases hv
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | vol _ hp hr => cases hp; cases hr
   | asmEnter _ hrs _ hrm hpl ha _ _ hsh hpre =>
@@ -1702,6 +1718,11 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *

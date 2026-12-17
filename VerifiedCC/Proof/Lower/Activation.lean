@@ -125,11 +125,18 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
 /-- A parameter whose access is the chunk of a non-floating slot type is
 not of a floating type. -/
 theorem access_not_flt {T : Target} {q : QualType} {fk : FloatKind} {t : Sty} {al : Nat}
-    (hq : q.ty = .float fk) (ht : t.isFlt = false) (h : C.accessOf T q = some (Cfg.chunkOf t, al)) : False := by
+    (hq : q.ty.nonAtomic = .float fk) (ht : t.isFlt = false) (h : C.accessOf T q = some (Cfg.chunkOf t, al)) : False := by
   unfold C.accessOf at h
-  rw [hq] at h
-  cases hf : C.fltFmt T fk <;> cases ha : C.alignOf T (.float fk) <;> cases t <;>
-    simp_all [C.chunkOf, Cfg.chunkOf, Sty.isFlt]
+  cases hty : q.ty with
+  | float =>
+    rw [hty] at hq h; cases hq
+    cases hf : C.fltFmt T fk <;> cases ha : C.alignOf T (.float fk) <;> cases t <;>
+      simp_all [C.chunkOf, Cfg.chunkOf, Sty.isFlt]
+  | atomic b sz =>
+    rw [hty] at hq h; simp only [CType.nonAtomic] at hq; subst hq
+    simp only [C.chunkOf] at h
+    split at h <;> cases hf : C.fltFmt T fk <;> cases t <;> simp_all [Cfg.chunkOf, Sty.isFlt] <;> split at h <;> simp_all
+  | _ => rw [hty] at hq; cases hq
 
 /-- **Entry, from the lowered binding.** -/
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :

@@ -126,9 +126,13 @@ def aggCopyGo (T : Target) (cs : Array Composite) : Nat → Nat → List (Nat ×
   | fuel + 1, c => match cs[c]? with
     | some d =>
       if d.isUnion then
-        (d.members.toList.map fun m => if m.bitField.isSome ∧ m.name.isNone then [] else match m.type with
-          | .mk (.composite c') _ _ => aggCopyGo T cs fuel c'
-          | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
+        (d.members.toList.map fun m => match m.bitField with
+          | some bf =>
+            if m.name.isNone then []
+            else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
+          | none => match m.type with
+            | .mk (.composite c') _ _ => aggCopyGo T cs fuel c'
+            | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
           (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
       else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
       else wholeRange d.size
@@ -140,8 +144,9 @@ padding included, but those of its flexible array member, which the
 assignment ignores (C17 6.7.2.1p18). A union's are those of each of its
 members: a structure or union member gives its own (so a structure with
 a flexible array member, which may be a union's member, 6.7.2.1p3,
-leaves out that member's bytes), an unnamed bit-field none (it is
-padding, 6.7.2.1p12), any other member all its bytes
+leaves out that member's bytes), a bit-field the bytes its bits are in
+(its storage unit's layout, from the frontend; an unnamed one none, it
+is padding, 6.7.2.1p12), any other member all its bytes
 (`typeSize`; all the union's when it has no size here, an enumerated
 type). A union holds no union by value that holds it, so `cs.size`
 levels reach every member; a table that did would be judged by all the

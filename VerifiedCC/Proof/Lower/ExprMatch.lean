@@ -30,7 +30,7 @@ import VerifiedCC.Proof.Lower.MidStage
   definition (`resumesExt`, `resumesInt`); the call's step lemma proves
   `susp`.
 * `start` (`exprMatch_start`): every way a statement starts a full
-  expression matches, its source not yet evaluated (`MR.src`); a
+  expression matches, its source not yet evaluated (`MRAt.src`); a
   `return`'s result has the function's result type (`RetR`, from the
   typing invariant).
 

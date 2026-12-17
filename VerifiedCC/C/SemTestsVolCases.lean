@@ -55,7 +55,12 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   (`aggCopyRanges`), and `aggCopy_unnamed_bitfield` an unnamed bit-field
   of a union; `agg_vol_union_member_not_ub`: a copy of a named union is
   judged by the object, not the bytes a member shares with another's
-  volatile tail (`VolTouchAgg`);
+  volatile tail (`VolTouchAgg`); `aggCopy_named_bitfield`: a named
+  bit-field gives a union's copy the bytes of its bits;
+* `atomic_vol_ub`: an atomic load, store, exchange, read-modify-write or
+  compare-exchange through a non-volatile lvalue of a volatile object,
+  and a compare-exchange's `*expected` read through one, are undefined
+  (`AtomicUBSome.volLoad` to `AtomicUBSome.volExpected`);
 * `volRanges_unnamed_bitfield`: an unnamed volatile bit-field, padding,
   has no volatile bytes;
 * `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
@@ -398,6 +403,9 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
@@ -459,6 +467,9 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
@@ -503,6 +514,9 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | volUB hp hr => cases hp; cases hr
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
@@ -795,19 +809,38 @@ def ufComp : Composite :=
       { name := some "i", type := uintTy, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-/-- `union ub { struct sf s; unsigned : 1; }`: 4 bytes. -/
+/-- `union ub { struct sf s; unsigned : 24; }`: 4 bytes. -/
 def ubComp : Composite :=
   { tag := some "ub", isUnion := true,
     members := #[{ name := some "s", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
       { name := none, type := uintTy, offset := 0, align := 4,
-        bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, signed := false } }],
+        bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 24, «signed» := false } }],
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- `union __attribute__((packed)) pb { unsigned bit : 1; }`: 1 byte. -/
+def pbComp : Composite :=
+  { tag := some "pb", isUnion := true,
+    members := #[
+      { name := some "bit", type := uintTy, offset := 0, align := 1,
+        bitField := some { unitOffset := 0, unitSize := 1, bitPos := 0, width := 1, «signed» := false } }],
+    size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := true }
+
+def pbTy : QualType := .mk (.composite 3) {} none
+
+/-- `struct spb { union pb u; volatile unsigned char c; }`: 2 bytes. -/
+def spbComp : Composite :=
+  { tag := some "spb", isUnion := false,
+    members := #[{ name := some "u", type := pbTy, offset := 0, align := 1 },
+      { name := some "c", type := .mk (.int .uchar) { volatile := true } none, offset := 1, align := 1 }],
+    size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+def spbTy : QualType := .mk (.composite 4) {} none
 
 def ufTy : QualType := .mk (.composite 1) {} none
 
 def ufP : Program where
   target := "x86_64-linux"
-  composites := #[sfComp, ufComp, ubComp]
+  composites := #[sfComp, ufComp, ubComp, pbComp, spbComp]
   enums := #[]
   strings := #[]
   globals := #[]
@@ -817,6 +850,14 @@ def Xuf : Ctx :=
   ⟨{ target := T, units := [ufP] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := ufTy, align := 4, loc := default }] } }⟩
+
+def Xspb : Ctx :=
+  ⟨{ target := T, units := [ufP] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "s" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "s", type := spbTy, align := 1, loc := default }] } }⟩
+
+/-- `s.u`, the `union pb` of a `struct spb s`. -/
+def sU : Ast.Expr := .mk (.member (.mk (.var (.local "s")) spbTy .lvalue default) 4 0) pbTy .lvalue default
 
 /-- `u`, a `union uf`. -/
 def varUf : Ast.Expr := .mk (.var (.local "u")) ufTy .lvalue default
@@ -828,14 +869,63 @@ undefined, as `u` is not defined `volatile` (C17 6.5.2.3p3 makes the
 copy of whichever member is stored). A scalar access of those bytes
 through `u` would meet `s.tail` (`VolTouch`). -/
 theorem agg_vol_union_member_not_ub :
-    aggCopyRanges T #[sfComp, ufComp, ubComp] 1 = [(0, 4)] ∧
+    aggCopyRanges T #[sfComp, ufComp, ubComp, pbComp, spbComp] 1 = [(0, 4)] ∧
     VolTouch Xuf (some varUf) { blk 4 with volatile := [(2, 4)] } 0 4 ∧
     ¬ VolTouchAgg Xuf (some varUf) { blk 4 with volatile := [(2, 4)] } 0 4 :=
   ⟨by decide, Or.inr (by decide), fun h => by cases h⟩
 
 /-- **An unnamed bit-field adds no bytes to a union's copy** (C17
 6.7.2.1p12; `aggCopyRanges`): `union ub`'s are `s`'s, bytes 0 to 2,
-the unnamed `unsigned : 1` none. -/
-theorem aggCopy_unnamed_bitfield : aggCopyRanges T #[sfComp, ufComp, ubComp] 2 = [(0, 2)] := by decide
+the unnamed `unsigned : 24` none. -/
+theorem aggCopy_unnamed_bitfield : aggCopyRanges T #[sfComp, ufComp, ubComp, pbComp, spbComp] 2 = [(0, 2)] := by decide
+
+/-- **A named bit-field gives a union's copy the bytes its bits are in**,
+not its type's: `union pb`'s are byte 0, though `unsigned` has four, so
+`t = s.u` for a `struct spb s` is judged by `s.u` and does not reach the
+volatile `s.c` at byte 1 (`VolTouchAgg`). -/
+theorem aggCopy_named_bitfield :
+    aggCopyRanges T #[sfComp, ufComp, ubComp, pbComp, spbComp] 3 = [(0, 1)] ∧
+    ¬ VolTouchAgg Xspb (some sU) { blk 2 with volatile := [(1, 2)] } 0 1 :=
+  ⟨by decide, fun h => by cases h⟩
+
+/-! ### Atomic operations -/
+
+def aIntTy : QualType := .mk (.atomic (.int .int) 4 4) {} none
+
+/-- `atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v`
+(its bytes at 4 of block 0). -/
+def avLoad : RExpr := .op (.atomicLoad (lv aIntTy) .seqCst) intTy [.loc (.blk 0 4) []]
+
+/-- The same object's store, exchange and GCC fetch-nand of `1`. -/
+def avStore : RExpr := .op (.atomicStore (lv aIntTy) (rv intTy) .seqCst) intTy [.loc (.blk 0 4) [], .val (.int 1) []]
+def avXchg : RExpr := .op (.atomicExchange (lv aIntTy) (rv intTy) .seqCst) intTy [.loc (.blk 0 4) [], .val (.int 1) []]
+def avNand : RExpr :=
+  .op (.atomicRMW (.nand (.signed 32) intTy .usualArith .assign) (lv aIntTy) (rv intTy) true .seqCst) intTy
+    [.loc (.blk 0 4) [], .val (.int 1) []]
+
+/-- `atomic_compare_exchange_strong((_Atomic int *)(void *)&v, (int
+*)(void *)&v, 1)`: the object, and the `expected` lvalue, an `int`, are
+`v`'s bytes at 4 of block 0. -/
+def avCas : RExpr :=
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) (rv intTy) false .seqCst .seqCst) intTy
+    [.loc (.blk 0 4) [], .loc (.blk 0 4) [], .val (.int 1) []]
+
+theorem v4_hit : VolHit (blk 8 seven).volatile 4 4 :=
+  ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+
+/-- **An atomic operation through a non-volatile lvalue of an object
+defined `volatile` is undefined** (C17 6.7.3p6), as an ordinary access
+is: a load, a store, an exchange, a read-modify-write and a
+compare-exchange (`AtomicUBSome.volLoad` to `AtomicUBSome.volCas`), and
+so is a compare-exchange's read of `*expected` through one
+(`AtomicUBSome.volExpected`). -/
+theorem atomic_vol_ub (a : Act) :
+    AtomicUBSome ⟨L, a⟩ avLoad (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avStore (mem 8 seven) ∧
+      AtomicUBSome ⟨L, a⟩ avXchg (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avNand (mem 8 seven) ∧
+      AtomicUBSome ⟨L, a⟩ avCas (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avCas (mem 8 seven) :=
+  ⟨.volLoad rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit, .volStore rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
+    .volExchange rfl (resolve4 (Nat.le_refl _)) rfl v4_hit, .volRMW rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
+    .volCas rfl rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
+    .volExpected rfl rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit⟩
 
 end VerifiedCC.C.SemTestsVolCases
