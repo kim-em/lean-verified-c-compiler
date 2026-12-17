@@ -113,6 +113,7 @@ C17's freedom.
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not; when an omitted subobject is zeroed relative to those evaluations (6.7.9p21, p10 do not order it), so an explicit expression reading an omitted element on reinitialisation may see its old value or zero | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order, zero steps included (`Step.initZero` among the stores, in layout order); an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; when an omitted subobject is zeroed relative to the evaluations; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
+| `order.paramWrites` | 6.9.1p10, p11 (every parameter is assigned before the body executes, in no stated order) | any order of the parameters' writes; for volatile parameters, `void f(volatile int a, volatile int b)`, the two orders give different traces | **fixed**: declaration order (`volEntry`) | `Step` entry, `volEntry` |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member`; also the padding bits of a byte shared with a named bit-field (the footnote to p6: a structure assignment need not copy padding bits) | any value for the padding bits: any byte for a whole padding byte; in a byte shared with a named bit-field, the field's value bits kept and only the padding bits free | all of them for whole padding bytes (any integer byte); **partly fixed** for padding bits in a byte shared with a bit-field, which are kept (`PadAt` excludes the byte) | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7; they are padding, and may change on the same store through `padding.memberEnclosing` (6.2.6.1p6 covers a store into a member object too) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
@@ -120,9 +121,10 @@ C17's freedom.
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `indet.charRead` | 3.19.3 with 6.2.6.1p4, p5 (an `unsigned char` has no trap representation, so an indeterminate one is unspecified) | any byte value for a character read of a never-written byte (`unsigned char a[1]; return a[0];`), chosen once and then kept | all of them, once the pre-PR-3 fix lands (today such a read is undefined: *Known imprecisions*) | `Mem.Load` of a character type, `Mem.intByte` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays), 6.5.2.5p7 (const-qualified compound literals may share storage, with each other and with string literals: `(const char []){"abc"} == "abc"` may be true) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), for string literals and const compound literals alike (docs/C-SEMANTICS.md, *Compound literals*), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`) |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`); at startup, a static initialiser's NaN (`static double x = 0.0/0.0;`) is a **fixed** startup choice, the encoding the frontend's flattened data holds (`InitBlock.objUnit`), and the widening admits the others through `InitMem` with the startup fields |
+| `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes modified (indeterminate) or kept | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined | `Red.vaEnd` |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 That is a separate rule of the dialect (signalling NaNs are outside
@@ -316,12 +318,15 @@ steps. The implementing PR checks this mechanically, in both
 directions. Today's `Step`, `CStep` and initial-state definitions are
 copied into a test module (not the trusted base), and PR 4 proves that
 each new relation at σ_gcc is equivalent to its copy. The equivalence
-is stated on states that satisfy an explicit memory invariant: the
-memory has a consistent placement (`Mem.Consistent`). PR 4 proves that
-startup establishes the invariant and that every step preserves it. On
-an arbitrary state it would fail: today's `Step.volUB` can use
-`Mem.RevealMore.refl` on an inconsistent memory, while the guarded rule
-has no consistent placement there even at σ_gcc. Tests alone would
+is stated on reachable states, those reached from a startup state by
+steps. On an arbitrary state it would fail. Today's `Step.volUB` can
+use `Mem.RevealMore.refl` on an inconsistent memory, while the guarded
+rule has no consistent placement there even at σ_gcc. And a consistent
+placement alone is not preserved by every step: `Step.nullEnd`'s
+`freeAll` can reset a dead block's death time in an `.endBlock`
+continuation. If PR 4 states the equivalence under an explicit
+invariant instead, the invariant includes the live-scope and lifetime
+facts that reachability gives. Tests alone would
 pass if a guard dropped an untested transition or a rewrite added one.
 The existing semantics tests (`VerifiedCC/C/SemTests*.lean`) must still
 hold unchanged at σ_gcc, as regression coverage.
@@ -480,7 +485,11 @@ The rest of the file is unchanged:
   the run would continue with no permitted placement, making the
   quantified tests vacuously true. `Step.blockUB`'s negated allocation
   check stays σ-free, so excluding a placement makes an allocation stuck,
-  not undefined. PR 4 adds a regression for this case.
+  not undefined. So do the other negated uses of the allocation check:
+  `Enter.block`, which `Step.gotoUB` and `Step.switchEnterUB` negate.
+  A jump into a block that fits at an unrestricted placement is not
+  undefined because σ forbids that placement. PR 4 adds a regression for
+  a plain allocation and one for a `goto` into a block.
 
   Alignment and the other quantified tests read σ only antitonically
   (section 2). At σ_gcc they are today's tests, so the steps are
@@ -520,8 +529,13 @@ and one progress proof."
 * **One set of rules** (until the widening, whose S_std is a separate
   trusted definition by decision 72(d), section 9). σ is an argument of the existing rules, consulted
   through the premises `σ.f p o` of section 3. These premises sit on the
-  `Step` and `Plug` rules that take a transition, never on `Red` or on
-  a relation that an undefined-behaviour rule negates (section 2). No rule is duplicated
+  `Step` rules that take a transition, never on `Red`, on `Plug`, or on a
+  relation that an undefined-behaviour rule negates (section 2). `Plug`
+  stays structural and unfiltered. `ExprConflict` uses it to find
+  conflicts that have already occurred, and `CallReadyIn` uses it under
+  `Red.compoundRead`'s negated premise. Filtering it could hide a
+  conflict and admit a volatile event before the undefined behaviour.
+  The oracle is checked only when `Step` selects the position it steps. No rule is duplicated
   per field or per outcome, and there is no separate "lvcc semantics"
   beside a "C17 semantics". `Std` is read by the edition-gated UB rules
   only.
@@ -658,12 +672,16 @@ not remove them. The widening therefore starts by reviewing that section.
 Each extra behaviour it lists is fixed first, or the construct is left
 out of the widening's domain explicitly. The known ones are:
 
-* **A compound literal's stores in layout order**, not list order
-  (6.7.9p19). When a literal is evaluated again through a pointer to its
-  earlier instance, a member earlier in the layout can be observed new
-  while one earlier in the list is still old (`Red.litStore`). The fix
-  is the list-order fix (lean-c-frontend#166, each step's place in the
-  list).
+* **Initialiser stores in layout order**, not list order (6.7.9p19),
+  for compound literals and declared objects alike. When a literal is
+  evaluated again through a pointer to its earlier instance, a member
+  earlier in the layout can be observed new while one earlier in the
+  list is still old (`Red.litStore`). A declared object's walk has the
+  same defect (`Step.initStore`). The `a[0] = 9` example in section 3
+  gives a different final value, and `frontend_designators_layout_order`
+  a different volatile trace; the intake refuses both today. The fix is
+  the list-order fix (lean-c-frontend#166, each step's place in the
+  list), used by both walks.
 * **Aggregate pre-zeroing of explicitly initialised members.** A
   structure declaration reached again by a backward `goto` is zeroed
   before its stores (`Step.initAgg`). So `struct S s = { again ? s.n + 1
@@ -736,6 +754,11 @@ Two conditions hold:
   address legitimises no access: an access, or a pointer made from the
   integer, through that address is as undefined as it was before the
   read.
+* **Dead pointees never revealed.** If a block dies before its address
+  is revealed, the first read of its address bytes records a placement
+  constraint, like `Mem.observe`'s, without exposing the block. Later
+  reads then agree. The committed-placement alternative (section 11)
+  gives the same result.
 
 Its tests are:
 
@@ -743,6 +766,10 @@ Its tests are:
   }`);
 * a read of a padding byte;
 * a character read of a never-written array;
+* a negative case: an uninitialised automatic `unsigned char` scalar
+  whose address is never taken gains no concrete-byte read. That is the
+  6.3.2.1p2 case. This fix does not add its strict rule, and it does not
+  extend `indet.charRead` to it;
 * two reads of `u.a[1]` after `u.c = 1` (for `union { unsigned char c;
   unsigned char a[2]; }`), which must agree;
 * a trap representation. A non-character read is undefined only when
@@ -770,7 +797,12 @@ Its tests are:
   shared `unsigned char` array, read by C and then by the environment
   after the pointee dies, gives the same bytes. `Mem.ReadOK` today
   accepts any byte where `Mem.intByte` returns `none`, so the
-  environment's reads go through the same stable byte interpretation;
+  environment's reads go through the same stable byte interpretation.
+  So do inline assembly's memory reads (`AsmOps.read`,
+  `AsmBadOps.read`), which repeat the fallback; a test checks that an
+  asm memory operand rejects a mismatched byte;
+* two reads of a dead pointer's bytes, both after its block dies, with
+  no earlier reveal: they agree;
 * an equivalence test at σ_gcc: a character read of a live pointer's
   bytes has the same result, reveal and exposure as today's read;
 * after a character read of a dead pointer's address bytes, an access
@@ -932,8 +964,8 @@ to keep.
   target for `order.store`, and a block set for `placement`. Also whether
   a free field is stated as a relation, or as `True` at σ_gcc with
   `C17.f` carrying the side conditions.
-* How σ reaches the rules that choose transitions (`Step`, `Plug` and
-  the placement-selecting rules) and the placement-quantified tests: as
+* How σ reaches the rules that choose transitions (`Step` and the
+  placement-selecting rules; `Plug` stays structural) and the placement-quantified tests: as
   an argument, or through a context. `Red`, and every relation an
   undefined-behaviour rule negates, stay σ-free whatever the plumbing.
   The one exception is the placement-quantified definedness tests inside
