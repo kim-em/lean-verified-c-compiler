@@ -1183,8 +1183,11 @@ start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
-(the rest of floats PR 3b-2). The other proofs hold at `floats = false`
-only. Before
+(the rest of floats PR 3b-2). The proofs toward them that hold at
+`floats = false` only include the statement simulation (`SimStmt*`), the
+calls' match (`exprMatch_call`), `sliceFacts_setting` and `Lower.total`;
+the expression step (`exprMatch_step_all`) holds at either flag
+(3b-2h4). Before
 the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE

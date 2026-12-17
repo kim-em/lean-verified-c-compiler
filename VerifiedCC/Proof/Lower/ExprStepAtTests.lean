@@ -26,9 +26,9 @@ slice (`fl = true`):
 - sources with a floating condition and a floating initialiser lower at
   the flag, and the intake refuses them without it;
 - a `switch` jumps into a `while`, a `for` and a `do` with a floating
-  condition, along related paths in C and in the lowering at the flag;
-  the `for`'s path resumes at its step, then its test, and the `do`'s at
-  its floating test;
+  condition, and into a `for` with a floating step, along related paths in C and in the lowering at the flag;
+  the `for`'s path resumes at its step, then its test, a `for` with no
+  test at its floating step, and the `do`'s at its floating test;
 - a `double` member at a nonzero offset is initialised by a `ptrAdd` to
   its offset and a floating `init` of its value's bits, the object's only
   floating `init`.
@@ -115,10 +115,11 @@ def cTag : C.PathFrame → String
 /-- A lowered frame; a `loop` whose body is its test then its body's
 `block` is the lowered `while` (`PathRAt.loopWhile`), and one whose body
 is its test, its body's `block` then its step the lowered `for`
-(`PathRAt.loopForTest`), and one whose body is its body's `block` then
+(`PathRAt.loopForTest`; with no test, `PathRAt.loopForNone`), and one whose body is its body's `block` then
 its test the lowered `do` (`PathRAt.loopDo`). -/
 def lcTag : Lc.PathFrame → String
   | .seq _ => "seq" | .block => "block"
+  | .loop (.seq .skip (.seq (.block _) _)) => "loop(body;step)"
   | .loop (.seq _ (.seq (.block _) _)) => "loop(test;body;step)"
   | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop (.seq (.block _) _) => "loop(body;test)"
   | .loop _ => "loop"
@@ -226,10 +227,11 @@ def selSeqStmts (src : String) (v : Int) : Option (List Lc.Stmt) := do
   pure (lf.filterMap fun (f : Lc.PathFrame) => match f with | .seq s => some s | _ => none)
 
 /-- Whether a lowered statement is the floating test of a loop: the load
-of the `double` in slot `sl`, then an `ite` on its `ftruth` that leaves
-the loop (`exit 0`) when it is false. -/
+of the `double` in slot `sl` into a temporary, then an `ite` on the
+`ftruth` of that temporary that leaves the loop (`exit 0`) when it is
+false. -/
 def fltTest (sl : Nat) : Lc.Stmt → Bool
-  | .seq (.instr (.load _ (.slot s) 8)) (.ite (.ftruth _) .skip (.exit 0)) => s == sl
+  | .seq (.instr (.load x (.slot s) 8)) (.ite (.ftruth (.temp y)) .skip (.exit 0)) => s == sl && x.idx == y.idx
   | _ => false
 
 /- `switch (x)` on `1` jumps into the `do`'s body, in C (a `loopDo` frame)
@@ -241,6 +243,29 @@ rather than the body again. -/
 #guard sel doSrc 1 = some ((["block", "seq", "loopDo", "block", "seq"], "case 1 1"),
   (["scope", "loop(body;test)", "seq", "block", "scope"], "case 1 1"))
 #guard (selSeqStmts doSrc 1).map (·.map (fltTest 1)) = some [true]
+
+/-- Whether the instructions add the `double` constant of bits `b`
+(`farith .add`) and store a value to slot `sl` at alignment `8`. -/
+def faddsStores (sl b : Nat) (is : List Instr) : Bool :=
+  is.any (fun i => match i with | .farith _ .add _ (.fconst v) => v.toNat == b | _ => false) &&
+    is.any fun i => match i with | .store (.slot s) _ 8 => s == sl | _ => false
+
+/-- A `case` inside a `for` with no controlling expression and a floating
+step (`d += 1.0`, a `LowStepAt true`), whose body ends the loop. -/
+def forNoneSrc : String :=
+  "int f(int x) { double d = 0; switch (x) { for (;; d += 1.0) { case 1: if (d > 1.5) return 1; } } return 0; }"
+
+#guard lowersAt forNoneSrc = some (true, false)
+
+/- `switch (x)` on `1` jumps into the body (C: `loopFor`; lowered:
+`PathRAt.loopForNone`, the `loop` of no test, the body's `block` and the
+step, then a `seq` of the step). After the body the continuation runs
+the floating step, adding `1.0` (`0x3FF0000000000000`) to `d` and storing
+it, before the loop starts the body again (C17 6.8.5.3p1-2: with no
+controlling expression, the step follows each execution of the body). -/
+#guard sel forNoneSrc 1 = some ((["block", "seq", "loopFor", "block", "seq"], "case 1 1"),
+  (["scope", "loop(body;step)", "seq", "block", "scope"], "case 1 1"))
+#guard (selSeqs forNoneSrc 1).map (·.map (faddsStores 1 0x3FF0000000000000)) = some [true]
 
 /-! ### A floating member at a nonzero offset -/
 
