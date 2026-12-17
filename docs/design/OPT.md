@@ -132,9 +132,10 @@ violation, holds when no model-only failure is reachable.
   passes' preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
-  `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). The driver already
-  records the level (`Driver/Flags.lean`, `Codegen.optLevel`, `O0` by
-  default as in GCC), but the compiler cannot see it.
+  `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the
+  driver recorded the level (`Driver/Flags.lean`, `Codegen.optLevel`,
+  `O0` by default as in GCC), but the compiler could not see it; PR 1a
+  added `Opts.optLevel`.
   The theorems are about `Compile.compileObj`, which calls
   `Compile.compileUnit` and projects its result, so a
   level that chose another function would put the compiled code outside
@@ -162,9 +163,9 @@ violation, holds when no model-only failure is reachable.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
   #292, and the rules here) are optional optimisations, so at `O0` the
-  tiler gets an empty list of optional rules. Since #292 the pipeline
-  uses `Rules.opt` at every level, the driver's default `-O0` included,
-  so this changes the code `-O0` emits: PR 1 measures that change on its
+  tiler gets an empty list of optional rules. From #292 until PR 1a the
+  pipeline used `Rules.opt` at every level, the driver's default `-O0`
+  included, so this changed the code `-O0` emits (PR 1a, `X64.rulesFor`): PR 1 measures that change on its
   own, as its own row, and not as part of M1's benefit. Changes to emission (direct branches, operands
   in place) are not optional: they change the one emission that every
   level uses, as the milestone-7 emission with registers did. Only those
@@ -1148,7 +1149,8 @@ recomputed when `sqlite3.c` compiles:
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
   one the target sees.
 * **Each pass** adds at most 5 % net (how the caps aggregate is PR 1's
-  measurement script's, section 3.3). That its validator take no longer
+  measurement script's, section 3.3; since PR 1a, docs/OPTIMISATIONS.md,
+  *Compile-time caps*). That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its

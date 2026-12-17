@@ -1119,8 +1119,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
   and `Chain.refines` uses the lanes' theorems: `Proof.Lower.correct`,
   `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
-  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`, `Select.correct`,
-  `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
+  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`,
+  `Select.correct_units` (each unit with its own options' rules; before
+  milestone 8's PR 1a, `Select.correct`), `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
   `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`
   (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
   `Main/Start.lean` proves from three pieces: `StartMemPiece` (a startup
@@ -1159,7 +1160,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     revealed block of the units a violation, C test
     `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
     flat and `Mx` semantics leave a missing return value arbitrary).
-  - `Select.correct` (lane D2) takes `∀ g ∈ gs, Cfg.Ok g ∧
+  - `Select.correct_units` (lane D2; `Select.correct` before milestone
+    8's PR 1a, now its corollary for one rule list) takes `∀ g ∈ gs, Cfg.Ok g ∧
     ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
     `Main.shapeExtra_of_pipeline` (the pipeline's check after
     linearisation, `Compile.checkLinearised`), `layout_wf` and

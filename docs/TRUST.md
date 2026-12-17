@@ -180,9 +180,14 @@ which level reaches `compileProgram`:
   host-assembler assumptions, and the record writer's association of
   the unit note with the assembler's output, for the object's bytes.
 The linked-image check (section 4) compares the checked units' linked
-code and data with their verified compilation at the level it replays
-(the record's) or is given (`--c-unit`'s): it establishes agreement with
-that compilation, not that the level is the one the command line chose
+code and data with their verified compilation: for a unit compiled in
+the same invocation (`lean-cc -O1 main.c -o app`), the in-memory
+compilation itself, at the level the command line chose, with nothing
+recompiled, so that check says nothing about the level the unit's note
+records for a later replay (the record writer's obligation above); for
+a replayed unit, its recompilation at the level the record names; for
+an explicit source (`--c-unit`), its compilation at the level given
+before it. Each establishes agreement with that compilation, not that the level is the one the command line chose
 (a unit whose code is the same at two levels passes at either, and a
 driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked

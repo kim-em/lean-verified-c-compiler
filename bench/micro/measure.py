@@ -20,18 +20,29 @@ the program's rows is `reference-failed` and the others are measured.
 Every execution of every build (the output check, the profiled run, the
 warm-up and each timed repetition) must exit with status 0 within
 `--timeout` seconds (default 300) and print exactly the reference
-output. Each execution runs in its own process group, which is killed
-and reaped on a timeout or an interruption (`perf`'s child too). A row's
-status is the first failure:
-* `build-failed` (the compile fails or cannot be launched),
-  `build-timeout`;
+output; output longer than the reference is cut off there, as a
+mismatch, so a runaway workload cannot exhaust memory. Each execution
+runs in its own process group, which is killed on a timeout or an
+interruption (SIGINT or SIGTERM), and its direct child reaped (`perf`'s
+workload, a grandchild, is killed with the group). A row's status is
+the first failure:
+* `build-failed` (the compile fails, cannot be launched or prints more
+  than 16 MiB), `build-timeout`;
 * `launch-failed` (the executable cannot be started), `timeout`,
-  `mismatch` (another exit status or output; checked before the
-  counters, so a failing workload is reported as such);
-* `no-counters` (`perf` cannot read the counters, or reads zero; the
-  events are pinned, `instructions:uD,cycles:uD`, so a count is either
-  of the whole run or not given, never multiplexed and scaled);
-* `no-size` (`size` cannot be run or read).
+  `mismatch` (another exit status or output);
+* `no-counters` (`perf` gives no positive whole-run count of both
+  events, `instructions:uD,cycles:uD`: perf refuses the events, fails to
+  start, or reports a count not of the whole run; the events are pinned,
+  so a count is of the whole run or not given, never multiplexed and
+  scaled, and the 100 % running figure is read back as a safeguard).
+  This is decided before the profiled run's exit status and output,
+  so that a failure of `perf` itself is reported with its diagnostic,
+  not as the workload's; a profiled run with full counts that fails is
+  `mismatch`;
+* `no-size` (`size` cannot be run, fails, or gives no report with a
+  `.text` row).
+`gcc`, `perf` and `size` must be on PATH: without one the script stops
+before measuring (exit 1, no report).
 A row that is not `ok` has no measurements, enters no comparison, and
 makes the script exit 1, so a partial report is never a successful one.
 
@@ -67,6 +78,7 @@ status, instructions, cycles, wall_ns_median (indicative), text_bytes.
 import argparse
 import math
 import os
+import selectors
 import shutil
 import signal
 import statistics
@@ -92,37 +104,78 @@ class Failed(Exception):
         self.detail = detail
 
 
-def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed"):
-    """Run argv in its own process group, its output captured. On a
-    timeout or an interruption, kill the whole group and reap it."""
+class Overflow(Exception):
+    """More standard output than the caller's bound."""
+
+
+def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed",
+              cap=1 << 20, overflow_status="mismatch", env=None):
+    """Run argv in its own process group. Its standard output is kept up
+    to `cap` bytes (more is `overflow_status`), its standard error's last
+    4 KiB. On a timeout, an overflow or an interruption (SIGINT, SIGTERM:
+    `main` makes SIGTERM an exception), kill the whole group and reap the
+    direct child (a grandchild, such as perf's workload, is reaped by
+    whichever process inherits it)."""
     try:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True, env=env)
     except OSError as e:
         raise Failed(launch_status, f"cannot run {argv[0]}: {e}")
+    out, err = bytearray(), bytearray()
+    deadline = time.monotonic() + timeout
+    sel = selectors.DefaultSelector()
+    sel.register(p.stdout, selectors.EVENT_READ, out)
+    sel.register(p.stderr, selectors.EVENT_READ, err)
     try:
-        out, err = p.communicate(timeout=timeout)
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            for key, _ in sel.select(left):
+                data = os.read(key.fd, 65536)
+                if not data:
+                    sel.unregister(key.fileobj)
+                    continue
+                key.data.extend(data)
+                if key.data is out and len(out) > cap:
+                    raise Overflow()
+                if key.data is err:
+                    del err[:-4096]
+        p.wait(timeout=max(0.0, deadline - time.monotonic()))
     except BaseException as e:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        p.communicate()
+        p.wait()
         if isinstance(e, subprocess.TimeoutExpired):
             raise Failed(timeout_status, f"no result in {timeout} s")
+        if isinstance(e, Overflow):
+            raise Failed(overflow_status, f"more than {cap} bytes of output")
         raise
-    return p.returncode, out, err
+    finally:
+        sel.close()
+        p.stdout.close()
+        p.stderr.close()
+    return p.returncode, bytes(out), bytes(err)
+
+
+def tail(err):
+    lines = err.decode(errors="replace").strip().splitlines()
+    return lines[-1] if lines else ""
 
 
 def build(cmd, out, timeout):
-    rc, _, err = run_group(cmd + ["-o", out], timeout, "build-timeout", "build-failed")
+    rc, _, err = run_group(cmd + ["-o", out], timeout, "build-timeout", "build-failed",
+                           cap=16 << 20, overflow_status="build-failed")
     if rc != 0:
-        lines = err.decode(errors="replace").strip().splitlines()
-        raise Failed("build-failed", lines[-1] if lines else f"exit {rc}")
+        raise Failed("build-failed", tail(err) or f"exit {rc}")
 
 
 def run_checked(argv, ref, timeout):
-    """Run argv; it must exit 0 within timeout and print ref."""
-    rc, out, _ = run_group(argv, timeout)
+    """Run argv; it must exit 0 within timeout and print ref (output
+    longer than ref is cut off as a mismatch)."""
+    rc, out, _ = run_group(argv, timeout, cap=len(ref))
     if rc != 0 or out != ref:
         raise Failed("mismatch", f"exit {rc}" if rc != 0 else "other output")
 
@@ -132,22 +185,29 @@ def perf(exe, ref, timeout, d):
     csv = os.path.join(d, "perf.csv")
     if os.path.exists(csv):
         os.remove(csv)
-    rc, out, _ = run_group(["perf", "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), exe], timeout)
-    # perf stat exits with the child's status and passes its output
-    # through: the workload's failure first.
-    if rc != 0 or out != ref:
-        raise Failed("mismatch", f"profiled run: exit {rc}" if rc != 0 else "profiled run: other output")
+    env = dict(os.environ, LC_ALL="C")  # perf's number format
+    rc, out, err = run_group(["perf", "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), exe], timeout,
+                             cap=len(ref), env=env)
     vals = {}
     if os.path.exists(csv):
         with open(csv) as f:
             for line in f:
                 # value,unit,event,running time,running percentage,...
+                # The events are pinned (`:D`), so a count is of the whole
+                # run; the percentage is read back as a safeguard.
                 fs = line.strip().split(",")
-                if len(fs) > 2 and fs[0].isdigit():
+                if len(fs) > 4 and fs[0].isdigit() and fs[4] == "100.00":
                     vals[fs[2]] = int(fs[0])
     i, c = vals.get(EVENTS[0]), vals.get(EVENTS[1])
     if i is None or c is None or i <= 0 or c <= 0:
-        raise Failed("no-counters", "perf gave no positive count for both events")
+        # perf itself failed (the events refused, say) or gave no full
+        # count: its exit and diagnostic, not the workload's.
+        raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
+                     + "; no full-run positive count for both events")
+    # perf stat exits with the child's status and passes its output
+    # through.
+    if rc != 0 or out != ref:
+        raise Failed("mismatch", f"profiled run: exit {rc}" if rc != 0 else "profiled run: other output")
     return i, c
 
 
@@ -168,8 +228,13 @@ def text_bytes(exe):
         raise Failed("no-size", f"cannot run size: {e}")
     if r.returncode != 0:
         raise Failed("no-size", r.stderr.strip())
+    rows = [l.split() for l in r.stdout.splitlines()]
+    text = [l for l in rows if l[:1] == [".text"]]
+    # A report: its header and at least one `.text` row.
+    if not any(l[:3] == ["section", "size", "addr"] for l in rows) or not text:
+        raise Failed("no-size", "no .text row in size's report")
     try:
-        return sum(int(l.split()[1]) for l in r.stdout.splitlines() if l.split()[:1] == [".text"])
+        return sum(int(l[1]) for l in text)
     except (IndexError, ValueError):
         raise Failed("no-size", "unreadable .text size")
 
@@ -202,6 +267,10 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args()
+
+    def term(signum, frame):
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, term)
     if not 1 <= a.reps <= 100:
         ap.error("--reps is from 1 to 100")
     for name, v in (("--timeout", a.timeout), ("--build-timeout", a.build_timeout)):
@@ -231,7 +300,7 @@ def main():
             ref_exe = os.path.join(d, p + "-ref")
             try:
                 build(["gcc", "-O0", "-w", src], ref_exe, a.build_timeout)
-                rc, ref, _ = run_group([ref_exe], a.timeout)
+                rc, ref, _ = run_group([ref_exe], a.timeout, overflow_status="reference-failed")
                 if rc != 0:
                     raise Failed("reference-failed", f"exit {rc}")
             except Failed as e:

@@ -1914,8 +1914,9 @@ same theorem.
 ### 8.1 The chain
 
 With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = selUnits (rulesOf os) gs'`
-(each unit selected with its own options' rules; before milestone 8's
-PR 1a, `ms = gs'.map select`),
+(`os = units.map (·.1)`, the input units' options in link order; each
+unit selected with its own options' rules, `rulesFor` of its `os[u]`;
+before milestone 8's PR 1a, `ms = gs'.map select`),
 `ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
 `place`:
 
@@ -1994,9 +1995,12 @@ now after construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
 `Alloc.unit` and `Destruct.unit`.
 
 Each pass enters the pipeline in the PR that proves it, replacing the
-previous behaviour (there is no option: an option would need both
-branches proved, and the unproved branch would be the one in use). The
-main theorems stay proved at every merge.
+previous behaviour (in milestone 7 there was no option: an option would
+need both branches proved, and the unproved branch would be the one in
+use). Since milestone 8's PR 1a the optimisation level is such an
+option, for selection's optional rules only, and both branches are
+proved (`Select.correct_units` over each unit's `rulesFor`). The main
+theorems stay proved at every merge.
 
 ## 9. The baseline
 
