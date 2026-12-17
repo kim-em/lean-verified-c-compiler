@@ -96,7 +96,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # every byte kept (a trailing newline too).
 sq() { local q; q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${q%x}"; }
 # abs_cmd NAME: the absolute path of the command NAME as PATH finds it.
-abs_cmd() { local p; p=$(command -v "$1") || return 1; case $p in /*) ;; *) p="$(cd "$(dirname "$p")" && pwd -P)/${p##*/}" ;; esac; printf '%s' "$p"; }
+abs_cmd() { local p; p=$(command -v "$1") || return 1; case $p in /*) ;; *) p="$PWD/$p" ;; esac; printf '%s' "$p"; }
 # after PREFIX: the rest of each line of standard input that begins with
 # the literal string PREFIX (a path, which may hold regex characters), so
 # that only the rest is matched as a pattern.
@@ -996,7 +996,7 @@ else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; f
 #     a gcc (here one that works and logs its runs).
 printf '#!/bin/sh\necho decoy >> %s\nexec %s "$@"\n' "$(sq "$sl/rp/decoy")" "$(sq "$(abs_cmd gcc)")" > "$sl/src/tools/bin/gcc"
 rm -rf "$sl/rp/tools/bin/gcc" "$sl/rp/nogcc" "$sl/rp/decoy"; mkdir -p "$sl/rp/nogcc"
-(IFS=:; for d in $PATH; do d=$(cd "$d" 2>/dev/null && pwd -P) || continue; for f in "$d"/*; do
+(IFS=: read -r -d '' -a dirs < <(printf '%s' "$PATH"); for d in "${dirs[@]}"; do case $d in /*) ;; *) d="$PWD/$d" ;; esac; for f in "$d"/*; do
   case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
 done; done) 2>/dev/null
 d=$(PATH="$sl/rp/nogcc" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
@@ -1018,12 +1018,31 @@ elif (cd "$sl/rp" && gcc() { echo fn >> "$sl/rp/fnlog"; return 1; } && printf() 
   check_run "separate link: exported shell functions named gcc and printf: the replay runs the compiler" "$sl/rp/app-fn"
 else fail "separate link: exported shell functions named gcc and printf: $(head -3 "$out/stage.err")"; fi
 nl="$sl/nl
-d"; rm -rf "$nl"; mkdir -p "$nl/tools/bin"
-printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$nl/log")" "$(sq "$(abs_cmd gcc)")" > "$nl/tools/bin/gcc"; chmod +x "$nl/tools/bin/gcc"
-if (cd "$nl" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$nl/log" ]; then
+d"; tb="to
+ols/bin"; rm -rf "$nl"; mkdir -p "$nl/$tb"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$nl/log")" "$(sq "$(abs_cmd gcc)")" > "$nl/$tb/gcc"; chmod +x "$nl/$tb/gcc"
+if (cd "$nl" && PATH="$tb:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$nl/log" ]; then
   check_run "separate link: a caller's directory with a newline in its name: the replay runs its PATH's gcc" "$nl/app"
 else fail "separate link: a caller's directory with a newline: $(head -3 "$out/stage.err")"; fi
 rm -rf "$nl"
+#     An empty PATH entry is the caller's directory, and what the gcc found
+#     runs by name is found on the caller's PATH too: a wrapper in the
+#     caller's directory that runs its companion beside it on the relative
+#     entry (#442's fourth review). The recorded directory holds decoys of
+#     both.
+rm -rf "$sl/ep" "$sl/src/tools"; mkdir -p "$sl/ep/tools" "$sl/src/tools"
+printf '#!/bin/sh\necho decoy >> %s\nexit 1\n' "$(sq "$sl/ep/decoy")" | tee "$sl/src/gcc" > "$sl/src/tools/companion"; chmod +x "$sl/src/gcc" "$sl/src/tools/companion"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$sl/ep/log")" "$(sq "$(abs_cmd gcc)")" > "$sl/ep/tools/companion"
+printf '#!/bin/sh\nexec companion "$@"\n' > "$sl/ep/gcc"; chmod +x "$sl/ep/gcc" "$sl/ep/tools/companion"
+if (cd "$sl/ep" && PATH=":tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$sl/ep/log" ] && [ ! -e "$sl/ep/decoy" ]; then
+  check_run "separate link: an empty PATH entry and a wrapper's companion: the replay runs the caller's" "$sl/ep/app"
+else fail "separate link: an empty PATH entry and a companion: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/ep/decoy" 2>/dev/null)"; fi
+rm -rf "$sl/ep" "$sl/src/gcc" "$sl/src/tools"
+#     PATH unset: the default (/usr/bin:/bin), where the host's gcc is.
+if [ "$(abs_cmd gcc)" = /usr/bin/gcc ]; then
+  if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err"); then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc"
+  else fail "separate link: PATH unset: $(head -3 "$out/stage.err")"; fi
+else echo "SKIP separate link: PATH unset (gcc is not /usr/bin/gcc)"; fi
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
 printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
@@ -1073,7 +1092,8 @@ else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     nor removed, and the staged link of recorded objects says so (the
 #     reserved staging file is no output of ld's; #385, a4).
 #     ld answers each (its answer on standard output) before the driver
-#     fails; --print-sysroot may print an empty line.
+#     fails; --print-sysroot's default answer can be empty, so the test
+#     gives a sysroot to make it observable.
 for q in --version --target-help "--sysroot=$sl/sysr,--print-sysroot"; do
   case $q in --version) ans='GNU ld' ;; --target-help) ans='elf_x86_64' ;; *) ans="$sl/sysr" ;; esac
   rm -f "$sl/keep" "$sl/keep.orig"

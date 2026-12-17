@@ -229,10 +229,23 @@ replay elaborates), with `replayClearedEnv`
 cleared. It runs in the directory the replay has entered
 (`withRecordedCwd`, which says why that is the recorded one), which it
 inherits, so that the probe runs where the built-in preprocessor reads
-the source (no second entry by path). -/
-def replayCppScript (cc : String) : String :=
+the source (no second entry by path). With `path`, the caller's `PATH`
+made absolute (`callerPathAbs`), it sets that `PATH`, so that what `cc`
+runs by name (a wrapper's companion beside it on a relative entry) is
+found as it was from the caller's directory (#442's fourth review). -/
+def replayCppScript (cc : String) (path : Option String := none) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
+    (match path with | some p => s!"PATH={shQuote p}\nexport PATH\n" | none => "") ++
     s!"exec {shQuote cc} \"$@\"\n"
+
+/-- The caller's `PATH`, each relative entry (an empty one, the current
+directory, too) made absolute against the caller's directory, if `PATH`
+is set. -/
+def callerPathAbs : IO (Option String) := do
+  let some p ← IO.getEnv "PATH" | return none
+  let cwd ← IO.currentDir
+  return some (":".intercalate (p.splitOn ":" |>.map fun d =>
+    if d.startsWith "/" then d else if d.isEmpty then cwd.toString else (cwd / d).toString))
 
 /-- The host compiler `cc` as the driver's own launch of it finds it,
 made absolute: the replay runs it after entering the recorded directory
@@ -370,7 +383,7 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
     -- Found from the caller's directory, before the replay leaves it.
-    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC)).toUTF8
+    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC) (← callerPathAbs)).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally

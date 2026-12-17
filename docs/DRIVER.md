@@ -98,7 +98,9 @@ any number, in link order. An input that does not exist is an error
 before the build's plan runs (the PIE probe and a link's record pre-scan
 may come first; `-###` reads no input), and an output named by `-o`
 that is also an input is refused (`input file 'X' is the same as output
-file`; `Driver.checkOutputNotInput` has the comparison). Beyond that a
+file`; `Driver.checkOutputNotInput` has the comparison: by real path, a
+name that does not resolve by its spelling, and never for `-o -` or `-o
+/dev/null`, as GCC's). Beyond that a
 build does what its command line says, as GCC does (but for the AST
 record of `-fvcc-ast-record=`, whose destination has its own rules,
 docs/LVCC-COMPILE.md: it replaces only a file that begins with the
@@ -127,11 +129,15 @@ recorded units given an option after which ld writes no output (the
 queries `--version` and `--help`, and `--target-help` and
 `--print-sysroot`, either dash; `Driver.ldNoOutputNames`) that passes
 the checks made before the link (a staged link's own, *Staging*, among
-them) fails after ld has answered successfully (`the linker wrote no
-output`; `Driver.linkProduced`), the file `-o` names left as it was,
-where GCC exits 0: a query is not a link, and nothing it would publish
-has been checked. This holds whether or not the check takes the link
-(staged, or in place outside its scope, `-z lazy` say); a partial link
+them), and whose link step then succeeds (ld can still fail on another
+option, which is then the error), fails after ld has answered (`the
+linker wrote no output`; `Driver.linkProduced`), where GCC exits 0: a
+query is not a link, and nothing it would publish has been checked. A
+staged link leaves the file `-o` names as it was; one in place leaves it
+too unless the user's own dependency file has that name, which is then
+written as GCC writes it (*Dependency files*). This holds whether or not
+the check takes the link (staged, or in place outside its scope,
+`-Wl,-z,lazy` say); a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -199,9 +205,12 @@ GCC leaves none after a failure. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the
-same options work. When the dependency file has
+same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
+dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
+GCC's preprocessor requires. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
-`-S` the dependency file. The names are compared lexically when
+`-S` the dependency file; `-MF -` is standard output, never a file named
+`-`. The names are compared lexically when
 planning, `.` and empty components dropped (`./out.o` is `out.o`, but
 `sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
@@ -474,12 +483,12 @@ which the linker prints its answer and exits before it reads an input or
 writes an output; they get no note either. The exemption is for links
 with no C compiled in the invocation and no recorded unit among the
 inputs only: with a `.c` input the driver would compile it and then have
-no image to check, so such a final link is refused before anything
-runs, with or without the flag (PR #43's first review), and a final
+no image to check, so such a final link is refused before anything is
+compiled or linked (`-v` still prints its banner), with or without the flag (PR #43's first review), and a final
 link of recorded objects given any option after which ld writes no
 output (this exemption's two and `--target-help`, `--print-sysroot`)
-fails after ld has answered, having written no output, as *Inputs*
-states. A partial link (`-r`) is not checked in any case (see
+fails after ld has answered, having written no output, under the
+conditions *Inputs* states. A partial link (`-r`) is not checked in any case (see
 below), so `-r -Wl,--version` with a `.c` input is not refused: the
 linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
@@ -1106,13 +1115,13 @@ is.
   the object. A known limit: the record does not hold the translation
   time, so the replay expands `__DATE__` and `__TIME__` with its own
   (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
-  assembly then differs from its record's fails this way (a refusal,
+  assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
-  recorded image has the same limit. The record is accepted by its
-  assembly's hash alone; one valid `SOURCE_DATE_EPOCH` in effect at the
-  unit's compilation, the link and any `--check-image` makes those
-  expansions reproducible (a rebuild alone can fail again a second
-  later);
+  recorded image has the same limit: a changed assembly hash is this
+  stale-record refusal, and a matching one lets the other checks
+  proceed. One valid `SOURCE_DATE_EPOCH` in effect at the unit's
+  compilation, the link and any `--check-image` makes those expansions
+  reproducible (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous;
 * the link put a unit into the output that the pre-scan did not find,

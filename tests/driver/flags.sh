@@ -338,7 +338,7 @@ has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
   && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
 # Refused before the freestanding startup is assembled (no gcc runs).
 rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
-GLOG_LOG="$out/glog/log" GLOG_GCC=$(command -v gcc); GLOG_GCC=$(cd "$(dirname "$GLOG_GCC")" && pwd -P)/${GLOG_GCC##*/}; export GLOG_LOG GLOG_GCC
+GLOG_LOG="$out/glog/log" GLOG_GCC=$(command -v gcc); case $GLOG_GCC in /*) ;; *) GLOG_GCC="$PWD/$GLOG_GCC" ;; esac; export GLOG_LOG GLOG_GCC
 printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
 # The wrapper logs (its control), then the refusal runs none.
 PATH="$out/glog:$PATH" gcc --version > /dev/null && [ -s "$out/glog/log" ] || fail "-nostdlib -fno-pie -MP: the logging gcc does not run"
@@ -347,8 +347,16 @@ if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o a
    && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
   pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
 else fail "-nostdlib -fno-pie -MP a.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
-same_as_gcc "-M -MG t.c: accepted" -M -MG t.c
-same_as_gcc "-MM -MG t.c: accepted" -MM -MG t.c
+# A C unit including a header not yet generated: -MG names it, without
+# -MG the preprocessor fails.
+printf '#include "gen.h"\nint g;\n' > "$tmpl/mgc.c"
+for m in -M -MM; do
+  same_as_gcc "$m -MG mgc.c: accepted" $m -MG mgc.c
+  has 'gen\.h' < "$out/l.stdout" && pass "$m -MG mgc.c: the missing header in the rule" || fail "$m -MG mgc.c: no gen.h in the rule"
+  same_as_gcc "$m mgc.c: refused (gen.h is missing)" $m mgc.c
+  [ -s "$out/l.stderr" ] && ! [ -s "$out/l.stdout" ] || fail "$m mgc.c: not refused for the missing header"
+done
+rm -f "$tmpl/mgc.c"
 for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
   rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
@@ -1024,7 +1032,7 @@ for args in "-fvcc-require-image-check du.c -Wl,--target-help" "solo.S du2.o -Wl
   rm -f "$work/app.d"; echo old > "$work/app.d"; cp "$work/app.d" "$out/du.seed"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -MD $args -o app.d > /dev/null 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
-  elif ! grep -q "the linker wrote no output\|the linker wrote no map" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  elif ! grep -q "the linker wrote no output" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
   elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: refused after the link, the earlier app.d left as it was"
   else fail "-MD $args -o app.d, a staged query: app.d replaced ($(head -1 "$work/app.d"); $(head -1 "$out/du.err"))"; fi
 done
