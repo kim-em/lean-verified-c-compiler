@@ -96,9 +96,11 @@ preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there), and probes the host compiler for its environment itself. The
 driver also runs the host `gcc` on C input: once to read its compile
-default (`Driver.hostPieLevel`, skipped when `-fpie`, `-fPIE` or
-`-fno-pie` gives the level), and, when a dependency file, `-save-temps`
-or `-H` is asked for, for one preprocessing pass that writes them. The pinned host toolchain is that of
+default (`Driver.hostPieLevel`), when the frontend compiles or checks C
+with no code-model flag giving the level (`Options.needsPieLevel`: not
+under `-###`, `-E`, `-M` or `-MM`), and, when C it compiles asks for a
+dependency file, `-save-temps` or `-H`, for one preprocessing pass that
+writes them. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job

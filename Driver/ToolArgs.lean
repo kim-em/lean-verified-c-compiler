@@ -52,7 +52,9 @@ structure Spec where
   /-- The destination it sets, for an option whose operand is a file the
   tool writes: of the options
   setting one destination, the last one given wins (`-Map=x.map -Map=y.map`
-  writes only `y.map`). Empty: the option's own name. -/
+  writes only `y.map`). Empty: no destination; the table test's exporter
+  (`tests/driver/ToolTables.lean`) reads a writer by a nonempty slot, so
+  every option that writes a file has one. -/
   slot : String := ""
   deriving Repr, Inhabited
 
@@ -60,7 +62,8 @@ structure Spec where
 command line is read). -/
 def Spec.flagOf (name : String) : Spec := { name, arity := .flag }
 
-/-- The destination an option sets (`Spec.slot`). -/
+/-- The destination an option sets (`Spec.slot`), or its own name for an
+option without one. -/
 def Spec.slotName (s : Spec) : String := if s.slot.isEmpty then s.name else s.slot
 
 /-- One argument as the tool reads it. `words` are the command-line words
@@ -467,22 +470,26 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
     if collect2Drops w then
       throw (rejectMsg src s!"gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them")
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
-  | .ok as =>
-    -- A one-dash word that abbreviates a long option ld takes with one
-    -- dash is that option to ld (`getopt_long_only`: `-entr` is
-    -- `-entry`), not the short option its first letter names, as the
-    -- table reads it (`-e ntr`), so its operand would be another word
-    -- (Codex round 13 on PR #155: `-Wl,-entr,--version` links, its entry
-    -- `--version`, which the table reads as a query; #378's first review:
-    -- for every link, not only a rebuild). Refused.
-    for a in as do
-      if let .opt _ _ (w :: _) := a then
-        if ldAbbreviates w then
-          throw (rejectMsg (srcOf w) s!"ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
-    pure as
+  | .ok as => pure as
   | .error w =>
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
+
+/-- Refuse, for a link, a forwarded one-dash word at an option position
+that abbreviates a long option ld takes with one dash (`ldAbbreviates`):
+ld reads it as that option (`getopt_long_only`: `-entr` is `-entry`),
+not as the short option its first letter names, as the table reads it
+(`-e ntr`), so its operand would be another word (Codex round 13 on PR
+#155: `-Wl,-entr,--version` links, its entry `--version`, which the
+table reads as a query; #378's first review: for every link, not only
+a rebuild; its second: only when a link runs, as GCC ignores the
+linker's words otherwise). -/
+def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit := do
+  let srcOf (w : String) := ((ws.find? (·.1 == w)).map (·.2)).getD w
+  for a in ← parseLdForwarded ws do
+    if let .opt _ _ (w :: _) := a then
+      if ldAbbreviates w then
+        throw (rejectMsg (srcOf w) s!"ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
 
 /-! ## The gcc driver -/
 

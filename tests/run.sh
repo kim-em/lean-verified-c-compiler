@@ -838,6 +838,24 @@ gcc -c "$fx/a.c" -o "$sl/ga.o"
   || { grep -q "did not find in its inputs" "$out/stage.err" && [ ! -e "$sl/app-script2" ] \
     && pass "separate link: an unscanned unit fails a link that is otherwise foreign, and the output is removed" \
     || fail "separate link: unscanned unit, foreign link: $(head -3 "$out/stage.err")"; }
+#     Without -o, a linker script's OUTPUT does not move the link away
+#     from the a.out the driver reads for records (#378's second review):
+#     gcc is given -o a.out, so the unscanned unit still fails the link.
+rm -rf "$sl/outscr"; mkdir -p "$sl/outscr"
+printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
+(cd "$sl/outscr" && "$cc" "$sl/ga.o" out.ld 2>"$out/stage.err") \
+  && fail "separate link: an unscanned unit with a script's OUTPUT and no -o must fail" \
+  || { grep -q "did not find in its inputs" "$out/stage.err" && [ ! -e "$sl/outscr/custom-app" ] && [ ! -e "$sl/outscr/a.out" ] \
+    && pass "separate link: a script's OUTPUT without -o: the link writes a.out, the unscanned unit fails it, nothing left" \
+    || fail "separate link: script OUTPUT without -o: $(head -3 "$out/stage.err"); $(ls "$sl/outscr")"; }
+#     A relative TMPDIR: the replay's private directory is absolute, so it
+#     is found from the recorded directory too (#378's second review), for
+#     a link and for --check-image from records; nothing is left in it.
+rm -rf "$sl/rel"; mkdir -p "$sl/rel/tmp"
+if (cd "$sl/rel" && TMPDIR=tmp "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
+   && (cd "$sl/rel" && TMPDIR=tmp "$cc" --check-image=app 2>>"$out/stage.err") && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
+  check_run "separate link: a relative TMPDIR: the link and --check-image replay the records, nothing left in it" "$sl/rel/app"
+else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -A "$sl/rel/tmp")"; fi
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
 printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
@@ -1525,7 +1543,7 @@ mkdir -p "$r11/probe"
 # PR #43's third and fourth reviews, and issue #324: the image is staged
 # and checked in a fresh private directory (mktemp -d) in TMPDIR, and
 # published by the output directory's real path, whatever its mode (0777,
-# 0775, sticky); nothing else is left there or in TMPDIR. A TMPDIR that
+# 0775, sticky); nothing else is left there. A TMPDIR that
 # does not exist refuses the build, nothing written. The staging's checks
 # are numeric (a German locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
@@ -1534,10 +1552,9 @@ for x in w g s; do
     && check_run "delivery: an output directory of mode $(stat -c %a "$r12/$x") gets the checked image, nothing else left there" "$r12/$x/app" \
     || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"
 done
-mkdir -p "$r12/t"
-TMPDIR="$r12/t" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ -z "$(ls -A "$r12/t")" ] \
-  && check_run "delivery: the staging is made in TMPDIR and removed" "$r12/tw" \
-  || fail "delivery: TMPDIR staging: $(head -3 "$r11/err"); $(ls -A "$r12/t")"
+#     (That the staging is made in TMPDIR, and removed, is the linker
+#     wrapper's test above. A TMPDIR that does not exist: the first
+#     private directory, the build's scratch, cannot be made.)
 TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" \
   && fail "delivery: a TMPDIR that does not exist: linked" \
   || { grep -q "cannot create a private directory in $r12/none" "$r11/err" && [ ! -e "$r12/tn" ] && [ ! -e "$r12/none" ] \

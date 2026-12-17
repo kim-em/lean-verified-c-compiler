@@ -2910,7 +2910,8 @@ def timingAppends : IO (List Bool) := do
       catch e => pure (toString e)
     return [written, created, bigWritten, allOk && whole,
       refused && !(← System.FilePath.pathExists (d ++ "/none")),
-      (cause.splitOn "No such file or directory").length > 1,
+      -- bash's or dash's wording (Ubuntu's `sh` is dash; #378's second review)
+      (cause.splitOn "No such file or directory").length > 1 || (cause.splitOn "nonexistent").length > 1,
       (long.splitOn "too long").length > 1]
   finally
     IO.FS.removeDirAll d

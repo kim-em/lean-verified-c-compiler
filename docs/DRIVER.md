@@ -220,8 +220,10 @@ target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
 `-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list (a one-dash spelling the table reads as a short option
-with a joined operand, `-entr`, is accepted); and, in every link, the forwarded linker words gcc's
+tables do not list (in a link, a one-dash abbreviation of a long option
+ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
+as that option and the table as `-e ntr`: spell it `-entry`;
+`ToolArgs.ldAbbreviationRefusal`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
 otherwise than they are read. The driver option `-fuse-ld=X` itself is
@@ -491,14 +493,18 @@ The copy is not synced to disk (`fsync`), as a linker's output is not.
 *The threat model.* The guarantees are these: the bytes published are
 the bytes checked (the staging directory and the publication's private
 directory are the user's, made fresh with mode 0700, so no other user
-can open the staged file or the copy before the rename); nothing outside
-the private staging directory, the build's scratch directories and the
-publication's private directory is removed (the scratch directories, of
-the build, of the freestanding startup object, of the private linker map
-and of a recorded unit's replay (`CUnit.withReplayCpp`), are made by
-`Driver.mkTempDir`, as the staging is); and a refused build stages and
-publishes nothing (the refusal comes before the staging and the
-publication, not before every write: a freestanding link has already
+can open the staged file or the copy before the rename); the driver's
+cleanup removes only the private staging directory and its image, the
+build's scratch directories and the publication's private directory
+(the scratch directories, of the build, of the freestanding startup
+object, of the private linker map and of a recorded unit's replay
+(`CUnit.withReplayCpp`), are made by `Driver.mkTempDir`, as the staging
+is), and the one removal outside them is that of an unstaged link's own
+output found to hold a unit the pre-scan did not see (*Checking separate
+links*); a build refused before the staging stages and publishes
+nothing, and one refused after it (a check or replay that fails)
+publishes nothing, its staged image removed (the refusal comes before
+the staging, not before every write: a freestanding link has already
 assembled its startup object, and a requested time report is still
 written). **Limit** (issue #324): the driver does not defend against
 other users who can change a directory on the way to `TMPDIR` or the
@@ -846,8 +852,9 @@ round 1 on PR #128). What the scan cannot model (a
 sysroot, a candidate it cannot judge, such as an archive of both 32- and
 64-bit members, a `-l` outside the `-L` directories with a script of the
 link's own) refuses a link with records. A candidate it cannot judge is
-still read, it and its members, to judge it; only its unit records are
-not scanned (Codex round 3 on PR #128). ELF files
+read as far as judging it needs (a thin archive whose first member is
+gone is judged no further); its unit records are not scanned (Codex
+round 3 on PR #128). ELF files
 with extended section numbering are read, the section header table
 bounded by the file and the name table's index by the count before any
 header is read (as `VerifiedCC.Target.Elf` reads them). An archive's

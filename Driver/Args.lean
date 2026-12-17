@@ -330,6 +330,8 @@ def parse (args : List String) : Except String Options := do
   -- The words forwarded to the host tools, each read with its tool's
   -- operand-aware model (`Driver/ToolArgs.lean`).
   discard <| parseLdForwarded (linkerWords o.items)
+  if o.mode == .link && !o.syntaxOnly && !o.depsOnly && o.queries.isEmpty then
+    ldAbbreviationRefusal (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
   -- Only when the assembler runs: a C or assembly input compiled or
   -- linked (not `-S`, `-E`, `-fsyntax-only`, `-M`, a query or objects

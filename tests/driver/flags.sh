@@ -364,16 +364,15 @@ grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
 # As gcc, a build may write over one of its inputs: -c -save-temps a.S
 # a.s saves a.s (the preprocessed a.S) over the input a.s, as gcc does.
 cp "$tmpl/main.S" "$tmpl/a.S"; cp "$tmpl/f.s" "$tmpl/a.s"
-(cd "$tmpl" && cp a.s a.s.orig)
 same_as_gcc "-c -save-temps a.S a.s writes a.s over the input, as gcc" -c -save-temps a.S a.s
-# lean-cc succeeds, and the a.s left is a.S preprocessed (RESULT replaced).
-rm -rf "$work"; cp -a "$tmpl" "$work"
-if ! (cd "$work" && "$cc" -c -save-temps a.S a.s 2>"$out/st.err") || [ ! -s "$work/a.o" ]; then
-  fail "-c -save-temps a.S a.s: failed: $(head -1 "$out/st.err")"
-elif ! grep -q 'movl \$0, %eax' "$work/a.s" || grep -q 'RESULT\|^#include' "$work/a.s"; then
+# Both succeed (gcc's and lean-cc's exit status agree, and lean-cc left
+# no diagnostic and an a.o), and the a.s left is a.S preprocessed.
+if [ -s "$out/l.stderr" ] || [ ! -s "$out/l/a.o" ]; then
+  fail "-c -save-temps a.S a.s: failed: $(head -1 "$out/l.stderr")"
+elif ! grep -q 'movl \$0, %eax' "$out/l/a.s" || grep -q 'RESULT\|^#include' "$out/l/a.s"; then
   fail "-c -save-temps a.S a.s: a.s is not a.S preprocessed"
 else pass "-c -save-temps a.S a.s: succeeds, a.s is a.S preprocessed"; fi
-rm -f "$tmpl/a.S" "$tmpl/a.s.orig"
+rm -f "$tmpl/a.S"
 
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map=maps -o sub/prog) && [ -s "$work/maps/prog.map" ] \
@@ -385,6 +384,20 @@ printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work
 (cd "$work" && "$cc" -Btools/custom -c f.s -o l.o) && [ -s "$work/tools/used" ] && [ -s "$work/l.o" ] \
   && pass "-Btools/custom: lean-cc assembles with tools/customas" || fail "-Btools/custom"
 rm -f "$tmpl/a.s"
+# A C source gcc preprocesses but the frontend refuses (a syntax error):
+# its dependency file is written privately and never published, a fresh
+# one is absent and an earlier one survives (#378's second review).
+printf 'int x = ;\n' > "$tmpl/bad.c"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD bad.c 2>"$out/bad.err"); then fail "-c -MD of a syntax error: accepted"
+elif [ -e "$work/bad.d" ] || [ -e "$work/bad.o" ]; then fail "-c -MD of a syntax error: bad.d or bad.o written"
+else
+  echo 'seeded' > "$work/bad.d"
+  (cd "$work" && "$cc" -c -MD bad.c 2>/dev/null)
+  [ "$(cat "$work/bad.d")" = seeded ] && pass "-c -MD of a refused C source publishes no dependency file, an earlier one kept" \
+    || fail "-c -MD of a syntax error replaced an earlier bad.d"
+fi
+rm -f "$tmpl/bad.c"
 # A dependency output forwarded to the preprocessor cannot be kept private
 # until compiled C succeeds, so it is refused, and nothing is written.
 for f in "-Wp,-MF,public.d" "-Xpreprocessor -MF -Xpreprocessor public.d"; do
@@ -879,8 +892,17 @@ printf '{ global: *; };\n' > "$work/v.map"
 # (-entr is -entry, its operand the next word), not as the table's short
 # option (-e ntr): refused, a first build too (#378's first review); the
 # option spelled in full links.
+# gcc links an executable with each, its entry the next word (not a
+# version query, nor a relocatable object).
+for w in --version -r; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  (cd "$work" && gcc -nostdlib f.s -Wl,-entr,$w -o f >/dev/null 2>&1) && file -b "$work/f" | has 'executable' \
+    && pass "gcc: -Wl,-entr,$w links an executable (ld's -entry $w)" || fail "gcc: -Wl,-entr,$w: $(file -b "$work/f" 2>&1)"
+done
 refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
+# Without a link the linker's words are unused, as in gcc: not refused.
+same_as_gcc "-c with -Wl,-entr,x (no link) as gcc" -c f.s -Wl,-entr,x -o f.o
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib f.s -Wl,-entry,f -o f 2>"$out/xl.err") && [ -x "$work/f" ] \
   && pass "-Wl,-entry,f spelled in full links" || fail "-Wl,-entry,f: $(head -1 "$out/xl.err")"
@@ -913,6 +935,11 @@ for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
   elif grep -q "environment variable $v is set" "$out/env.err" && cmp -s "$out/t.c.orig" "$work/t.c"; then
     pass "$v=t.c -c -H t.c: refused, t.c intact"
   else fail "$v=t.c -c -H t.c: $(head -1 "$out/env.err")"; fi
+  # The host-only modes run gcc with it, as gcc: the same file written.
+  export "$v=env.d"
+  same_as_gcc "-E t.c with $v set writes env.d, as gcc" -E t.c -o t.i
+  unset "$v"
+  [ -s "$out/l/env.d" ] || fail "-E t.c with $v set: no env.d (test setup)"
 done
 # Unsupported frontend options are refused before any step writes.
 refused_with "-c -save-temps -isystem . (no t.i written)" "'-isystem' is not supported with C input" -c -save-temps -isystem . t.c

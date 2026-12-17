@@ -675,7 +675,7 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
 /-- A fresh private directory (`mktemp -d`: mode 0700, an unpredictable
 name `PREFIXXXXXXX`) in `TMPDIR`, else `/tmp`; `tmpdir` overrides
 `TMPDIR` (for the tests). Only `mktemp`'s terminating newline is
-stripped from its output. -/
+stripped from its output; the name returned is its real path. -/
 def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
@@ -683,7 +683,12 @@ def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except St
   let root := match t with | some t => if t.isEmpty then "/tmp" else t | none => "/tmp"
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
   if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
-  return .ok (if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout)
+  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
+  -- Absolute (a relative `TMPDIR` gives a relative name), so that the
+  -- directory is the same one after the replay enters the recorded
+  -- directory (#378's second review).
+  try return .ok (← IO.FS.realPath d).toString
+  catch e => return .error s!"cannot resolve the private directory {d}: {e}"
 
 /-- The build's scratch directory (`freshTempDir`, `lean-cc.XXXXXX`). -/
 def mkTempDir (tmpdir : Option String := none) : IO String := do
@@ -1014,11 +1019,18 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
-      -- A link to `/dev/null` is staged in the private directory.
+      -- A link to `/dev/null` is staged in the private directory. An
+      -- unstaged link without `-o` (but a pure linker query, whose line
+      -- is gcc's own: Meson's `-Wl,--version` probe) is given `-o a.out`,
+      -- gcc's default, so that a linker script's `OUTPUT` cannot send it
+      -- elsewhere than the output the driver then reads for records
+      -- (#378's second review).
       let staged := match stg with
         | some g => some g.path
         | none => if staging then some (tmp ++ "/discarded.out") else none
-      let p ← match planBuild o cpp tmp staged with
+      let linkOut := staged <|>
+        if o.mode == .link && o.output.isNone && !linkerQuery o then some final else none
+      let p ← match planBuild o cpp tmp linkOut with
         | .ok p => pure p
         | .error e => die e
       execute ref o (compile o.codegen) p
