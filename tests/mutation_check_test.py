@@ -290,7 +290,7 @@ try:
     check('still: a nested comment closed on its line, inside a comment, is no trigger', e is None or 'line 3' not in e)
     for src, line in (('def t : String := s!"{r"one\nopaque inside\nmore"}"\naxiom o : Nat\n', 1),
                       ('def t : String := s!"{1 /- example quote: "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 1),
-                      ('def t : String := s!"{1 -- a "quote\n}"\nopaque inside\naxiom o : Nat\n', 1),
+                      ('def t : String := s!"{1 -- a "quote\n  + 1}"\naxiom o : Nat\n', 1),
                       ('def t : String := s!"a {\n  1 /- x "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 2)):
         e = refusal(src)
         check(f'an opener after a `{{` in a string refuses the file: {src.splitlines()[line - 1][-22:]!r}',
