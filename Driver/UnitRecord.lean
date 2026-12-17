@@ -321,27 +321,16 @@ def memberAt (b : ByteArray) (off : Nat) : Except String ByteArray := do
   if off < 8 || off + 60 + size > b.size then throw "a truncated nested archive member"
   pure (b.extract (off + 60) (off + 60 + size))
 
-/-- How the scans read a file's bytes. The pre-scan's reader records
-each path it is asked for before reading it (`prescan`; Codex round 2 on
-PR #128: a `-l` candidate read and skipped is a read of the build too),
-so every function here that reads a file takes one, with no default:
-a new read cannot bypass it. `plainRead` records nothing (the scans
-after the link). -/
-abbrev Reader := String → IO ByteArray
-
-/-- The reader that records nothing (`Reader`). -/
-def plainRead : Reader := fun p => IO.FS.readBinFile p
-
 /-- The bytes of the member `m` of the archive at `path` (a thin
 archive's members are the files their names give, relative to the
-archive's directory, read by `rd`). -/
-def memberData (rd : Reader) (path : String) (m : Member) : IO ByteArray := do
+archive's directory). -/
+def memberData (path : String) (m : Member) : IO ByteArray := do
   match m.data with
   | some d => pure d
   | none =>
     let dir := (System.FilePath.mk path).parent.getD "."
     let f := if m.name.startsWith "/" then m.name else (dir / m.name).toString
-    let b ← rd f
+    let b ← IO.FS.readBinFile f
     match m.nested with
     | none => pure b
     | some off =>
@@ -472,8 +461,8 @@ includes it), except the first, which ld probes to judge the archive
 (Codex round 1 on PR #128): then the scan cannot tell. `none` when the
 scan cannot tell (a file or member that cannot be read, an archive of
 both, a thin archive whose first member is gone). -/
-def compatible (rd : Reader) (path : String) (littleEndian : Bool := false) : IO (Option Bool) := do
-  let b ← try rd path catch _ => return none
+def compatible (path : String) (littleEndian : Bool := false) : IO (Option Bool) := do
+  let b ← try IO.FS.readBinFile path catch _ => return none
   if isElf b then return some (elfForTarget b)
   if !isArchive b then
     match String.fromUTF8? b with
@@ -490,7 +479,7 @@ def compatible (rd : Reader) (path : String) (littleEndian : Bool := false) : IO
           if first then return none
           continue
       first := false
-      let d ← try memberData rd path m catch _ => return none
+      let d ← try memberData path m catch _ => return none
       if isElf d then flags := elfForTarget d :: flags
     return archiveCompat flags
 
@@ -505,10 +494,10 @@ member whose file is gone (an error only if the link includes it, PR
 61's fifth review: ld does not read a member it does not need). A member
 that is no ELF file for the target (`elfForTarget`: a 32-bit object)
 carries none, as ld skips it (PR 61's fifth review). -/
-def memberNotes (rd : Reader) (path : String) (m : Member) : IO (Option (List String × Bool)) := do
+def memberNotes (path : String) (m : Member) : IO (Option (List String × Bool)) := do
   if let some f := memberFile path m then
     unless ← System.FilePath.pathExists f do return none
-  let data ← memberData rd path m
+  let data ← memberData path m
   unless elfForTarget data do return some ([], false)
   match elfScan data with
   | .ok r => return some r
@@ -518,12 +507,12 @@ def memberNotes (rd : Reader) (path : String) (m : Member) : IO (Option (List St
 it holds GCC LTO bytecode (`scanFile`; `notesOfFile` without the latter):
 those of an ELF file, or of every member of an archive (a thin archive's
 members are read from the files they name, relative to the archive's
-directory, each given to `onFile`; one whose file is gone, or which is
+directory; one whose file is gone, or which is
 not for the target, has none, `memberNotes`). Any other file (a linker
 script) has none. -/
-def scanFile (rd : Reader) (path : String) (onFile : String → IO Unit := fun _ => pure ()) :
+def scanFile (path : String) :
     IO (Kind × List String × Bool) := do
-  let b ← rd path
+  let b ← IO.FS.readBinFile path
   if isElf b then
     let k := match elfType b with
       | some 1 => Kind.object | some 2 => .executable | some 3 => .shared | _ => .other
@@ -536,8 +525,7 @@ def scanFile (rd : Reader) (path : String) (onFile : String → IO Unit := fun _
     let mut out : List String := []
     let mut lto := false
     for m in ms do
-      if let some f := memberFile path m then onFile f
-      match ← memberNotes rd path m with
+      match ← memberNotes path m with
       | some (ns, l) => out := out ++ ns; lto := lto || l
       | none => pure ()
     return (.archive, out, lto)
@@ -546,9 +534,9 @@ def scanFile (rd : Reader) (path : String) (onFile : String → IO Unit := fun _
 every member of an archive (a thin archive's members are read from the
 files they name, relative to the archive's directory); with the input's
 kind. Any other file (a linker script) has none. -/
-def notesOfFile (path : String) (onFile : String → IO Unit := fun _ => pure ()) :
+def notesOfFile (path : String) :
     IO (Kind × List String) :=
-  (fun (k, ns, _) => (k, ns)) <$> scanFile plainRead path onFile
+  (fun (k, ns, _) => (k, ns)) <$> scanFile path
 
 /-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
 (`lean-cc -S`'s output, assembled by the link that names it): each
@@ -619,19 +607,19 @@ def linkerSelectionProblem (fuseLd : Option String) (prog : String) : Option Str
     else some s!"with -fuse-ld={x}, gcc names its linker '{prog}', not ld.{x}, so which linker the link runs, and where it searches for -l, is not known"
 
 /-- Why the linker script `s` given with `-T` makes the link's search for
-`-l` one the scan does not model, read through `rd`: it is not a file as
+`-l` one the scan does not model: it is not a file as
 named, so that ld looks for it in the `-L` directories, which is not
 modelled (Codex round 4 on PR #128), it is not a regular file (a FIFO,
 which reading would drain before ld opens it: it is not opened; round
 5), it is not text, or its text is one the scan does not model
 (`scriptUnmodelled`). -/
-def scriptWhy (rd : Reader) (s : String) : IO (Option String) := do
+def scriptWhy (s : String) : IO (Option String) := do
   if !(← System.FilePath.pathExists s) || (← System.FilePath.isDir s) then
     return some s!"the linker script '{s}' is not a file as named, and ld's search for it through the -L directories is not modelled"
   let regular ← try pure ((← System.FilePath.metadata s).type == .file) catch _ => pure false
   if !regular then
     return some s!"the linker script '{s}' is not a regular file, so the scan cannot read it without consuming it"
-  let text ← try pure (String.fromUTF8? (← rd s)) catch _ => pure none
+  let text ← try pure (String.fromUTF8? (← IO.FS.readBinFile s)) catch _ => pure none
   match text with
   | some x => return scriptUnmodelled s x
   | none => return some s!"the linker script '{s}' cannot be read as text"
@@ -703,7 +691,7 @@ directory of `dirs` in order, `libNAME.so` then `libNAME.a`, or only
 library, say) is skipped, as ld skips it; with a candidate of which the
 scan cannot tell, the search stops at it, and the second component says
 why. `littleEndian`: the link has `-EL` (`compatible`). -/
-def findLib (rd : Reader) (dirs : List String) (static : Bool) (name : String) (littleEndian : Bool := false) :
+def findLib (dirs : List String) (static : Bool) (name : String) (littleEndian : Bool := false) :
     IO (Option String × Option String) := do
   let names := if name.startsWith ":" then [dropS name 1]
     else if static then [s!"lib{name}.a"] else [s!"lib{name}.so", s!"lib{name}.a"]
@@ -712,7 +700,7 @@ def findLib (rd : Reader) (dirs : List String) (static : Bool) (name : String) (
       let f := (System.FilePath.mk d / n).toString
       if ← System.FilePath.pathExists f then
         if !(← System.FilePath.isDir f) then
-          match ← compatible rd f littleEndian with
+          match ← compatible f littleEndian with
           | some true => return (some f, none)
           | some false => pure ()
           | none => return (some f, some s!"whether ld can link '{f}' (for -l{name}) cannot be told")
@@ -789,26 +777,15 @@ def ownLinkScript (items : Array LinkItem) : Bool :=
       | some n => ldScriptOptions.contains n
       | none => false
 
-/-- A unit record the pre-scan found, and whether it is in an archive's
-member, which the link includes only if it needs it. -/
-structure Found where
-  record : String
-  member : Bool
-  deriving BEq, Repr
-
 /-- The linker options that set whether `-l` finds shared libraries, and
 the state they set: `true` for static. -/
 def staticFlags : List String := ["-Bstatic", "--Bstatic", "-dn", "--dn", "-non_shared", "--non_shared", "-static", "--static"]
 def dynamicFlags : List String := ["-Bdynamic", "--Bdynamic", "-dy", "--dy", "-call_shared", "--call_shared"]
 
-/-- What the pre-scan found: the records (`found`), every file it read as
-an input of the link (`files`: the `-l` libraries it resolved, the thin
-archives' members, as well as the inputs named; PR 61's fifth review,
-which the build's writes may not be), and whether an input holds GCC LTO
-bytecode (`lto`). -/
+/-- What the pre-scan found: the records (`found`) and whether an input
+holds GCC LTO bytecode (`lto`). -/
 structure Prescan where
-  found : List Found := []
-  files : List String := []
+  found : List String := []
   lto : Bool := false
 
 
@@ -855,10 +832,6 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   -- found there is refused below, since where ld then looks (the script's
   -- own `SEARCH_DIR`s) is not modelled.
   let ownScript := ownLinkScript o.items
-  let files ← IO.mkRef (#[] : Array String)
-  -- Every file the scan reads, selected or skipped, through this reader,
-  -- which records it first (`Reader`; Codex round 2 on PR #128).
-  let rd : Reader := fun p => do files.modify (·.push p); IO.FS.readBinFile p
   let (defaults, defaultsWhy) ← if needLibs && !ownScript then ldDefaultDirs tools ldSysroot
     else pure ([], none)
   -- Then the default script's directories, after every `-L` (Codex
@@ -875,10 +848,10 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   if needLibs then
     unmodelled := unmodelled <|> ldUnmodelled ld <|> defaultsWhy
     for s in linkScripts o.items do
-      unmodelled := unmodelled <|> (← scriptWhy rd s)
+      unmodelled := unmodelled <|> (← scriptWhy s)
   let mut static := static0 || hasDriverFlag o.items "-static"
   let mut saved : List Bool := []
-  let mut out : List Found := []
+  let mut out : List String := []
   let mut lto := false
   for a in ld do
     let file ← match a with
@@ -898,7 +871,7 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         else if s.name == "-l" || s.name == "--library" then
           match v with
           | some n =>
-            let (f, why) ← findLib rd dirs static n littleEndian
+            let (f, why) ← findLib dirs static n littleEndian
             let why := why <|> if f.isNone && ownScript then
               some s!"-l{n} is not in the -L directories, and with a linker script of the link's own (-T) or ld's -nostdlib, where ld looks for it next is not modelled"
               else none
@@ -911,21 +884,20 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         else pure none
     let some f := file | continue
     unless ← System.FilePath.pathExists f do continue
-    files.modify (·.push f)
     if asmHere.contains f then
-      let some text := String.fromUTF8? (← rd f)
+      let some text := String.fromUTF8? (← IO.FS.readBinFile f)
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
-      out := out ++ (notesOfAsm text).map ({ record := ·, member := false }); continue
+      out := out ++ notesOfAsm text; continue
     if ← System.FilePath.isDir f then continue
-    let (k, ns, l) ← scanFile rd f fun m => files.modify (·.push m)
+    let (k, ns, l) ← scanFile f
     lto := lto || l
     if k == .shared && !ns.isEmpty then
       throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile")
-    out := out ++ ns.map ({ record := ·, member := k == .archive })
+    out := out ++ ns
   if let some why := unmodelled then
     unless out.isEmpty do
       throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
-  return { found := out, files := (← files.get).toList, lto }
+  return { found := out, lto }
 
 /-! ## What the link included (its map) -/
 
@@ -1058,7 +1030,7 @@ def indexArchive (path : String) : IO (Option (ArchiveIndex × List String)) := 
     let mut out : ArchiveIndex := #[]
     let mut gone : List String := []
     for m in ms do
-      match ← memberNotes plainRead path m with
+      match ← memberNotes path m with
       | some (ns, _) => out := out.push (m.name, ns)
       | none => out := out.push (m.name, []); gone := m.name :: gone
     return some (out, gone)
