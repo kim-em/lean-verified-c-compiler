@@ -7238,14 +7238,18 @@ to objects of the unit, are not emitted either (`deadStatic`,
 count (`liveUsedSyms`, `liveTypedRefs`, in `weakRefs`, `noBounds`,
 `visDef` and `Linked.typedRefExt`), and resolution drops them
 (`pack_static_dead`, `frontend_pack_static_dead`). A called one is
-different: GCC inlines the call (the body is `always_inline`), emitting
-its block-scope statics and the references of its body (GCC 11.5 at
-`-O0`: a `static const int k` in section `my_sec` conflicts with a
-modifiable `int c` there, and a call of an inline-only `sq` in the
-body leaves `U sq`). So its statics and its body's uses count, and its
+counted as emitted: its statics and its body's uses count, and its
 calls are direct calls, though the semantics runs the external
 definition (`frontend_called_pack_static`,
-`variadic_inline_not_caller`). This keeps those
+`variadic_inline_not_caller`). When the wrapper is `always_inline`,
+GCC inlines the call and does emit them (GCC 11.5 at `-O0`: a `static
+const int k` in section `my_sec` conflicts with a modifiable `int c`
+there, and a call of an inline-only `sq` in the body leaves `U sq`).
+A wrapper without `always_inline` may instead be called through its
+external definition, with nothing emitted from its body (GCC 11.5 at
+`-O0`), so a wrapper calling an otherwise undefined helper can link.
+The semantics counts every referenced wrapper alike, the conservative
+direction (a spurious refusal at worst). This keeps those
 builtins outside the semantics. The frontend accepts them only in
 variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
 they stand for the variadic arguments of the call being inlined, which

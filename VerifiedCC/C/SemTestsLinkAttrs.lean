@@ -3396,11 +3396,13 @@ def addrSq : Ast.Expr :=
 
 def pSq : GlobalVar := { gv "p" .external .definition with type := fnPtrTy, align := 8, init := some pSqInit }
 
-/-- **An address-only use keeps the inline body** (`liveFns`,
-`bodyDead`): GCC 11.5 at `-O2` emits an inline-only `sq` and its
-block-scope statics for `int (*p)(void) = sq;` alone, so `k` counts, as
-for a call; but the address is no direct call (`directlyCalled`,
-`addr_only_not_called`). -/
+/-- **An address-only use keeps the inline body's statics** (`liveFns`,
+`bodyDead`): GCC 11.5 at `-O2 -fno-pie` may emit the block-scope statics
+of an inline-only `sq` for `int (*p)(void) = sq;` alone, so `k` counts,
+as for a call. It emits no definition of `sq`: `p` holds a relocation
+to the external `sq`, which the link must define (C17 6.9p5,
+`weakRefs`). This test checks the statics' liveness only, and the
+address is no direct call (`directlyCalled`, `addr_only_not_called`). -/
 theorem address_use_inline_live :
     deadStatic (unitOf #[kStatic, pSq] #[sqAt]) kStatic = false ∧
       deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr addrSq }]) kStatic = false ∧
