@@ -1372,9 +1372,9 @@ concurrency PRs land.
   that gets a named entry point's contract (the sized helpers, the
   lock-free query, the flag functions and the fences) resolves, in the
   linked image, to that entry point's definition in the pinned
-  `libatomic` below. The four generic helpers' generated calls are not
-  in this premise: Part B's `HelperRefsOK` checks their binding (behind
-  #228). A call through an environment-supplied
+  `libatomic` below. For the four generic helpers' generated calls only the address is
+  checked (Part B's `HelperRefsOK`, behind #228: site and relocation against the recorded
+  binding); that the recorded address is the pinned runtime's definition is this premise. A call through an environment-supplied
   pointer keeps the generic foreign-call contract.
 - **An unmapping finds no other thread's pending store to the page**
   (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
