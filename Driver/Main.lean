@@ -222,6 +222,7 @@ def astRecordRefusal? (o : Options) : Option String := do
     if o.syntaxOnly then no "not supported with -fsyntax-only" else
     if !o.queries.isEmpty then no "not supported with an informational query" else
     if o.depsOnly || !o.depArgs.isEmpty then no "not supported with dependency output (-M…)" else
+    if !o.cppOutArgs.isEmpty then no s!"not supported with preprocessor output options ({" ".intercalate o.cppOutArgs.toList})" else
     if o.saveTemps.isSome then no "not supported with -save-temps" else
     if o.timeReport.isSome then no "not supported with --time-report" else none
   | _ => no "only with exactly one input, a C file"

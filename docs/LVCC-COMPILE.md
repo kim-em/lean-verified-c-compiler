@@ -33,7 +33,8 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   input or one that is not a C file, without `-o`, with `-o -` or an
   empty `-o`, and
   together with `-###`, `-fsyntax-only`, a query, dependency output
-  (`-M…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
+  (`-M…`), the preprocessor-output options (`-H`, `-P`, `-C`, `-CC`,
+  `-d…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
   `Driver/Main.lean`). `FILE` may not be a file the build writes (the
   object; `build`'s `deferredUnread` writes, checked against the build's
   writes, not its reads, so that an earlier record does not make the
@@ -117,7 +118,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
 | `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
-| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`, and its assembly hash is only in the note) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd`, `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
+| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`, and its assembly hash is only in the note) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
@@ -168,7 +169,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    of who wrote the record);
 3. the object's bytes, read once, have the record's `object.sha256` and
    `size`, and are an ELF64 little-endian x86-64 relocatable object
-   (`EM_X86_64`, `ET_REL`, not an archive);
+   (`EM_X86_64`, `ET_REL`, not an archive), whose unit record notes can
+   be read (an unreadable note section is reported here; their number
+   and contents are check 7's);
 4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
@@ -182,7 +185,11 @@ naming the first check that failed (`AstRecord.checkWith`):
    preprocessed text or its syntax tree, which the record does not hold,
    so they are not replayed: GNU case ranges, function declarations in a
    `for` initialiser (C17 6.8.5p3, which elaboration can erase), member
-   alignment specifiers in system headers, overflowing constant
+   alignment specifiers in the unit's own declarations and in system
+   headers but GCC's `max_align_t` (an `_Alignas` equal to the natural
+   alignment leaves no trace in the AST, though C17 6.2.7p1 compares
+   member specifiers across units), with the guard on braces in
+   attribute arguments, overflowing constant
    expressions, folded remainders, `_Bool` initialisers that could
    convert a pointer, and designators of volatile automatic objects
    (`frontendSliceFull`, docs/DRIVER.md);
@@ -377,16 +384,26 @@ For a link `L` whose `units` include the record's pair:
 3. **The loader**: `Open.LinkLoaded L st (ifaceOf … units) s₀`. The
    initial machine state `s₀` is `L`'s image loaded, with the boundary's
    addresses and a guard of at least a page below the stack `st`
-   (`Link.LinkLoaded`), and `Open.Boundary`: every declared foreign
-   function has an address, at a stub with no instruction of ours, in
-   the foreign code, and no two of them share an address (`extInj`);
+   (`Link.LinkLoaded`), and `Open.Boundary`: every foreign function of
+   the interface (`ifaceOf … .ext`: those the units use, with a
+   signature the boundary covers; an unused `extern int unused(void);`
+   needs no definition, C17 6.9p5) has an address, at a stub with no
+   instruction of ours, in the foreign code, and no two of them share an
+   address (`extInj`);
    every signature, foreign and of the entries, fits the argument
    registers (`fitsRegs`); every entry's label is fetchable
    (`entryFetch`); the foreign code lies in the code range. And the
    foreign definitions fit the units' declarations: objects at least as
-   large (`objsFit`), functions placed as declared (`declsFit`), and the
-   volatile extents covered by their symbols (`volsFit`: an incomplete
-   foreign array whose symbol covers only part of an element does not). This is trusted
+   large (`objsFit`); placed as declared (`declsFit`): each declared
+   foreign object an object symbol at an address that is a multiple of
+   its alignment, inside one foreign non-text piece, disjoint from the
+   other declared foreign objects, an object declared without a size at
+   an address aligned as declared, and each foreign function in foreign
+   code; and the volatile extents covered by their symbols (`volsFit`: an
+   incomplete foreign array whose symbol covers only part of an element
+   does not). These are ABI and image requirements of the model; C17
+   6.2.7p2 and 6.7.5p8 make a mismatched program undefined, which is why
+   refusing it is sound. This is trusted
    (the loader assumption, docs/TRUST.md, section 3).
 4. **Footprint coverage**: `∀ x, Open.footprint L st (ifaceOf … units) x →
    E.imageArea x`. `Open.footprint` (`VerifiedCCSpec/Target/X64/Open.lean`)
@@ -459,7 +476,14 @@ machine after a trace prefix at which some source execution reaches
 `Beh.ub` or `Beh.envBad`, that is, the semantics' `.wrong` or
 `.envWrong`. `Beh.envBad` is the environment's violation, by event
 (`EnvViolation` and `AsmViolation`, `VerifiedCCSpec/C/Step.lean`). In
-each, the operations come first: operations it may not make
+each, a guard on the event comes first: a return (`extRet`) or a call in
+(`callIn`) whose values have the ABI shapes of the pending result or the
+callee's parameters (`RetShape`, `CallInShape`), a `callInUncovered`
+whose target is a definition outside the ABI relation's domain, an
+`asmRet` with no `unread` output. An event that fails its guard is no
+violation, whatever its operations: `extRet none` for a pending `int`
+call is impossible, even with a double free among its operations. Then
+the operations: operations it may not make
 (`Mem.EnvBadOps`: a read or write outside live shared memory, a write
 to a read-only object, an allocation of zero bytes (a restriction of the
 model: C17 7.22.3p1 makes a zero-size request implementation-defined),
@@ -479,16 +503,24 @@ whatever the response; then, with permitted operations, the response:
   `callInUncovered`, a violation once its operations are permitted;
 - `exit`, `abort` or an `envStep` its contract forbids (an `envStep`
   with no pending call too);
-- an assembly block's end (`asmRet`) or step its contract forbids, an
-  end that continues at a label, or outputs that are no values of the
-  outputs' types (the wrong number or width, a `_Bool` other than 0 or
-  1). A trap its contract forbids has no step at all (`asmTrap` needs
-  the contract's `trap`), so it gives no `envBad` prefix.
+- an assembly block's end (`asmRet`) or step (`asmStep`): its operations
+  are checked against the block's permissions (`Mem.AsmOps`,
+  `Mem.AsmBadOps`, GNU extended-asm rules beyond C17): a read or write
+  outside its operands' memory without a `"memory"` clobber, or an
+  allocation or free without one, is a violation even where the
+  environment's own rules would permit it. Then a response its contract
+  forbids, an end that continues at a label, or outputs that are no
+  values of the outputs' types (the wrong number or width, a `_Bool`
+  other than 0 or 1). A callback, `exit` or `abort` while a block is
+  pending is checked as the environment's, with the block's contract and
+  permissions (`ContractOK`, `asmRespOK`). An `asmRet` or `asmStep` with
+  no block pending (at a top-level wait) is a violation once its
+  operations are the environment's permitted ones. A trap its contract
+  forbids has no step at all (`asmTrap` needs the contract's `trap`),
+  so it gives no `envBad` prefix.
 
-A response whose values do not have the ABI shapes (for `extRet` and
-`callIn`; an `asmRet` with an `unread` output) is no violation but
-impossible, and so is one in which a read disagrees with memory before
-any violation: such a read never establishes `envBad`, whatever the
+So a response that fails its guard is no violation but impossible, and
+so is one in which a read disagrees with memory before any violation: such a read never establishes `envBad`, whatever the
 response's contract says. Each excusing prefix is that of an execution
 from the same matching start `c₀`. A stack-exhaustion `fault` is allowed after any
 source trace prefix. If some source execution reaches undefined
@@ -551,9 +583,15 @@ vacuous for that environment (PLAN.md).
   stack in `E.imageArea` and is a violation; and a foreign function
   returning a pointer into read-only storage that has no block in the
   source, a private string literal say (C17 6.4.5p6–7), which no
-  announcement can describe (an announced block is writable). Read-only
-  foreign storage the units declare (`extern const char name[4];`) has a
-  block from startup and needs no announcement.
+  announcement can describe (an announced block is writable). Where the
+  contract allows the return unannounced, the pointer is in the trace as
+  an integer with no provenance: comparing it with a null pointer is
+  defined in the source too (C17 6.3.2.3p3, 6.5.9p5–6), and the
+  guarantee ends at a dereference (or any operation that needs its
+  provenance). Read-only foreign storage that the units declare and use
+  (`extern const char name[4];`, with a use a linked unit keeps, so that
+  `name` is in `Linked.syms`) has a block from startup and needs no
+  announcement; a declaration with no use kept gives it no block.
 - **No position-independent shared-object or Lake PIE link guarantee.**
   Lake's links are PIE (#266, milestone 6), and the Lean runtime brings
   a `PT_TLS` segment that the image check's reader does not yet accept
@@ -570,18 +608,24 @@ stated, the driver (including the record writer and this check), the
 asm library's printer and its encoder's instruction sizes (that the
 text printed assembles to the model's code and data,
 `VerifiedAsm.Program.print`, `dirSize?`), the host assembler, and, for
-a link, the link and loader premises 1–4 above. The record's check
-compares the object with the printed assembly, so a printer that
-printed a wrong instruction of the same size would pass it; the
+a link, the link and loader premises 1–4 above. The record's check does
+not compare the object's bytes with the assembly: it checks the
+object's digest against the record, and the FNV-1a hash in the object's
+note against the replayed assembly. That the object's code is the
+assembly's rests on the host assembler (an object whose code differs,
+with the same note, would pass), and a printer that printed a wrong
+instruction of the same size would pass too; the
 linked-image check (`--check-image`) compares the loaded instructions
 and data with the model, so it can catch that, where it applies.
 
 The proof's C semantics and the compiler's are the same definitions,
-`C.openLTS` of `VerifiedCCSpec`, only if the consumer's proof is
-checked against the same revision of `VerifiedCCSpec` as the
-`lean-cc` that wrote the record was built from. Checking the record does
+`C.openLTS` of `VerifiedCCSpec`, when the consumer's proof is checked
+against definitions identical to those the `lean-cc` that wrote the
+record was built from. The way to establish that is the same revision
+of `VerifiedCCSpec` (two revisions that differ only in documentation
+would do too). Checking the record does
 not establish that: the executable digest compares the checking binary
 with the record, not the consumer's definitions with the producer's.
-Using that one revision (the `lean-verified-c-compiler` revision the
-consumer pins, from which it also builds the `lean-cc` it runs) is the
-consumer's obligation.
+Matching definitions are the consumer's obligation, met by using that
+one revision (the `lean-verified-c-compiler` revision the consumer
+pins, from which it also builds the `lean-cc` it runs).

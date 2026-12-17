@@ -124,6 +124,11 @@ r = json.load(open("fnv1a.rec"))
 open("sorted.rec","w").write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")'
 "$cc" --check-ast-record=sorted.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log \
   && pass "check: the record with its members sorted" || fail "check: rejects its sorted record ($(tail -2 r.log))"
+# ... but it is not replaced as a destination (no lean-cc prefix), its bytes kept.
+cp sorted.rec sorted.keep; rm -f sorted.o
+if "$cc" -c fnv1a.c -o sorted.o -fvcc-ast-record=sorted.rec > r.log 2>&1; then fail "record: a re-serialized record replaced"
+elif cmp -s sorted.rec sorted.keep && has "is not an AST record; it is not replaced" < r.log; then pass "record: a re-serialized record is not replaced, its bytes kept"
+else fail "record: re-serialized destination: $(tail -2 r.log)"; fi
 # A unit with a system header: intakeInputs lists it, and the check passes.
 if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2>&1 \
    && "$cc" --check-ast-record=fnv1a_std.rec fnv1a_std.o > k3.log 2>&1 \
@@ -139,8 +144,9 @@ unsigned long long twice(unsigned long long w) { return w * 2; }
 C
 if "$cc" -c bswap.c -o bswap.o -fvcc-ast-record=bswap.rec > c6.log 2>&1 \
    && py 'import json, hashlib; r = json.load(open("bswap.rec")); assert r["ast"]["sha256"] != r["unit"]["sha256"]; assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest(); assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest(); open("bswap.ast.json","w").write(r["ast"]["document"]); open("bswap.unit.json","w").write(r["unit"]["document"])' \
-   && "$cc" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has "and the AST given" < k6.log; then
-  pass "check: a unit whose header definitions are pruned, with its elaborated AST given"
+   && "$cc" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has "and the AST given" < k6.log \
+   && has "unit SHA-256 $(py 'import json; print(json.load(open("bswap.rec"))["unit"]["sha256"])')" < k6.log; then
+  pass "check: a unit whose header definitions are pruned, with its elaborated AST given; the unit digest printed"
 else fail "check: pruned header unit ($(tail -2 c6.log k6.log))"; fi
 
 # --- Mismatches are refused.
@@ -189,48 +195,87 @@ open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=
 expect_refused "a record naming another dialect" "another source, directory, dialect" \
   --check-ast-record=otherstd.rec fnv1a.o
 # mutate SRC OUT PY: OUT is SRC's record with the Python statement PY
-# applied to it (`r`), written as lean-cc writes records.
+# applied to it (`r`; `obj`, the object's bytes, for the object's digest
+# to be updated), written as lean-cc writes records. Fails, writing no
+# OUT, if PY does.
 mutate() {
+  rm -f "$2"
   py "
 import json, hashlib
 r = json.load(open('$1')); $3
 open('$2','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
 }
+# refused_by NAME PATTERN SRC OBJ PY: a fresh mutation of SRC (`mutate`)
+# checked against OBJ is refused for PATTERN; a mutation that fails is a
+# failure of the fixture, not a pass.
+nm=0
+refused_by() {
+  local name=$1 pat=$2 src=$3 obj=$4 m; nm=$((nm+1)); m=m$nm.rec
+  if mutate "$src" "$m" "$5" && [ -s "$m" ]; then
+    expect_refused "$name" "$pat" --check-ast-record="$m" "$obj"
+  else fail "mismatch: $name: the fixture could not be made"; fi
+}
 # Each format and producer gate on its own, on an otherwise valid record.
-mutate fnv1a.rec gate.rec 'r["format"] = "vcc-other-record"'
-expect_refused "another format" "not an AST record" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'r["producer"]["tool"] = "other-cc"'
-expect_refused "another producer tool" "another producer" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'r["object"]["size"] += 1'
-expect_refused "the right object digest with another size" "the object is not the one the record names" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
-expect_refused "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'r["intakeInputs"]["kind"] = "origins"'
-expect_refused "intake inputs of another kind" "intake inputs are of an unknown kind" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'r["config"]["codegen"]["functionSections"] = "yes"'
-expect_refused "a code-generation setting of another type" "code-generation settings are not all present" --check-ast-record=gate.rec fnv1a.o
-mutate fnv1a.rec gate.rec 'r["config"]["profile"]["overflow"] = "wrapping"'
-expect_refused "another profile value" "profile is not one this lean-cc compiles under" --check-ast-record=gate.rec fnv1a.o
+refused_by "another format" "not an AST record" fnv1a.rec fnv1a.o 'r["format"] = "vcc-other-record"'
+refused_by "another producer tool" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["tool"] = "other-cc"'
+refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
+refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
+refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["CFrontend"] = "0" * 40'
+refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
+refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
+refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
+refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
+refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
+# Each provenance field the note records, changed alone.
+for f in path canonical cwd noWarnings cppArgs cpath cIncludePath; do
+  case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
+  refused_by "a record naming another source.$f" "another source, directory, dialect" fnv1a.rec fnv1a.o "r['source']['$f'] = $v"
+done
 py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
+# The numeric members by value: each spelled 1.0-style passes; a
+# fractional PIE level does not.
+if mutate fnv1a.rec num.rec 'pass' && py '
+s = open("num.rec").read()
+import json, re
+r = json.loads(s)
+for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
+    assert k in s, k; s = s.replace(k, v)
+open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
+  pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
+else fail "check: numeric members by value ($(tail -2 r.log))"; fi
+refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
+refused_by "a fractional PIE level in codegen" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+# The unit ill typed (the canonical text edited in place, its digest and
+# the AST's made to match): check 4's checker refuses it.
+refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '
+u = json.loads(r["unit"]["document"]); f = u["functions"][0]; v = f["body"]["params"][0]["var"]
+old = json.dumps(v, separators=(",",":"), ensure_ascii=False); assert r["unit"]["document"].count(old) == 1
+other = next(i for i, t in enumerate(u["types"]) if i != v["type"] and t.get("kind") == "int" and t.get("k") != u["types"][v["type"]].get("k"))
+d = r["unit"]["document"].replace(old, json.dumps(dict(v, type=other), separators=(",",":"), ensure_ascii=False))
+for k in ("unit", "ast"): r[k]["document"] = d; r[k]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 # The elaborated AST ill typed in a helper the pruning removes: the
-# pre-prune check refuses it (the canonical text edited in place).
-mutate bswap.rec gate.rec 'k = "{\"var\":{\"name\":\"__bsx\",\"source\":\"__bsx\",\"type\":5,"; d = r["ast"]["document"]; assert d.count(k) == 1; d = d.replace(k, k.replace("\"type\":5,", "\"type\":0,")); r["ast"]["document"] = d; r["ast"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
-expect_refused "an elaborated AST ill typed in a pruned helper" "the record's AST is not well typed" --check-ast-record=gate.rec bswap.o
-# Each producer gate on its own: the kind, the toolchain, a pin.
-for g in 'r["producer"]["input"] = "frozen-ast"' 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"' 'r["pins"]["CFrontend"] = "0" * 40'; do
-  py "
-import json
-r = json.load(open('fnv1a.rec')); $g
-open('gate.rec','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
-  case $g in *producer*) pat="another producer" ;; *) pat="another toolchain or other pins" ;; esac
-  expect_refused "a record with $g" "$pat" --check-ast-record=gate.rec fnv1a.o
-done
+# pre-prune check refuses it (a parameter of a pruned function given
+# another integer type, the canonical text edited in place).
+refused_by "an elaborated AST ill typed in a pruned helper" "the record's AST is not well typed" bswap.rec bswap.o '
+a = json.loads(r["ast"]["document"]); kept = {f["name"] for f in json.loads(r["unit"]["document"])["functions"]}
+f = next(f for f in a["functions"] if f["name"] not in kept and f.get("body") and f["body"]["params"]); v = f["body"]["params"][0]["var"]
+old = json.dumps(v, separators=(",",":"), ensure_ascii=False); assert r["ast"]["document"].count(old) == 1
+other = next(i for i, t in enumerate(a["types"]) if i != v["type"] and t.get("kind") == "int" and t.get("k") != a["types"][v["type"]].get("k"))
+d = r["ast"]["document"].replace(old, json.dumps(dict(v, type=other), separators=(",",":"), ensure_ascii=False))
+r["ast"]["document"] = d; r["ast"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
+# Two unit records in one object (two units relinked with ld -r), its
+# digest matching: refused.
+if ld -r fnv1a.o other.o -o two.o 2> r.log && mutate fnv1a.rec two.rec 'b = open("two.o","rb").read(); r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)'; then
+  expect_refused "an object with two unit records" "carries 2 lean-cc unit records" --check-ast-record=two.rec two.o
+else fail "mismatch: the two-record fixture ($(tail -2 r.log))"; fi
 # The ELF header, with the object's digest made to match: another machine,
 # another type.
 for t in "18 3e00 b700:another machine" "16 0100 0200:another type"; do
+  rm -f hdr.o hdr.rec
   py "
 import json, hashlib
 off, old, new = '${t%%:*}'.split()
@@ -240,7 +285,9 @@ b[off:off+len(bytes.fromhex(new))] = bytes.fromhex(new)
 open('hdr.o','wb').write(b)
 r = json.load(open('fnv1a.rec')); r['object']['sha256'] = hashlib.sha256(b).hexdigest(); r['object']['size'] = len(b)
 open('hdr.rec','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
-  expect_refused "an object with ${t#*:} (digest matching)" "not an ELF64 x86-64 relocatable object" --check-ast-record=hdr.rec hdr.o
+  if [ -s hdr.rec ]; then
+    expect_refused "an object with ${t#*:} (digest matching)" "not an ELF64 x86-64 relocatable object" --check-ast-record=hdr.rec hdr.o
+  else fail "mismatch: ${t#*:}: the fixture could not be made"; fi
 done
 # An embedded AST with its digest right but not in canonical form.
 py '
@@ -315,8 +362,8 @@ expect_refused "a record of another lean-cc" "producer values" \
 cp fnv1a.c stale.c
 "$cc" -c stale.c -o stale.o -fvcc-ast-record=stale.rec > c5.log 2>&1 && cp stale.o stale.o.1
 sed -i 's/0xff/0x7f/' stale.c
-"$cc" -c stale.c -o stale.o >> c5.log 2>&1
-if "$cc" --check-ast-record=stale.rec stale.o.1 > /dev/null 2>&1 && ! cmp -s stale.o stale.o.1; then
+if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
+   && "$cc" --check-ast-record=stale.rec stale.o.1 > /dev/null 2>&1 && ! cmp -s stale.o stale.o.1; then
   expect_refused "a stale record" "the object is not the one the record names" \
     --check-ast-record=stale.rec stale.o
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
@@ -351,6 +398,7 @@ refused_inv "a query" "query" -print-search-dirs -c fnv1a.c -o inv.o -fvcc-ast-r
 refused_inv "--time-report" "--time-report" -c fnv1a.c -o inv.o --time-report=inv.d -fvcc-ast-record=inv.rec
 refused_inv "-o -" "must be named with -o" -c fnv1a.c -o - -fvcc-ast-record=inv.rec
 refused_inv "an empty -o" "must be named with -o" -c fnv1a.c -o '' -fvcc-ast-record=inv.rec
+refused_inv "-H" "preprocessor output options" -c fnv1a.c -o inv.o -H -fvcc-ast-record=inv.rec
 printf '\t.text\n' > inv.asm.s
 refused_inv "an assembly input" "a C file" -c inv.asm.s -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "the object to a device" "not a regular file" -c fnv1a.c -o /dev/null -fvcc-ast-record=inv.rec
@@ -397,8 +445,9 @@ cp fnv1a.rec lim.rec
 lim=$(( ($(stat -c %s fnv1a.rec) - 1) / 1024 ))
 if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then
   fail "record: a short write accepted"
-elif cmp -s lim.rec fnv1a.rec && has -- "lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
-  pass "record: a short write fails, the old record intact, no staging file left"
+elif cmp -s lim.rec fnv1a.rec && has -- "lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1 \
+     && "$cc" --check-ast-record=fnv1a.rec lim.o > /dev/null 2>&1; then
+  pass "record: a short write fails, the old record intact, no staging file left, the new object written"
 else fail "record: short write: $(tail -2 r.log)"; fi
 # Only the record left from an earlier compile: the host's dependency
 # scan, which the record does not need, is no condition of the rebuild
@@ -417,9 +466,10 @@ if "$cc" -c gnuc.c -o gnuc.o -fvcc-ast-record=gnuc.rec > r.log 2>&1 && rm -f gnu
 else fail "record: rebuild with the record left ($(tail -2 r.log r2.log))"; fi
 # A record into a directory others can change: refused.
 mkdir -p gw; chmod 775 gw
+rm -f gw.o
 if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "record: into a group-writable directory accepted"
-elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1; then
-  pass "record: into a group-writable directory refused, nothing left there"
+elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1 && [ -s gw.o ]; then
+  pass "record: into a group-writable directory refused, nothing left there, the object written"
 else fail "record: group-writable directory: $(tail -2 r.log)"; fi
 # A directory's default access control list is the published record's.
 if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && setfacl -d -m u:65534:r acl 2> /dev/null; then
@@ -450,6 +500,23 @@ printf 'unsigned char data[] = {\n#embed "earlier.rec"\n};\nint emb(void) { retu
 if "$cc" -c emb.c -o emb.o -fvcc-ast-record=earlier.rec > r.log 2>&1; then fail "alias: the record over a file the unit #embeds accepted"
 elif cmp -s earlier.rec earlier.keep && has "the compile read this file" < r.log; then pass "alias: the record over a file the unit #embeds refused, intact"
 else fail "alias: #embed of the record: $(tail -2 r.log)"; fi
+# Only a file the compile read counts: a record probed by __has_include
+# but not read is replaced as usual.
+cp fnv1a.rec probed.rec; rm -f probed.o
+printf '#if __has_include("probed.rec")\nint probed(void) { return 1; }\n#endif\n' > probed.c
+if "$cc" -c probed.c -o probed.o -fvcc-ast-record=probed.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=probed.rec probed.o > /dev/null 2>&1; then
+  pass "alias: a record only probed by __has_include is replaced"
+else fail "alias: a probed record: $(tail -2 r.log)"; fi
+# A header that is a FIFO is read once, as an ordinary compile reads it.
+rm -f fifo.h fifo.o fifo.rec; mkfifo fifo.h
+printf '#include "fifo.h"\nint fifo(void) { return FIFO_V; }\n' > fifo.c
+( printf '#define FIFO_V 3\n' > fifo.h ) &
+if timeout 60 "$cc" -c fifo.c -o fifo.o -fvcc-ast-record=fifo.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=fifo.rec fifo.o > /dev/null 2>&1; then
+  pass "record: a unit including a FIFO header, read once"
+else fail "record: a FIFO header: $(tail -2 r.log)"; fi
+kill %1 2>/dev/null; wait; rm -f fifo.h
 # A compile that fails leaves a matching pair as it was.
 cp fnv1a.c keep.c; "$cc" -c keep.c -o keep.o -fvcc-ast-record=keep.rec > r.log 2>&1
 cp keep.o keep.o.1; cp keep.rec keep.rec.1

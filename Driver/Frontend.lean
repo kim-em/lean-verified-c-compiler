@@ -594,9 +594,9 @@ structure Intake where
   elaborated : Ast.Program
   systemFiles : Std.HashSet String
   unit : Ast.Program
-  /-- The files the frontend's built-in preprocessor read, found, or asked
-  the name or timestamp of (headers, `#embed` resources, the main file),
-  as it named them; `none` with the host preprocessor
+  /-- The files whose contents the frontend's built-in preprocessor read
+  (headers, `#embed` resources; not the main file, given as text, nor a
+  file it only found or asked the name or timestamp of), as it named them; `none` with the host preprocessor
   (`--cpp=external`), which does not report them. -/
   reads : Option (List String) := none
 
@@ -632,15 +632,24 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
   -- With the built-in preprocessor, as `preprocessFile` runs it, but
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
-  let readsRef ← IO.mkRef ({} : InternalCpp.Recorded)
+  -- Only the files whose contents it reads (`Host.readFile`: headers,
+  -- `#embed` resources), noted as the ordinary host reads them: a lookup
+  -- or `__has_include` that only asks whether a file exists, or its name
+  -- or timestamp, opens nothing more and is not one.
+  let readsRef ← IO.mkRef (#[] : Array String)
   let (pdiags, text?, reads?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
       | some d => pure (#[d], none, none)
       | none =>
-        let r ← InternalCpp.runEnvIO (← InternalCpp.envOf checked.env fo') path (← InternalCpp.readMain path)
-          (track := true) (record := some readsRef)
-        let rs := (← readsRef.get).files.fold (init := []) fun acc p _ => p :: acc
-        pure (r.diagnostics, if r.ok then some r.text else none, some rs)
+        -- `InternalCpp.run` (as `preprocessFile` calls it), with the host's
+        -- `readFile` noting its path.
+        let env ← InternalCpp.envOf checked.env fo'
+        let base := InternalCpp.ioHost env.lookup none
+        let host : InternalCpp.Host IO.RealWorld :=
+          { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
+        let (r, _) ← InternalCpp.runCore host (env.config true false {}) env.predefined env.macros
+          env.preIncludes path (← InternalCpp.readMain path)
+        pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
     else
       let (ds, t) ← preprocessFile checked fo' path
       pure (ds, t, none)
@@ -717,8 +726,9 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
   -- a unit that does not use it.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
     return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
-  -- `WellTyped` is the premise of `TotalWTStatement` (the main theorems
-  -- take `Intake`, which `sourceCheck` decides): an independent
+  -- `WellTyped` is a conjunct of `TotalWTStatement`'s acceptance premise
+  -- (`compile_no_stuck` takes `Intake`, which `sourceCheck` decides, and
+  -- `compile_refines` neither): an independent
   -- validation here, of the pruned unit too (removing unused definitions
   -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
