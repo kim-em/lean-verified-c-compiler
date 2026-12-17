@@ -93,9 +93,13 @@ scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake,
 (`CFrontend.Options.cpp := .external`, its `--cpp=external`; the
 library's own default at the pinned revision is its built-in one,
 `docs/PREPROCESSING.md` there). The driver also runs the host `gcc` on C input: to probe the host
-environment, and for a `-E -M` scan of the files an ordinary build reads
-(the overwrite checks, `Driver/Build.lean`), which can reject an input
-before elaboration. The pinned host toolchain is that of
+environment, and for a scan of the files an ordinary build reads (the
+overwrite checks, `Driver/Build.lean`, `readsDepPass`), which can reject
+an input before elaboration: a full preprocessing run with `-MD`, its
+text discarded, which expands macros as the compilation does (with
+`-MG`, falling back to `-M -MG` when it fails), and for preprocessing
+alone also `-M`, which does not, as GCC does not under `-M`, `-MM` or
+`-dM`. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job

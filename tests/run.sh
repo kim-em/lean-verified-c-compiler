@@ -2377,6 +2377,25 @@ if (cd "$r14" && timeout 120 "$cc" -E f.c --time-report=rep.json -o f.i 2>"$out/
 else grep -q "g.h, a file the unit reads, is not a regular file" "$out/s1.err" && [ ! -e "$r14/f.i" ] \
   && pass "intake: a FIFO header read by -E with a time report over an existing file is refused" || fail "intake: fifo -E report: $(head -2 "$out/s1.err")"; fi
 kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"; rm -f "$r14/g.h"
+# Codex round 20 on PR #213: preprocessing alone under -M, -MM and -dM
+# expands no macros in the text, which the reads scan follows too; a
+# header named with a colon at its end (GCC writes it unescaped) hides
+# no FIFO before it.
+printf 'int n = __COUNTER__;\n#if __COUNTER__ == 0\n#include "victim.h"\n#endif\nint main(void) { return 0; }\n' > "$r14/ctr0.c"
+for m in "-M" "-MM" "-M -MG" "-E -dM"; do
+  # shellcheck disable=SC2086 # $m is the options, split
+  if (cd "$r14" && "$cc" $m ctr0.c -o victim.h 2>"$out/s1.err"); then fail "intake: $m over a header it reads without expanding __COUNTER__ must be refused"
+  else grep -q "would be overwritten" "$out/s1.err" && cmp -s "$r14/victim.h" "$r14/victim.keep" \
+    && pass "intake: $m -o over a header read with no macro expansion in the text is refused" || fail "intake: counter $m: $(head -2 "$out/s1.err")"; fi
+  cp "$r14/victim.keep" "$r14/victim.h"
+done
+rm -f "$r14/t.o" "$r14/pipe.h"; mkfifo "$r14/pipe.h"; printf 'int q;\n' > "$r14/last:"; printf 'int r;\n' > "$r14/regular.h"
+printf '#include "pipe.h"\n#include "last:"\n#include "regular.h"\nint main(void) { return 0; }\n' > "$r14/t.c"
+{ printf 'int p;\n' > "$r14/pipe.h"; } & fpid=$!
+if (cd "$r14" && timeout 120 "$cc" -std=c17 -c -save-temps t.c -o t.o 2>"$out/s1.err"); then fail "intake: a FIFO header before one named last: must be refused"
+else grep -q "pipe.h, a file the unit reads, is not a regular file" "$out/s1.err" && [ ! -e "$r14/t.o" ] \
+  && pass "intake: a FIFO header before a header named with a trailing colon is refused" || fail "intake: fifo last:: $(head -2 "$out/s1.err")"; fi
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/pipe.h"; rm -f "$r14/pipe.h"
 printf 'int lib(void) { return 1; }\n' > "$r14/lib.c"; cp "$r14/lib.c" "$r14/lib.keep"
 if (cd "$r14" && "$cc" -c lib.c -o lib.o && ar rcs libentry.a lib.o) 2>"$out/s1.err" \
    && ! (cd "$r14" && "$cc" -L. -lentry -Wl,-Map=- --time-report=lib.c 2>"$out/s1.err") && cmp -s "$r14/lib.c" "$r14/lib.keep"; then
@@ -2474,6 +2493,16 @@ else pass "intake: -MD names none of the frontend's own headers"; fi
 if (cd "$out/fcpp" && "$cc" -c -H -save-temps x.c -o xh.o 2>"$out/s1.err") && grep -q '^\. defs\.h$' "$out/s1.err" && grep -q 'int g' "$out/fcpp/xh.i"; then
   pass "intake: -H and -save-temps show the header the frontend alone includes"
 else fail "intake: -H -save-temps: $(head -3 "$out/s1.err")"; fi
+# Under a cache directory spelled through a symbolic link, /./ or /../,
+# the dependency file names none of the frontend's headers either (Codex
+# round 20 on PR #213).
+mkdir -p "$out/fcpp/realcache"; ln -sfn realcache "$out/fcpp/lnkcache"; printf '#include <float.h>\nint main(void) { return 0; }\n' > "$out/fcpp/sx.c"
+for x in "$out/fcpp/lnkcache" "$out/fcpp/./realcache" "$out/fcpp/realcache/../realcache"; do
+  rm -f "$out/fcpp/sx.d"
+  if (cd "$out/fcpp" && XDG_CACHE_HOME=$x "$cc" -c -MD -MP sx.c -o sx.o 2>"$out/s1.err") && [ -s "$out/fcpp/sx.d" ] && ! grep -q cfrontend "$out/fcpp/sx.d"; then
+    pass "intake: -MD -MP under XDG_CACHE_HOME=$x drops the frontend's own headers"
+  else fail "intake: -MD -MP under XDG_CACHE_HOME=$x: $(tr '\n' ' ' < "$out/fcpp/sx.d") $(head -2 "$out/s1.err")"; fi
+done
 # A Make expression in -MT keeps the filter of the frontend's headers
 # (Codex rounds 12 and 13 on PR #213: a { is text in $(...)).
 for t in '$(if yes,x.o,: /dev/null fallback)' '$(if yes,x.o,{)' 'x.o$: /dev/null'; do

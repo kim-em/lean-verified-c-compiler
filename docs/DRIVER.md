@@ -788,8 +788,8 @@ preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
 (`-fsyntax-only`, `-c`, `-S`, linking) is refused under either, before
 any step runs, whatever the map: whether a map changes a name the unit
 expands cannot be told reliably from the preprocessed text (`#include
-__FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
-name on its own, and decodes a `#line` name by its own rules; issue
+__FILE__` leaves no name in the code, GCC 12 and later map
+`__FILE_NAME__`'s base name on their own, and decodes a `#line` name by its own rules; issue
 #19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
 and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
 include tree, and so is `--time-report`: the files the check reads,
@@ -923,6 +923,10 @@ lean-cc's units in scope for replay (an unchecked link, `-z lazy` say,
 replays nothing and is not checked), before any is probed, for every
 unit it names and every member of its archives, whether the link selects
 it or not.
+`__FILE_NAME__`, a GNU extension that lean-c-frontend's built-in
+preprocessor defines, is the host gcc's too: GCC 11 does not define it,
+so on the pinned host it is undeclared (a use is an error, `#ifdef
+__FILE_NAME__` takes its other branch).
 `__has_attribute` and `__has_c_attribute` are the host gcc's answers,
 not lean-cc's, while `__has_builtin`, `__has_feature` and
 `__has_extension` are lean-c-frontend's (its feature header, included
@@ -1419,7 +1423,12 @@ in the saved `.i`, the dependency file or the `-H` list than in the
 frontend's run when the two straddle a second boundary (with
 `#include __TIME__`, the files named can differ too). The reads pass
 expands macros (a full `-E` run, its text discarded); with `-MG`, if
-that run fails on a missing header, it falls back to `-M -MG`. `-C` and `-CC` are refused when compiling C (a
+that run fails on a missing header, it falls back to `-M -MG`. For
+preprocessing alone it adds `-M`'s reads, as GCC expands no macros in
+the text under `-M`, `-MM` or `-dM`. A header whose name ends in a colon
+(`last:`, which GCC writes unescaped) hides the frontend's own headers
+before it in the first rule from the filter of the published dependency
+file, which then lists them. `-C` and `-CC` are refused when compiling C (a
 comment kept as a token can change which headers the pass reads).
 Preprocessing alone (`-E`, `-E -dM`, `-M`) is the host gcc's.
 

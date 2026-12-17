@@ -3309,3 +3309,9 @@ theorem timing_through_handle : True := by
 -- follow the last unescaped `: ` (Codex round 19 on PR #213).
 #guard depPrereqs "spat.o: %.o: a.c \\\n b\\ c.h\nx: y\n" == ["a.c", "b c.h"]
 #guard depPrereqs "a\\: b: c.c\n" == ["c.c"]
+-- The first rule's last `: `, so that a static pattern in -MT keeps its
+-- pattern clause, and a header named with a colon at its end (Codex
+-- round 20 on PR #213).
+#guard dropPrereqsUnder "/c" "/c/t.o /c/t.p: /c/%.o: t.c /c/stddef.h\n" == "/c/t.o /c/t.p: /c/%.o: t.c\n"
+#guard depPrereqs "t.o: t.c pipe.h last: regular.h\n" (first := true) == ["t.c", "pipe.h", "last:", "regular.h"]
+#guard depPrereqs "t.o: t.c pipe.h last: regular.h\n" == ["regular.h"]

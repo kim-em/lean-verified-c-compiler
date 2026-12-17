@@ -302,6 +302,25 @@ def ruleColon? (l : String) : Option Nat := Id.run do
     k := k + 1
   return none
 
+/-- The last `: ` of the first rule of the dependency rules `s` that no
+backslash escapes, as the index of its line and its place in the line:
+GCC's own, after the targets, which may hold one (a static pattern
+`-MT 'a.o: %.o'`, a Make expression; Codex rounds 16, 19 and 20 on PR
+#213). GCC escapes a blank in a file name but not a colon, so a
+prerequisite named with a colon at its end (`last:`) gives one too; the
+rule ends at the first line that does not continue. -/
+def lastRuleColon? (s : String) : Option (Nat × Nat) := Id.run do
+  let ls := s.splitOn "\n"
+  let n := (ls.findIdx? (!·.endsWith "\\")).getD (ls.length - 1)
+  let mut last : Option (Nat × Nat) := none
+  for (l, i) in (ls.take (n + 1)).zipIdx do
+    let cs := l.toList.toArray
+    let mut bs := 0
+    for k in [0:cs.size] do
+      if cs[k]! == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' && bs % 2 == 0 then last := some (i, k)
+      bs := if cs[k]! == '\\' then bs + 1 else 0
+  return last
+
 /-- The dependency rules `s` without the files under the directory `dir`
 (lean-c-frontend's own headers, `Options.ownHeaders`): as prerequisites,
 and as the targets of `-MP`'s rules. The first rule's targets are kept
@@ -323,22 +342,26 @@ def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
   let pre'' := makeEscape (collapse (bare dir dir.length) ++ "/")
   let mut out : Array String := #[]
   let mut inTargets := true
-  for l in s.splitOn "\n" do
+  let colon := lastRuleColon? s
+  for (l, li) in (s.splitOn "\n").zipIdx do
     let cont := l.endsWith "\\"
     let body := if cont then (l.dropEnd 1).toString else l
     let mut keep := ""
     let mut body := body
     if inTargets then
       -- The rule's colon, not one a backslash escapes (`a\:`; Codex round
-      -- 9 on PR #213).
-      match ruleColon? body with
+      -- 9 on PR #213): the first rule's last (`lastRuleColon?`).
+      let here : Option Nat := match colon with
+        | some (i, k) => if li == i then some k else none
+        | none => ruleColon? body
+      match here with
       | some k =>
         keep := String.ofList (body.toList.take (k + 2))
         body := String.ofList (body.toList.drop (k + 2))
         inTargets := false
       | none =>
         let t := body.trimAsciiEnd.toString
-        if t.endsWith ":" && !t.endsWith "\\:" then inTargets := false
+        if colon.isNone && t.endsWith ":" && !t.endsWith "\\:" then inTargets := false
         keep := body
         body := ""
     let nb := keep ++ dropWordsStarting pre'' (dropWordsStarting pre' (dropWordsStarting pre body))
@@ -1003,15 +1026,24 @@ def makePrereqs (s : String) : List String :=
   | [] => []
 
 /-- The prerequisites of the first rule of a dependency file whose targets
-are the user's: after the rule's last `: ` that no backslash escapes. A
-target can hold one (`-MT '$(if a,b,: c)'`, a static pattern rule
-`src.o: %.o`; Codex rounds 16 and 19 on PR #213), and GCC writes a file
-name's blank escaped, so no prerequisite does. The rule ends at the first
-line that does not continue. -/
-def depPrereqs (s : String) : List String := Id.run do
+are the user's: after the rule's last `: ` that no backslash escapes, or
+with `first`, its first outside a Make expression (`ruleColon?`). A target can hold one (`-MT '$(if a,b,: c)'`, a
+static pattern rule `src.o: %.o`; Codex rounds 16 and 19 on PR #213), and
+so can a prerequisite named with a colon at its end (`last:`: GCC does
+not escape a colon; Codex round 20): the words after the first are all
+the prerequisites, perhaps with some of the targets' words. The rule ends
+at the first line that does not continue. -/
+def depPrereqs (s : String) (first : Bool := false) : List String := Id.run do
   let ls := s.splitOn "\n"
   let n := (ls.findIdx? (!·.endsWith "\\")).getD (ls.length - 1)
-  let cs := ("\n".intercalate (ls.take (n + 1))).toList.toArray
+  let rule := "\n".intercalate (ls.take (n + 1))
+  -- The first is the rule's colon outside a Make expression of the
+  -- targets (`ruleColon?`: `-MT '$(if a,b,: /dev/null)'`).
+  if first then
+    match ruleColon? rule with
+    | some p => return makeWords (String.ofList (rule.toList.drop (p + 2)))
+    | none => return []
+  let cs := rule.toList.toArray
   let mut last : Option Nat := none
   let mut k := 0
   let mut bs := 0
@@ -1031,13 +1063,19 @@ The dependency file lists the files the pass opened, by their names, and
 no `#line` name. -/
 def nonRegularRead? (d : String) (mg : Bool) : IO (Option String) := do
   let some t ← (try some <$> IO.FS.readFile d catch _ => pure none) | return none
+  -- Every word that may be a prerequisite: those after the first `: `
+  -- (a header `last:` hides the ones before it from the last; Codex
+  -- round 20 on PR #213).
+  for f in depPrereqs t (first := true) do
+    if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
+      unless m.type == .file do return some f
+  -- A name that cannot be found again (one the rule cannot spell, a
+  -- carriage return in it; Codex round 18 on PR #213) is refused too,
+  -- but a missing header that `-MG` lists: of the words after the last
+  -- `: `, which are prerequisites (a static pattern's `%.o:` is not).
   for f in depPrereqs t do
-    match ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) with
-    | some m => unless m.type == .file do return some f
-    -- A name that cannot be found again (one the rule cannot spell, a
-    -- carriage return in it; Codex round 18 on PR #213) is refused too,
-    -- but a missing header that `-MG` lists.
-    | none => unless mg do return some f
+    unless ← System.FilePath.pathExists f do
+      unless mg do return some f
   return none
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
@@ -1065,6 +1103,15 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
         let b := match drop with
           | some d => (dropPrereqsUnder d (String.fromUTF8! b)).toUTF8
           | none => b
+        -- And under the directory's resolved name, which GCC may write
+        -- (`/./`, `/../` or a symbolic link in XDG_CACHE_HOME; Codex round
+        -- 20 on PR #213).
+        let b ← match drop with
+          | some d =>
+            match ← (try some <$> IO.FS.realPath d catch _ => pure none) with
+            | some r => if r.toString != d then pure (dropPrereqsUnder r.toString (String.fromUTF8! b)).toUTF8 else pure b
+            | none => pure b
+          | none => pure b
         if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
@@ -1430,6 +1477,16 @@ def readsDepPass (what : String) (cmd : String) (env : Array (String × Option S
       die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {full.exitCode})"
     runPrePass what (args #["-w", "-M", "-MG", "-MF", d, "-MT", "lean-cc-reads"]) cmd env
 
+/-- A file a reads pre-pass of `i` read that is no regular file (a FIFO)
+is refused, before the step that reads it again would block (Codex
+rounds 14 and 19 on PR #213: `-E` with a time report over an existing
+file too). -/
+def regularReads (i : Input) (reads : List String) : IO Unit := do
+  for r in reads do
+    if let some m ← (try some <$> (System.FilePath.mk r).metadata catch _ => pure none) then
+      unless m.type == .file do
+        die s!"lean-cc: {i.path}: {r}, a file the unit reads, is not a regular file, which the step that reads it after this pre-pass cannot read again; not supported"
+
 /-- Whether the alias scan (`inputReads`) gives its `-M` pass `-MG`: when
 the user gives `-MG`, directly or forwarded. -/
 def scanMg (o : Options) : Bool := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
@@ -1466,17 +1523,17 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) (cpp : Option 
     -- `-C`/`-CC` (Codex round 11 on PR #213).
     let prof := if i.lang == .c then profileCppArgs else #[]
     let keep := o.cppOutArgs.filter (["-C", "-CC"].contains ·)
-    readsDepPass s!"preprocessing '{i.path}'" "gcc" ((depEnvVars.map (·, none)).toArray) mg d
-      fun dep => #["-E"] ++ cppReadArgs o prof ++ keep ++ dep ++ #["-x", langFlag i.lang, i.path]
+    let run (dep : Array String) := #["-E"] ++ cppReadArgs o prof ++ keep ++ dep ++ #["-x", langFlag i.lang, i.path]
+    readsDepPass s!"preprocessing '{i.path}'" "gcc" ((depEnvVars.map (·, none)).toArray) mg d run
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
-  -- A file the pass read that is no regular file (a FIFO) is refused
-  -- here, before the step that reads it again would block (Codex rounds
-  -- 14 and 19 on PR #213: `-E` with a time report over an existing file
-  -- too).
-  for r in reads do
-    if let some m ← (try some <$> (System.FilePath.mk r).metadata catch _ => pure none) then
-      unless m.type == .file do
-        die s!"lean-cc: {i.path}: {r}, a file the unit reads, is not a regular file, which the step that reads it after this pre-pass cannot read again; not supported"
+    -- (A FIFO it read is refused before `-M` opens it again and blocks.)
+    regularReads i reads
+    -- And `-M`'s, which does not expand macros in the text, as GCC does
+    -- not under `-M`, `-MM` or `-dM` (Codex round 20 on PR #213): the
+    -- files of either reading.
+    runPrePass s!"preprocessing '{i.path}'" (run (#["-w", "-M"] ++ (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads"]))
+    reads := reads ++ makePrereqs (← IO.FS.readFile d)
+  regularReads i reads
   if assembled then
     let mut src := i.path
     if i.lang == .asmCpp then
