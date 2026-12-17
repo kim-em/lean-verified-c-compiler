@@ -25,6 +25,9 @@ the subject of both:
   gives `ccL'`, the link the loaded program and the trace below run
   (PR #96's first review), and that the units' interface
   `Main.ifaceOf` is `ccF` (the import `g`, the entry `f`);
+* `iface_reads_target` checks that `Main.ifaceOf` reads a unit for the
+  C-level target it is given (a declared `long double` object, sized
+  only under `-mlong-double-64`);
 * `cc_linkedFrom` proves `Main.LinkedFrom compileObj` of the link
   `ccL` of that object with the foreign component `ccEnv` (`g` and the
   environment's return label), from those facts;
@@ -164,6 +167,28 @@ theorem cc_compiled : True := by
           (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
+  trivial
+
+/-- A unit that uses a declared `long double` object. -/
+def ldSrc : String := "extern long double ld; void *get(void) { return &ld; }"
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- `Main.ifaceOf` reads the units for the C-level target it is given
+(decision 53, item 6). For x86-64 Linux the declared `long double`
+object `ld` has no size (the C semantics gives the x87 format none,
+`C.fltFmt`), so the environment is asked only its alignment
+(`objAligns`); for the `-mlong-double-64` profile
+(`Target.x86_64_linux_ldbl64`) it is an 8-byte object (`objs`). The
+alignment, 16, is the frontend's (`GlobalVar.align`). -/
+theorem iface_reads_target : True := by
+  run_tac do
+    let p ← match IR.Lc.LowerTests.parse ldSrc with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
+    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p)]
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    expectEq (F'.objs, F'.objAligns) ([("ld", 8, 16)], [])
   trivial
 
 

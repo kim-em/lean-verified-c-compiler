@@ -201,14 +201,21 @@ its ABI uses, the object interface); an AArch64 instance would be
 `VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
 takes the frontend's `Target` as a parameter, and so do the statements
 (`Correctness.lean`, decision 53): `srcOf`, `ifaceOf`, `ImageMem`,
-`ImageStart`, `pins` and `pin` take the C-level target `T`, and the
-statements are stated for it (`RefinesAt`, `NoStuckAt`, `SafeAt`,
-`TotalWTAt`). The main theorems are about the x86-64 instance:
-`RefinesStatement`, `NoStuckStatement`, `SafeStatement` and
-`TotalWTStatement` are those at `Target.x86_64_linux`, and the proved
-theorems' types are checked to be exactly them
-(`scripts/CheckStatementType.lean`). Nothing else is generalised yet;
-these places hard-code x86-64 where a target parameter would fit:
+`ImageStart`, `pins` and `pin` take the C-level target `T` (the units
+must already be elaborated for it, as `C.Linked.WF` asks; `srcOf` does
+not retarget them), and the refinement statements are stated for it
+(`RefinesAt`, `SafeAt`). The main theorems are about the x86-64
+instance: `RefinesStatement` and `SafeStatement` are those at
+`Target.x86_64_linux`, and the proved theorems' types are checked to be
+exactly them (`scripts/CheckStatementType.lean`). Nothing else is
+generalised yet; these places hard-code x86-64 where a target parameter
+would fit:
+- the statements whose premises include the first slice,
+  `NoStuckStatement` (through `Intake`) and `TotalWTStatement` (`WellTyped
+  Target.x86_64_linux`): `InSlice` asks x86-64 Linux
+  (`Slice.targetName`), so at another target their premises would
+  contradict and the statements would hold vacuously; they get a target
+  parameter with the acceptance predicates (below);
 - the statements' machine side (`Correctness.lean`): they name the
   x86-64 instance directly whatever `T` is (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
   `Open.ifaceOf`, `Link.Linked`, `Link.Component`, `MachineState`,

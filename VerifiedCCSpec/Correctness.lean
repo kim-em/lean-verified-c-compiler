@@ -29,10 +29,14 @@ Compile.compileObj`, and so on; `scripts/main-proved.txt`), where
 `Compile.compileObj` is the driver's `Compile.compileUnit` with the
 compiler-side fields of its output forgotten (`Backend.X64.Obj.toObject`;
 `scripts/CheckStatementType.lean` checks both). The statements are
-stated for a C-level target `T` (`RefinesAt T compile`, …: the target
-the source units are read for, `srcOf`), and each `…Statement` is its
-instance at x86-64 Linux, `Target.x86_64_linux`, the C-level target of
-the machine they name (docs/TRUST.md, *Target genericity*).
+The refinement statements are stated for a C-level target `T`
+(`RefinesAt T compile` and `SafeAt`: the target the source units are
+read for, `srcOf`, which `C.Linked.WF` asks every unit to have been
+elaborated for), and `RefinesStatement` and `SafeStatement` are their
+instances at x86-64 Linux, `Target.x86_64_linux`, the C-level target of
+the machine they name. The statements whose premises include the first
+slice (`NoStuckStatement`, `TotalWTStatement`) are x86-64 Linux's only:
+the slice asks that target (docs/TRUST.md, *Target genericity*).
 `scripts/main-statements.txt`
 lists the statements, so that `scripts/statement-deps.sh` tracks the
 constants they depend on (docs/design/HYGIENE.md).
@@ -114,9 +118,12 @@ open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
 /-- The linked C program of a list of units (each with its options), for
 the C-level target `T` (the frontend's `Target`: its type sizes, layouts
-and ABI facts). The statements take `T` as a parameter (`RefinesAt`, …);
-the main theorems are about the x86-64 instance, `Target.x86_64_linux`
-(`RefinesStatement`, …; docs/TRUST.md, *Target genericity*). -/
+and ABI facts). It does not retarget a unit: the units must already be
+elaborated for `T`, which `C.Linked.WF` asks (`target`, by the target's
+name), so the values the frontend computed for the unit (`sizeof`, the
+layouts) are `T`'s. The refinement statements take `T` as a parameter
+(`RefinesAt`, `SafeAt`); the main theorems are about the x86-64
+instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
 def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
   { target := T, units := units.map (·.2) }
 
@@ -262,10 +269,10 @@ the asm library accepts, to the asm library's checked program. -/
 def TotalIntakeStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
 
-/-- **Theorem 1 (totality) against the frontend's judgement, for a
-target** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
-that satisfies the pinned frontend's `WellTyped` judgement for the
-target `T` (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
+/-- **Theorem 1 (totality) against the frontend's judgement, its
+statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
+that satisfies the pinned frontend's `WellTyped` judgement for x86-64
+Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
@@ -273,24 +280,23 @@ checked program. Proved as `Main.compile_total_wt`: it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),
 docs/TRUST.md, *Totality against the frontend's `WellTyped`*. The
-judgement's target `T` is a parameter (`TotalWTAt`), as in `RefinesAt`;
-the statement is about `Target.x86_64_linux`. -/
-def TotalWTAt (T : Target) (compile : Compiler) : Prop :=
-  TotalStatement compile (fun p => CFrontend.Check.WellTyped T p ∧ Frontend.Slice.InSlice p ∧
+target is not a parameter here: `InSlice` asks x86-64 Linux
+(`Slice.targetName`), so `WellTyped` at another target would contradict
+it and the statement would hold vacuously (docs/TRUST.md, *Target
+genericity*). -/
+def TotalWTStatement (compile : Compiler) : Prop :=
+  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
     Frontend.Bounds p ∧ Frontend.Names p)
-
-/-- **Theorem 1 (totality) against the frontend's judgement, its
-statement for x86-64 Linux**: `TotalWTAt` at `Target.x86_64_linux`. -/
-def TotalWTStatement (compile : Compiler) : Prop := TotalWTAt Target.x86_64_linux compile
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), for a C-level target.** See the module
 documentation, and *What the traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. The source units are read for the C-level
-target `T`; the machine is the x86-64 instance (docs/TRUST.md, *Target
-genericity*), and the main theorem is about `Target.x86_64_linux`
-(`RefinesStatement`). -/
+target `T`, for which `(srcOf T units).WF` asks them to have been
+elaborated (`srcOf`); the machine is the x86-64 instance (docs/TRUST.md,
+*Target genericity*), and the main theorem is about
+`Target.x86_64_linux` (`RefinesStatement`). -/
 def RefinesAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
@@ -303,7 +309,7 @@ def RefinesAt (T : Target) (compile : Compiler) : Prop :=
 C-level target of the x86-64 instance. -/
 def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linux compile
 
-/-- **Theorem 2' (no unexpected stuck states), for a C-level target.** Under the
+/-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
 premises of Theorem 2, for units that pass the intake check (`Intake`), every machine
 behaviour is permitted by a source behaviour that is not stuck: a stuck
 machine (a failed state `failHw` or `unsupported`, or no step) is
@@ -311,20 +317,20 @@ possible only after a trace prefix at which the source reaches undefined
 behaviour or the environment breaks its contract. The environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort` (module documentation, *What the traces
-cover*). The C-level target `T` is a parameter, as in `RefinesAt`. -/
-def NoStuckAt (T : Target) (compile : Compiler) : Prop :=
+cover*). The C-level target is x86-64 Linux, not a parameter as in
+`RefinesAt`: the intake's `InSlice` asks it (`Slice.targetName`), so
+with `(srcOf T units).WF` at another target `T` the statement would hold
+vacuously (docs/TRUST.md, *Target genericity*). -/
+def NoStuckStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf T units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
-
-/-- **Theorem 2', its statement for x86-64 Linux**: `NoStuckAt` at
-`Target.x86_64_linux`. -/
-def NoStuckStatement (compile : Compiler) : Prop := NoStuckAt Target.x86_64_linux compile
+    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, for a C-level target.** Under the premises of
 Theorem 2, if no source execution from any initial state matching the
