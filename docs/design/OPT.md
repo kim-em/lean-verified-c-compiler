@@ -562,8 +562,9 @@ dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
-The analysis, which iterates, is native unverified code. Only its
-completeness is at stake, and that is observed and measured, not proved (section 6).
+The analysis, which iterates, is native unverified code. Once its
+certificates are well formed (F6; the reachability proof is PR 1's,
+section 3.3), only its completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
@@ -603,8 +604,8 @@ A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
 **The relations.** PR 1 provides the first relation, **equal states up
-to temporaries** (`Opt.TEq`): equal memories, environment state and
-logs; activations equal except for temporaries and code, with the
+to temporaries** (`Opt.TEq`): equal memories, traces and suspended (pending-call)
+frames; activations equal except for temporaries and code, with the
 temporaries agreeing on every temporary live at the current point, as
 `Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
 another relation (facts at points, bytes deferred in memory, hoisted
@@ -755,8 +756,9 @@ the pass's PR (section 3.3).
 Kind is *proved* (the transformation's refinement is proved for every
 input satisfying the framework's premises), *validated* (a proved checker accepts or refuses each result,
 section 2.3), *rule* (an optional selection rule, with the whole
-`Rules.Rule` contract) or *emission* (a change to an emitted sequence, proved
-inside `Emit.correct`). Proof cost (low, medium or high, relative to
+`Rules.Rule` contract), *emission* (a change to an emitted sequence, proved
+inside `Emit.correct`) or *proof prerequisite* (proofs only, no code
+change, nothing to enable). Proof cost (low, medium or high, relative to
 milestone 7's PRs) and expected benefit are estimates that justify the
 order, not commitments. Expected benefits are the estimates of section 3.1,
 or reasoned where no estimate exists; each stays in
@@ -770,7 +772,7 @@ pass owes (section 6).
 | 1 | M1 | Fold constant subexpressions (with the framework, PR 1) | proved | about 1 % of instructions; its value is the framework | low | none |
 | 2a | B1 | Select identity conversions and same-width copies as 64-bit copies | rule | 12 % less time, with direct branches | low | none |
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
-| 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proved | none by itself; enables M5–M7 | medium | none |
+| 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proof prerequisite | none by itself; enables M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
 | 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
@@ -924,12 +926,13 @@ optimisation is measured on:
    one directory on the corpus pinned at `8460710b`, by the convention of
    milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
    default level, `-O0`, so PR 1 gives it a level option and each pass's
-   row is measured at `-O1`. PR 1's row for turning `Rules.opt` off at
+   row is measured at `-O1` (initially; diverging levels, section 3.3).
+   PR 1's row for turning `Rules.opt` off at
    `-O0` (F3) is measured at `-O0`. Each PR adds a row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
-   correctness on the difftest seeds at `-O1` (PLAN.md, *Testing* item
+   correctness on the difftest seeds at `-O1` (initially, as above) (PLAN.md, *Testing* item
    1), and compile time on the largest functions, for the speed budget
    (section 5).
 
@@ -953,8 +956,9 @@ workload fails the "no exclusions" target (docs/BENCHMARKS.md). The
 runtime checks are computed over the measured workloads only, so they
 can print `PASS` while the full verdict fails. So a failing verdict is
 available earlier, and the full verdict, with the 1.15×
-geometric-mean target, and the 2× worst-workload target, can first pass
-when the last workload compiles. That needs the rest of
+geometric-mean target, the 2× worst-workload target and the
+compile-time target, can first pass when the last workload builds, runs
+and passes its output check. That needs the rest of
 milestone 4's language slices (strings, `void *` and pointer
 conversions, varargs, floats, aggregates, function pointers, further
 function forms, `volatile`, attributes, GNU extensions), and milestone
@@ -1034,7 +1038,7 @@ recomputed when `sqlite3.c` compiles:
 * **Peak memory**: PLAN.md asks for peak memory to be measured from the
   first milestone. Every enablement PR reports peak resident memory
   (`/usr/bin/time -v`) of the test corpus and of the generated programs
-  at `-O1`, before and after, next to the times. This is measurement,
+  at `-O1` (initially, as above), before and after, next to the times. This is measurement,
   not a gate: a large increase is reported and discussed in the PR.
 * **Per pass, reported**: `opt-timer` (section 2.3) reports each pass's
   and each back-end stage's time on a unit, in runs separate from the timed compiles, and is run
@@ -1113,8 +1117,10 @@ and host). Once workloads compile, it also records the protocol ratios. A
 measured benefit that turns out negative is recorded too. The
 enablement rule's principle: each enablement declares its deciding
 metric before it is measured, a discretionary optimisation is enabled
-only on a positive result on it, within the compile-time caps of
-section 5 and the milestone targets, and the mechanics are PR 1's
+only on a positive result on it within the compile-time caps of
+section 5 (the local enablement gate; the milestone targets are the
+exit gate, section 4.2, not a condition of each enablement), and the
+mechanics are PR 1's
 measurement script's (section 3.3). A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
@@ -1188,8 +1194,8 @@ of the day (B1 and B3 before B2, M5 after M3); the later PR it
 depends on or interacts with (B2, M9) remeasures it in the combined
 pipeline, and may disable it.
 
-Each PR records its expected benefit in `docs/OPTIMISATIONS.md` when it
-opens and its measured benefit before it merges, with the corpus row in
+Each PR records its expected benefit in `docs/OPTIMISATIONS.md` before
+implementation (section 7) and its measured benefit before it merges, with the corpus row in
 docs/BENCHMARKS.md. A PR whose measured benefit is negative does not
 enable its optimisation (section 7).
 

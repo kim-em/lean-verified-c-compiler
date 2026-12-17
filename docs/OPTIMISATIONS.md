@@ -22,7 +22,7 @@ shipped before it.
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
   the test corpus*). The script runs at the driver's default level, `-O0`,
-  until PR 1 gives it a level option; every row here is measured at `-O1`,
+  until PR 1 gives it a level option; every row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
   and S1's historical row, measured at `-O0` before the compiler acted on
   the level.
