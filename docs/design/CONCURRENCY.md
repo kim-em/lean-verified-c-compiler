@@ -1483,11 +1483,13 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      char`) is defined and is an ordinary read: it returns the bytes of
      a write visible to it (5.1.2.4p20), the environment's update (an
      unspecified value) or the program's own write, or, for a live
-     `cnd_t`, any bytes (its representation is unspecified, and the
-     pinned glibc may still write it for a woken waiter's reference
-     after a no-waiter call; an execution with a program read of a live
-     `mtx_t`'s or `cnd_t`'s bytes is outside the C17 corollary, 6.2, and
-     covered by the refinement theorem only), not undefined behaviour. A plain
+     `mtx_t` or `cnd_t` or one a call is still pending on, any bytes on
+     both machines (its representation is unspecified, and the pinned
+     glibc writes it where the model's updates do not: a blocked lock's
+     exchange, a wait's relock, a woken waiter's reference cleanup; the
+     target premise tracks no representation; an execution with such a
+     read is outside the C17 corollary, 6.2, and covered by the
+     refinement theorem only), not undefined behaviour. A plain
      read concurrent with a library call that updates the object
      races, since the call writes the whole object; one concurrent with
      a read-only call does not, since
@@ -1499,7 +1501,12 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      an ordinary write that races with an unordered library access of the
      object, and retires a mutex's or condition variable's generation
      (above), so its ownership and waiters go with it; the contracts check
-     no representation. Tests: deferred to PR C4c;
+     no representation. **While a call on the object is pending** (a
+     woken waiter until its `cnd_wait` returns, unless a `cnd_destroy`
+     of it has completed since, 7.26.3.2p2), such a write, or the end of
+     the storage's lifetime (`free`, `realloc`, scope exit), is `wrong`
+     (7.1.4p1: C17 does not say a call may outlive its object; *less
+     defined than C17: blocking* #414). Tests: deferred to PR C4c;
   4. **initialisation by the program**: a static `once_flag`'s
      `ONCE_FLAG_INIT` is part of the startup image, and its first
      `call_once` starts its generation. So a mutex initialised by
@@ -2331,7 +2338,7 @@ writes the `*pd` register as an RMW with order `s`; on failure it reads
 with order `f` and writes the entry's bytes to `*pe` with `writeRep`.
 Copy registers are numbered, so reading `*pd` does not overwrite the
 saved `*pe`. The call is one step (the `docs/TRUST.md` one-step premise
-of the 2026-12-17 scope ruling; a helper a foreign component calls itself is one step at its own contract's step, 5.2), so the write-back is part of it; the
+of the 2026-12-17 scope ruling; a helper a foreign component calls itself is part of that contract's effects, outside the one-step premise, 5.2), so the write-back is part of it; the
 access order decides only which clock each access is checked with. A
 lock-free failed compare-exchange is `EnvOp.acasFail a n old o`: in the
 source a read with the failure order, on the target a locked
@@ -2633,7 +2640,7 @@ executions in which a read, atomic or ordinary, takes a value no C17
 side effect supplies (5.1.2.4p20, p23; an uninitialised automatic's, 6.3.2.1p2): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions in which the program reads a live `mtx_t`'s or `cnd_t`'s bytes (Part B 2.2), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -2654,7 +2661,7 @@ signalled by a relaxed atomic, before the owner leaves the scope) is a
 **lifetime violation**, stated apart from the race verdicts; the
 validation theorem's race-exactness claim is over the other accesses
 only, and its lifetime claim says that each lifetime-end verdict is an
-access not happening before the end of its object's lifetime (1.2.10's
+access, or a liveness-only check (3.3, outside the race correspondence), not happening before the end of its object's lifetime (1.2.10's
 restriction). The validation theorem states them for the normalised
 program under that transcription. It agrees with C17's own conflict
 relation on executions in which no two accesses of different threads
@@ -3416,10 +3423,9 @@ decodes the bytes, so a load with no successful `Mem.Load.mk` (a `_Bool`
 byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A designator that fails on an ended block is
 journalled too**: `Red.member` and subscripting check liveness
 (`Mem.PtrAdd`) before any load, so C3 journals, on the block the
-pointer would have resolved to before its end, the span the access
-would have used (the member's or element's) as an attempted access,
-which 3.3 pairs with that end, and a pointer operation with no access
-as 3.3's lifetime-only record; a null, bounds or alignment failure
+pointer would have resolved to before its end, the designator or
+pointer operation, which itself accesses no object, as 3.3's
+lifetime-only record (a later load or store is journalled when reached); a null, bounds or alignment failure
 stays its own failure. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
@@ -4006,7 +4012,7 @@ SDM 11.2.2).
   peer can run between them, on both sides alike. A foreign component's
   contract therefore issues each shared access as its own step, except
   a `libatomic` helper reached through an environment-supplied pointer,
-  one step by the same premise, as is a helper a foreign component calls itself, at its own contract's step. C5c
+  one step by the same premise; a helper a foreign component calls itself is part of that contract's effects (Part B 2.6), outside this premise. C5c
   proves that each grouped list whose instructions the design models
   (a locked instruction and private accesses) linearises to one step
   from the prestate after the drains that precede it, which a peer may
@@ -4363,9 +4369,9 @@ Tests for this section: deferred to PR C5 and C5b.
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement` relate
 `Open.lts`, a single machine state, to `C.openLTS`, a single thread.
 They remain true and useful for executions in which the process has one
-thread, and **they apply only to one-thread executions with no
-concurrent-only operation**, the only executions where the lifted
-contracts are reused (2.5; the r144 ruling). With a `thrd_create` among the external calls, the sequential
+thread, and **they apply only to the executions 2.5's lift admits**
+(its complete eligibility rule), the only executions where the lifted
+contracts are reused (the r144 ruling). With a `thrd_create` among the external calls, the sequential
 semantics treats it as an opaque call under its sequential contract,
 and the sequential target model has no second processor. So the
 statements say nothing about real executions once a second thread
@@ -4731,12 +4737,8 @@ to PR C6.
 
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`,
-given 2.5's origin classification) only on one-thread executions with
-no concurrent-only operation, so
-a contract written for one thread is used unchanged there, when the call needs none of the concurrent-only operations
-(2.5's criterion: `__errno_location`'s `tlsShare`, an allocator's
-channels, and the like take their C4c contracts even on the initial
-thread), provided the lifted specification meets the concurrent
+given 2.5's origin classification) only on the executions 2.5's
+complete eligibility rule admits, provided the lifted specification meets the concurrent
 statement's contract premises (`LibatomicOK` among them): a sequential
 `Contract.any` for a `libatomic` entry point the units name does not,
 so such a unit needs the concurrent contracts supplied alongside the
@@ -4878,7 +4880,7 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch disjoint byte sets of one
   scalar object, or of one bit-field run through representation
   accesses;
-- every unit call to a C17 library function whose C17 effects include synchronisation (the `<threads.h>` calls, the allocator, the exit functions and handler registrations) is performed by C4c's contract for it, and every other one by a contract that performs its C17 effects, C4c's (or a lifted one in a one-thread execution with no concurrent-only operation, 2.5) (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
+- every unit call to a C17 library function whose C17 effects include synchronisation (the `<threads.h>` calls, the allocator, the exit functions and handler registrations) is performed by C4c's contract for it, and every other one by a contract that performs its C17 effects, C4c's (or a lifted one where 2.5's eligibility rule admits it) (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
 - every synchronisation it relies on has a **C17 witness** (3.1; "relies on" is 3.1's single predicate: with every unwitnessed edge removed at once and happens-before recomputed, the eligible entries of every read, the violating pairs and their classifications are all unchanged, not only each step's verdict): a
   release and acquire performed by C4c's contracts for **C17** library
   functions, forming an edge C17 gives: `thrd_create`'s completion
@@ -4961,10 +4963,10 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with any `errno` write an allocation call makes before its acquire, that the allocator edge would order were the call to succeed, whether or not the prefix reaches that acquire, #428),
+  a byte copy of one before an initialisation, or a write into or end of one's storage while a call on it is pending, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with any `errno` write an allocation call makes before its acquire, that the allocator edge would order were the call to succeed, whether or not the prefix reaches that acquire, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
-  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); a foreign action's access type is the C17 type its contract declares for the object, and one whose contract declares none is outside the corollary;
+  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); each foreign action it replays needs a C17 witness, an access of the kind, type and order C17 permits for that object (6.5p7, 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2), and an execution with one that has none is outside the corollary;
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -5677,7 +5679,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and any `errno` write an allocation call makes before its acquire (#428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while a call on it is pending (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and any `errno` write an allocation call makes before its acquire (#428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5751,6 +5753,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 144 #1: items 7 and 23 state the block-level writability rule alike;
 - round 144 #2: the census mirrors N2's execution predicate for foreign unions;
 - round 144 #3: the RMW mapping notes name the formats the sequential rules support;
+- round 146: 1.2.7 cites N2176 6.7.3p7; the bit-field lowering regression belongs to the lowering PR (7.3);
 - round 145: the seven P3s of the round-145 review (introduction's §12 pointer, census `_Atomic` aggregate refusal, flag-clear staleness, comma citation, R14 regression spelling, Kraken pin, sized test-and-set registry);
 - round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
   record: a foreign free ordered after A's writes, B's unordered `p + 1`
@@ -5853,3 +5856,5 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 144, part 1 #1: 1.2.36 and 6.2's result-only reading state that the corollary takes a failed registration's result as given, so the unregistered handler's absence at exit is that result's consequence.
 - Round 144, part 2 (deferred) #1: a C4a control for `spawn`'s sharing of a foreign-defined TLS symbol a unit declares (2.3).
 - Round 144, part 2 (deferred) #2: §12's opening defers runtime details only; a binary-backed counterexample to a stated premise is judged by the round-144 bar.
+- Round 147, part 2 #4: the lock-free query summary's exemption names the pre-lowering gate's static- or automatic-storage operand (a `_Thread_local` one is refused).
+- Round 147, part 2 #5: the glibc binding premise names the glibc-supplied contract set; direct sized helpers bind to the pinned `libatomic`.
