@@ -739,7 +739,13 @@ covers both, within this scope:
   permitted choices produce. So an unstable read can reach undefined
   behaviour in an execution that the stable one does not: in
   `1 / (1 + a[0] - a[0])` for a never-written `unsigned char a[1]`, reads
-  of 0 and then 1 give a zero divisor. That execution is one C17 allows. The 6.3.2.1p2 case is not covered:
+  of 0 and then 1 give a zero divisor. That execution is one C17 allows.
+  σ_gcc's stable choice is not the only allowed one. The fix therefore
+  has rules for both outcomes: a read that keeps its byte, and a read
+  that chooses afresh. σ_gcc permits only the first. PR 4's test
+  exhibits the difference. At σ_gcc, `1 / (1 + a[0] - a[0])` evaluates
+  to 1 and never reaches `wrong`. At an `Allowed` test oracle that
+  permits unstable reads, some run reaches `wrong`; The 6.3.2.1p2 case is not covered:
   an automatic object whose address is never taken still yields an
   indeterminate value, and its use stays undefined (`wrong`);
 * a non-character read of a never-written object is out of scope and
