@@ -1486,6 +1486,17 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/inpst2.sh"
   printf 'x=$(cat <\\\n<EOF\nbody\nEOF\n)\n' > "$plt/opcont.sh"
   lint_cannot "$plt/opcont.sh"
+  # Codex round 12 on PR #206: `in(` opens the first pattern (reported,
+  # and an extended one fails closed); a $ split from ( in double quotes
+  # fails closed.
+  printf 'seq 100000 | case 1 in(1) : && grep -q 1;; esac\n' > "$plt/inparen.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/inparen.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
+  [ "$got" = "inparen.sh:1" ] && pass "#104: the lint reads case ... in(1) as a pattern" \
+    || fail "#104: the lint reports '$got' for inparen.sh"
+  printf 'case 1 in(@(1|2)) :;; esac\n' > "$plt/inext.sh"
+  lint_cannot "$plt/inext.sh"
+  printf 'x="$\\\n(seq 100000 | grep -q 1)"\n' > "$plt/dqcont.sh"
+  lint_cannot "$plt/dqcont.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

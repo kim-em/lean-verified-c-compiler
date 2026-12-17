@@ -445,6 +445,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (c == "\"") { push("dq"); i++; continue }
       if (c == "(") AP[d]++; else if (c == ")" && --AP[d] == 0) d--; i++; continue
     }
+    # A $ split from what follows by a continued line, in quotes or
+    # arithmetic too, is not followed (Codex round 12 on PR #206).
+    if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (t == "dq" || t == "param") {
       # In double quotes a backslash escapes only $ ` " \\ and newline:
       # "\\-q" is the word \\-q (#104).
@@ -504,6 +507,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) i++; continue }
     if (c == "(") {
       if (!INW[k] && NW[k] == 0 && two == "((") { push("arith"); AP[d] = 2; i += 2; continue }
+      # `in(` opens the first pattern (Codex round 12 on PR #206).
+      if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { endword(); CP[k, CASE[k]] = 1; i++; continue }
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
       endword(); if (!CL[k]) CL[k] = FNR
       pushcode("par", inpiped(k)); i++; continue
