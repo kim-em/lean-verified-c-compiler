@@ -1466,6 +1466,26 @@ if plt=$(mktemp -d); then
   [ "$got" = "fd0.sh:1 fd0.sh:2 fd0.sh:3 hddel.sh:4 " ] \
     && pass "#104: the lint reads 0>& 0, 0>&\"0\" and <& 0 as leaving stdin, and \$'\\c?' as DEL" \
     || fail "#104: the lint reports '$got' for fd0.sh and hddel.sh"
+  # Codex round 11 on PR #206: (esac) and a|esac are patterns; an
+  # expansion in a delimiter is one piece of it, blanks and all; a
+  # descriptor copied from the pipe (3>&0) leaves it stdin; $'\c\\' is one
+  # byte. A quote in a delimiter's expansion, an input substitution in a
+  # command that reads the pipe, and an operator split by a continued
+  # line fail closed.
+  printf 'seq 100000 | if true; then case x in (esac) :;; esac; grep -q 1; fi\nseq 100000 | if true; then case x in a|esac) :;; esac; grep -q 1; fi\n' > "$plt/esacpat.sh"
+  printf 'cat <<${a:-foo bar}\n${a:-foo\n${a:-foo bar}\nseq 100000 | grep -q 1\n' > "$plt/hdexp.sh"
+  printf 'yes -- - | { grep -q -- - 0>&3; } 3>&0\n' > "$plt/fddup.sh"
+  printf "cat <<\$'E\\\\c\\\\\\\\F'\nbody\nE\034F\nseq 1 | grep -q 1\n" > "$plt/hdfs.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/esacpat.sh" "$plt/hdexp.sh" "$plt/fddup.sh" "$plt/hdfs.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "esacpat.sh:1 esacpat.sh:2 hdexp.sh:4 fddup.sh:1 hdfs.sh:4 " ] \
+    && pass "#104: the lint follows (esac), an expansion in a delimiter, 3>&0 and \$'\\c\\\\'" \
+    || fail "#104: the lint reports '$got' for esacpat.sh, hdexp.sh, fddup.sh and hdfs.sh"
+  printf 'cat <<${a:-"x"}\nbody\n${a:-"x"}\n' > "$plt/hdexpq.sh"
+  lint_cannot "$plt/hdexpq.sh"
+  printf 'seq 100000 | cat <(grep -q 1)\n' > "$plt/inpst2.sh"
+  lint_cannot "$plt/inpst2.sh"
+  printf 'x=$(cat <\\\n<EOF\nbody\nEOF\n)\n' > "$plt/opcont.sh"
+  lint_cannot "$plt/opcont.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
