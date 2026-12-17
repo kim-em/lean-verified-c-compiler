@@ -724,9 +724,12 @@ image as one.
   the check requires each `PT_LOAD`'s `p_align` to be a positive
   multiple of the page size, as glibc 2.34's `dl-load.c` does before it
   maps a shared object. `Elf.parseSegment` allows `p_align = 1`, and 0,
-  when the address and offset are page-congruent, but glibc refuses
-  such a library (with 0 it masks their difference with `p_align - 1`).
-  The refusal fixture covers both 1 and 0.
+  when the address and offset are page-congruent. glibc refuses
+  `p_align = 1` in a shared object. It does not refuse 0 outright: it
+  masks the difference of address and offset with `p_align - 1`, so a
+  segment with equal address and offset passes. Refusing 0 is the
+  checker's own, stricter requirement. The refusal fixture covers both
+  1 and 0.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
@@ -749,8 +752,9 @@ image as one.
   in the environment's code". `foreignCode`, the hull and the
   loaded-piece checks see only the real pieces. That changes the
   loading premises, so it is part of the D4 statement, through Kim's
-  review. A plain `gcc -shared` link, with no custom entry or return
-  label, is among the fixtures. It is loaded and run: an executable
+  review. A plain `gcc -shared -Wl,-z,now` link, with no custom entry or
+  return label, is among the fixtures (plain `gcc -shared` sets neither
+  `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). It is loaded and run: an executable
   opens it, calls an export and gets the result back, a loaded
   call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other
@@ -934,6 +938,19 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
   address of a function the library exports. Calls are unaffected.
+  The compiler's refusal covers only our units. `-Bsymbolic-functions`
+  also binds the address references of GCC-compiled units in the same
+  library: a foreign unit could return `f` to a non-PIE consumer, and
+  the comparison would then be unequal with the flag and equal without
+  it. So the shared-object check enforces the refusal for every input
+  of the final image. With the retained relocations
+  (`-Wl,--emit-relocs`, as for a PIE), it refuses every relocation whose
+  target is one of our exported functions, other than a call's
+  `R_X86_64_PLT32` or `R_X86_64_PC32` at a `call` or `jmp`: a
+  `R_X86_64_PC32` of a `lea`, `R_X86_64_64`, `R_X86_64_GOTPCREL(X)`, and
+  a dynamic `R_X86_64_RELATIVE` whose target is such a function. A
+  mixed-unit fixture, in which a GCC unit returns `&f` of our exported
+  `f`, is refused.
   Excluding canonical-PLT consumers from the guarantee was not chosen:
   the theorem would then silently fail to cover an ordinary C program.
   The GOT slice lifts the refusal by binding calls locally without
@@ -1018,10 +1035,12 @@ Each PR is reported before it starts.
    entry: a function of `Open.entriesOf` with external linkage, under
    its own name, at its checked address. It must also be a section-backed
    `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
-   load bias to it as to the entry. Every `SHN_ABS` function symbol in
-   `.dynsym` is refused, wherever its value lies. glibc does not rebase
-   it, so a fixed value outside our pieces at bias 0 could fall in them
-   at another admitted bias. One whose value equals an entry's link-time
+   load bias to it as to the entry. Every lookup-visible `SHN_ABS`
+   symbol in `.dynsym` is refused, wherever its value lies and whatever
+   its type: `STT_FUNC`, `STT_OBJECT` or `STT_NOTYPE`, all of which
+   glibc's `dlsym` resolves (`Elf.lean`'s lookup rules). glibc does not
+   rebase such a symbol, so a fixed value outside our pieces at bias 0
+   could fall in them at another admitted bias. One whose value equals an entry's link-time
    address is refused too, and a negative fixture covers it. Its
    location is not enough: glibc must also find it. The check requires
    each export to be found by the loader's lookup through the hash
@@ -1098,7 +1117,12 @@ Each PR is reported before it starts.
    checked consumer against a checked library, directly and through a
    linker script. A negative fixture links a recorded object into a
    library that the check refuses, with plain `gcc -shared` and lazy
-   binding, and the consumer link is refused.
+   binding, and the consumer link is refused. A second negative fixture
+   distinguishes a full recheck from a check of the loader flags alone.
+   It is an eager-bound recorded library, `-Wl,-z,now`, that passes the
+   loader-only checks but fails the unit-aware one: its object was
+   changed after compilation, so the replay's assembly does not match
+   the bytes. The consumer link is refused for it too.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
