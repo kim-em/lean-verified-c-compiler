@@ -1188,7 +1188,8 @@ with the concurrency statements.
   handlers by means a static scan cannot see** (CONCURRENCY.md, 2.1).
   The separate-link driver refuses foreign objects that reference the
   cancellation and cleanup symbols, `-fexceptions` cleanup builds'
-  `__gcc_personality_v0` and `__pthread_cleanup_routine` included. The
+  `__gcc_personality_v0` and `__pthread_cleanup_routine` included, and
+  glibc's legacy `_pthread_cleanup_push` family. The
   premise covers the rest: a registration reached through `dlsym` or a
   pointer built at run time, hand-written assembly with its own unwind
   tables, and C++ cleanups (destructors and `catch` blocks) run by

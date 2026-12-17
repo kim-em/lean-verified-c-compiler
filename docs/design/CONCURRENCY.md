@@ -1132,7 +1132,16 @@ since GCC drops the landing pad, and no handler runs on the unwind
 (observed). So the scan refuses a foreign object whose undefined symbols
 include `__gcc_personality_v0`, `__pthread_cleanup_routine`,
 `__pthread_register_cancel`, `__pthread_unregister_cancel` or
-`__pthread_unwind_next`, besides the six. It does not refuse
+`__pthread_unwind_next`, besides the six, and **glibc's legacy
+registration entry points** `_pthread_cleanup_push`,
+`_pthread_cleanup_pop`, `_pthread_cleanup_push_defer` and
+`_pthread_cleanup_pop_restore`, which the pinned `libc.so.6` still
+exports: a worker built by the pinned GCC 11.5 at `-O2` that calls
+`_pthread_cleanup_push` directly references none of the others, and
+`pthread_exit` runs its handler, which reads the worker's local
+(observed). `Intake` refuses a unit that references them, as it does
+the six. The rejection fixture adds a foreign object with a direct
+`_pthread_cleanup_push` reference. It does not refuse
 `_Unwind_Resume`, which every exception-enabled C++ object references
 (the coordinator's ruling). Driver tests link the `-O0 -fexceptions`
 worker and expect the refusal, and the `-O2` build as an accepted
@@ -1238,7 +1247,14 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      is invoked four more times, and the join returns 9, not the start
      routine's 7. The cap therefore applies per sequence of passes, and
      the nested `thrd_exit` result replaces the earlier one; the exact
-     contract is section 12's (round 106). A test's destructor re-arms itself every time and is
+     contract is section 12's (round 106). **The restart departs from
+     C17 and follows the pinned runtime**: 7.26.1p3 and 7.26.5.5p3 bound
+     the destructor invocations of the thread's termination, not of
+     each nested `thrd_exit`, and a destructor that writes a counter on
+     each invocation makes memory accesses C17 does not have. An
+     execution in which a `thrd_exit` from inside a destructor restarts
+     the passes is outside the C17 corollary (6.2); the round-106
+     regression checks that its execution fails that hypothesis. A test's destructor re-arms itself every time and is
      called exactly `TSS_DTOR_ITERATIONS` times; another calls `tss_get`
      before any `tss_set`, on an existing thread and on a newly spawned
      one, and expects null. A test's destructor reads
@@ -2370,8 +2386,9 @@ The contracts use them like this:
   requires null (7.22.3.1p2), so the C17 execution has no allocated
   object for that write. An execution that accesses storage returned
   by such a call is outside the C17 corollary (6.2). One that makes
-  such a call and never uses its result, or relies on no edge from it,
-  is covered as a memory-model execution, and its result is not
+  such a call is covered, as a memory-model execution, only when it
+  **both** never accesses the returned storage **and** relies on no
+  allocator edge the call enabled, and its result is not
   certified (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
   base under the contract, and `aligned_alloc(32, 96)` with a base not
   divisible by 32 is the environment's violation. **The deallocation arguments are
@@ -6341,6 +6358,10 @@ execution only under these hypotheses, each stated in 3.1:
   mutex held at depth above 1 (1.2.28): the pinned wait keeps the
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
+- no `thrd_exit` in it, called from inside a TSS destructor,
+  restarts the destructor passes (2.1), which can invoke a re-arming
+  destructor more than `TSS_DTOR_ITERATIONS` times in one thread's
+  termination, against 7.26.1p3 and 7.26.5.5p3;
 - it takes **neither reset path of 1.2.29**, whether or not a later
   `call_once` reruns the function, since a finite prefix can take a
   reset and stop before the next call: (a) a program write of
@@ -6355,7 +6376,8 @@ execution only under these hypotheses, each stated in 3.1:
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
-  2.2, or the address-sensitive, under-aligned-aggregate and 16-byte
+  2.2, covered only when the execution both never accesses the
+  returned storage and relies on no allocator edge the call enabled, or the address-sensitive, under-aligned-aggregate and 16-byte
   lock-free query answers, 6.2) is covered by it only as a
   memory-model execution, as 3.1 says, not as evidence that those
   answers conform.
@@ -6649,7 +6671,16 @@ once, which the per-thread proofs plug into:
      still holds the others), not at the lock
      acquisition, since a peer's `seq_cst` fence can run between the
      acquisition and the copy; C5c's grouped list for the lock path puts
-     its one environment step there), a `seq_cst` load at the `mov` that
+     its one environment step there, **for an operation that writes
+     the object**: a store, an exchange, or a successful
+     compare-exchange; **a failed lock-path compare-exchange is not
+     grouped there**: it writes no object byte and publishes nothing,
+     and its failure read (with its `seq_cst` point when the failure
+     order is `seq_cst`) is its own step at the `memcmp`, under the
+     locks, followed by the write-back of `*pe` as a separate pending
+     step (2.6), so a peer can read `*pe` and call `_Exit` between the
+     comparison and the write-back; the 8-byte prefix regression of 2.6
+     has a 24-byte lock-path variant), a `seq_cst` load at the `mov` that
      reads (from `mem` or from its own buffer), **a compare-exchange
      that fails with `seq_cst` failure order at its locked instruction**
      (the failed `lock cmpxchg`, inline or exact-width: a read in S,
