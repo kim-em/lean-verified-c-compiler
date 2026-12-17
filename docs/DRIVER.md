@@ -667,18 +667,19 @@ no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
 given only the target baseline, `-march=x86-64 -mtune=generic`).
 **Known restriction: a `specs` file that selects the code model by any
 other option is not supported** (the coordinator, on #187's twelfth
-review). A second probe gives gcc the invocation's own preprocessing
-options as the host preprocessing step and the alias scan get them
-(`-pthread`, `-D` and `-U`, `-include`, the dependency options, the
-profile's macros, the scan's `-M`), but none that reads a file or writes
-dependencies; if its level differs from the baseline's, the invocation
+review). Two more probes give gcc the invocation's own preprocessing
+options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
+one with the dependency options as the host preprocessing step gets
+them, one with the alias scan's `-M` instead (#187's thirteenth review),
+but none that reads a file or writes dependencies; if either level
+differs from the baseline's, the invocation
 is refused ("the host gcc's compile default depends on this
 invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`. On a stock
 GCC none of those options changes the level. A `-D` or `-U` of a PIE
 macro itself is not given (the user's apply over gcc's level, in the
 frontend as in gcc), so a `specs` file selecting by one is not detected.
 If gcc refuses a code-generation, warning or machine flag that lean-cc
-accepts as having no effect, `-mno-ibt` on GCC 11 say, the second probe
+accepts as having no effect, `-mno-ibt` on GCC 11 say, an options probe
 is run again without those, as an invocation with no host preprocessing
 step gives gcc none of them
 (`Driver.hostPieLevel`, `Driver.pieLevelArgs`, `Driver.pieLevelOf`), once per invocation

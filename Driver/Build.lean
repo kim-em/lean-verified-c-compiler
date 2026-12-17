@@ -2033,10 +2033,12 @@ def pieMacroName (v : String) : Bool :=
 checks that this invocation's options do not change the host gcc's
 compile default: those of its host preprocessing step of C (`hostCpp`:
 `hostBaseline`, the profile's macros, `profileCppArgs`, the user's
-preprocessing flags and arguments, `-std=`), and the dependency
-options (but `-MG`, which gcc takes only with `-M` or `-MM`), then `-M`,
-which the alias scan gives (`inputReads`), and a last `-MF /dev/null`, so
-that no dependency file is written (gcc writes the last `-MF`, and prints
+preprocessing flags and arguments, `-std=`), and either the dependency
+options that step gets (but `-MG`, which gcc takes only with `-M` or
+`-MM`) or, with `scan`, the alias scan's `-M` instead (`inputReads`,
+which gets no dependency option of the user's), each set probed apart
+(#187's thirteenth review), with a last `-MF /dev/null`, so that no
+dependency file is written (gcc writes the last `-MF`, and prints
 `-dM`'s macros under `-M` too). The files of `-include` and `-imacros`
 are replaced by `/dev/null`, so that none is read. Not given: the words
 forwarded unread (`-Wp,`, `-Xpreprocessor`), and the `-D` and `-U` of a
@@ -2048,7 +2050,7 @@ and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
 frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
 its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
 `c23`). -/
-def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run do
+def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : Array String := Id.run do
   let mut out : Array String := #[]
   let mut i := 0
   let ws := o.cppArgs
@@ -2065,8 +2067,10 @@ def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run d
         out := out.push a
       i := i + 1
   let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
+  let deps := if scan then #["-M", "-MF", "/dev/null"]
+    else if deps.isEmpty then #[] else deps ++ #["-MF", "/dev/null"]
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
-    deps ++ #["-M", "-MF", "/dev/null"] ++ (match o.std with
+    deps ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with
       | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
       | none => #[s!"-std={s}"]
@@ -2083,8 +2087,9 @@ the code model by some other option of the invocation (`-pthread`, a
 `-D`, `-include`, a dependency option, or the alias scan's `-M`) is an
 unsupported toolchain setup (docs/DRIVER.md, *Known restrictions*;
 docs/design/CODE-MODELS.md, section 6; the coordinator, on #187's
-twelfth review): the options probe (`pieLevelArgs`) must give the same
-level, or the invocation is refused (`pieSpecsMsg`). If gcc refuses the
+twelfth review): the options probes (`pieLevelArgs`, as the
+preprocessing step and as the alias scan) must give the same level, or
+the invocation is refused (`pieSpecsMsg`). If gcc refuses the
 options, it is retried without the code-generation, warning and machine
 flags (`pieLevelArgs o false`): lean-cc accepts some of those as having
 no effect that an older gcc does not know (`-mno-ibt` on GCC 11), and an
@@ -2094,10 +2099,11 @@ A `-D` or `-U` of a PIE macro is not seen by either probe, so a `specs`
 file selecting by one is not detected (the same restriction). -/
 def pieLevelOf (o : Options) : IO Nat := do
   let n ← hostPieLevel (hostBaseline o)
-  let w ← match ← hostPieLevel? (pieLevelArgs o) with
-    | .ok w => pure w
-    | .error _ => hostPieLevel (pieLevelArgs o false)
-  if w != n then die (pieSpecsMsg n w)
+  for scan in [false, true] do
+    let w ← match ← hostPieLevel? (pieLevelArgs o (scan := scan)) with
+      | .ok w => pure w
+      | .error _ => hostPieLevel (pieLevelArgs o false scan)
+    if w != n then die (pieSpecsMsg n w)
   return n
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and

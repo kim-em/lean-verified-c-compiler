@@ -1094,6 +1094,18 @@ theorem pie_macros : True := by
     [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
   trivial
 
+/-- Macro names as gcc reads them: after white space and comments, a
+whole C17 identifier, universal character names and UTF-8 included
+(#187's twelfth and thirteenth reviews). -/
+theorem macro_names : True := by
+  run_tac expectEq (macroOperandName "LOCAL\\u00E9") "LOCAL\\u00E9"
+  run_tac expectEq (macroOperandName "LOCAL\\U000000E9=1") "LOCAL\\U000000E9"
+  run_tac expectEq (macroOperandName "LOCALé(x)") "LOCALé"
+  run_tac expectEq (macroOperandName "LOCAL\\u00") "LOCAL"
+  run_tac expectEq (macroName " /**/__STDC_NO_THREADS__") "__STDC_NO_THREADS__"
+  run_tac expectEq (macroName "1x") "1x"
+  trivial
+
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
@@ -1112,20 +1124,24 @@ theorem pie_probes : True := by
   run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
       "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
-      "-Iinc", "-I", "-Dinc", "-M", "-MF", "/dev/null", "-std=c2x"])))
+      "-Iinc", "-I", "-Dinc", "-std=c2x"])))
   run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
       "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "__PIE__X", "-imacros", "/dev/null", "-M", "-MF", "/dev/null"])))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "__PIE__X", "-imacros", "/dev/null"])))
   run_tac (expectEq ((ok ["-c", "-D", "/**/__PIE__=1", "-D\x0c__pic__", "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY",
       "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DX=__PIC__", "-DY", "-M", "-MF", "/dev/null"])))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DX=__PIC__", "-DY"])))
   run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA", "-M", "-MF", "/dev/null"])))
-  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-M", "-MF", "/dev/null", "-std=gnu17"]))
-  -- The dependency options, but `-MG`, then the scan's `-M` and a last
-  -- `-MF /dev/null` (#187's eleventh and twelfth reviews).
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA"])))
+  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-std=gnu17"]))
+  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
+  -- (#187's eleventh review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-M", "-MF", "/dev/null"])))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null"])))
+  -- As the alias scan: its `-M`, not the user's dependency options
+  -- (#187's thirteenth review).
+  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-M", "-MF", "/dev/null"])))
   trivial
 
 theorem pthread_reentrant : True := by

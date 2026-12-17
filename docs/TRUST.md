@@ -1471,10 +1471,10 @@ error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before anything runs.
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
-build fails, it does not pass unchecked. A PIE is not: the reader and
-the check accept a supported PIE, and `lean-cc --check-image` checks one
-by hand; only the driver's own post-link check still skips an explicit
-`-pie` link, until the driver PR.)
+build fails, it does not pass unchecked. A PIE is not missed: the
+reader and the check accept a supported PIE, and the driver's post-link
+check reads one, from an explicit `-pie` or the host's default, before
+it publishes the image.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
 archive of them, assembly made by `lean-cc -S`) and linked in a later

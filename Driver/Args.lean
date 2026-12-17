@@ -492,8 +492,20 @@ def macroOperandName (v : String) : String :=
       match skip cs.length cs with
       | '/' :: '*' :: rest => go k (comment rest)
       | cs' => cs'
-  String.ofList ((go v.length v.toList).takeWhile fun c => c.isAlphanum || c == '_' || c == '$')
+  String.ofList (ident (go v.length v.toList))
 where
+  /-- The identifier at the start, C17 6.4.2.1: letters, digits, `_`,
+  GCC's `$`, other (UTF-8) characters, and universal character names
+  `\uXXXX` and `\UXXXXXXXX` (6.4.3) as written (#187's thirteenth
+  review). -/
+  ident : List Char → List Char
+  | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
+    if [a, b, c, d].all Char.isHexDigit then '\\' :: 'u' :: a :: b :: c :: d :: ident rest else []
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit then '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: ident rest else []
+  | c :: rest =>
+    if c.isAlphanum || c == '_' || c == '$' || c.toNat ≥ 0x80 then c :: ident rest else []
+  | [] => []
   comment : List Char → List Char
   | '*' :: '/' :: rest => rest
   | _ :: rest => comment rest

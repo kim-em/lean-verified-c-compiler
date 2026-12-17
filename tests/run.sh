@@ -116,6 +116,16 @@ for dir in "$root"/tests/fixtures/*/; do
   if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-z,lazy -o "$o/driver-lazy2" 2>"$o/req.err"; then fail "$name: -fvcc-require-image-check must refuse -z lazy"
   else grep -q "fvcc-require-image-check: -z lazy" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -z lazy link" \
     || fail "$name: -fvcc-require-image-check -z lazy: $(head -3 "$o/req.err")"; fi
+  # A lean-cc unit with the host gcc's plain -c object (its own default),
+  # either way round, by the driver's default link, checked (#187's
+  # thirteenth review).
+  for side in a b; do
+    if [ "$side" = a ]; then first="$fx/a.c" second="$o/gcc-b.o"; else first="$o/gcc-a.o" second="$fx/b.c"; fi
+    if "$cc" -fvcc-require-image-check "$first" "$second" -o "$o/driver-plain" 2>"$o/plain.err" && [ ! -s "$o/plain.err" ] \
+       && LC_ALL=C readelf -h "$o/driver-plain" > "$o/plain.h" && has "Type: *$host_kind" < "$o/plain.h"; then
+      check_run "$name: lean-cc links $(basename "$first") with $(basename "$second") by default, checked ($host_kind)" "$o/driver-plain"
+    else fail "$name: the driver's checked default link of $(basename "$first") and $(basename "$second"): $(head -3 "$o/plain.err")"; fi
+  done
   # A lean-cc unit with a gcc -fPIE object, either way round, linked by
   # the driver as the host's default kind and with -pie and -no-pie, and
   # checked (#187's second and seventh reviews).
@@ -309,7 +319,7 @@ pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/m.o" -o "$out/fakepie/pl")|$(prob
 pl="$pl|$(probelog "$cc" -fno-pie -nostdlib "$out/fakepie/m.c" -o "$out/fakepie/pl")|$(probelog "$cc" "$out/fakepie/gm.o" -o "$out/fakepie/pl")"
 pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/m.o")|$(probelog "$cc" "$out/fakepie/m.o" -o "$out/fakepie/pl")"
 pl="$pl|$(probelog "$cc" -fsyntax-only -fpie "$out/fakepie/s.c")"  # a code-model flag: no probe (#187's ninth review)
-want="|||||||||level level |||"
+want="|||||||||level level level |||"
 if [ "$pl" = "$want" ]; then
   pass "code model: each probe runs only for an invocation that uses its default"
 else fail "code model: the probes run ('$pl', want '$want')"; fi
@@ -326,12 +336,17 @@ printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nin
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
 cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"
 specs_ok=1
-for sel in "-pthread|-pthread" "-DSELECT_PIE=__PIE__|-DSELECT_PIE=__PIE__" "-include|-include $out/fakepie/pt/one.keep" \
-           "-MD|-MD -MF $out/fakepie/pt/sp.d" "-D__STDC_NO_THREADS__=1|" "-M|"; do
-  word=${sel%%|*}; opts=${sel#*|}
+for k in 0 1 2 3 4 5; do
+  case $k in
+    0) word=-pthread opts=(-pthread) ;;
+    1) word=-DSELECT_PIE=__PIE__ opts=(-DSELECT_PIE=__PIE__) ;;
+    2) word=-include opts=(-include "$out/fakepie/pt/one.keep") ;;
+    3) word=-MD opts=(-MD -MF "$out/fakepie/pt/sp.d") ;;
+    4) word=-D__STDC_NO_THREADS__=1 opts=() ;;
+    5) word=-M opts=() ;;
+  esac
   rm -f "$out/fakepie/pt/sp.o" "$out/fakepie/pt/sp.d" "$out/fakepie/pt/sp.json"
-  # shellcheck disable=SC2086
-  if FAKE_SEL_PIE=$word fp -no-pie "$cc" $opts -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
+  if FAKE_SEL_PIE=$word fp -no-pie "$cc" "${opts[@]}" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
        --time-report="$out/fakepie/pt/one.h" 2>"$out/fakepie/err" \
      || ! has 'depends on this invocation.s options' < "$out/fakepie/err" \
      || [ -e "$out/fakepie/pt/sp.o" ] || [ -e "$out/fakepie/pt/sp.d" ] || ! cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
@@ -374,6 +389,20 @@ if "$cc" -E -U__STDC_NO_THREADS__ "$out/fakepie/pt/nt.c" -o "$out/fakepie/pt/nt.
    && grep -q 'int u;' "$out/fakepie/pt/nt.i"; then
   pass "code model: the alias scan puts the profile's macros before the user's -U, as the preprocessing pass does"
 else fail "code model: the alias scan and -U of a profile macro: $(head -3 "$out/fakepie/err")"; fi
+#     A -U names the whole identifier gcc reads, a universal character
+#     name or UTF-8 letter included, and the protected-macro checks see
+#     that name (#187's thirteenth review): -U 'LOCALé' leaves LOCAL
+#     defined, in lean-cc as in gcc, and -U ' /**/__STDC_NO_THREADS__' is
+#     refused as -U __STDC_NO_THREADS__ is.
+printf '#ifndef LOCAL\n#error LOCAL\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/ucn.c"
+if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>"$out/fakepie/err" \
+   && gcc -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && "$cc" -std=c17 -DLOCAL=3 -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && gcc -std=c17 -DLOCAL=3 -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
+   && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), and a spelled-out -U of a profile macro is refused"
+else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
 #     is written, with a note, over the source or a header it includes
@@ -1057,7 +1086,7 @@ chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
 #     on PR 61), so that a count of one is not a build that stopped early.
 rm -f "$sl/cnt/foo.o" "$sl/cnt/u.map" "$sl/cnt/t.json" "$sl/cnt/app"
 PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)
-[ "$rc" -eq 0 ] && [ -s "$sl/cnt/foo.o" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once (and its code model once)" \
+[ "$rc" -eq 0 ] && [ -s "$sl/cnt/foo.o" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 3 ] && pass "separate link: a plain -c asks gcc -### for its plan once (and its code model three times: the baseline, the preprocessing step's options, the alias scan's)" \
   || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 rm -f "$sl/cnt/log"
 PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)

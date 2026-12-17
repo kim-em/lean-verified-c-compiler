@@ -95,9 +95,13 @@ namespace Driver
 open CFrontend
 
 /-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
-a `-U` argument. -/
+a `-U` argument, as gcc reads it (`macroOperandName`: `-U ' /**/N'`
+names `N`, so that the checks of protected macros see the name the
+frontend applies; #187's thirteenth review), or the text before any `=`
+or `(` when it names none. -/
 def macroName (arg : String) : String :=
-  String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(')
+  let n := macroOperandName arg
+  if n.isEmpty then String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(') else n
 
 /-- The macros that the frontend's force-included header
 (`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
