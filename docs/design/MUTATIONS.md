@@ -5274,7 +5274,9 @@ eighth `elf-tls-sym-abs` and `elf-tls-sym-object`; the ninth
 `elf-tls-sec-type` to `elf-tls-dynsym-section`, and `elf-tbss-dso`'s
 hunk became the thread-local sections'; the eleventh split
 `elf-tls-file-tables` (now the section-header table's) into
-`elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`. `m6-nobits-empty` and
+`elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`;
+the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
+`elf-tls-mapped-once` to `elf-tls-align-zero`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks.
 
@@ -5313,7 +5315,7 @@ exclusion in their hunks.
 | `elf-tls-sym-object` | Elf | File.tlsErrors: an ordinary symbol may be defined in a thread-local section | ElfTests `tls_inside` | none |
 | `elf-tls-dynsym-object` | Elf | File.tlsErrors: an ordinary dynamic symbol may be defined in a thread-local section | ElfTests `tls_inside` | none |
 | `elf-tls-readaddr` | Elf | File.readAddr: a field may be read from the TLS initialization image | ElfTests `tls_inside` | none |
-| `elf-tls-sec-type` | Elf | File.tlsErrors: a thread-local section may be a table (not SHT_PROGBITS or SHT_NOBITS) | ElfTests `tls_sections` | none |
+| `elf-tls-sec-type` | Elf | parse: a thread-local section may be a table (not SHT_PROGBITS or SHT_NOBITS) | ElfTests `tls_sections` | none |
 | `elf-tls-sec-exec` | Elf | File.tlsErrors: a thread-local section may be executable | ElfTests `tls_sections` | none |
 | `elf-tls-sec-meet` | Elf | File.tlsErrors: two thread-local sections may share bytes of the TLS block | ElfTests `tls_sections` | none |
 | `elf-tls-sec-meet-adjacent` | Elf | File.tlsErrors: adjacent thread-local sections are taken to meet | ElfTests `tls_sections` | none |
@@ -5329,6 +5331,14 @@ exclusion in their hunks.
 | `elf-tls-sym-value-end` | Elf | File.tlsErrors: a size-0 symbol just past the initialization image is taken to label it | ElfTests `tls_sym_value` | none |
 | `elf-tls-dynsym-value` | Elf | File.tlsErrors: a dynamic definition may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | none |
 | `elf-tls-dynsym-section` | Elf | File.tlsErrors: a dynamic section symbol may be in a thread-local section | ElfTests `tls_sym_value` | none |
+| `elf-tls-mapped-once` | Elf | File.tlsErrors: a second loadable segment may map the initialization image's file bytes at another address | ElfTests `tls_meets` | none |
+| `elf-tls-file-null` | Elf | File.tlsErrors: an allocated SHT_NULL entry's contents may be the initialization image's file bytes | ElfTests `tls_meets` | none |
+| `elf-tls-sec-meet-empty` | Elf | File.tlsErrors: an empty thread-local section inside another is taken to meet it | ElfTests `tls_sections` | none |
+| `elf-tls-meets-empty` | Elf | File.tlsErrors: an empty allocated section inside the initialization image is taken to meet it | ElfTests `tls_meets` | none |
+| `elf-tls-file-empty` | Elf | File.tlsErrors: an empty file range inside the initialization image's is taken to meet it | ElfTests `tls_meets` | none |
+| `elf-tls-addr-segment-empty` | Elf | File.tlsErrors: a program header with no bytes inside the initialization image is taken to meet it | ElfTests `tls_meets` | none |
+| `elf-tls-sym-value-size` | Elf | File.tlsErrors: a size-0 symbol at the initialization image's first byte labels none of it | ElfTests `tls_sym_value` | none |
+| `elf-tls-align-zero` | Elf | File.tlsErrors: PT_TLS's p_align may be 0 (the gABI's none, which the profile refuses) | ElfTests `tls_align` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | none (the reader refuses such an anchor first) |
 
 ## The ABI relation's C side (decision 50, PR C1)

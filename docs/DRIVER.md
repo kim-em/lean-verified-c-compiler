@@ -476,17 +476,20 @@ otherwise `lean-cc` fails listing every problem:
 * in either link, another object's thread-local storage is accepted
   (issue #290, item 2): a foreign object compiled with `_Thread_local`
   data (gcc's, or the Lean runtime's in a Lake executable) gives the
-  image one `PT_TLS` segment and its thread-local sections (`.tdata`,
-  `.tbss`, either possibly absent or empty). On top of the image's other
+  image one `PT_TLS` segment and its thread-local sections (`.tdata`
+  within its initialization image, `.tbss` within its zero-filled range,
+  either possibly absent or empty). On top of the image's other
   checks, which still apply, the TLS-specific restrictions are (*Foreign
   thread-local storage* in `VerifiedCC/Target/Elf.lean`, which lists
   them all; docs/TRUST.md): one `PT_TLS`, its `p_align` a power of two
   at most 4096 that `p_vaddr` and `p_offset` are congruent modulo, its
   `p_memsz` at most `2 ^ 32`; its initialization image, if not empty,
-  bytes of one readable, not executable, loadable segment sharing no
-  byte (by address or by file offset) with another section, the
-  loader's relocation-time metadata (the ranges `loaderMetaWith` lists),
-  other program headers' bytes or the file's headers; every thread-local section data inside `PT_TLS`, none
+  bytes that one readable, not executable, loadable segment maps (and
+  no other), sharing no byte (by address or by file offset) with a
+  section that is not thread-local, the loader's relocation-time
+  metadata (the ranges `loaderMetaWith` lists), the bytes of a program
+  header other than a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK` or
+  `PT_GNU_RELRO`, or the file's headers; every thread-local section data inside `PT_TLS`, none
   without one; and no symbol of the view, and no piece of our units, in
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS
@@ -494,10 +497,10 @@ otherwise `lean-cc` fails listing every problem:
   to) stay refused, and so do a thread-local definition and every use of
   a thread-local object in a unit lean-cc compiles (`slice.global`; an
   unused `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
-  freestanding startup (`-nostdlib`, `Driver.startupAsm`) sets up no
-  TLS block, so a foreign object there that uses its thread-local
-  storage would fault, and the check, which does not model the startup's
-  TLS set-up, still passes such a link.
+  freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
+  unset, so a foreign object's access to its thread-local storage
+  before anything sets it up can fault, and the image check, which does
+  not model TLS set-up, can pass such a link.
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it

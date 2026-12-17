@@ -1753,9 +1753,9 @@ definition, and every use of a thread-local object, at intake
 (`slice.global`; an unused `extern _Thread_local` declaration, which
 needs no object, passes; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
-image has a `PT_TLS` segment and thread-local sections: its
-initialization image `.tdata` and its zero-filled tail `.tbss`, either
-of which may be absent or empty. The reader refuses such an image unless
+image has a `PT_TLS` segment and thread-local sections: `.tdata` within
+its initialization image and `.tbss` within its zero-filled range,
+either of which may be absent or empty. The reader refuses such an image unless
 it meets these rules (`Elf.File.tlsErrors`; *Foreign thread-local
 storage* in `Target/Elf.lean`, which lists them); meeting them removes
 only the TLS-specific refusal, and the image's other checks (its pieces
@@ -1768,21 +1768,25 @@ whether it passes:
   conservative profile, so that the loader's layout arithmetic for the
   static TLS cannot overflow);
 - its initialization image `[p_vaddr, p_vaddr + p_filesz)`, if not
-  empty, mapped from the file, readable, at `p_vaddr` by one loadable
-  segment, not at address 0 (glibc takes a null image for none), and
-  sharing no byte the reader or the loader reads: by address, none of
-  the loader's metadata (`Elf.File.loaderMetaWith`: the ranges the loader
-  reads while it applies the relocations, which it lists, with
-  `PT_INTERP`'s `p_filesz` bytes, the interpreter's name; the
+  empty, mapped from the file at `p_vaddr` by one readable loadable
+  segment that is not executable (`PF_X`), its file bytes mapped by no
+  other loadable segment, not at address 0 (glibc takes a null image for
+  none), and sharing no byte the reader or the loader reads: by address,
+  none of the loader's metadata (`Elf.File.loaderMetaWith`: the ranges
+  the loader reads while it applies the relocations, which it lists,
+  with `PT_INTERP`'s `p_filesz` bytes, the interpreter's name; the
   program-header table included; ranges read later, such as
-  `DT_INIT_ARRAY`'s, are ordinary sections'), no other allocated section, and no
-  program header's bytes but a loadable one's, `PT_GNU_STACK`'s or
-  `PT_GNU_RELRO`'s; by file offset, not the file header, the program-
-  or section-header table, another section's contents or such a program
-  header's;
+  `DT_INIT_ARRAY`'s, are not listed: in GNU ld's layout they are
+  ordinary sections, and what the startup reads there is the
+  environment's, *The dynamic loader* above), no section that is not
+  thread-local, and no program header's bytes but those of a `PT_NULL`,
+  a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO`; by file offset, not
+  the file header, the program- or section-header table, another
+  section's contents or such a program header's;
 - every thread-local section allocated, `SHT_PROGBITS` or `SHT_NOBITS`
-  and not executable, inside `PT_TLS` (`.tdata` in the image at the
-  file offset `PT_TLS` maps to its address, `.tbss` in the tail), its
+  and not executable, inside `PT_TLS` (a `.tdata` within the image at
+  the file offset `PT_TLS` maps to its address, a `.tbss` within the
+  zero-filled range), its
   alignment (0 or a power of two) at most `p_align` and met by its
   address, no two of them sharing bytes of the TLS block, and none
   without a `PT_TLS`;

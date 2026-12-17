@@ -28,8 +28,8 @@ used.
   bias 0; *Position-independent executables* below); no shared objects
   (milestone 6's PIC slice), no indirect-function (`STT_GNU_IFUNC`)
   symbols; thread-local storage only another object's, at most one
-  `PT_TLS` whose initialization image meets no other section, its
-  `.tbss` and thread-local symbols left out (*Foreign thread-local
+  `PT_TLS` whose initialization image is disjoint from every section
+  that is not thread-local, its `.tbss` and thread-local symbols left out (*Foreign thread-local
   storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
   table, as the loader's zero-filling assumes, and do not overlap, even
@@ -563,6 +563,11 @@ def parse (b : ByteArray) : R File := do
   if h.phnum > 0 then need b "the program header table" h.phoff (56 * h.phnum)
   let segments ← (List.range h.phnum).mapM (parseSegment b h)
   let sections ← parseSections b h
+  -- A thread-local section is data (*Foreign thread-local storage*):
+  -- refused here, before any section is read as a table by its type.
+  for s in sections do
+    if s.flags &&& SHF_TLS != 0 && s.type != SHT_PROGBITS && s.type != SHT_NOBITS then
+      throw (.badSection s.index s!"thread-local section {s.name}: type {s.type} is not SHT_PROGBITS or SHT_NOBITS")
   let symtabs := sections.filter (·.type == SHT_SYMTAB)
   if symtabs.length > 1 then throw (.unsupported "more than one SHT_SYMTAB section")
   let symbols ← match symtabs with
@@ -904,27 +909,34 @@ each refusal names its program or section header, or its symbol):
   a nonzero residue; glibc keeps it in every thread's block); a conservative profile of sizes, so that the loader's
   layout arithmetic cannot overflow: `p_align` at most the page
   (`tlsAlignMax`), `p_memsz` at most `2 ^ 32` (`tlsSizeMax`);
-* the initialization image, if not empty, mapped from the file, readable,
-  at `p_vaddr` by one loadable segment (`p_offset` the file offset that
-  segment maps there), so its bytes are the image's, not at address 0
-  (glibc takes a null image for none, so a PIE's would be copied from 0),
-  and sharing no byte the reader or the loader reads: by address, none
-  of the loader's metadata (`loaderMetaWith`: the ranges it reads while
-  it applies the relocations, which it lists, among them the
-  program-header table at `AT_PHDR` and the interpreter's name,
-  `p_filesz` bytes at `PT_INTERP`'s address; not, say, the
-  `DT_INIT_ARRAY` range the environment's startup reads later, which
-  is an ordinary section's), no other allocated section, and no program header's
-  bytes but a loadable one's, `PT_GNU_STACK`'s or `PT_GNU_RELRO`'s (a
-  note, `PT_GNU_PROPERTY`, `PT_DYNAMIC`, ...); by file offset, not the
-  file header, the program-header or section-header table, another
-  section's contents (allocated or not) or such a program header's;
+* the initialization image, if not empty, mapped from the file, readable
+  and not executable, at `p_vaddr` by one loadable segment (`p_offset`
+  the file offset that segment maps there), and its file bytes mapped by
+  no other loadable segment, so its bytes are the image's and are read
+  by address only there; not at address 0 (glibc takes a null image for
+  none, so a PIE's would be copied from 0); and sharing no byte the
+  reader or the loader reads: by address, none of the loader's metadata
+  (`loaderMetaWith`: the ranges it reads while it applies the
+  relocations, which it lists, among them the program-header table at
+  `AT_PHDR` and the interpreter's name, `p_filesz` bytes at
+  `PT_INTERP`'s address; ranges read later, such as `DT_INIT_ARRAY`'s,
+  are not listed: in GNU ld's layout they are ordinary sections, which
+  the image must not meet, and what the startup reads there is the
+  environment's, docs/TRUST.md, *The dynamic loader*), no section that
+  is not thread-local, and no program header's bytes but those of a
+  `PT_NULL`, a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO` (a note,
+  `PT_GNU_PROPERTY`, `PT_DYNAMIC`, ...); by file offset, not the file
+  header, the program-header or section-header table, another section's
+  contents (allocated or not, an allocated `SHT_NULL` entry included)
+  or such a program header's;
 * every thread-local section (`SHF_TLS`) allocated, data
-  (`SHT_PROGBITS` or `SHT_NOBITS`, not executable: no code, string,
-  symbol or relocation table, or note) and inside `PT_TLS`: one with
-  contents (`.tdata`) in the initialization image, at the file offset
-  `PT_TLS` maps there, a `SHT_NOBITS` one (`.tbss`) in the zero-filled
-  tail `[p_vaddr + p_filesz, p_vaddr + p_memsz)`, each with its
+  (`SHT_PROGBITS` or `SHT_NOBITS`, which `parse` checks before reading
+  any section as a table by its type; not executable) and inside
+  `PT_TLS`: one with contents (a `.tdata`; there may be several) within
+  the initialization image, at the file offset `PT_TLS` maps there, a
+  `SHT_NOBITS` one (a `.tbss`) within the zero-filled range
+  `[p_vaddr + p_filesz, p_vaddr + p_memsz)` (which may also hold
+  padding before it), each with its
   alignment (`sh_addralign`, 0 or a power of two) at most `p_align` and
   met by its address, so met in every thread's copy, and no two of them
   sharing bytes of the block; no thread-local section without a
@@ -972,10 +984,8 @@ def tlsErrors : R Unit := do
   for s in f.sections do
     if s.flags &&& SHF_TLS != 0 && !s.alloc then
       throw (.badSection s.index s!"thread-local section {s.name} is not allocated (SHF_ALLOC)")
-    -- Data only: no thread-local section is code, or a table the reader
-    -- reads (a string or symbol table, a note, relocations).
-    if s.tls && s.type != SHT_PROGBITS && !s.nobits then
-      throw (.badSection s.index s!"thread-local section {s.name}: type {s.type} is not SHT_PROGBITS or SHT_NOBITS")
+    -- Data only: no thread-local section is code (nor a table the reader
+    -- reads, which `parse` refuses).
     if s.tls && s.exec then
       throw (.badSection s.index s!"thread-local section {s.name} is executable (SHF_EXECINSTR)")
   match f.tlsSegs with
@@ -1048,8 +1058,14 @@ def tlsErrors : R Unit := do
       let meets (a n : Nat) : Bool := n > 0 && a < fe && fo < a + n
       if meets 0 64 || meets f.header.phoff (56 * f.header.phnum) || meets f.header.shoff (64 * f.header.shnum) then
         throw (.badSegment g.index s!"PT_TLS: its initialization image's file bytes [{hex fo}, {hex fe}) meet the file header or a header table")
+      -- Mapped once: no other loadable segment maps these file bytes (at
+      -- another address, where a read by address, such as the
+      -- interpreter's name, would meet them).
+      for l in f.loads do
+        if meets l.offset l.filesz && !(l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz && fo == l.offset + (lo - l.vaddr)) then
+          throw (.badSegment l.index s!"loadable segment {l.index} maps PT_TLS's initialization image's file bytes [{hex fo}, {hex fe}) at another address")
       for s in f.sections do
-        if !s.tls && !s.nobits && s.type != 0 && meets s.offset s.size then
+        if !s.tls && !s.nobits && (s.type != 0 || s.alloc) && meets s.offset s.size then
           throw (.badSection s.index s!"section {s.name}'s file bytes meet PT_TLS's initialization image's [{hex fo}, {hex fe})")
       for h in f.segments do
         if ![0, PT_LOAD, PT_TLS, PT_GNU_STACK, PT_GNU_RELRO].contains h.type &&

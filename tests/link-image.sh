@@ -615,7 +615,7 @@ else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err
 # Foreign thread-local storage (issue #290, item 2; Target/Elf.lean,
 # *Foreign thread-local storage*): addr-data's units linked with gcc's
 # tls.c, whose _Thread_local objects give the image a PT_TLS, a .tdata
-# (with a relative relocation) and a .tbss whose addresses ld gives to
+# (with a relative relocation in the PIE) and a .tbss whose addresses ld gives to
 # the next section too. As a PIE, as a non-PIE and through the driver,
 # the image passes and runs; each malformed PT_TLS, and each of our
 # pieces or symbols made thread-local, is refused for its reason.
@@ -652,6 +652,10 @@ else fail "the foreign-TLS non-PIE must pass and run: $(head -5 "$out/err")"; fi
 if "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv" 2>"$out/err" && tlsrun "$out/tlsdrv" && tls_ran; then
   pass "-fvcc-require-image-check: a link with a foreign object's thread-local storage is checked (and runs)"
 else fail "the driver's foreign-TLS link must be checked and run: $(head -5 "$out/err")"; fi
+# The same link with a disassembler that cannot run: the driver's image
+# check ran, so the link fails for it.
+reject "the driver's foreign-TLS link runs the image check" "independent disassembler: cannot run /nonexistent/objdump" \
+  env VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv-noobj"
 # A .tbss aligned to 64 after a 4-byte .tdata: PT_TLS's p_align is 64,
 # and the run checks the main thread's copy (status 95 otherwise) and
 # leaves its mark.
@@ -673,19 +677,30 @@ unset VCC_TLS_MARK
 # tlsdup turns into a second PT_TLS) index in the program-header table,
 # .comment's and .tdata's in the section-header table.
 phidx() { awk -v t="$1" '/^Program Headers:/ { p = 1; next } p && /^ *$/ { exit } p && /^  [A-Z]/ && $1 != "Type" { if ($1 == t) { print n; exit } n++ }' "$out/tls.l"; }
-# reject with a second fixed string the diagnostic must also contain.
+# reject, with a second fixed string the diagnostic must also contain
+# (one verdict per case).
 reject_at() {
   local name=$1 want=$2 also=$3; shift 3
-  reject "$name" "$want" "$@"
-  grep -qF -- "$also" "$out/err" || fail "$name: the diagnostic lacks '$also': $(head -3 "$out/err")"
+  if "$@" 2>"$out/err" >/dev/null; then fail "$name: accepted"
+  elif grep -qF -- "$want" "$out/err" && grep -qF -- "$also" "$out/err"; then pass "$name: rejected ($want ... $also)"
+  else fail "$name: wrong reason: $(head -3 "$out/err")"; fi
 }
 shidx() { LC_ALL=C readelf -SW "$out/tlspie" | sed -n "s/^ *\[ *\([0-9]*\)\] $1 .*/\1/p"; }
 tph=$(phidx TLS); sph=$(phidx GNU_STACK); csh=$(shidx .comment); dsh=$(shidx .tdata)
 [ -n "$tph" ] && [ -n "$sph" ] && [ -n "$csh" ] && [ -n "$dsh" ] || fail "the foreign-TLS PIE's header indices ($tph, $sph, $csh, $dsh)"
-# The check does not read the initialization image: tls_count's
-# initializer (offset 0x10 of .tdata, not relocated) changed, it passes
-# as before (the run, whose constructor checks the value, is not made).
-if corrupt_from tlspie tls-byte secbyte .tdata 0x10 && checka "$out/tls-byte" 2>"$out/err"; then
+# The check does not read the initialization image: a byte of
+# tls_count's initializer changed, it passes as before (the run, whose
+# constructor checks the value, is not made). The byte's offset in .tdata
+# is read from the linked symbol (its TLS-block offset) and PT_TLS, and
+# must be in .tdata and in no dynamic relocation's field.
+tcv=$(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_count" && $4 == "TLS" { print $2; exit }')
+tlv=$(awk '$1 == "TLS" { print $3 }' "$out/tls.l")
+read -r tda tdz < <(awk '$1 == ".tdata" { print $3, $5 }' "$out/tls.s")
+tco=$(( 16#${tlv#0x} + 16#$tcv - 16#$tda ))
+if [ -z "$tcv" ] || (( tco < 0 || tco + 4 > 16#$tdz )) \
+  || LC_ALL=C readelf -rW "$out/tlspie" | awk -v a=$(( 16#$tda + tco )) '$1 ~ /^[0-9a-f]+$/ { o = strtonum("0x" $1); if (o < a + 4 && a < o + 8) f = 1 } END { exit !f }'; then
+  fail "tls_count's initializer is not a byte of .tdata outside every relocation field ($tcv, $tco)"
+elif corrupt_from tlspie tls-byte secbyte .tdata $tco && checka "$out/tls-byte" 2>"$out/err"; then
   pass "a PIE whose TLS initializer byte changed passes as before"
 else fail "a changed TLS initializer byte must not change the check's answer: $(head -5 "$out/err")"; fi
 corrupt_from tlspie tls-dup tlsdup \
@@ -715,8 +730,15 @@ corrupt_from tlspie tls-sym symtype table 6 \
 corrupt_from tls-sym tls-sym2 symsec table .tdata \
   && reject "our symbol table made STT_TLS in .tdata (its st_value still table's address, which the check must not take as one)" 'ImageError.symbol "table"' checka "$out/tls-sym2"
 printf '_Thread_local int own = 1;\nint main(void) { return own; }\n' > "$out/owntls.c"
-reject "_Thread_local in a unit of ours" "thread-local storage is a later slice" "$cc" -c "$out/owntls.c" -o "$out/owntls.o"
-grep -qF "[slice.global]" "$out/err" || fail "_Thread_local in a unit of ours: not refused at slice.global: $(head -3 "$out/err")"
+reject_at "_Thread_local defined in a unit of ours" "thread-local storage is a later slice" "[slice.global]" "$cc" -c "$out/owntls.c" -o "$out/owntls.o"
+# A use of a thread-local object declared, not defined, in the unit is
+# refused too; an unused declaration, which needs no object (C17 6.9p5),
+# passes.
+printf 'extern _Thread_local int own;\nint main(void) { return own; }\n' > "$out/owntls-use.c"
+reject_at "a thread-local object used, not defined, in a unit of ours" "thread-local storage is a later slice" "[slice.global]" "$cc" -c "$out/owntls-use.c" -o "$out/owntls-use.o"
+printf 'extern _Thread_local int own;\nint main(void) { return 0; }\n' > "$out/owntls-decl.c"
+if "$cc" -c "$out/owntls-decl.c" -o "$out/owntls-decl.o" 2>"$out/err"; then pass "an unused extern _Thread_local declaration in a unit of ours passes"
+else fail "an unused extern _Thread_local declaration must pass: $(head -3 "$out/err")"; fi
 # Without --emit-relocs (#169's third review): no retained relocations,
 # so the check reads our address words from the bytes and the relative
 # relocations alone; it passes silently and runs, and a changed addend

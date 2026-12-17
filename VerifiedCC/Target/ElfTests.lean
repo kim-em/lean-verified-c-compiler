@@ -210,6 +210,7 @@ structure Spec where
   dataName : Nat := 7
   textFlags : Nat := 6
   dataSize : Nat := 8
+  dataType : Nat := 1
   dataAlign : Nat := 1
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
@@ -238,7 +239,7 @@ def elf (sp : Spec := {}) : ByteArray :=
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
   let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
-  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
+  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName sp.dataType sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
     shdr 28 2 0 0 0x280 symtab.length 6 2 24 ++ shdr 36 3 0 0 0x2e0 strtab.length
   let bs := pad (pad (pad (pad (pad (pad (ehdr ++ phdrs) 0x100 ++ [0xc3, 0x90, 0x90, 0x90]) 0x200 ++
@@ -1892,14 +1893,15 @@ def tbssSec : Elf.Section :=
   { ImageTests.sec0 with index := 7, name := ".tbss", type := 8, flags := 0x403, addr := 0x401208, offset := 0x208, size := 8 }
 
 def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List Elf.Segment := [])
-    (tbss : Elf.Section → Elf.Section := id) (sp : Spec := {}) (xAt : Option Nat := some 8) : Elf.File :=
+    (tbss : Elf.Section → Elf.Section := id) (sp : Spec := {}) (xAt : Option Nat := some 8)
+    (withTbss : Bool := true) : Elf.File :=
   match Elf.parse (elf sp) with
   | .ok f =>
     { f with
       header := { f.header with phnum := 3 + extra.length }
       segments := f.segments ++ [g] ++ extra
       sections := f.sections.map (fun s => if s.index == 2 then { s with name := ".tdata", flags := tdataFlags } else s) ++
-        [tbss tbssSec]
+        (if withTbss then [tbss tbssSec] else [])
       symbols := (f.symbols.filter fun y => y.name != "x" || xAt.isSome).map fun y =>
         if y.name == "x" then { y with type := 6, value := xAt.getD 8, shndx := 7 }
         else if y.shndx == 2 && tdataFlags &&& 0x400 != 0 then { y with type := 6, value := y.value - 0x401200 } else y }
@@ -1983,9 +1985,10 @@ theorem tls_align : True := by
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))
   -- The accepted endpoints: `p_memsz` `2 ^ 32`, and `p_filesz = p_memsz`
-  -- (no zero-filled tail, an empty `.tbss` at its end).
+  -- (no zero-filled tail: an empty `.tbss` at its end, or none).
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 })) none
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (tbss := fun s => { s with size := 0 }) (xAt := none))) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (withTbss := false) (xAt := none))) none
   -- A thread-local section asking for more than `p_align`, or whose
   -- address does not meet its alignment.
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
@@ -2083,6 +2086,16 @@ theorem tls_meets : True := by
     (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
   run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e553, vaddr := 0x401204, offset := 0x900, filesz := 4, memsz := 4 }])))
     (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
+  -- Empty ranges inside it meet nothing: an allocated section, a note.
+  run_tac expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".e", type := 1, flags := 2, addr := 0x401204, offset := 0x204, size := 0 }] }) none
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x401204, offset := 0x204, filesz := 0, memsz := 0 }]))) none
+  -- An allocated `SHT_NULL` entry with contents is no exception.
+  run_tac (expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".null", type := 0, flags := 2, addr := 0x500000, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "section .null's file bytes meet PT_TLS's initialization image's [0x200, 0x208)")))
+  -- A second loadable segment mapping its file bytes at another address
+  -- (where the interpreter's name, read by address, could be).
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 1, flags := 4, vaddr := 0x500200, offset := 0x200, filesz := 8, memsz := 8 }])))
+    (some (.badSegment 3 "loadable segment 3 maps PT_TLS's initialization image's file bytes [0x200, 0x208) at another address")))
   -- `PT_GNU_RELRO` over it (as `ld` lays it out) reads none of its bytes.
   run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e552, filesz := 8, memsz := 8 }]))) none
   trivial
@@ -2093,6 +2106,11 @@ a thread-local section, a section symbol included. -/
 theorem tls_sym_value : True := by
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401204, size := 4 } else y })
     (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- Size 0 at its first byte (taken as one byte), in either table.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401200, size := 0 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x401200, size := 0 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
   -- Entering it from below; ending where it starts (no byte of it).
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x4011fc, size := 8 } else y })
     (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
@@ -2110,12 +2128,17 @@ theorem tls_sym_value : True := by
 /-- Thread-local sections are data (`SHT_PROGBITS` or `SHT_NOBITS`, not
 executable), and no two of them share bytes of the TLS block. -/
 theorem tls_sections : True := by
-  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with type := 7 }))) (some (.badSection 7 "thread-local section .tbss: type 7 is not SHT_PROGBITS or SHT_NOBITS"))
+  -- Refused as the parser reads the section headers, before a
+  -- thread-local `SHT_REL`, symbol table or note is read by its type.
+  run_tac (expectEq ([9, 2, 7].map fun t => match Elf.parse (elf { dataType := t, dataFlags := 0x403 }) with | .error e => some e | .ok _ => none)
+    ([9, 2, 7].map fun t => some (.badSection 2 s!"thread-local section .data: type {t} is not SHT_PROGBITS or SHT_NOBITS")))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 0x407))) (some (.badSection 2 "thread-local section .tdata is executable (SHF_EXECINSTR)"))
   run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x40120c, size := 4 }] })
     (some (.badSection 8 "thread-local section .tbss2 meets the thread-local section .tbss (section header 7)")))
   run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tdata2", type := 1, addr := 0x401204, offset := 0x204, size := 4 }] })
     (some (.badSection 8 "thread-local section .tdata2 meets the thread-local section .tdata (section header 2)")))
+  -- An empty thread-local section inside `.tdata` meets nothing.
+  run_tac expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tdata.e", type := 1, addr := 0x401204, offset := 0x204, size := 0 }] }) none
   -- Adjacent ones do not meet.
   run_tac expectEq (tlsErr (let f := tlsF { tlsSeg with memsz := 20 }; { f with sections := f.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x401210, size := 4 }] })) none
   trivial
