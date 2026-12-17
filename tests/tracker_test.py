@@ -608,6 +608,16 @@ try:
     check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
           gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
+    # The floats demo's refusals (mandel.c, as lean-cc gives them): a
+    # floating type, and a floating comparison whose message names no type.
+    # Both are floats, so the program is floats' only-blocker witness, not
+    # also blocked by aggregates.
+    wflt_ = dict(refused_("w-flt"), diagnostics=[
+        dict(code="slice.type", message="'zr' in 'escape' has type 'double', outside the slice", repeats=1),
+        dict(code="slice.expr", message="a comparison outside integer and pointer comparison", repeats=1)])
+    _, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
+    check("analyse: a floating type and an untyped floating comparison make floats the only blocker",
+          wstf_["floats"]["only"] == {"w-flt"} and wstf_["aggregates"]["programs"] == set())
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)

@@ -391,7 +391,12 @@ initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
 and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
 `putchar`. Each header says which unblocker it is for; that the observed
 set is that one alone is checked on the page, not by the tests, which do
-not run lean-cc. The rows keep their order. A reason is a diagnostic
+not run lean-cc.
+Some intake refusals name no type although only a floating one is
+refused: without the floats flag, a comparison, an arithmetic operator or
+a unary operator outside the integer (and, for comparisons, pointer) kinds
+(`Slice.lean`, `checkExpr`). A rule sends these to `floats`, not to the
+`slice.expr` catch-all, `aggregates`. The rows keep their order. A reason is a diagnostic
 code with its message, with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
