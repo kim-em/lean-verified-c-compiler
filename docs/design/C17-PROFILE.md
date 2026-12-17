@@ -19,8 +19,8 @@ Inputs:
 - C17 (N2176), cited, like docs/C-SEMANTICS.md, by N1570's clause and
   paragraph numbers (N2176 numbers some differently: N1570's 6.7.3p6
   and p9 are its p7 and p10), except where docs/C-SEMANTICS.md's
-  opening lists a C17 number (7.17.7.4p2 here is C17's, which compares
-  memory contents; N1570's p2 compares values);
+  opening lists a C17 number (7.17.7.4p3 here is C17's, which compares
+  memory contents; N1570's p3 compares values);
 - #162 (a non-volatile access to a volatile byte is undefined), merged
   into main as e42e9e881: its volatile ranges, its documented
   stricter-than-C cases (unreachable through the intake) and c17-124
@@ -537,8 +537,10 @@ alternatives) waits for a further rule (section 8):
   a union's first named member only (6.7.9p10), the rest of its
   representation and all padding by plain writes (c17-12 kept). A
   subtree with a volatile leaf that has no store rule is zeroed by one
-  plain write, a new permission (main has no rule for it), without its
-  volatile events, named as an imprecision.
+  plain write, without its volatile events, named as an imprecision:
+  main's silent `Step.initZero` transitions are kept, and the write is
+  new only where main has none (an explicitly volatile-qualified
+  subtree).
   A byte copy whose operand still names a member keeps #162's
   designation check (`RedUB.volCopy` with `addrObj`). An aggregate
   access through a non-volatile lvalue to an object defined volatile
@@ -711,14 +713,15 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    separate addition.
 So a compare-exchange may find a mismatch against a value copy's
 unknown bits but not against a representation copy's (a weak one may
-still fail spuriously, 7.17.7.4), and no copy turns a known bit into
-an unknown one. `Ptr` stays in `Spike/Mem.lean` until decision 52 moves
+still fail spuriously, 7.17.7.4), and no byte-preserving copy (nor an
+`encode` path above) turns a known bit into an unknown one; bit-field
+reads and stores follow their own rules (sections 5.2 and 6). `Ptr` stays in `Spike/Mem.lean` until decision 52 moves
 it.
 
 ### 5.2 What the identities and bits give
 
 - **Tagged undefined bytes and cas-padding.** A compare-exchange
-  compares object representations (7.17.7.4p2; NOTE 1, in p3, gives
+  compares object representations (7.17.7.4p3; NOTE 1, in p4, gives
   `memcmp` as the example). For atomic aggregates (section 7) the
   comparison, `ReprSame`, chooses one valuation `ν : UndefId → Fin 8 →
   Bool` of every identity for the whole operation, extending the run's
@@ -836,13 +839,15 @@ it.
 Named costs (in the convention): a `memcpy` of indeterminate bytes, and a
 compare-exchange's write-back, may not be dropped or replaced by other
 bits where a later operation can observe the difference (from PR 5, an
-aggregate compare-exchange, which compares identities; a copy may go
+aggregate compare-exchange, which compares the representations under
+one valuation, shared identities constraining it; a copy may go
 when the destination already holds the representation it would write,
 identities included, and it has no other effect, such as committing an
 ambiguous pointer operand, `Red.memcpy`); an ordinary value copy
 may relax only the correlation of its unknown bits: it still transfers
-the known bits of the bytes it copies, and its observable stores are
-owed as any store is.
+the known bits of the bytes it copies (a bit-field store follows its
+own rule, section 6), and its observable stores are owed as any store
+is.
 
 ### 5.3 The bridge
 
@@ -927,7 +932,11 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   non-lock-free operation, and some lock-free ones (a non-constant
   order), into ordinary helper calls, so no atomic node reaches the
   rules: PR 5b needs a lean-c-frontend change keeping a typed atomic
-  node for every size.
+  node for every size, which also records whether a compare-exchange is
+  the ISO or the GNU form (the pinned frontend gives both one
+  `atomicCompareExchange` node), since `*expected`'s writability on
+  success differs (section 4.4); PR 5's semantics reads the form from
+  the node.
 - **Volatile atomic aggregates** have no step: the exclusion is a
   shared, state-dependent coverage check that gates every success and
   failure path of the operation, judged by the object reached
@@ -1029,9 +1038,9 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   otherwise an in-scope `ON` or `OFF` decides; `DEFAULT`, or no pragma,
   takes the unit's default. The pinned frontend records no such state
   today, and the pinned frontend folds static initialisers before any
-  runtime rule sees them, the contraction policy applying to the folded
-  expression (6.6p11): recording the state and honouring it at startup
-  are frontend dependencies of the PR that adds `FpContract.within`.
+  runtime rule sees them, so it must apply the policy when folding
+  (6.5p8, 6.6p11, 7.12.2): recording the state and honouring it in
+  folding are frontend dependencies of the PR that adds `FpContract.within`.
 
 ## 9. Migration order, PRs, and what breaks
 
@@ -1044,7 +1053,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 |---|---|---|---|
 | 3 | `Layout.lean`; `ObjType`, `Block.ty`, `Block.eff`, `BlockKind`; `Leaf` and the attributes; writability and volatility per bit (replacing #162's ranges); inherited qualifiers in initialisation; IR slots and parameters carry `ty` | approval | medium: the users of `isWritable`, `BlockKind`, `objKind`, `localKind` in the bridge and the lowering proofs, mostly a Boolean replaced by the per-byte predicate; the store simulation matches `WritableAt` of equal blocks |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
-| 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
+| 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in docs/design/CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
 
 PRs 3 and 4 are the shared-definition restructurings, ported against
@@ -1143,6 +1152,9 @@ each:
 
 **Deferred to PR 5b** (each must be settled, by modelling or by a
 targeted refusal, before the intake admits the forms it concerns):
+- which generic-helper paths PR 5b admits (a type-aligned 3-byte
+  `_Atomic(S3)` at alignment 1 takes the generic `__atomic_load`), kept
+  apart from the sized paths' natural-alignment condition;
 - how the link binds the silent helper transition to the generated call
   sites and to the assumed libatomic;
 - the frontend change keeping typed atomic nodes, also for the call
@@ -1195,7 +1207,8 @@ merging, byte-agreement exceptions in `Mem.Consistent` and `ValidAddr`
 and an `IntToPtr` rule for addresses several exposed literals cover.
 
 **Open after decision 52**: a record of the member a union last
-stored (section 8).
+stored, and a rule for a whole-structure write over a `const` flexible
+array element within its size (section 8).
 
 **Blocking refusal follow-ups** (decision 72): a driver test that
 `lean-cc` refuses `__atomic_is_lock_free` in source before elaboration,

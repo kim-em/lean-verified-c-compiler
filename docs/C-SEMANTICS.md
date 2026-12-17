@@ -10,9 +10,9 @@ its final draft N2176 numbers a few paragraphs differently (6.7.3p6 and
 p9 here are its p7 and p10). Citations, the *More defined than C17*
 annotations' included, use N1570's numbers, except these, which use
 C17's: 6.7.5p8 (N1570's 6.7.5p7), footnote 97 (N1570's footnote 95),
-and 7.17.7.4p2 where it is cited for comparing memory contents (C17's
-normative wording; N1570's p2 compares values, with `memcmp` only in the
-note in p3). Making this list complete is part of the inventory's
+and 7.17.7.4p3 where it is cited for comparing memory contents (C17's
+normative wording; N1570's p3 compares values, with `memcmp` only in the
+note in p4). Making this list complete is part of the inventory's
 mechanical check (docs/design/C17-PROFILE.md, *Open for the
 inventory*). Pointer
 provenance follows ISO/IEC TS 6010 (PNVI-ae-udi). Where the semantics
@@ -11130,9 +11130,10 @@ checked for compatibility (*Type compatibility*).
   inherited-volatile complex member keeps this plain write, enumerated
   and x87 `long double` members keep having no leaf rule, and volatile string and bit-field steps stay
   without a rule; an implicit zero step over a subtree containing such a
-  leaf is zeroed by one plain write over it, a new permission (main's
-  `Step.initZero` requires the subtree to have no volatile part, so
-  today it has no rule), without its volatile events, its section 4.4). Only a string step (`Step.initString`) and a structure
+  leaf is zeroed by one plain write over it, without its volatile
+  events (main's silent `Step.initZero` transitions are kept; the write
+  is new only for an explicitly volatile-qualified subtree, which today
+  has none), its section 4.4). Only a string step (`Step.initString`) and a structure
   or union store (`Step.initStore`) inside a volatile object check
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
