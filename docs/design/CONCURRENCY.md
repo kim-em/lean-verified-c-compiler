@@ -514,10 +514,12 @@ anyway; section 5.3 and 7.2 give the argument.
     unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
     the current pin, lean-c-frontend 521a0a90; at `82abe900d` one without
     side effects was dropped).
-15. **The lock-free query's argument is not evaluated (restriction).**
+15. **The folded lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
     the answer is known (`lockFreeQuery`), and the folded form does not
-    evaluate `p++`; the pinned GCC 11.5 also drops `p++` in that form,
+    evaluate `p++` (a query that does not fold, such as one with a
+    non-constant size, is an emitted `__atomic_is_lock_free` call, which
+    evaluates its arguments and takes the named query contract, 2.6); the pinned GCC 11.5 also drops `p++` in that form,
     but not every side effect: for `__atomic_is_lock_free(4, (++side,
     &x))` it emits the increment while folding the answer to 1, and the
     pinned frontend keeps it too (`lockFreeEvaluated`), so only the forms
@@ -545,8 +547,9 @@ anyway; section 5.3 and 7.2 give the argument.
     driver refuses, before folding**: a query whose argument has side
     effects (1.4, #147), one whose argument contains an atomic
     operation (any atomic node or atomic builtin call), and one whose
-    argument contains a pointer-to-integer conversion (an exposure,
-    which the fold would drop), all refused by the pre-lowering check
+    argument contains a pointer-to-integer conversion or reads an object
+    of non-pointer type (an exposure, which the fold would drop: an
+    integer copied from a pointer's bytes exposes its pointee when read), all refused by the pre-lowering check
     with their own diagnostics. The other two
     cases cannot be seen statically, since the same
     `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
@@ -611,12 +614,8 @@ anyway; section 5.3 and 7.2 give the argument.
     semantics follows it (2.1): such a use is undefined here. Programs
     that return from their start function are unaffected, since their
     locals have already ended in C17 too.
-22. **(Removed by the 2026-12-17 stdio ruling.)** The stdio contracts
-   give their POSIX and C17 results; each stream's lock is Part B 2.2's
-   `stream s` key (the round-131 ruling), and the lock's internals (the
-   stream-list lock, `freopen`; the units' `flockfile` family is refused
-   at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
-   (Part B), not modelled.
+22. **(Removed by the 2026-12-17 stdio ruling.)** Units make no stream
+   call (Part B 2.6); the stream model is docs/design/CONCURRENCY-STDIO.md's.
 23. **A compare-exchange whose `expected` is `const` storage and whose
    comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
    public `atomic_compare_exchange_*` call undefined as soon as
@@ -654,11 +653,7 @@ anyway; section 5.3 and 7.2 give the argument.
    reaches `thrd_join` of the original thread, the handler then returns
    and the process exits with status 0, and the join never returns).
    The design follows it (2.2). It binds only the runtime.
-26. **(Removed by the 2026-12-17 stdio ruling.)** `freopen`'s effect on
-   a stream's lock count is runtime-internal: the stdio contracts give
-   their POSIX and C17 results, and the stream lock's internals (the
-   stream-list lock, `freopen`; the units' `flockfile` family is refused at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
-   (Part B), not modelled.
+26. **(Removed by the 2026-12-17 stdio ruling.)** As item 22.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
    runs, not that the registrar's earlier writes are visible to it. The
@@ -721,7 +716,7 @@ outside the fragment, not given a different meaning.
     or contains an atomic access, an implicit atomic load of an `_Atomic`
     lvalue included (`atomic_is_lock_free(slot)` for an
     `_Atomic(_Atomic int *) slot`), or a pointer-to-integer conversion
-    (an exposure the fold would drop), checked on the typed operand before
+    or a read of an object of non-pointer type (an exposure the fold would drop, 1.2.15), checked on the typed operand before
     folding (1.2.15);
   - the inline GNU `__atomic_test_and_set`, whose result the pinned
     frontend converts to `_Bool` where GCC 11.5 returns the old byte
@@ -943,7 +938,6 @@ hardware harness checks it at startup.
 - `obj g`, for one initialisation (a generation `g`) of a
   synchronisation object: a mutex, a once-flag or a condition variable;
 - `exitFuncs`, for the exit-handler list, a constructor of its own;
-- `stream s`, for one opening of a stream, its lock (1.2.22);
 - `byte a g`, for the allocator, by address and deallocation generation.
 
 How the generations are chosen, the synchronisation-object accesses
@@ -1057,10 +1051,7 @@ write before one read are each redundant alone, but removing both
 exposes the race. A witnessed edge is one where the release and the
 acquire are performed by contracts of C4c for C17 library functions, and
 the pair is one of the edges C17 gives (7.26.5.1p2, 7.26.5.6p2,
-7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2, and the stream lock's
-release at one locking call's exit before its acquire in the next, when
-that call obtains the lock, 7.21.2p7–8, which orders the accesses
-before and after the calls, not the calls' own caller-object accesses,
+7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2; units make no stream call,
 Part B 2.6). **The witness is over the
 releases the acquire selects**: `syncAcq k R` takes only the releases in
 `R` (2.2), and the rule is stated over that set. **It may be
@@ -1071,8 +1062,7 @@ contract whose acquire selects all releases on the key so far, such as a
 mutex lock, whose unlocks are ordered by the lock chain, or a once
 flag's single completion, meets this with `R` the whole key; a contract
 that selects one of two unordered releases to a key does not import the
-other. A stream call's acquire selects every release on its `stream s`
-key, as a mutex lock does (Part B 2.2). **`spawn` needs the same witness**, since
+other. **`spawn` needs the same witness**, since
 it copies the creator's snapshot into the child (2.2): it must be
 performed by C4c's `thrd_create` contract, which is C17's thread-start
 edge (7.26.5.1p2). Units make no `pthread_*` call (Part B 2.2's intake refusal), so
@@ -1406,8 +1396,8 @@ and the attribution rule (below) combines them with the failure. Each applies it
 now, one after another, with the race checks, the history updates for
 the atomic operations of 2.6 and the channel updates of 2.2. So the
 operations an `exit` lists are race-checked against live workers before
-the machine halts (stream flushing is not among them: it is under the
-stdio premise of 1.2.22), and an
+the machine halts (stream flushing is not among them: it is a premise in
+`docs/TRUST.md`), and an
 assembly `armw` (7.2) updates
 the object's history before `asmRet` returns. Each event permits the
 operations the sequential rule permits, plus `spawn` where 3.3 allows
@@ -1683,7 +1673,10 @@ first (PLAN.md, milestone 9: "atomics under the sequential semantics").
 The concurrent machine reuses their rules unchanged, except where
 4.1–4.3 say otherwise: R14 reorders the compare-exchange's loads (4.2),
 the inline compare-exchange runs in phases (4.1), C3 changes what
-`Red.compoundRead` returns (4.1), and TLS lookup is per thread (4.3). For that, they must
+`Red.compoundRead` returns (4.1), and TLS lookup is per thread (4.3), and a thread's end retires its whole
+instance map, the initial thread's and foreign-defined instances
+included, journalled with 1.2.10's lifetime records, where the
+sequential `TlsExit` takes only a later thread's unit-owned blocks. For that, they must
 have the shape below. **Both have since merged**: the sequential
 atomics as #165 (`e53fc60b7`) and TLS as #156 (`0f69aad87`), so 4.2
 and 4.3 were written against those branches and now refer to the
@@ -2637,7 +2630,7 @@ SDM 11.2.2).
   the target: the call stays pending on its thread while the handlers
   run, the other threads keep their steps, and `Event.exit` halts them
   all. Only when every handler has returned, and the runtime's stream
-  cleanup has completed (a premise, 1.2.22), does the environment
+  cleanup has completed (a premise, `docs/TRUST.md`), does the environment
   perform `Event.exit s ops`, which halts, with `s` **the requested
   status**: the argument of `exit`, the value `main` returned
   (5.1.2.2.3, 7.22.4.4p5), or 0 when the last thread ended (7.26.5.5p5:
@@ -3073,8 +3066,8 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (6.2.4p4–5): an ordinary access while the object lives, with a
   `docs/PROFILE.md` entry. (a), Kim 43; 2.3, 2.4.
 - **D9.** The library's own synchronisation (thread creation and join,
-  mutexes, `call_once`, the allocator, stream locks as Part B 2.2's
-  `stream s` key, 1.2.22): abstract environment channels, barriers separate
+  mutexes, `call_once`, the allocator; stream locks are
+  docs/design/CONCURRENCY-STDIO.md's): abstract environment channels, barriers separate
   (`EnvOp.drain`), with the opaque-but-readable sub-ruling (D14).
   (a), Kim 44; 2.2.
 - **D10.** Source for the `pthread_*` synchronisation rules:
@@ -3190,4 +3183,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 137 #7: 7.3's speculative load cites 5.2's x86 load rule for
   the target and C17's NOTE 20 only for the source caveat;
 - round 138 #8: 3.7's fence litmus row cites the fence clauses
-  separately (7.17.4p2, p3, p4) per pattern.
+  separately (7.17.4p2, p3, p4) per pattern;
+- round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
+  channel release's identity, writer, key and drain status live,
+  reconciled with 2.2's channel rule when the types are written.

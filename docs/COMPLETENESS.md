@@ -75,9 +75,10 @@ COMPILER-ARCH.md (*Open points*).
 **Planned rejections and exclusions of the concurrency profile
 (milestone 10).** Each is a completeness gap. The static ones will be
 reasons of the source check (row 1), added with the profile's intake
-check (docs/design/CONCURRENCY.md), except the lock-free-query refusal,
-a driver gate on the typed operand before the frontend folds the query
-(1.2.15), which a direct AST client must apply itself; the execution-level ones (marked
+check (docs/design/CONCURRENCY.md), except the pre-lowering gates (CONCURRENCY.md 1.2.13): 1.4's refusals
+of GNU builtin forms and the lock-free-query refusal (1.2.15), checked
+on the builtin's name and typed operands before the frontend lowers or
+folds them, which a direct AST client must apply itself; the execution-level ones (marked
 below) are hypotheses of the C17 corollary, not source-check reasons:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
@@ -120,7 +121,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
   byte above 1, 1.4), and an `__atomic_is_lock_free` or
   `atomic_is_lock_free` query whose argument contains an atomic access
-  or a pointer-to-integer conversion (1.4, 1.2.15);
+  a pointer-to-integer conversion or a read of an object of non-pointer type (1.4, 1.2.15);
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
