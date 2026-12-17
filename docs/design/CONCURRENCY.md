@@ -659,7 +659,9 @@ anyway; section 5.3 and 7.2 give the argument.
    release it. The pinned `freopen` releases it once on return for a
    stream that was caller-managed on entry, even when nobody holds it,
    so the count goes to −1; after that the first thread to take the
-   lock never releases it (observed, 2.6). The design follows it (2.6).
+   lock by `flockfile` or a stream function never releases it, while one
+   that takes it by `ftrylockfile`, which sets the count to 1, releases
+   it with its `funlockfile` (observed, 2.6). The design follows it (2.6).
    It binds only the runtime.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
@@ -697,7 +699,9 @@ outside the fragment, not given a different meaning.
   into the positive one of 4.2.
 
 **Known imprecisions (interim).** These are cases where the design
-makes a defined C17 program undefined, until a named fix.
+is weaker than C17 for a defined program, until a named fix: either it
+makes the program undefined, or it drops an observable event C17
+requires.
 
 - **A `volatile atomic_flag` reached through a `void *`** by
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
@@ -937,7 +941,14 @@ call into the units at `start` with argument `arg`. So:
      default mode and, between them, for an oriented buffered stream
      only, the output event of its pending bytes and the switch to
      unbuffered output, after which a write by a thread still running is
-     written at once. **The switch syncs input first**: the pinned
+     written at once. **A pushback area is discarded first**: if the
+     stream is reading from its pushback area (`_IO_IN_BACKUP`, tested
+     at `0x86078`), `_IO_cleanup` switches it back to the main get area
+     before calling `setbuf`, so the pushed-back bytes are dropped and the
+     sync below starts from the main buffer's position, not the logical
+     one that counts them (observed: a first-pass callback reads `b` and
+     pushes back `X`, and the second pass's seek callback sees file
+     offset 2, not 1). **The switch syncs input first**: the pinned
      `_IO_default_setbuf` calls the stream's sync operation before
      changing the buffer, and for a stream with unread input that sync
      seeks back to the logical position, with the effects of the null
@@ -949,7 +960,8 @@ call into the units at `start` with argument `arg`. So:
      here (observed). So the second-pass contract performs that sync,
      including the call-in to a foreign seek function and its effects,
      and a regression checks that the seek callback of such a stream runs
-     during `exit`. **The switch can fail**: the pinned
+     during `exit`, and a variant with a byte pushed back after the
+     first pass visited the stream checks the offset the callback sees. **The switch can fail**: the pinned
      `_IO_default_setbuf` first syncs the stream and returns before
      marking it unbuffered when that sync fails (a seek error on an
      input stream, say), so the contract has a failure branch in which
@@ -1002,7 +1014,12 @@ call into the units at `start` with argument `arg`. So:
      performs `syncAcq` and `syncRel` on an `exitFuncs` key in each
      registration, successful or refused, and, on the exiting thread,
      `syncAcq` before selecting each handler, `syncRel` before calling
-     it, and `syncRel` at the cutoff step. The ordering then runs both
+     it, and, at the cutoff step, a `syncAcq` (the lock is taken before
+     the list is found empty, even when no handler was ever selected)
+     and a `syncRel`. A regression has a worker write a payload and
+     register an `at_quick_exit` handler, then normal exit, with no
+     `atexit` handler, reads the payload in the stream cleanup (from a
+     foreign stream's callback) with no race. The ordering then runs both
      ways: a handler's earlier writes are ordered before a later
      registration's reads. A fixed-schedule regression has one handler
      write a plain payload and a worker register after the next release
@@ -1569,9 +1586,14 @@ The contracts use them like this:
   acquires that unlock. The unlock and the entry into the wait are one
   atomic action (7.26.3.6p2: "atomically unlocks the mutex … and
   blocks"). So the contract of `cnd_wait` has two steps. The first is
-  one `envStep` that performs the mutex's `syncRel` (the unlock) and
-  registers the thread as a waiter in the contract's history, with no
-  step of another thread between them. **A woken waiter's use of the condition variable ends at its
+  one `envStep` that performs the waiter's initial whole-object
+  `objAcc` of the condition variable, **then** the mutex's `syncRel`
+  (the unlock), and registers the thread as a waiter in the contract's
+  history, with no step of another thread between them. The access
+  comes before the release so that a broadcaster that later locks the
+  mutex has it ordered before its destroy and `free`; recorded after
+  the release, it would make the broadcast, destroy and free regression
+  below a lifetime violation. **A woken waiter's use of the condition variable ends at its
   wake-up**: the waking call (`cnd_signal`, `cnd_broadcast`, or the
   environment for a spurious or timed-out wake-up) removes the
   waiter's registration within its own `objAcc` update of the
@@ -1634,7 +1656,12 @@ The contracts use them like this:
   `aligned_alloc` one that is also a multiple of its `alignment`
   argument when that is a power of two; a misaligned result is the
   environment's violation, which a negative contract test checks.
-  **An unsupported `aligned_alloc` alignment is a runtime departure.**
+  **The size need not be a multiple of the alignment**: C17's
+  7.22.3.1p2 (after DR 460) requires a null result only for an
+  unsupported alignment, and the pinned glibc returns a non-null,
+  suitably aligned pointer for `aligned_alloc(64, 65)` (observed), which
+  the contract allows; a regression checks it. **An unsupported
+  `aligned_alloc` alignment is a runtime departure.**
   Every valid alignment is a power of two (6.2.8p4), and 7.22.3.1p2
   makes `aligned_alloc` with an alignment the implementation does not
   support fail with a null pointer. The pinned glibc (2.34) does not:
@@ -2617,7 +2644,15 @@ gives:
   block with origin `prog`, so a caller that cleared `errno` before the
   flush sees `ESPIPE`, and an unordered read through a published
   `&errno` races. A regression shares `errno` before the pipe flush and
-  checks both. The contract updates each stream by
+  checks both. **Wide-oriented input streams differ** (the sync of a
+  wide stream works on its wide buffer): after `fgetwc` reads `a` and
+  `ungetwc(L'X')`, `fflush(NULL)` on a seekable file makes the next
+  `fgetwc` return `b` (the pushback dropped, the position after `a`),
+  and on a pipe it sets `errno` to `ESPIPE` but keeps the pushback, so
+  the next two wide reads return `X`, then `b` (observed, GCC 11.5.0 and
+  the pinned glibc). The contract has a wide-stream branch with those
+  results, and wide variants of the seekable and pipe regressions check
+  them. The contract updates each stream by
   its kind, and regressions check the `fgetc` results for a seekable
   file and for a pipe, and `errno` after the pipe case. A test has two
   threads with one buffered output stream each and a caller-provided
