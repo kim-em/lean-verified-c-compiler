@@ -475,7 +475,7 @@ anyway; section 5.3 and 7.2 give the argument.
     `wrong`, as for any indeterminate value. Treating it as a non-atomic
     store instead is decision D13 (b), which needs R10.
 13. **Atomic operations beyond the word path are refused
-   (restriction, fail-closed at compile time).** 1.4's N5 refuses every
+   (restriction; its type check is at compile time).** 1.4's N5 refuses every
    atomic operation on an object that is not lock-free and every
    statically recognised `libatomic` entry-point call (a call through an
    environment-supplied pointer is an ordinary foreign call, 6.2) that accesses an object that is not both naturally aligned and of 1, 2, 4 or 8 bytes (a lock-free query accesses no object and is exempt, 1.4, 6.2), taking the type as written at the operation after
@@ -1021,7 +1021,7 @@ environment, during the call, start a new thread whose first action, for a compi
   of a thread a foreign component created is the environment's, since
   only foreign code joins it (2.2). The C17 destructor-phase rules below
   (no `tss_create` from a destructor, no use of a key created after the
-  thread began its passes) bind the units' `tss_*` keys; `pthread_key_*`
+  thread entered its first destructor) bind the units' `tss_*` keys; `pthread_key_*`
   keys are foreign state (the premise of 2). A foreign call of the
   runtime's `pthread_exit` never returns, and **it and the return of a
   foreign-created thread's start routine are `thrd_exit`'s phase 1**
@@ -1072,7 +1072,7 @@ environment, during the call, start a new thread whose first action, for a compi
      lifetimes of all its automatic objects end there (each a
      `MemAccess.kill`, 4.1), before any destructor runs, as on the
      pinned glibc, which unwinds the stack first and runs the
-     destructors on the freed stack. A return from the start function
+     destructors on the same stack, where the old frames' slots may be reused. A return from the start function
      has already ended them, as C17 says; for an explicit `thrd_exit`
      C17 does not (7.26.5.5p2–4 runs the destructors before the thread
      terminates, and 6.2.4p6: calling a function does not end the
@@ -1117,11 +1117,11 @@ environment, during the call, start a new thread whose first action, for a compi
      for the failed `atexit` registration) sets the calling thread's value for a live key,
      and `tss_get` reads it; `tss_delete` is refused at intake (2.2's
      round-133 refusal), so every key stays live. **Destructor-phase rules**: each thread
-     records when it began its destructor passes; `tss_create` called
+     records when it entered its first destructor; `tss_create` called
      from a destructor is undefined (7.26.6.1p5), and a key passed to
      `tss_get` or `tss_set` **while the calling thread is
-     in its destructor passes** must have been created before it began
-     them (7.26.6.3–4), else undefined. The cutoff ends with the passes:
+     in its destructor passes** must have been returned by a `tss_create`
+     that completed before that entry (7.26.6.3p2, 7.26.6.4p2), else undefined. The cutoff ends with the passes:
      a last-thread exit handler on the retained identifier may create a
      key and use it (the pinned runtime accepts this), under the
      exit-handler TSS rule below. **The destructor passes follow the pinned glibc** (decision 43,
@@ -1522,9 +1522,13 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   nor acquires or releases; the outermost holder's operations do. **The
   calls the pinned glibc completes without the lock perform neither**:
   `fileno`, `fwide` as a query or on an oriented stream, a zero-size
-  `fread` or `fwrite`, `fgets` with `n` of 1, `ungetc(EOF, s)`, and
-  `perror`, which writes through its own temporary stream and never
-  takes `stderr`'s. *Less defined than C17 (7.21.2p8): blocking* #422
+  `fread` or `fwrite`, `fgets` or `fgetws` with `n` of 1,
+  `ungetc(EOF, s)`, and `perror` on its temporary-stream path (with
+  `stderr` unoriented it writes through its own temporary stream; with
+  `stderr` oriented, or that stream's setup failed, it writes to
+  `stderr` and takes its lock). *Less defined than C17 (7.21.2p8), for
+  those that read or write the stream (all but `fileno` and `fwide`,
+  which 7.21.2p8 does not cover): blocking* #422
   (`docs/C-SEMANTICS.md`'s less-defined table). Its
   accesses to caller objects are not ordered by the key (2.6). A foreign component's own calls on a stream a unit uses
   perform the same operations, as its allocation calls do (below). The
@@ -1712,7 +1716,7 @@ dispatch: PR C4c):
   region, perform `syncAcq` on the channel of every byte of it. **The
   acquire is, for each byte, the releases of that byte's
   deallocations not yet consumed by an allocation, if any** (their
-  generations' keys, above): a reuse without one, or
+  generations' keys, above; empty when there are none): a reuse that omits an outstanding release, or
   one that acquires an older generation as well, is the environment's
   violation. A `realloc` both releases the old region and acquires the
   new one, in place or not. **`calloc`'s extent is the checked
@@ -1743,7 +1747,7 @@ dispatch: PR C4c):
   null nor the base of a live ledger block is `wrong` (the program's UB,
   not `Mem.EnvBadOps.freeBad`); only a valid argument reaches the
   lifetime end and the release. **A successful non-null `free` reads and
-  restores `errno`**, both before its release, as the pinned `__libc_free` does and 7.5p3
+  restores `errno`**, the read before its release and the restore after it, as the pinned `__libc_free` does (it restores after `_int_free` or `munmap_chunk`) and 7.5p3
   permits: accesses of the calling thread's own `errno` (7.5p2), sequenced
   within the call, by 2.3's rule (`tlsPriv` before `errno` is shared,
   ordinary accesses after), with origin `prog` like the call's other
@@ -1942,7 +1946,7 @@ thread is started". So:
   race is the program's (`wrong`), not the environment's. **Writes made
   before the slot is shared keep their race records**: sharing the
   address supplies no happens-before edge. **The library's accesses to a
-  private slot are recorded where they happen**, by an operation of
+  private slot are recorded where they happen** (a stream call's take 2.6's clock and recording rule for caller-object accesses, #420, private or shared), by an operation of
   their own, `EnvOp.tlsPriv a n rw` (C2e). **The slot has one checked identity on both machines**: the `sizeof(int)` bytes at the thread-pointer-relative offset of glibc's TLS `errno`, which the loaded image fixes; startup and `spawn` seed that span, and `tlsPriv` and `tlsShare` accept only it: a read or write of a private
   slot of the acting thread, **with its bytes** (for a write, the bytes
   written, so `rw` is `.read bs` or `.write bs`, a read carrying the bytes
@@ -2124,7 +2128,10 @@ other thread's environment step may touch the library's part, while a
 foreign component's own thread-local objects, which no unit declares,
 are foreign storage any thread's environment step may access (6.2.4p4);
 which bytes are which is the loaded image's static TLS layout (6.2's
-loader premise).
+loader premise). **The word at `fsBase` is the exception**: TLS address
+sequences load the thread pointer from `%fs:0`, so it holds `fsBase` at
+startup and from `spawn` on, and no environment step changes it (a
+premise, `docs/TRUST.md`).
 **Tracked
 slots are the exception from the start**: the bytes of a slot the
 contracts model, `errno`'s among them, are never `Scribble`-able, even
@@ -2236,9 +2243,10 @@ program's behalf and for the state
 2.6 gives the program in a call made for it, `tmpnam(NULL)`'s buffer,
 `strtok`'s saved position, a shared `errno`; `env` for the rest), and
 6.2's reuse statement assumes that classification, and that a
-lifted contract does not depend on where top-level `envStep`s with
+lifted contract does not depend on where top-level `envStep`s, or other
+carriers the projection drops (a `threadEnd`), with
 ordinary effects (a foreign `main`'s write before it calls in) fall in
-the projected history, which the sequential machine places only during
+the projected history, or on those effects, which the sequential machine places only during
 a pending call. **Process entry is never lifted**: an
 `exitEnter` (2.1) with nothing pending (a foreign `main`'s return) takes the
 concurrent top-level contract of C4c, and one inside a pending call (a
@@ -4864,7 +4872,7 @@ execution only under these hypotheses, each stated in 3.1:
   before the new thread starts (7.26.5.1p2), a thread's end before
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
   of that mutex (7.26.4), a locking stream call's `syncRel` on its
-`stream s` key before the next call's `syncAcq` on it (7.21.2p7–8; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
+`stream s` key before the next call's `syncAcq` on it, both calls ones that read, write, position or query the position of the stream (7.21.2p7–8: not an `fwide` or `fileno`, whose lock edges are the pinned runtime's; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
   of its storage (7.22.3p2), when both the allocation that returned the
   freed storage and the reallocation are calls that C17 lets succeed. The
@@ -4925,8 +4933,11 @@ execution only under these hypotheses, each stated in 3.1:
 - in exit processing entered by the last thread's end, no evaluation on
   the retained actor (a handler, or a function or callback it calls,
   directly or through foreign code; a worker it creates is its own
-  thread) calls `thrd_exit`, `thrd_current`, `thrd_join`, `tss_get` or
-  `tss_set` (C17 has no current thread there, 7.26.5.5p5, 7.26.5.6p2);
+  thread) calls `thrd_exit`, `thrd_current`, `thrd_join`, `tss_get`,
+  `tss_set`, `thrd_yield`, or a mutex or condition-variable operation
+  that needs a calling thread (`mtx_lock`, `mtx_trylock`, `mtx_unlock`,
+  `cnd_wait`) (C17 has no current thread there, 7.26.5.5p5, 7.26.5.6p2,
+  7.26.4.3p2, 7.26.4.6p2, 7.26.3.6p2, 7.26.5.8p2);
   and from that
   entry until `Event.exit`, no evaluation (a handler's, or that of a
   worker or callback it starts) depends on a thread-local object of a
@@ -5695,3 +5706,11 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 134, part 2 #9: 2.3's `errno` examples: model tests in C4a, the named-call (`strtol`, `perror`, `__errno_location`) regressions in C4c.
 - Round 134, part 2 #10: §7.2 step 3(c)'s intervening unordered write is one where at least one of the two accesses is non-atomic.
 - Round 134, part 2 #11: `docs/SOURCES.md`'s POSIX row should cite XBD 4.12 for #371 directly, not through D10.
+- Round 135, part 1 #5: 2.1's exit cleanup: the pinned `_IO_cleanup` flushes and unbuffers, and the streams' closure takes effect at the terminal event (7.22.4.4p4–5).
+- Round 135, part 1 #12: a successful `realloc` of an mmapped block can leave `mremap`'s `errno` (7.5p3); C4c's contract covers it.
+- Round 135, part 1 #13: 2.2's tests: C4c owns the contract tests, C6 the `Intake` tests and mutants (the `tss_delete` address refusal).
+- Round 135, part 2 #9: 2.6's `weakOf` reference points to 1.2.13 and 1.4, where the refusal is recorded.
+- Round 135, part 2 #10: 6.2's `Tso.PageMapped` guard check adds the page layout to `Open.LinkLoaded`'s existing `guardMin` width check.
+- Round 135, part 2 #11: §7.2's publication obligation uses 3.4's full view, entries the thread has read included (5.1.2.4p27).
+- Round 135, part 2 #12: `threads_tls.c`'s seven-argument `printf` needs stack-passed arguments; split it or assign it to the PR that admits them.
+- Round 135, part 2 #13: if D13 is reopened, the `atomic_init` test requires the dedicated node with its object and value.
