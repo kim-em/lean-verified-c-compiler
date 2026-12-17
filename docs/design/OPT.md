@@ -189,7 +189,7 @@ totality need. -/
 structure Opt.Pre (g : Cfg.Unit) : Prop where
   ok     : Cfg.Ok g                                    -- selection, the bridge
   nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- Ssa.correct, selection
-  prog   : progExtra g = true                          -- checkLinearised, Bridge.ProgOk
+  prog   : Opt.ProgCommon g                            -- Bridge.ProgOk, without alignments
   slots  : Opt.SlotDisc g                              -- section 2.2
 
 /-- A pass applied to some of the units of a link: each unit is either
@@ -293,8 +293,13 @@ exactly.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → ShapeExtra (P.unit g)`, proved for each pass the x86-64
-pipeline runs. A second back end (milestone 13) adds its own obligation
+ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`,
+proved for each pass the x86-64 pipeline runs. `progExtra` also checks
+that every slot's alignment divides 16, which is the x86-64 frame
+layout's restriction, so `Opt.Pre` takes only its target-independent
+part, `Opt.ProgCommon` (positive slot sizes, calls agreeing with their
+signatures, returns of the result type, which `Bridge.ProgOk` needs),
+and the alignment check is in `X64Keeps`. A second back end (milestone 13) adds its own obligation
 and reuses every pass's `correct` unchanged.
 
 **How a pass joins the chain.** SSA.md 8.1's chain gains one link, in
@@ -512,8 +517,8 @@ parameters (`Ssa.correct`).
 
 Every pass is total and has no error branch (F6). `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
-`Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `progExtra`, and
-`X64Keeps` carries `ShapeExtra`: the facts the checks after the middle
+`Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
+`X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
 end and selection take, and `refs` carries emission's body-dependent facts
 (section 2.1). A pass that cannot keep `Pre` or `ShapeExtra` for some
 input falls back to that input, so both are always provable. `docs/COMPLETENESS.md` gains no
@@ -724,7 +729,10 @@ size would depend on the layout. B2 has three steps:
    `cross-repo` issue to `lean-verified-asm`. The object-model PR
    depends on that interface landing on the producer's green `main` and
    on a separate PR here that updates the pin (PLAN.md, *Cross-repository
-   work*).
+   work*). The asm program type is carried by `Object.asm` and is part of
+   the trusted specification (docs/TRUST.md), so that pin PR is itself a
+   trusted interface change: it records the upstream change, with the
+   new form refused by `Obj.lean` until step 2, under normal review.
 2. **`TRUSTED`** (a change to a trusted definition, so it gets its own
    PR, its mutation entry and the trusted-change label; under the
    project's standing decisions 22c and 23a, a trusted-definition PR that
@@ -1219,10 +1227,14 @@ removed to pay for it without a measurement.
   moves, merges or removes a memory access across an atomic operation, a
   fence or a call. Slot promotion (M3) is not exempt: its slots are
   unreachable by other threads' code, but not necessarily by another
-  thread's contracts, so its milestone-10 obligation is to show that the
-  write-back points cover every point at which another thread can
-  observe the block, or to add write-backs at atomic operations and
-  fences. Each such pass's entry in
+  thread's contracts, so under milestone 10 it stays enabled only with a
+  proof that the write-back points cover every point at which another
+  thread, or a contract another thread calls, can observe the block.
+  Write-backs at atomic operations and fences may be part of that proof,
+  but are not by themselves enough: another thread may call a contract
+  before this thread reaches any of them. Without the proof, promotion is
+  disabled in programs that create threads. The same criterion applies
+  to M8's never-shared exception. Each such pass's entry in
   `docs/OPTIMISATIONS.md` names its milestone-10 obligation, so the
   concurrency PRs know which passes to re-prove under the C11-fragment
   model.
