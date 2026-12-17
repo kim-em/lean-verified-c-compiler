@@ -48,8 +48,11 @@ Proved:
   `Sem.Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀)
     (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
   (`Proof/Select/Correct.lean`), by the backward simulation
-  `Select.bsim` with relation `Select.R` (`Proof/Select/Sim.lean`,
-  `Proof/Select/Rel.lean`): the same memory, with the stack mapped; the
+  `Select.bsim` with relation `Select.RS`: `Select.R`
+  (`Proof/Select/Sim.lean`, `Proof/Select/Rel.lean`) to a flat state
+  that agrees with the flat semantics' state on every activation's live
+  temporaries (`SEq`, `Proof/Select/Live.lean`; so the entry zeroes only
+  the live temporaries' registers). `R`: the same memory, with the stack mapped; the
   same stack and frames, nested; each activation's function-temporary
   registers holding the flat temporaries (`RegsOn`); positions related
   tile by tile, the index the `Mx` instructions left in the block; any

@@ -586,9 +586,9 @@ decreasing_by exact unshared_lt hI hb he
 value the flat one (for a pointer, by exposing its block at its target
 address). -/
 theorem toAbi_exists (hI : MemInv ta m f) {T : Target} {t : CType} {v : Val} {n : Nat}
-    {w : BitVec (8 * n)} {cs : Array Composite} (hp8 : T.pointer.size = 8) (hn : scalarSize T t = some n) (hr : ValRel ta m (8 * n) v w)
+    {w : BitVec (8 * n)} {cs : Array Composite} {es} (hp8 : T.pointer.size = 8) (hn : scalarSize T t = some n) (hr : ValRel ta m (8 * n) v w)
     (hv : (∃ k i, t = .int k ∧ v = .int i) ∨ (∃ q p, t = .pointer q ∧ v = .ptr p ∧ Mem.LivePtr m (m.norm p))) :
-    ∃ m', ToAbi T cs m t v m' (.mk (8 * n) w) ∧ MemInv ta m' f ∧ Grow m m' := by
+    ∃ m', ToAbi T cs es m t v m' (.mk (8 * n) w) ∧ MemInv ta m' f ∧ Grow m m' := by
   rcases hv with ⟨k, i, rfl, rfl⟩ | ⟨q, p, rfl, rfl, hl⟩
   · have hr : w = BitVec.ofInt (8 * n) i := hr
     subst hr
