@@ -234,76 +234,105 @@ def rejection_ids(text):
 # converted to _Bool in a static initialiser, a folded '%'; Driver/
 # Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
 # not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
-# with this summary line. Only these messages are subset refusals; the
-# driver's other errors (a failed preprocessor probe, a checker that
-# rejects the frontend's output, an internal error) stay checker errors;
-# a message naming one of DRIVER_FAILURE anywhere (a location printed
-# inside a checker failure may be any #line name) is never a refusal.
-# The message is matched after its location, so no path or #line name
-# can change the verdict.
+# with this summary line. Only these messages, in full, are subset
+# refusals; the driver's other errors (a failed preprocessor probe, a
+# checker that rejects the frontend's output, an internal error, and any
+# other) stay checker errors. A #line name is printed raw, so it may hold
+# any text, a newline included: the rules below are such that no name
+# can make a checker error look like a refusal (each case is in
+# harness_test.py).
 DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
-SUBSET_REFUSAL = "outside the verified subset"
-DRIVER_FAILURE = ("this is a bug in", "preprocessor probe failed", "internal compiler error")
-SUBSET_STEMS = (
-    "a constant expression overflows (C11 6.6p4)",
-    "the check for overflowing constant expressions (C11 6.6p4) could not be completed",
-    "a '%' (or '%=') that the program does not evaluate at run time",
+DRIVER_FAILURE = ("this is a bug in", "a bug in lean-cc", "preprocessor probe failed",
+                  "internal compiler error")
+# The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
+# prints them). Those located at the input's path, as given to lean-cc:
+OVERFLOW_MSG = ("a constant expression overflows (C11 6.6p4); "
+                "the frontend folded it, so it is outside the verified subset")
+OVERFLOW_SYS = re.compile(
+    r"a constant expression overflows \(C11 6\.6p4\)( at .*:\d+(:\d+)?)?; the frontend folded it, "
+    r"so it is outside the verified subset \(checked in system headers too\)")
+INCOMPLETE = re.compile(
+    r"the check for overflowing constant expressions \(C11 6\.6p4\) could not be completed: "
+    r"the program depends on the leniency the frontend gives system headers, and elaborated "
+    r"without it, it is rejected \(.*\); outside the verified subset")
+# Those located at a source position, FILE:L or FILE:L:C:
+FOLDED_REM_MSG = (
+    "a '%' (or '%=') that the program does not evaluate at run time is outside the verified "
+    "subset: lean-cc conservatively refuses every one the frontend folds in a constant "
+    "expression, rather than depend on how completely its fold checks for undefined behaviour "
+    "(C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is "
+    "discarded")
+BOOL_INIT_MSG = (
     "this token of the initialiser of an integer, structure or union object with static storage "
-    "could convert a pointer to _Bool",
-)
-# Diagnostics the frontend prints and still accepts the unit: warnings and
-# notes, before the driver's refusal. (A file may be named "lean-cc: x"
-# by #line, so the prefix alone does not tell them apart: a line is a
-# refusal if subset_reason says so, else a warning or note if it has
-# this form.)
-NONFATAL = re.compile(r"^.*?:\d+:\d+: (warning|note): ")
-LOCATION_END = re.compile(r":\d+:\d+: ")
+    "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
+    "(C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside "
+    "the verified subset (a _Bool's static initialiser may have only integer and character "
+    "constants and operators, another integer object's no identifier and no _Bool or typeof "
+    "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
+    "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
+    "typedef name of _Bool)")
+POSITION = re.compile(r".*:\d+(:\d+)?")
+# The frontend's warnings and notes, which it prints before the driver's
+# verdict on the unit.
+NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
+
+
+def driver_failed(err):
+    """Does a `lean-cc: ` line name one of the driver's failures? Then the
+    run is a checker error, whatever diagnostics it quotes (a failed
+    preprocessor probe's message may be a `file:line:col: error:` one)."""
+    text = err.decode(errors="replace") if isinstance(err, bytes) else err
+    return any(l.startswith("lean-cc: ") and any(f in l for f in DRIVER_FAILURE)
+               for l in text.split("\n"))
 
 
 def subset_reason(line, path):
-    """Is LINE one of lean-cc's subset refusals of the input PATH? Its
-    location is PATH, PATH:L:C, or (a position in an included file or a
-    #line name) another FILE:L:C; the message after it must start with a
-    known refusal and say that it is outside the verified subset."""
-    if not line.startswith("lean-cc: "):
+    """Is LINE, in full, one of lean-cc's subset refusals of the input
+    PATH? `lean-cc: PATH: ` and one of the overflow messages, or
+    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
+    or _Bool-initialiser message, to the end of the line."""
+    if not line.startswith("lean-cc: ") or any(f in line for f in DRIVER_FAILURE):
         return False
     rest = line[len("lean-cc: "):]
-    ok = lambda msg: (msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
-                      and not any(f in msg for f in DRIVER_FAILURE))
     if path and rest.startswith(path + ": "):
-        # The input's path alone, as the driver's own failures are
-        # located: the message after it decides, whatever text it quotes
-        # later. (A #line name "PATH: x" therefore makes a refusal a
-        # checker error: fail closed.)
-        return ok(rest[len(path) + 2:])
-    # PATH:L:C, or another FILE:L:C (unit.c.inc, a #line name, which may
-    # itself hold ":N:N: "): some split must leave a refusal's message.
-    # FILE:L:C, where FILE (an included file or a #line name) may itself
-    # hold ":N:N: ": some split must leave a refusal's message.
-    return any(ok(rest[m.end():]) for m in LOCATION_END.finditer(rest))
+        msg = rest[len(path) + 2:]
+        if (msg == OVERFLOW_MSG or OVERFLOW_SYS.fullmatch(msg)
+                or INCOMPLETE.fullmatch(msg)):
+            return True
+    # FILE may be a #line name, but one holding ": " fails closed: every
+    # other driver message starts `lean-cc: X: `, so its own text, with
+    # a #line name it quotes, could otherwise pass for FILE.
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+        loc = rest[:-len(m) - 2]
+        if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
+            return True
+    return False
 
 
 def is_driver_refusal(st, err, path=None):
-    """Exit 1, a last line that is the driver's summary of rejected C
-    inputs, and before it, besides the frontend's warnings and notes, at
-    least one line, each a subset refusal (`subset_reason`) of PATH:
+    """Exit 1; the frontend's warnings and notes, if any; then one line, a
+    subset refusal of PATH (`subset_reason`; the driver stops at a unit's
+    first refusal); and last the driver's summary of rejected C inputs:
     lean-cc refused the input on purpose, not on a failure of its own or
-    of a tool it runs."""
+    of a tool it runs.
+
+    Fail closed on a #line name holding a newline: after the first
+    `lean-cc: ` line only the summary may follow, and no line may name a
+    driver failure, so the rest of a split message (a checker error
+    whose diagnostic quotes the name) is never taken for a warning."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     # Split on newlines only: a file name may hold \v, \f or U+2028,
-    # which splitlines would treat as line breaks. (A #line name holding
-    # a newline, which lean-cc prints raw, splits its refusal in two: a
-    # checker error, failing closed.)
+    # which splitlines would treat as line breaks.
     lines = [l for l in text.split("\n") if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
-    refusals = 0
-    for l in lines[:-1]:
-        if subset_reason(l, path):
-            refusals += 1
-        elif not NONFATAL.match(l):
-            return False
-    return refusals > 0
+    if any(f in l for l in lines for f in DRIVER_FAILURE):
+        return False
+    body = lines[:-1]
+    first = next((i for i, l in enumerate(body) if l.startswith("lean-cc: ")), len(body))
+    if not all(NONFATAL.match(l) for l in body[:first]):
+        return False
+    return first == len(body) - 1 and subset_reason(body[first], path)
 
 
 def slice_check(argv, path, timeout=120, exempt=()):
@@ -320,6 +349,8 @@ def slice_check(argv, path, timeout=120, exempt=()):
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
+    if driver_failed(err):
+        return "error", msg
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the
         # slice, such as the ABI harness's stack arguments, Bounds's

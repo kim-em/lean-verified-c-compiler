@@ -112,21 +112,32 @@ from then on:
 
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
-may contain spaces), or exits 1 with lean-cc's own refusal: one or more
-`lean-cc: LOCATION: MESSAGE` reason lines (besides the frontend's
-warnings and notes) whose message, read after its location, is one of
-the driver's subset refusals and says that the input is outside the
-verified subset, and, last, the summary `lean-cc: N of M C inputs
-rejected` (`harness.subset_reason`; no path or `#line` name can turn a
-failure into a rejection). One case fails closed on purpose: a refusal
-located at a `#line` name that starts with the input's path and `: ` is
-a checker error, since its message cannot be told from the path; so is
-one at a `#line` name holding a newline, which lean-cc prints raw. Those are the driver's refusals of a unit that lean-c-frontend
-accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
-pointer that may be converted to `_Bool` in a static initialiser, an
-overflowing constant), which are not printed as diagnostics. The
-driver's other errors (a failed preprocessor probe, the frontend's
-checker rejecting its own output, an internal error) are checker errors. The startup probe's out-of-slice program must be
+may contain spaces), or exits 1 with lean-cc's own refusal. A refusal is
+the frontend's warnings and notes, if any, then exactly one
+`lean-cc: LOCATION: MESSAGE` line (the driver stops at a unit's first
+refusal), then the summary `lean-cc: N of M C inputs rejected`. The line
+must be one of the driver's subset refusals, compared in full with its
+text in `Driver/Frontend.lean` (`harness.subset_reason`). These are
+refusals of units that lean-c-frontend accepted (`frontendSlice`), and
+the driver does not print them as diagnostics:
+- an overflowing constant, or an overflow check that could not be
+  completed, located at the input's path;
+- a folded `%`, or a pointer that may be converted to `_Bool` in a
+  static initialiser, located at `FILE:L` or `FILE:L:C`.
+
+Whatever a path or a `#line` name holds, it cannot turn a failure into
+a rejection. lean-cc prints `#line` names raw, so they may contain any
+text, newlines included. Where a name could make the output ambiguous,
+the check fails closed and the run is a checker error:
+- the refusal's `FILE` holds `: `;
+- a `lean-cc: ` line precedes a warning;
+- anything other than the summary follows the refusal.
+
+The driver's other errors are checker errors, and so is any run with a
+`lean-cc: ` line naming a driver failure (`harness.driver_failed`,
+checked before the diagnostic rule). Those errors include a failed
+preprocessor probe, whose message may quote an `error:` diagnostic; the
+frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a

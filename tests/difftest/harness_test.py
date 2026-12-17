@@ -43,6 +43,100 @@ def script(d, name, body):
     os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
     return p
 
+def driver_cases():
+    """Checkers that print lean-cc's driver output: (script, verdict, what).
+    {P} in a line is the input's path."""
+    H = harness
+    P, SUM = "{P}", "lean-cc: 1 of 1 C inputs rejected"
+    REM, BOOL, OVER = H.FOLDED_REM_MSG, H.BOOL_INIT_MSG, H.OVERFLOW_MSG
+    OVER_SYS = ("a constant expression overflows (C11 6.6p4) at {P}:3:9; the frontend folded it, "
+                "so it is outside the verified subset (checked in system headers too)")
+    INCOMPLETE = ("the check for overflowing constant expressions (C11 6.6p4) could not be "
+                  "completed: the program depends on the leniency the frontend gives system "
+                  "headers, and elaborated without it, it is rejected (x.c:1:2: error: y [e]); "
+                  "outside the verified subset")
+    PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
+    WARN = "warning: ignoring #pragma foo [pragma.unknown]"
+
+    def sh(lines, status=1):
+        q = lambda x: "'" + x.replace("'", "'\\''") + "'"
+        out = ""
+        for l in lines:
+            out += "printf '%s\\n' " + '"$2"'.join(q(x) for x in l.split(P)) + " >&2\n"
+        return out + f"exit {status}\n"
+
+    cases = [
+        ([f"lean-cc: {P}:2:12: {BOOL}", SUM], "out",
+         "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
+        ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
+        ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
+        ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
+        ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
+        ([f"{P}:1:1: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "out",
+         "a subset refusal after the frontend's warnings is a rejection"),
+        ([f"{P}:1:9: warning: cannot run until input is ready [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],
+         "out", "a failure-like phrase in a warning does not stop a subset refusal"),
+        ([f"lean-cc: cannot run.c:42:15: {REM}", SUM], "out",
+         "a subset refusal located by a #line name holding a failure-like phrase is a rejection"),
+        ([f"lean-cc: {P}.inc:3:9: {REM}", SUM], "out",
+         "a subset refusal in an included file whose name starts with the input's is a rejection"),
+        ([f":17:1: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "out",
+         "a warning at an empty #line name does not stop a subset refusal"),
+        ([f"lean-cc: a\vb.h:3:9: {REM}", SUM], "out",
+         "a subset refusal at a #line name holding a vertical tab is a rejection"),
+        ([SUM], "error", "the driver's summary without a reason line is a checker error"),
+        ([f"lean-cc: {P}: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend", SUM],
+         "error", "a refusal that names a bug is a checker error"),
+        ([f"lean-cc: {P}: {PROBE}", SUM], "error", "a failed preprocessor probe is a checker error"),
+        ([f"lean-cc: {P}: internal compiler error in p: x (a bug in lean-cc: ...)", SUM], "error",
+         "an internal compiler error is a checker error"),
+        ([f"lean-cc: {P}: rejected by lean-c-frontend", SUM], "error", "another driver error is a checker error"),
+        ([f"lean-cc: {P}: the frontend's preprocessor probe failed: x.c:1:2: error: y [e]", SUM], "error",
+         "a failed probe quoting an error diagnostic is a checker error, not a rejection"),
+        ([f"lean-cc: {P}:1:1: {REM}", f"lean-cc: {P}: {PROBE}", "lean-cc: 2 of 2 C inputs rejected"], "error",
+         "a subset refusal next to a tool failure is a checker error"),
+        ([f"lean-cc: {P}:1:1: {REM}", f"lean-cc: {P}:2:1: {REM}", SUM], "error",
+         "two refusals of one unit (the driver stops at the first) are a checker error"),
+        ([f"lean-cc: /x/outside the verified subset/a.c: {PROBE}", SUM], "error",
+         "a tool failure whose path holds the subset phrase is a checker error"),
+        ([f"lean-cc: {P}: the frontend's preprocessor probe failed: x: {OVER}", SUM], "error",
+         "a tool failure whose text holds a refusal is a checker error"),
+        ([f"lean-cc: {P}.inc:3:9: warning: x", SUM], "error", "warnings alone with the driver's summary are a checker error"),
+        ([f"lean-cc: {P}: {REM}.h:1:2: the frontend's checker rejects the elaborated program (x); this is a bug in lean-c-frontend", SUM],
+         "error", "a located checker failure whose #line name reads like a refusal is a checker error"),
+        ([f"lean-cc: odd:1:2: name.h:42:15: {REM}", SUM], "error",
+         "a refusal at a #line name holding ': ' fails closed"),
+        ([f"lean-cc: {P}:12:24: generated.c:3:9: {REM}", SUM], "error",
+         "a refusal at a #line name PATH:L:C: x fails closed"),
+        ([f"lean-cc: generated.h:1:9: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "error",
+         "a warning at a #line name starting lean-cc: fails closed"),
+        # Codex round 10: a driver failure whose input path looks like a
+        # warning's location, before a refusal.
+        ([f"lean-cc: /x/a.c:1:2: warning: y/b.c: {PROBE}", f"lean-cc: {P}:1:1: {REM}", SUM], "error",
+         "a preprocessor-probe failure whose path holds a warning's form is a checker error"),
+        ([f"/x/a.c:1:2: warning: y/b.c: {PROBE}", f"lean-cc: {P}:1:1: {REM}", SUM], "error",
+         "a warning-like line naming a driver failure is a checker error"),
+        # A raw newline in a #line name that a checker error quotes: the
+        # rest of the message reads as a warning, after a refusal.
+        ([f"lean-cc: {P}: {OVER}", "w.c:1:2: warning: v:3:4: z", SUM], "error",
+         "a warning after the driver's refusal (a #line name split by a newline) is a checker error"),
+        ([f"lean-cc: {P}: cannot read q:1:2: {REM}", SUM], "error",
+         "a driver error quoting a #line name that ends in a refusal is a checker error"),
+        # Codex round 10: a #line name "PATH: <an overflow stem>" before a
+        # folded-'%' refusal.
+        ([f"lean-cc: {P}: a constant expression overflows (C11 6.6p4):1:2: {REM}", SUM], "error",
+         "a #line name starting with the input's path and an overflow stem fails closed"),
+        ([f"lean-cc: {P}:2:12: {REM}", SUM], "error", None),  # exit 2, below
+    ]
+    out = []
+    for lines, want, what in cases:
+        if what is None:
+            out.append((sh(lines, 2), "error", "a subset refusal with another exit status is a checker error"))
+        else:
+            out.append((sh(lines), want, what))
+    return out
+
+
 
 def raises(f):
     try:
@@ -151,6 +245,15 @@ def run(d):
     t("classify: the same program, run normally, agrees",
       difftest.classify(src, cfg, os.path.join(d, "w-ok"))["class"] == "agree")
 
+    # --- The refusal texts the harness matches are lean-cc's.
+    fe = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Driver", "Frontend.lean")).read()
+    t("slice check: the refusal texts are Driver/Frontend.lean's",
+      all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
+                            "; the frontend folded it, so it is outside the verified subset (checked in system headers too)",
+                            "the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
+                            "the program depends on the leniency the frontend gives system headers, and elaborated "
+                            "without it, it is rejected (")))
+
     # --- The slice checker's own failures are never rejections.
     good = os.path.join(d, "slice-in.c")
     with open(good, "w") as f:
@@ -161,76 +264,10 @@ def run(d):
              "exit 1 with a diagnostic is a rejection"),
             ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
-            ('echo "lean-cc: $2:2:12: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, ...; outside the verified subset (...)" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
-            ('echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "the driver's summary without a reason line is a checker error"),
-            ('echo "lean-cc: $2: the frontend\'s checker rejects the elaborated program (x); this is a bug in lean-c-frontend" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "a refusal that names a bug is a checker error"),
-            ('echo "lean-cc: $2: the frontend\'s preprocessor probe failed: cannot run gcc [cpp.probe]" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "a failed preprocessor probe is a checker error"),
-            ('echo "lean-cc: $2: internal compiler error: x (a bug in lean-cc)" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "an internal compiler error is a checker error"),
-            ('echo "lean-cc: $2:1:1: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset" >&2\n'
-             'echo "lean-cc: $2: the frontend\'s preprocessor probe failed: x" >&2\n'
-             'echo "lean-cc: 2 of 2 C inputs rejected" >&2\nexit 1\n', "error",
-             "a subset refusal next to a tool failure is a checker error"),
-            ('echo "lean-cc: $2:2:12: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, ...; outside the verified subset (...)" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 2\n', "error",
-             "a subset refusal with another exit status is a checker error"),
-            ('echo "$2:1:1: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal after the frontend's warnings is a rejection"),
-            ('echo "$2:1:9: warning: cannot run until input is ready [pragma.message]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a failure phrase in a warning does not stop a subset refusal"),
-            ('echo "lean-cc: /x/outside the verified subset/a.c: the frontend\'s preprocessor probe failed: x" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "a tool failure whose path holds the subset phrase is a checker error"),
-            ('echo "lean-cc: cannot run.c:42:15: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal located by a #line name holding a failure phrase is a rejection"),
-            ('echo "lean-cc: $2: the frontend\'s preprocessor probe failed: x: a constant expression overflows (C11 6.6p4); outside the verified subset" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "a tool failure whose text holds a refusal is a checker error"),
-            ('echo "lean-cc: $2: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "an overflow refusal located by the input's path is a rejection"),
-            ('echo "lean-cc: $2.inc:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal in an included file whose name starts with the input's is a rejection"),
-            ('echo "lean-cc: odd:1:2: name.h:42:15: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal at a #line name holding location-like text is a rejection"),
-            ('echo "lean-cc: generated.h:1:9: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a warning at a #line name starting lean-cc: does not stop a subset refusal"),
-            ('echo "lean-cc: $2.inc:3:9: warning: x" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "warnings alone with the driver's summary are a checker error"),
-            ('echo ":17:1: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a warning at an empty #line name does not stop a subset refusal"),
-            ('printf "lean-cc: a\\vb.h:3:9: a \'%%\' (or \'%%=\') that the program does not evaluate at run time is outside the verified subset: ...\\n" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal at a #line name holding a vertical tab is a rejection"),
-            ('echo "lean-cc: $2: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset.h:1:2: the frontend\'s checker rejects the elaborated program (x); this is a bug in lean-c-frontend" >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
-             "a located checker failure whose #line name reads like a refusal is a checker error"),
-            ('echo "lean-cc: $2:12:24: generated.c:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
-             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
-             "a subset refusal at a #line name PATH:L:C: x is a rejection"),
+            *driver_cases(),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
-        chk = script(d, "chk-" + want + str(len(body)), body)
+        chk = script(d, f"chk-{want}-{len(body)}-{abs(hash(what))}", body)
         t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")

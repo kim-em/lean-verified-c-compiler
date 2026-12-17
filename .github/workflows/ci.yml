@@ -51,8 +51,9 @@ jobs:
       # shellcheck, which tests/workflow_check.py hands to actionlint and
       # requires under REQUIRE_ACTIONLINT; and clang, which gives the
       # differential harness's corpus guard -ftrivial-auto-var-init (GCC
-      # 11 lacks it) and a second ASan/UBSan build after GCC's; gcc stays
-      # the reference (MSan is off here: see the Test suite step); and tzdata, for
+      # 11 lacks it) and the harness's fallback ASan/UBSan build, used
+      # only when GCC's fails its probes; gcc stays the reference (MSan
+      # is off here: see the Test suite step); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
