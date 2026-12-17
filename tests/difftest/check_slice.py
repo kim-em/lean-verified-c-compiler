@@ -156,7 +156,8 @@ def str_units(lit):
                     return None
                 n += len(chr(cp).encode("utf-8"))
                 i += 1 + d
-            elif body[i] in "'\"?\\abfnrtv":
+            elif body[i] in "'\"?\\abfnrtveE":
+                # `\e` and `\E` (ESC) too: lean-cc's default dialect is GNU C.
                 i += 1
                 n += 1
             else:
@@ -326,6 +327,10 @@ def str_context_ok(toks, i, starts=None, block=None):
     while j - 1 - p >= 0 and e + 1 + p < len(toks) and toks[j - 1 - p][2] == "(" and toks[e + 1 + p][2] == ")":
         p += 1
     if j - 1 - p >= 0 and toks[j - 1 - p][2] == "sizeof":
+        # A postfix `++`, `--` or call applies to the array itself
+        # (`sizeof ("x")++`, expr.not-modifiable); a subscript is allowed.
+        if e + 1 + p < len(toks) and toks[e + 1 + p][2] in ("++", "--", "("):
+            return False
         return all(str_units(t[2]) is not None for t in toks[j:e + 1])
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
     # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing

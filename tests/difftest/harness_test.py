@@ -937,6 +937,12 @@ def run(d):
           ("char a[2] = (char[2]){1};\n", ("strinit",)),
           ("const char a[2] = (const const char[2]){65, 0};\n", ("ints", "const")),
           ("int f(void) { return sizeof(char (*)[]) + sizeof(char (*[2])[]); }\n", ("strinit",)))))
+    t("lexical slice check: postfix operators on a sizeof literal refused, subscripts kept; GNU escape \\e (round 27)",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int f(void) { return sizeof (\"x\")++; }\n", "int f(void) { return sizeof \"x\"--; }\n"))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "int f(void) { return sizeof (\"ab\")[0] + sizeof \"ab\"[0]++; }\n",
+          "char s[1] = \"\\e\";\nchar t[1] = \"\\E\";\n")))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
