@@ -6,14 +6,14 @@ import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.GotoLabels
 
 /-!
-# The code of the expression match has a next step
+# The code of the expression match is `CodeOK`
 
 The lowered code of expressions is instructions and conditionals only
 (`Plain`: `lowR_plain`, `mr_plain`); the code after it (`FullR`,
 `DecR`, `LowK`, `LowS`) has its `exit`s leave enclosing constructs of the
 boundary and its `scope`s allocate declared slots (`AllOK`), so the
-first statement of the code the expression match runs has a step in
-`Lc` (`exprMatch_codeOK`, the `codeOK` of `ExprFacts`).
+first statement of the code the expression match runs, if any, is
+`StOK` (`exprMatch_codeOK`, the `codeOK` of `ExprFacts`).
 
 Owner: lane A (`Lower.correct`).
 -/

@@ -45,7 +45,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F3 | Operations | each one is `lean-hardware-float`'s C view. Any result its `Permitted` predicates allow may be chosen nondeterministically at the producing operation; `-x`, `fabs` and same-format casts are exact even on signalling NaNs (section 4) |
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
-| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The status flags are unobservable, to the unit and to the foreign code it interacts with (section 3) |
+| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The status flags are unobservable: to the unit, and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
 | F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` with `sqrtDomainError` has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
@@ -141,8 +141,9 @@ and alignments come from `Target.floatLayout`, never recomputed (4/4 and
 its layout (`sizeof`, a union member). In the C
 semantics its values follow its target format (`fltFmt`): none on the
 default target, where the frontend rejects them (x87 extended), and
-binary64's on `x86_64_linux_ldbl64`; the ABI excludes it on every
-target (`abiFmt`).
+binary64's on `x86_64_linux_ldbl64`, none for AArch64's binary128,
+which the frontend accepts; the ABI excludes it on every target
+(`abiFmt`).
 
 **Values (F2).** `C.Val` gets two constructors:
 
@@ -196,8 +197,8 @@ it is conforming: an implementation may always decline to contract.
     non-default modes while the pragma is off. So status flags are not
     observable to the unit.
   - The frontend flags some floating operations in the scope of
-    `FENV_ACCESS ON` (`ExprNode.fenvAccess`: arithmetic, comparisons,
-    conversions; not `-x`, `fabs` or a static initialiser). With floats, the intake
+    `FENV_ACCESS ON` (`ExprNode.fenvAccess`: for example arithmetic and
+    comparisons; not `-x`, `fabs` or a static initialiser). With floats, the intake
     refuses every file-scope `#pragma STDC FENV_ACCESS`, in any state,
     since an implicit truth test (`if (x)`) carries no flag
     (`Slice.fenvPragmas`, `slice.fenv`), and every pragma in a function
@@ -241,8 +242,8 @@ it is conforming: an implementation may always decline to contract.
     for the Kraken-side counterpart; if Kraken ever models the control
     bits, the premise becomes a hypothesis of the theorem instead.
   - **The unit's own use of `<fenv.h>` (proposed; not implemented).**
-    Today the intake admits these calls and the C semantics treats them
-    as ordinary external calls (`CallStep.external`; `docs/TRUST.md`,
+    Today their names have no denylist: an otherwise admitted call of
+    one is an ordinary external call (`CallStep.external`; `docs/TRUST.md`,
     `docs/C-SEMANTICS.md`). The proposal: UB where C17 says so, plus a
     documented restriction; never `envBad`. Where it is less defined
     than C17 (below), decision 72 requires a named, tested refusal or a
@@ -306,7 +307,7 @@ it is conforming: an implementation may always decline to contract.
       function body or a static initialiser (`[floats.fenv]`, a named,
       decidable predicate). A declaration alone is not a reference: a
       unit that includes `<fenv.h>` to call `fegetround` or
-      `feclearexcept` declares every function on the denylist and must
+      `feclearexcept` can declare functions on the denylist and must
       still compile. This is the intake's policy for unused
       declarations (`docs/C-SEMANTICS.md`, *Unused declarations*:
       only symbols the definitions refer to are symbols of the
@@ -404,7 +405,7 @@ enough, since the macro still tells source code otherwise. So:
   The driver test checks the branch taken, the dependency file and the
   `.i`; no test checks the Annex F macros in `lean-cc -E -dM`'s output.
 
-- Every `<fenv.h>` function is an external call today; the proposal
+- A call of a `<fenv.h>` function is an ordinary external call today; the proposal
   above makes every call of the denylist undefined, more than 7.6.1p2,
   which covers an actual flag test or mode setting with the pragma off
   (`feholdexcept` sets a mode; `fetestexcept(0)`, `fesetround(-1)` and
@@ -607,11 +608,10 @@ Invalid rewrites (C17 F.9.2, F.9.3):
 - hoisting a float→integer conversion above the test that guards it:
   the conversion is partial, like integer division.
 
-Not done: `(float)((double)a op (double)b) → a op b` for `+ - * /`.
-It needs a proof (none in the pinned library) for finite operands that
-rounding to binary64 and then to binary32, ties to even, gives the one
-binary32 rounding (5.2.4.2.2p9), and a separate argument for NaN
-operands, whose results are relations.
+Not done: `(float)((double)a op (double)b) → a op b` for binary32 `a`
+and `b` and `+ - * /`. It needs a proof, which the pinned library does
+not have, covering the two roundings (5.2.4.2.2p9), signed zeros, and
+the exceptional and NaN cases.
 
 A conversion of an out-of-range constant (`(int)1e10`) is undefined in
 the source. The folder must stay total. It either leaves the conversion
@@ -693,7 +693,8 @@ an exact and therefore valid upper bound).
 - `callIn` writes arguments to the same places, and `retOut` reads the
   result the same way;
 - `Saved` is unchanged, since no `%xmm` register is callee-saved;
-- **the arity bound is per bank, everywhere.** When this was written,
+- **the arity bound is per bank, everywhere** (planned; landed only for
+  the lifting and boundary, status below). When this was written,
   four places bounded the *total* argument count by six: `Open.extOf` drops external
   signatures with more than six arguments, `OStep.extCall` and
   `OStep.callIn` require `sig.args.length ≤ 6`, and `Boundary.arity`/
@@ -1503,20 +1504,21 @@ excludes.
 | `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted`, `UnOp.eval_permitted` (all in `lean-hardware-float` `6e4f0bc5`, `C/Permitted.lean`) |
 | comparison flags | `Proof/Select` or `Proof/Emit` | `Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `Cmp.rflags_*`, `cmp_swap`, `lt_iff`, `le_iff`; plus a short bridge from the API's `F64.cmpRflags a b = BitVec.ofNat 64 (cmp a b).rflags` to the `Bits` statements (to write here) |
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
-| unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists, unpinned) |
+| unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission use one arity predicate | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
-| the lifting reads what the classifier assigns | `classify_scalar_agrees` (new) | `X86Asm.Call.Properties` (exists, unpinned) |
+| intake, interface, boundary and emission use one arity predicate (pending: intake and emission still count six) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
+| the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, single-eightbyte signatures, prototypes, no `__int128` conversions) and `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, pending; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
 **Differential testing** (`tests/difftest`; PLAN.md, *Testing* 1). This
-needs `gen_slice.py` features `+float` and `+double`, and a bump of
-`GENERATOR_VERSION`.
+needs the driver to compile floats (today it checks the intake at
+`false`, and emission refuses floating signatures), `gen_slice.py`
+features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
 - **Program shapes:** float and double locals, globals with
   initialisers, parameters, results and structure members (the intake
   refuses standalone floating arrays, element access through a floating
@@ -1545,7 +1547,8 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     `0x1.00000000000008p0`);
   - double-rounding traps for `(float)(double)`.
 - **Guarded conversions:** every float→integer conversion is guarded by
-  a range test, `(d > -2147483649.0 && d < 2147483648.0) ? (int)d : 0`,
+  a range test of the same value in its own format, `(d > -2147483649.0
+  && d < 2147483648.0) ? (int)d : 0` for a `double` `d`,
   so that generated programs stay defined. The guard's own comparisons
   exercise the unordered cases.
 - **Observation:** a `rt.c` helper `dt_obs_f64(id, k, double)` and its
@@ -1587,7 +1590,8 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     either is allowed. The harness therefore classifies each
     observation itself, from what the generator emits with it:
     - *determined*: no *free* producer execution reaches it through
-      data or control flow. A producer execution is free when its
+      data or control flow, and the generator fixes the evaluation order
+      of what it depends on. A producer execution is free when its
       result relation has more than one result: arithmetic, `__builtin_sqrt` or a
       conversion between formats with a NaN result or a signalling-NaN
       operand. Freedom also reaches whatever a free value flows into. A typed static initialiser that
@@ -1602,8 +1606,8 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
       determined and fails the exact comparison. Then the observation
       is unique, and exact equality with every reference is required;
     - *directly free, decidable*: the observation is the bits, or an
-      exact function of the bits, of a free execution with quiet
-      operands. The harness checks the full permitted set itself: `v`
+      exact function of the bits, of a free execution whose operands are
+      fixed and quiet. The harness checks the full permitted set itself: `v`
       must be a quiet NaN (any sign, any payload), plus the within-run
       consistency above. The references' sign and payload are never
       compared;
@@ -1669,15 +1673,16 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
   output, and the interpreter's all-orders exploration covers the
   orders. The pinned interpreter reports this (`floating: forced` or
   `floating: free`; R8), conservatively (an exact `-x` of a signalling
-  NaN counts as free), and for the runs it made; it is enough only
-  for a complete exploration, and its `printf` still chooses how a NaN
-  prints (C17 7.21.6.1p8). Until the harness reads the report, and for
+  NaN counts as free), as one status for the whole exploration; it is
+  enough only for a complete exploration with supported results, and
+  its `printf` still chooses how a NaN prints (C17 7.21.6.1p8). Until the harness reads the report, and for
   every run reported free, a corpus program that performs floating-point
   operations is reported as **inconclusive**, not compared exactly. Programs with no
   floating-point operation (decided on the frontend's AST) are compared
   as before.
 
-**ABI interop** (`tests/abi`; PLAN.md, *Testing* 2). `gen_abi.py`
+**ABI interop** (`tests/abi`; PLAN.md, *Testing* 2; it too needs the
+driver to compile floats). `gen_abi.py`
 gains `float`/`double` parameters and results, and float callbacks.
 - **Signatures:** INTEGER and SSE arguments are interleaved in random
   order, up to 6 + 8 once the intake, emission and the checked link
@@ -1736,7 +1741,7 @@ These probes are UB-classification probes, not value oracles.
   is refused by the intake (`[floats.fenv]`), including the calls that
   are defined C (`fesetround(-1)`, an unread `fegetenv`);
   `feclearexcept` and `fegetround` are neither; and a unit that
-  includes `<fenv.h>`, so declares the denylist, and calls only
+  includes `<fenv.h>`, which declares denylisted names, and calls only
   `fegetround` passes the intake;
 - a signalling-NaN operand: `sNaN + 1.0` may give any result, so a test
   enumerates that both `== 0.0` outcomes are reachable.
@@ -1782,8 +1787,8 @@ gets stuck on finite rational arithmetic).
    arguments (section 8), and MXCSR becomes a trust assumption
    (section 3).
 4. **The frontend ignores `#pragma STDC FENV_ACCESS ON`** (R5). (Since
-   resolved: it flags some operations in its scope, and the intake
-   refuses the pragma; section 3.)
+   resolved: it flags some operations in its scope, and with the floats
+   flag the intake refuses the file-scope pragma; section 3.)
 5. **The frontend predefines `__STDC_IEC_559__` 1** (`Predefined.lean`)
    while PROFILE.md keeps ordinary C's undefined float→integer overflow
    (F8). Strictly, F.4 then says the result is unspecified with
@@ -1956,9 +1961,10 @@ Title: `[from lean-verified-c-compiler] C view: conversions between 128-bit inte
 >
 > This is AI-generated (Claude Code).
 
-**R5, to `kim-em/lean-c-frontend`.** (Settled for `FENV_ACCESS`: the
-frontend records the pragma, `fenvAccess`, and the intake refuses it;
-section 3. Not `FENV_ROUND`: the frontend accepts `FE_DYNAMIC`.)
+**R5, to `kim-em/lean-c-frontend`.** (Settled: the frontend records
+`FENV_ACCESS ON`, `fenvAccess`, and with the floats flag the intake
+refuses the file-scope pragma, section 3; it refuses `FENV_ROUND` other
+than `FE_TONEAREST`/`FE_DYNAMIC`.)
 Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACCESS ON`
 
 > **From:** `lean-verified-c-compiler`. The floats slice of its
@@ -2082,8 +2088,8 @@ Title: `[from lean-verified-c-compiler] Kraken integration on a lean-hardware-fl
 > This is AI-generated (Claude Code).
 
 **R8, to `kim-em/lean-c-frontend`.** (Settled: the pinned interpreter
-reports it for the runs it made, `floating: forced`/`free`, counting an
-exact `-sNaN` as free.)
+reports it, one `floating: forced`/`free` status per exploration rather
+than per run, counting an exact `-sNaN` as free.)
 Title: `[from lean-verified-c-compiler] Interpreter: report whether a run executed a floating operation with a free result`
 
 > **From:** `lean-verified-c-compiler`. It blocks the exact comparison

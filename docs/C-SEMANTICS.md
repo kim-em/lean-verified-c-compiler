@@ -2236,8 +2236,8 @@ outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
 section 3). The intake does not refuse any of them yet: today `lean-cc`
 compiles a call of `fegetround` or `fesetround` as an ordinary call of
-an external function. A foreign function that returns with a control
-mode not at its default breaks the profile's premise on concrete executions
+an external function. A return or call from foreign code into compiled
+code with a control mode not at its default breaks the profile's premise on concrete executions
 (docs/PROFILE.md, *Floating point at external calls*), so such an
 execution is outside the theorems. Refusing the mode-setting and
 flag-testing functions in the intake is proposed, not implemented
@@ -2745,8 +2745,8 @@ result back to `l`'s type. For the operators with a floating form
 usual arithmetic conversions of `l`'s type and `r`'s (6.3.1.8p1), a
 floating type, and `r` is already converted to it
 (`SemTestsFltCompoundFrontend`); the shifts promote their operands
-separately (6.5.7p3), but have no floating form. When `ct` is `float` or `double`,
-the node has the floating rules, separate from the integer ones
+separately (6.5.7p3), but have no floating form. When `ct` is a floating
+type with a modelled target format (`fltFmt`), the node has the floating rules, separate from the integer ones
 (`Red.compound`, `Red.incDec`) but with the same accesses:
 
 * **Compound assignment** (`Red.fcompound`): `l` is read once
@@ -2863,8 +2863,8 @@ refusal, not a claim about C):
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
-* a floating type with no target format (`long double` on the default
-  target).
+* a floating type with no modelled format (`fltFmt` is `none`: `long
+  double` on the default target, x87 extended).
 
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
@@ -2909,9 +2909,10 @@ frontend records it as `EnumInfo.compatible`, and
   enumeration compatible with `unsigned char` is `255`: `double_to_enum`,
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
   `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
-  be represented by the type, which is undefined (6.3.1.4p1; for a NaN
-  or an infinity, 4p2): `(enum U)-1.0`, `enum U e = 0x1p32;`, `256.0` to
-  the packed enumeration, a NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
+  be represented by the type, which is undefined (6.3.1.4p1): `(enum
+  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration; so
+  are a NaN and an infinity (4p2) and, by the model's rule for
+  indeterminate values, an indeterminate value (`negOne_to_enum_ub`,
   `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
   `undef_to_enum_ub`). The range is the compatible type's, not the
   constants': a value that no constant names is a value of the type
