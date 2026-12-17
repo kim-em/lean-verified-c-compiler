@@ -40,7 +40,9 @@ It runs no Lake command, reads no build output and writes nothing. Git
 runs read-only: the caller's GIT_* variables are dropped (except the
 GIT_CONFIG_* ones, which Lake's git would honour too), the filesystem
 monitor and untracked cache are off, optional
-locks are off (status does not refresh the index), lazy fetching of a
+locks are off (git does not refresh the index; with a split index,
+core.splitIndex, it may still touch the shared index file's mtime, never
+its content), lazy fetching of a
 partial clone is off (GIT_NO_LAZY_FETCH, and an empty
 GIT_ALLOW_PROTOCOL for a git before 2.45: a missing object is
 reported, not fetched), and
@@ -103,9 +105,12 @@ def lean_name(s):
         else:
             j = s.find(".", i)
             j = len(s) if j < 0 else j
-            if not IDENT.fullmatch(s[i:j]):
+            if re.fullmatch(r"[0-9]+", s[i:j]):
+                comps.append(int(s[i:j]))  # a numeric component
+            elif IDENT.fullmatch(s[i:j]):
+                comps.append(s[i:j])
+            else:
                 return None
-            comps.append(s[i:j])
             i = j
         if i == len(s):
             return tuple(comps)
@@ -120,10 +125,10 @@ def require_name(s):
     return lean_name(s) or (s,)
 
 
-def strip_name(n):
-    # Lake writes name components that are not plain identifiers in
-    # French quotes; its directory is the name without them.
-    return n.replace("«", "").replace("»", "")
+def dir_name(comps):
+    # Lake's directory for a package: its name printed without escapes,
+    # the components joined by dots.
+    return ".".join(str(c) for c in comps)
 
 
 def norm_url(u):
@@ -312,12 +317,12 @@ def check(root):
     if os.path.lexists(os.path.join(root, "lakefile.lean")):
         problems.append("lakefile.lean exists: Lake would load it instead of lakefile.toml")
     for p in pkgs:
-        name, rev = strip_name(p["name"]), p.get("rev")
         key = lean_name(p["name"])
         if key is None:
             problems.append(f"{p['name']!r}: lake-manifest.json gives a package name that is not a Lean name")
             continue
         by_name[key] = p
+        name, rev = dir_name(key), p.get("rev")
         if not name or "/" in name or "\\" in name or name in (".", ".."):
             problems.append(f"{p['name']!r}: a package name this check cannot map to a directory")
             continue
@@ -342,7 +347,9 @@ def check(root):
         elif os.path.splitext(cfg)[1]:
             sel = cfg
         else:
-            sel = next((c for c in (cfg + ".lean", cfg + ".toml") if os.path.lexists(os.path.join(d, c))), cfg + ".toml")
+            # Lake falls back to NAME.toml when NAME.lean does not resolve
+            # (a dangling link included).
+            sel = cfg + ".lean" if os.path.exists(os.path.join(d, cfg + ".lean")) else cfg + ".toml"
         if sel is None or not inside(d, sel):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
         else:
@@ -546,14 +553,17 @@ def selftest_cases():
             fh.write("-- x\n")
         g("add", "lakefile.lean")
         g("rm", "-q", "--cached", "lakefile.toml")
+        with open(os.path.join(pkg, ".gitignore"), "a") as fh:
+            fh.write("/lakefile.toml\n")
+        g("add", ".gitignore")
         g("commit", "-qm", "lean config")
-        with open(os.path.join(pkg, ".lake", "lakefile.toml"), "w") as fh:
-            fh.write("x")
-        os.rename(os.path.join(pkg, ".lake", "lakefile.toml"), os.path.join(pkg, "lakefile.toml"))
+        # lakefile.toml is now an ignored local file next to the tracked
+        # lakefile.lean: selecting it would fail the check.
         write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": "lakefile"})
-        expect("an extensionless configFile selects a tracked NAME.lean over NAME.toml", root, "untracked files (1, first: 'lakefile.toml')")
-        os.remove(os.path.join(pkg, "lakefile.toml"))
-        expect("a tracked NAME.lean alone is the selected config", root, None)
+        expect("an extensionless configFile selects a tracked NAME.lean over an ignored NAME.toml", root, None)
+        os.remove(os.path.join(pkg, "lakefile.lean"))
+        os.symlink("no-such-file", os.path.join(pkg, "lakefile.lean"))
+        expect("a dangling NAME.lean selects NAME.toml", root, "configFile 'lakefile' is not a file of the pinned commit")
         g("reset", "-q", "--hard", new)
         write(new)
         with open(os.path.join(pkg, "B C .lean"), "w") as fh:
@@ -640,6 +650,10 @@ def selftest_cases():
             fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         expect("a requirement A-B.Dep (one component) does not match «A-B».Dep", root,
                "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package", toml=True)
+        ok = (lean_name("«A«B»") == ("A«B",) and dir_name(lean_name("«A«B»")) == "A«B"
+              and lean_name("A.1") == ("A", 1) and require_name("A.1") != lean_name("«A.1»"))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: Lean names: a literal « in a quoted component, numeric components")
+        fails += not ok
         with open(os.path.join(qd, "A.lean"), "w") as fh:
             fh.write("def a := 6\n")
         expect("an edit in the quoted-name checkout fails", root, "A-B.Dep: the checkout has local changes")
