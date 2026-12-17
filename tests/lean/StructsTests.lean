@@ -558,4 +558,142 @@ theorem link_structural :
       Driver.CLinkCheck.wfCheck (linkedAt #[sAB, sOut] #[sBA, sAB, sOut] 1 2) = false := by
   decide +kernel
 
+/-! ### Decision 72: programs on which the semantics is less defined than C17
+
+The refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *Restrictions of
+the supported domain*, the decision-72 refusals), from source and on
+hand-made expressions over the table `cs` (entry 11 the union
+`{ int m; char c; }`). -/
+
+-- The address of a union's byte member, kept in a pointer, then an
+-- unsequenced store to the overlapping wider member.
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g; unsigned char *q = &g.b[1];" == some ["slice.union-addr"]
+#guard ids? "struct s { char a; char b; }; union u { int i; struct s s; } g;
+  char *h(void) { return &g.s.b; }" == some ["slice.union-addr"]
+#guard ids? "union u { int i; char c; };
+  int *h(union u *p) { return &p->i; }" == some ["slice.union-addr"]
+-- An element or member reached through an address only dereferenced is
+-- the member's (not flagged), and stays in.
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(int k) { return g.b[k] + *(&g.b[0] + 1) + (&g)->b[2]; }" == some []
+-- Two members with the same bytes, one written, unsequenced.
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }" ==
+  some ["slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = g.u++; }" ==
+  some ["slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
+  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
+-- A write at the root of the full expression is sequenced after its
+-- operands' value computations, and stays in.
+#guard ids? "union U { int i; unsigned u; } g;
+  int f(void) { g.i = g.u; g.i += g.u; g.u++; return g.i; }" == some []
+-- A pointer read from an integer's or a character array's bytes.
+#guard ids? "int a[1]; union P { int *p; unsigned long n; };
+  int f(void) { union P x = {0}; x.p = a + 1; unsigned long v = x.n; return v != 0; }" ==
+  some ["slice.ptr-bytes", "slice.ptr-bytes"]
+#guard ids? "int a; long n = 5;
+  int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
+#guard ids? "struct s { int x; int *p; };
+  int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 8); return 0; }" == some ["slice.ptr-bytes"]
+-- A pointer copied whole onto a pointer of its type stays in.
+#guard ids? "struct s { int x; int *p; };
+  int f(int **q, int **r, struct s *a, struct s *b) { __builtin_memcpy(q, r, 16); __builtin_memcpy(a, b, sizeof *a); return 0; }" ==
+  some []
+-- A builtin that acts as a callee and a read-modify-write it may reach.
+#guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
+#guard ids? "int f(int *p) { int r = 0; return (*p)++ + __builtin_mul_overflow(5, 1, &r); }" == some ["slice.builtin-rmw"]
+-- One it cannot reach (an automatic object whose address is never
+-- taken), or at the root, stays in.
+#guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return k + (k += __builtin_add_overflow(1, 2, &r)); }" ==
+  some []
+
+def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
+def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
+def gC : Expr := .mk (.member gU 11 1) charTy .lvalue pos0
+def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false) e.ty .rvalue pos0
+def cpTy : QualType := .mk (.pointer charTy) {} none
+def addrGC : Expr := .mk (.addrOf gC) cpTy .rvalue pos0
+def one : Expr := .mk (.intConst 1) intTy .rvalue pos0
+def addI (a b : Expr) : Expr := .mk (.arith .add (.signed 32) a b false) intTy .rvalue pos0
+def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
+def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
+
+/-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not. -/
+theorem d72_union_addr :
+    rejIds (Slice.d72Expr cs addrGC) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] := by
+  decide +kernel
+
+/-- `(g.m = 1) + g.c` is refused (`Slice.fullChecks`), `g.m = g.c` is
+not. -/
+theorem d72_union_unseq :
+    rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv gC))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (rv gC))) = [] := by
+  decide +kernel
+
+def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
+def iPP : Expr := .mk (.incDec false true iL (.signed 32) intTy false) intTy .rvalue pos0
+def ovf : Expr := .mk (.builtin (.overflow .add) #[] "" false) (.mk (.int .bool) {} none) .rvalue pos0
+
+/-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
+taken (`Slice.fullChecks`), not otherwise. -/
+theorem d72_builtin_rmw :
+    rejIds (Slice.fullChecks cs ["i"] (addI iPP ovf)) = ["slice.builtin-rmw"] ∧
+      rejIds (Slice.fullChecks cs [] (addI iPP ovf)) = [] ∧
+      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) ovf)) = [] := by
+  decide +kernel
+
+def ipTy : QualType := .mk (.pointer intTy) {} none
+/-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`. -/
+def ptrCs : Array Composite :=
+  #[{ comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 },
+      { name := some "n", type := longTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
+    { comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 }] 8 8 with isUnion := true }]
+def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def toVoid (t : QualType) (n : String) : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.var (.local n)) (.mk (.pointer t) {} none) .rvalue pos0) false false) voidPtr .rvalue pos0
+def n8 : Expr := .mk (.intConst 8) (.mk (.int .ulong) {} none) .rvalue pos0
+
+/-- A member access to a union of two members holding a pointer is
+refused (`Slice.unionPtrBad`), to one of one member or of no pointer
+not; `__builtin_memcpy` onto a pointer from a `long` is refused
+(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not. -/
+theorem d72_ptr_bytes :
+    Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false := by
+  decide +kernel
+
+theorem d72_ptr_bytes_memcpy :
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "q") (toVoid longTy "r") n8 = true := by
+  decide +kernel
+
+def uL : Expr := .mk (.var (.local "u")) (compTy 11) .lvalue pos0
+def uLvD : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+/-- The body of `d72Prog`. -/
+def d72Body : Stmt :=
+  .block #["u"] #[.init "u" #[.zero #[]],
+    .expr (.mk (.addrOf (.mk (.member uL 11 1) charTy .lvalue pos0)) cpTy .rvalue pos0),
+    .ret (some (.mk (.intConst 0) intTy .rvalue pos0))]
+
+/-- `int f(void)`, with the body `d72Body`. -/
+def d72Fn : FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external,
+    definition := .external, isInline := false, noreturn := false, loc := pos0,
+    body := some { params := #[], locals := #[uLvD], body := d72Body } }
+
+/-- `int f(void) { union { int m; char c; } u = {0}; &u.c; return 0; }` -/
+def d72Prog : Program :=
+  { target := "x86_64-linux", composites := cs, enums := #[], globals := #[], strings := #[],
+    functions := #[d72Fn] }
+
+/-- The decision-72 refusals are part of `Slice.check` (`checkD72`). -/
+theorem d72_checked : (Slice.check d72Prog).toList.map (·.id) = ["slice.union-addr"] := by
+  decide +kernel
+
 end VerifiedCC.StructsTests

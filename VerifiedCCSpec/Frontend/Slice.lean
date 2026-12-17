@@ -127,6 +127,16 @@ docs/design/SLICES.md).
   function body, or the variable length array statements (`vlaBound`,
   `vlaAlloc`, `vlaFree`, `vlaExit`, `vmDecl`, `vmStatic`).
 
+* **Decision 72.** Programs on which the semantics is less defined
+  than C17 are kept out (`checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): the address of a union's member, unless only
+  dereferenced (`slice.union-addr`); a full expression writing through a
+  union member, not at its root, with another union member access
+  (`slice.union-unseq`); a member access to a union holding a pointer, and
+  a `__builtin_memcpy` that could make a pointer from other bytes
+  (`slice.ptr-bytes`); a callee-like builtin with a read-modify-write it
+  may reach (`slice.builtin-rmw`).
+
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
   docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
   and `double` objects, parameters and results, floating constants, their
@@ -1936,6 +1946,397 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
       | some f => reject "slice.type" f.loc (msg s!"the type of '{f.name}'")
       | none => reject "slice.type" { file := "", line := 0, col := 0 } (msg "a type of the unit")
 
+/-! ### Programs on which the semantics is less defined than C17 (decision 72)
+
+The semantics may resolve a choice C17 leaves open, but must never be
+less defined than C17: an undefined behaviour C17 does not have makes the
+main theorems vacuous for the program, and an outcome C17 excludes lets a
+wrong result count as correct. Where it is, the intake keeps the programs
+out, by the coarse syntactic over-approximations below
+(docs/C-SEMANTICS.md, *Restrictions of the supported domain*, the
+decision-72 refusals). Each refuses more than the programs it is for. -/
+
+/-- The entry `c` of the composite table is a union. -/
+def compIsUnion (cs : Array Composite) (c : Nat) : Bool :=
+  (cs[c]?.map (·.isUnion)).getD false
+
+mutual
+/-- The lvalue is a member of a union, or a subobject, at any depth, of
+such a member (`g.i`, `g.s.a`, `pu->i`, `g.b[1]`, `*(&g.s.a)`): its
+member path passes through a member of a union, also through the
+elements of a member array and the addresses of its subobjects
+(`unionPtr`). -/
+def Expr.unionPath (cs : Array Composite) : Expr → Bool
+  | .mk (.member e c _) _ _ _ => compIsUnion cs c || Expr.unionPath cs e
+  | .mk (.deref p _) _ _ _ => Expr.unionPtr cs p
+  | _ => false
+  termination_by structural x => x
+
+/-- The pointer is the address of such a subobject (`Expr.unionPath`),
+or an element offset from one: `&g.s`, `g.b` decayed, `g.b + 1`. -/
+def Expr.unionPtr (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.unionPath cs e
+  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.unionPtr cs q
+  | _ => false
+  termination_by structural x => x
+end
+
+/-- The type is a pointer, or an array (of arrays) of pointers. -/
+def CType.ptrElem : CType → Bool
+  | .pointer _ => true
+  | .array (.mk t _ _) _ => CType.ptrElem t
+  | _ => false
+
+/-- The structure or union `c` holds a pointer by value at some depth (a
+malformed entry counts as one). -/
+def compHoldsPtr (cs : Array Composite) (c : Nat) : Bool :=
+  !deepAll cs (fun d => d.members.all fun m => !CType.ptrElem m.type.ty) c
+
+/-- An object of type `t` holds a pointer by value: it is one, or an
+array of them, or a structure or union (or an array of them) holding one. -/
+def typeHoldsPtr (cs : Array Composite) (t : QualType) : Bool :=
+  CType.ptrElem t.ty ||
+    match QualType.heldComp? t with
+    | some c => compHoldsPtr cs c
+    | none => false
+
+/-- `[slice.ptr-bytes]`, for unions: a member access to a union of two or
+more members that holds a pointer at some depth. Through such a union a
+pointer can be read from bytes that are not one pointer's (an integer's,
+a character array's): the semantics gives it the provenance of an
+integer-to-pointer conversion (*Pointers through bytes*), which can be
+ambiguous, and then a relational comparison of two different unresolved
+ambiguous pointers is undefined (restriction 3), where TS 6010's user
+disambiguation defines it. -/
+def unionPtrBad (cs : Array Composite) (c : Nat) : Bool :=
+  compIsUnion cs c && (cs[c]?.map (fun d => decide (2 ≤ d.members.size))).getD false && compHoldsPtr cs c
+
+/-- Why a member access to a union is refused (`unionPtrBad`). -/
+def unionPtrMsg : String :=
+  "a member access to a union of two or more members that holds a pointer: a pointer could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)"
+
+/-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
+array's decay, when `e` is a member of a union or a subobject of one
+(`Expr.unionPath`). -/
+def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
+  if Expr.unionPath cs e then
+    reject "slice.union-addr" loc
+      "the address of a member of a union, or of a subobject of one: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+  else ok
+
+/-- The type an operand of `__builtin_memcpy` points to, before its
+conversion to `void *`. -/
+def memcpyPointee : Expr → Option QualType
+  | .mk (.conv .pointerToPointer e _ _) _ _ _ =>
+    match e.ty with
+    | .mk (.pointer t) _ _ => some t
+    | _ => none
+  | _ => none
+
+/-- `[slice.ptr-bytes]`, for `__builtin_memcpy(d, s, n)`: when either
+side holds a pointer, both point to the same type (the same slice type,
+`QualType.slice?`, or the same structure or union, `QualType.compObject?`)
+and `n` is a multiple of its size, so that every pointer copied is copied whole, onto a
+pointer. Otherwise the bytes of a pointer can come from an integer's, as
+for `unionPtrBad`. An operand of another form is refused by
+`checkMemcpyPtr`. -/
+def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
+  match memcpyPointee d, memcpyPointee s with
+  | some td, some ts =>
+    if typeHoldsPtr cs td || typeHoldsPtr cs ts then
+      ((QualType.slice? td).isSome && QualType.slice? td == QualType.slice? ts ||
+        (QualType.compObject? td).isSome && QualType.compObject? td == QualType.compObject? ts) &&
+        match VerifiedCC.C.objSize Target.x86_64_linux cs td.ty, memcpyLen? n with
+        | some sz, some k => decide (0 < sz) && k % (sz : Int) == 0
+        | _, _ => false
+    else true
+  | _, _ => true
+
+/-- The automatic object the lvalue names, if it is one (`x`). -/
+def Expr.localName? : Expr → Option String
+  | .mk (.var (.local x)) _ _ _ => some x
+  | _ => none
+
+/-- What a full expression does, for the decision-72 refusals of
+`fullChecks`: how many member accesses to a union it has (`unionAcc`),
+whether it writes, other than at its root, to an lvalue whose member path
+passes through a union (`unionWrite`), whether it has a builtin that acts
+as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
+and whether it has a read-modify-write (`++`, `--`, a compound
+assignment) other than at its root (`rmw`, each by its target: the
+automatic object it names, or `none` for another lvalue): the root's store comes after
+the value computations of its operands, and C17 allows its read before or
+after a callee in its right operand. -/
+structure FullFacts where
+  unionAcc : Nat := 0
+  unionWrite : Bool := false
+  builtin : Bool := false
+  rmw : List (Option String) := []
+
+def FullFacts.join (a b : FullFacts) : FullFacts :=
+  { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
+    builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw }
+
+instance : Append FullFacts := ⟨FullFacts.join⟩
+
+mutual
+/-- The facts of an expression; `root` says that it is the root of its
+full expression, whose own write is exempt from `unionWrite`. -/
+def Expr.facts (cs : Array Composite) : Expr → (root : Bool := false) → FullFacts
+  | .mk n _ _ _, root => ExprNode.facts cs n root
+  termination_by structural x => x
+
+def ExprNode.facts (cs : Array Composite) : ExprNode → (root : Bool := false) → FullFacts
+  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs e
+  | .conv .toVoid e _ _, root => Expr.facts cs e root
+  | .assign a b, root =>
+    { unionWrite := !root && Expr.unionPath cs a } ++ Expr.facts cs a ++ Expr.facts cs b
+  | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
+    { unionWrite := !root && Expr.unionPath cs a, rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a ++ Expr.facts cs b
+  | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
+    { unionWrite := !root && Expr.unionPath cs a, rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a
+  | .builtin b args _ _, _ =>
+    { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++ Expr.argsFacts cs args
+  | .call f args _, _ => Expr.facts cs f ++ Expr.argsFacts cs args
+  | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .deref e _, _ | .addrOf e, _
+  | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs e
+  | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _ | .logAnd a b, _
+  | .logOr a b, _ | .comma a b, _ | .intPtrAddAssign a b _ _, _ | .atomicStore a b _, _
+  | .atomicExchange a b _, _ | .atomicRMW _ a b _ _, _ => Expr.facts cs a ++ Expr.facts cs b
+  | .cond c t e, _ | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _, _ =>
+    Expr.facts cs c ++ Expr.facts cs t ++ Expr.facts cs e
+  | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
+  | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
+  | .compoundLit _ _, _ | .stmtExpr _ _ _, _ => {}
+  termination_by structural x => x
+
+def Expr.argsFacts (cs : Array Composite) : Array Expr → FullFacts
+  | ⟨es⟩ => Expr.listFacts cs es
+  termination_by structural x => x
+
+def Expr.listFacts (cs : Array Composite) : List Expr → FullFacts
+  | [] => {}
+  | e :: es => Expr.facts cs e ++ Expr.listFacts cs es
+  termination_by structural x => x
+end
+
+/-- The decision-72 refusals of a full expression (an expression
+statement, a condition, a `for` clause, a `return` value, an
+initialiser's value).
+
+* `[slice.union-unseq]`: two or more member accesses to unions, and a
+  write, other than at the root, to an lvalue through a union member.
+  `Touch.Same` makes two accesses to the same bytes with the same size
+  one scalar object's, so `(g.i = 1) + g.u` with `union { int i;
+  unsigned u; } g` is undefined in the semantics, where 6.5p2 does not
+  make it undefined for distinct members (6.2.5p20; *Known
+  imprecisions*, *Union members of the same size at the same offset*).
+* `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
+  a `++`, `--` or compound assignment other than at the root, of an
+  lvalue the builtin may reach: any but an automatic object whose address
+  the function never takes (`addr`, `Stmt.addrLocals`), which the
+  builtin, reaching memory only through its pointer operands, cannot
+  access. The builtin may run between the read of the read-modify-write
+  and its deferred store, an outcome the call model excludes (*Known
+  imprecisions*, *Callee-like builtins and deferred read-modify-write
+  stores*). -/
+def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
+  let f := Expr.facts cs e (root := true)
+  (if f.unionAcc ≥ 2 && f.unionWrite then
+    reject "slice.union-unseq" e.loc
+      "an expression that writes a member of a union and accesses a union member elsewhere, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+  else ok) ++
+  (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
+    reject "slice.builtin-rmw" e.loc
+      "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
+  else ok)
+
+
+/-- The automatic object at the base of an lvalue's member path (`x`,
+`x.m`, `x.m.n`), if any. -/
+def Expr.baseLocal? : Expr → Option String
+  | .mk (.var (.local x)) _ _ _ => some x
+  | .mk (.member e _ _) _ _ _ => Expr.baseLocal? e
+  | _ => none
+
+mutual
+/-- The automatic objects whose address the expression takes, by `&` or
+by an array's decay, of the object or of a member at any depth (`&x`,
+`x` an array, `&x.m`, `x.a` an array member). An element's address
+(`&x[1]`) is taken through the decay of `x`. -/
+def Expr.addrLocals : Expr → List String
+  | .mk n _ _ _ => ExprNode.addrLocals n
+  termination_by structural x => x
+
+def ExprNode.addrLocals : ExprNode → List String
+  | .addrOf e => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
+  | .conv .arrayDecay e _ _ => (Expr.baseLocal? e).toList ++ Expr.addrLocals e
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => Expr.addrLocals e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+    Expr.addrLocals a ++ Expr.addrLocals b
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+    Expr.addrLocals c ++ Expr.addrLocals t ++ Expr.addrLocals e
+  | .call f args _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
+  | .builtin _ args _ _ => Expr.argsAddrLocals args
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => []
+  termination_by structural x => x
+
+def Expr.argsAddrLocals : Array Expr → List String
+  | ⟨es⟩ => Expr.listAddrLocals es
+  termination_by structural x => x
+
+def Expr.listAddrLocals : List Expr → List String
+  | [] => []
+  | e :: es => Expr.addrLocals e ++ Expr.listAddrLocals es
+  termination_by structural x => x
+end
+
+mutual
+/-- The automatic objects whose address a statement takes
+(`Expr.addrLocals`), in its expressions and initialisers. -/
+def Stmt.addrLocals : Stmt → List String
+  | .expr e | .ret (some e) => Expr.addrLocals e
+  | .init _ steps => steps.toList.flatMap fun
+      | .store _ v => Expr.addrLocals v
+      | _ => []
+  | .block _ body => Stmt.arrAddrLocals body
+  | .ite c t e => Expr.addrLocals c ++ Stmt.addrLocals t ++ Stmt.addrLocals e
+  | .while c b | .doWhile b c | .switch c b => Expr.addrLocals c ++ Stmt.addrLocals b
+  | .for c st b _ =>
+    (c.map Expr.addrLocals).getD [] ++ (st.map Expr.addrLocals).getD [] ++ Stmt.addrLocals b
+  | .case _ _ b | .default b | .label _ b => Stmt.addrLocals b
+  | _ => []
+  termination_by structural x => x
+
+def Stmt.arrAddrLocals : Array Stmt → List String
+  | ⟨ss⟩ => Stmt.listAddrLocals ss
+  termination_by structural x => x
+
+def Stmt.listAddrLocals : List Stmt → List String
+  | [] => []
+  | st :: ss => Stmt.addrLocals st ++ Stmt.listAddrLocals ss
+  termination_by structural x => x
+end
+
+mutual
+/-- The decision-72 refusals of the parts of an expression:
+`[slice.union-addr]` (`unionAddr`) at `&` and at an array's decay,
+unless only dereferenced (`d72Ptr`),
+`[slice.ptr-bytes]` at a member access (`unionPtrBad`) and at
+`__builtin_memcpy` (`memcpyPtrOk`). -/
+def d72Expr (cs : Array Composite) : Expr → Result
+  | .mk node _ _ loc => d72Node cs loc node
+  termination_by structural x => x
+
+def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
+  | .member e c _ =>
+    (if unionPtrBad cs c then reject "slice.ptr-bytes" loc unionPtrMsg else ok) ++ d72Expr cs e
+  | .addrOf e => unionAddr cs loc e ++ d72Expr cs e
+  | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e
+  | .deref p _ => d72Ptr cs p
+  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
+    (if memcpyPtrOk cs d s n then ok else
+      reject "slice.ptr-bytes" loc
+        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type in a multiple of its size: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
+    d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
+  | .builtin _ args _ _ => d72Args cs args
+  | .call f args _ => d72Expr cs f ++ d72Args cs args
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => d72Expr cs e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+    d72Expr cs a ++ d72Expr cs b
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+    d72Expr cs c ++ d72Expr cs t ++ d72Expr cs e
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
+  termination_by structural x => x
+
+/-- The pointer operand of `*`: an address taken there only to be
+dereferenced (`g.b[1]`, `*(&g.b[0] + 1)`, `(&g.s)->a`) designates the
+subobject (*Byte accesses through a member*), so it is no
+`[slice.union-addr]`; its operands are checked. -/
+def d72Ptr (cs : Array Composite) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs e
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72Ptr cs q ++ d72Expr cs i
+  | .mk n _ _ loc => d72Node cs loc n
+  termination_by structural x => x
+
+def d72Args (cs : Array Composite) : Array Expr → Result
+  | ⟨es⟩ => d72List cs es
+  termination_by structural x => x
+
+def d72List (cs : Array Composite) : List Expr → Result
+  | [] => ok
+  | e :: es => d72Expr cs e ++ d72List cs es
+  termination_by structural x => x
+end
+
+/-- The decision-72 refusals of a full expression: those of its parts
+(`d72Expr`) and those of the whole (`fullChecks`). -/
+def d72Full (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
+  d72Expr cs e ++ fullChecks cs addr e
+
+mutual
+/-- The decision-72 refusals of the full expressions of a statement:
+its expressions, conditions, `for` clauses, `return` values and the
+values of its initialisers (each a full expression, C17 6.8p4). -/
+def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
+  | .expr e => d72Full cs addr e
+  | .init _ steps => steps.foldl (fun acc st => match st with
+      | .store _ v => acc ++ d72Full cs addr v
+      | _ => acc) ok
+  | .block _ body => d72Stmts cs addr body
+  | .ite c t e => d72Full cs addr c ++ d72Stmt cs addr t ++ d72Stmt cs addr e
+  | .while c b => d72Full cs addr c ++ d72Stmt cs addr b
+  | .doWhile b c => d72Stmt cs addr b ++ d72Full cs addr c
+  | .for c st b _ =>
+    (match c with
+      | some c => d72Full cs addr c
+      | none => ok) ++
+    (match st with
+      | some e => d72Full cs addr e
+      | none => ok) ++ d72Stmt cs addr b
+  | .switch e b => d72Full cs addr e ++ d72Stmt cs addr b
+  | .case _ _ b | .default b | .label _ b => d72Stmt cs addr b
+  | .ret (some e) => d72Full cs addr e
+  | _ => ok
+  termination_by structural x => x
+
+def d72Stmts (cs : Array Composite) (addr : List String) : Array Stmt → Result
+  | ⟨ss⟩ => d72StmtList cs addr ss
+  termination_by structural x => x
+
+def d72StmtList (cs : Array Composite) (addr : List String) : List Stmt → Result
+  | [] => ok
+  | st :: ss => d72Stmt cs addr st ++ d72StmtList cs addr ss
+  termination_by structural x => x
+end
+
+/-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
+of the function definitions' bodies (`d72Stmt`), and of the address
+constants of the static initialisers of the objects the unit defines, or
+declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
+scope). -/
+def checkD72 (p : Program) (used : String → Bool) : Result :=
+  p.globals.foldl (fun acc g =>
+    if g.status != .declaration || used g.symbol then
+      match g.init with
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites e) acc
+      | none => acc
+    else acc) ok ++
+  p.functions.foldl (fun acc f =>
+    match f.body with
+    | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
+    | none => acc) ok
+
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
@@ -2026,7 +2427,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ strs
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` without the floats slice. This is the one place the slice's
