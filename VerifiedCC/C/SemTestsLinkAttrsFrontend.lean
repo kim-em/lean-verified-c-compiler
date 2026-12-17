@@ -37,6 +37,10 @@ the forms resolution relies on and its results on them:
   of an inline-only definition nothing refers to (`bodyDead`);
 * `frontend_dead_string_init`: a string literal's address initialises a
   dead static (`litInit`, `deadInit`);
+* `frontend_section_roundf`: a section named after a function GCC's
+  lowering calls is refused (`compilerCalls`);
+* `frontend_used_caller`: a `used` caller keeps what it calls, an
+  unreferenced `static inline` one does not (`liveFns`, `directlyCalled`);
 * `frontend_replaced_inline_statics`: a known imprecision, the statics
   of a replaced GNU `inline` body (a spurious refusal);
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
@@ -164,30 +168,58 @@ theorem frontend_va_arg_pack_variadic : True := by
     | .error _ => pure ()
   trivial
 
-/-- A dead `static const int k` in section `sec` of an uncalled inline-only
-body using the pack, beside a modifiable `int c` in `sec`: GCC 11 at
-`-O0` emits only `c` and links, so `sec` holds modifiable data only. -/
+/-- A dead `static const int k` in section `my_sec` of an uncalled inline-only
+body using the pack, beside a modifiable `int c` in `my_sec`: GCC 11 at
+`-O0` emits only `c` and links, so `my_sec` holds modifiable data only. -/
 theorem frontend_section_dead_static : True := by
   run_tac do
-    let p ← parseOk ("int c __attribute__((section(\"sec\"))) = 1; int f(int, ...); " ++ kE ++
+    let p ← parseOk ("int c __attribute__((section(\"my_sec\"))) = 1; int f(int, ...); " ++ kE ++
       " inline __attribute__((gnu_inline)) int g(int a, ...)
-      { static const int k __attribute__((section(\"sec\"))) = 2; return f(a, __builtin_va_arg_pack_len()) + k; }
+      { static const int k __attribute__((section(\"my_sec\"))) = 2; return f(a, __builtin_va_arg_pack_len()) + k; }
       int main(void) { return c; }")
     check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
-    check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
+    check "sec: modifiable data only" (sectionUses p == [("my_sec", 1)])
+  trivial
+
+/-- GCC 11.5 at `-O2` lowers `(float)round((double)x)` for a `float x`
+to a call of `roundf`, which the unit never names: a section `roundf`
+would capture it, so the name is refused (`compilerCalls`,
+`ResolveOK.sectionLib`), though no entity of the unit has it. -/
+theorem frontend_section_roundf : True := by
+  run_tac do
+    let p ← parseOk "double round(double); int x __attribute__((section(\"roundf\"))) = 1;
+      float g(float y) { return (float)round((double)y); }"
+    check "roundf not named" (!(usedSyms p).contains "roundf" && !p.functions.toList.any (·.symbol == "roundf"))
+    check "section roundf refused" ((sectionNames p).any compilerCalls)
+  trivial
+
+/-- A `static __attribute__((used))` function nothing refers to is
+emitted (GCC 11.5), and so is what it calls: the `k` of the inline-only
+`f` it calls counts (`liveFns`), and its call is a direct call
+(`directlyCalled`); an unreferenced `static inline` caller is neither. -/
+theorem frontend_used_caller : True := by
+  run_tac do
+    let p ← parseOk "inline int f(void) { static const int k = 2; return k; }
+      static __attribute__((used)) int g(void) { return f(); }"
+    check "k live" (p.globals.toList.any fun g => g.name == "k" && !deadStatic p g)
+    check "f called" ((linked [p]).directlyCalled LinkEnv.plain 0 p "f")
+    let p ← parseOk "inline int f(void) { static const int k = 2; return k; }
+      static inline int g(void) { return f(); }"
+    check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
+    check "f not called" (!(linked [p]).directlyCalled LinkEnv.plain 0 p "f")
   trivial
 
 /-- Codex's case: an uncalled C99 `inline int helper(void)` with
-`static const int k __attribute__((section("sec"))) = 2;`, beside a
-modifiable `int c` in `sec`: GCC 11.5 at `-O0` emits only `c` and links,
-so `k` is dead (`bodyDead`) and `sec` holds modifiable data only. -/
+`static const int k __attribute__((section("my_sec"))) = 2;`, beside a
+modifiable `int c` in `my_sec`: GCC 11.5 at `-O0` emits only `c` and links,
+so `k` is dead (`bodyDead`) and `my_sec` holds modifiable data only. -/
 theorem frontend_uncalled_inline_static_dead : True := by
   run_tac do
-    let p ← parseOk ("int c __attribute__((section(\"sec\"))) = 1;
-      inline int helper(void) { static const int k __attribute__((section(\"sec\"))) = 2; return k; }
+    let p ← parseOk ("int c __attribute__((section(\"my_sec\"))) = 1;
+      inline int helper(void) { static const int k __attribute__((section(\"my_sec\"))) = 2; return k; }
       int main(void) { return c; }")
     check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
-    check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
+    check "sec: modifiable data only" (sectionUses p == [("my_sec", 1)])
   trivial
 
 /-- `static char *const p = "hello";` and `static char (*const q)[6] =

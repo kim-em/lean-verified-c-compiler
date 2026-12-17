@@ -2928,6 +2928,9 @@ not look at other declarations).
 | `la-live-fns-root` | C/LinkAttrs | liveFns: a static or inline-only body GCC does not emit is a root | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
 | `la-live-fns-addr` | C/LinkAttrs | liveFns: an address-only use keeps no inline body | C/SemTestsLinkAttrs `address_use_inline_live` | not measured |
 | `la-lit-string-addr` | C/LinkAttrs | litInit: a string literal's address is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
+| `la-live-fns-used` | C/LinkAttrs | liveFns: a function marked used is no root | C/SemTestsLinkAttrsFrontend `frontend_used_caller` | not measured |
+| `la-emitted-fn` | C/LinkAttrs | emittedFn: an unreferenced static function counts as emitted | C/SemTestsLinkAttrsFrontend `frontend_used_caller` | not measured |
+| `la-compiler-spelling` | C/LinkAttrs | compilerCalls: an identifier without an underscore is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
 | `la-section-lib` | C/LinkAttrs | ResolveOK.sectionLib: a section may be named after a function the compiler calls | C/SemTestsLinkAttrs `section_puts_refused` | not measured |
 | `la-compiler-reserved` | C/LinkAttrs | compilerCalls: a reserved identifier is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
 | `la-gone-cvr` | C/LinkAttrs | ResolveOK.goneDecls: an aligned typedef's alignment counts as a qualifier | C/SemTestsLinkAttrs `null_aligned_resolves` | not measured |

@@ -7075,9 +7075,17 @@ the `static` and inline-only functions found, so an uncalled inline-only
 or unreferenced `static inline` `helper` that is the only caller of `f`
 keeps neither, and a call of `f` in its own body keeps nothing
 (`inline_chain_dead`). An address-only use (`int (*p)(void) = f;`) does
-keep the body: GCC 11.5 at `-O2` emits an inline-only `f` and its
-statics for it (`address_use_inline_live`), though only a direct call
-may use the copy (`directlyCalled`). GCC emits nothing for a definition
+keep the body: GCC 11.5 at `-O2 -fno-pie` emits `f`'s `static const
+volatile int k __attribute__((section("my_sec")))` for it, into
+`my_sec`, though it emits no `k` for a plain `static const int`. Which
+it does depends on the optimiser, so the semantics counts the static
+whenever its body is referred to (`address_use_inline_live`; a
+spurious refusal at worst, while dropping a static GCC emits would hide
+it from `envBounds` and the section checks). Only a direct call may use
+the copy (`directlyCalled`). A `static` function marked `used` is
+emitted though nothing refers to it, with what it calls; an
+unreferenced `static inline` one is not, and its calls are no direct
+calls (`emittedFn`; `frontend_used_caller`). GCC emits nothing for a definition
 nothing refers to at any optimisation level: GCC 11.5 at `-O0` and
 `-O2` emits neither its body nor its block-scope statics. It gets no
 copy, its uses do not count (`liveProg`), its calls are no direct calls
@@ -7085,8 +7093,8 @@ copy, its uses do not count (`liveProg`), its calls are no direct calls
 that only it calls, `variadic_inline_not_caller`), and its statics are
 dropped like those of a body using the pack (`deadStatic`; `uncalled_inline_static_dead`,
 `frontend_uncalled_inline_static_dead`: a `static const int k` in
-section `sec` of an uncalled `inline int helper(void)` does not meet a
-modifiable `int c` in `sec`). As for the pack, C17 6.9p5 counts a use
+section `my_sec` of an uncalled `inline int helper(void)` does not meet a
+modifiable `int c` in `my_sec`). As for the pack, C17 6.9p5 counts a use
 in such a body as a use, which the GNU link does not need
 (**model restriction** in the other direction: the semantics accepts
 the GNU link).
@@ -7310,7 +7318,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 |---|---|---|
 | a common symbol | `noCommon` | `common_refused` |
 | a section outside `sectionOK` | `objSection`, `funSection` | `obj_section_refused`, `fun_section_refused` |
-| a section named after a function the compiler may call without the unit naming it (a reserved identifier, or a library function GCC synthesises calls to: `printf("hello\n")` becomes `puts`, which GNU as binds to a section `puts`) | `sectionLib` (`compilerCalls`) | `section_puts_refused`, `compiler_call_names` |
+| a section named after a function the compiler may call without the unit naming it: a reserved identifier, or an identifier with no `_` after its first character, the spelling of every library function GCC synthesises calls to (`printf("hello\n")` becomes `puts`, `(float)round((double)x)` becomes `roundf`, either bound by GNU as to a section of that name; **model restriction**: `sec` is refused, `my_sec` is not) | `sectionLib` (`compilerCalls`) | `section_puts_refused`, `compiler_call_names`, `frontend_section_roundf` |
 | a section on a thread-local object (GCC makes the section a TLS section, whose `__start_`/`__stop_` bounds delimit the initialisation image, not a thread's instance) | `objSection` | `section_tls_refused` |
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |

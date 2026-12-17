@@ -1729,10 +1729,10 @@ theorem section_puts_refused :
   exact absurd (h.sectionLib _ List.mem_cons_self "puts" (by decide)) (by decide)
 
 /-- The names `compilerCalls` covers: the reserved identifiers and the
-library functions GCC synthesises calls to; not a user section. -/
+library functions GCC synthesises calls to, by their spelling; not a user section named like `my_sec`. -/
 theorem compiler_call_names :
     compilerCalls "__stack_chk_fail" = true ∧ compilerCalls "_Foo" = true ∧ compilerCalls "memcpy" = true ∧
-      compilerCalls "my_sec" = false ∧ compilerCalls "_foo" = false ∧ compilerCalls ".data.x" = false := by
+      compilerCalls "roundf" = true ∧ compilerCalls "sec" = true ∧ compilerCalls "my_sec" = false ∧ compilerCalls ".data.x" = false := by
   decide
 
 /-- A function in a data section is refused. -/
@@ -2853,13 +2853,13 @@ theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noI
              | (subst hi; refine ⟨fun s off h => ?_, by decide⟩; simp at h; obtain ⟨rfl, rfl⟩ := h; decide))
     · cases hi
 
-/-- A dead `static const int` in section `sec` (`deadStatic`) beside a
-modifiable `int c` there: GCC 11 emits only `c`, so `sec` holds
+/-- A dead `static const int` in section `my_sec` (`deadStatic`) beside a
+modifiable `int c` there: GCC 11 emits only `c`, so `my_sec` holds
 modifiable data only (`sectionUses`). -/
 theorem section_dead_static :
-    sectionUses (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "sec" } },
-      { pDead with type := constInt, init := none, attrs := { sectionName := some "sec" } }]
-      #[{ sqVar true with loc := posAt 11 }]) = [("sec", 1)] := by
+    sectionUses (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+      { pDead with type := constInt, init := none, attrs := { sectionName := some "my_sec" } }]
+      #[{ sqVar true with loc := posAt 11 }]) = [("my_sec", 1)] := by
   decide
 
 /-- A function alias named `main` has no body (`int main(void)

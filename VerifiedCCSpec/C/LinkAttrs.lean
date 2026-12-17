@@ -583,7 +583,9 @@ may emit: the `static` ones and the inline-only ones not using
 GCC emits refers to, by a call or by its address (GCC 11.5 at `-O2`
 emits an inline-only `f` whose address `int (*p)(void) = f;` takes, and
 its block-scope statics). What GCC emits: the external definitions'
-bodies, the functions found so far, and the initialisers of the objects
+bodies and those of the functions marked `used` (GCC emits a `static
+__attribute__((used))` function nothing refers to, and what it calls),
+the functions found so far, and the initialisers of the objects
 other than the block-scope statics of a function not found (every
 `Linked.ownedBy`-like static whose owner, `bodyAt`, is neither). An
 unreferenced `static inline` or inline-only `helper` that is the only
@@ -594,9 +596,9 @@ references visits each at most once): the bound is exact, not a
 cut-off. -/
 def liveFns (P : Program) : List String :=
   Nat.repeat (fun live =>
-      let emitted (o : String) : Bool :=
-        P.functions.toList.any fun g => g.symbol == o && (g.definition == .external || live.contains o)
-      let refs := (P.functions.toList.filter fun g => g.definition == .external || live.contains g.symbol).flatMap
+      let root (g : FunctionDecl) : Bool := g.definition == .external || g.attrs.used || live.contains g.symbol
+      let emitted (o : String) : Bool := P.functions.toList.any fun g => g.symbol == o && root g
+      let refs := (P.functions.toList.filter root).flatMap
           fnRefs ++
         -- Every object: the roots of liveness, a dead static excluded by its owner.
         (P.globals.toList.filter fun h => !(h.linkage == .none && h.declLocs.toList.any (·.scope == .block)) ||
@@ -618,15 +620,21 @@ statics. -/
 def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
   f.definition == .inlineOnly && (usesVaPack f || !liveFn P f.symbol)
 
+/-- `g` is a function body GCC emits: an external definition, one marked
+`used`, or one of `liveFns P` (a `static` or inline-only one that what
+GCC emits refers to). -/
+def emittedFn (P : Program) (g : FunctionDecl) : Bool :=
+  g.definition == .external || g.attrs.used || liveFn P g.symbol
+
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
-definition's) calls `f` directly (`directCallee`, the calls whose callee
-a resolution may make a copy, `Linked.refMap`), not through a pointer: a
-reference to `f` that is no direct call (`p = f`) is not one. The body
-of an inline-only definition GCC emits nothing for (`bodyDead`: one using
-`__builtin_va_arg_pack`, or one no body calls) is not counted: no call
-uses it, so its calls never run. -/
+definition's) and GCC emits (`emittedFn`) calls `f` directly
+(`directCallee`, the calls whose callee a resolution may make a copy,
+`Linked.refMap`), not through a pointer: a reference to `f` that is no
+direct call (`p = f`) is not one. The body of an inline-only definition
+GCC emits nothing for (`bodyDead`), or of an unreferenced `static
+inline` function, is not counted: its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && !bodyDead P g && callsIn g f
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && emittedFn P g && callsIn g f
 
 /-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
 GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
@@ -1125,21 +1133,22 @@ def Linked.visOK (L : Linked) (u : Nat) (P : Program) : Bool :=
 section of that name would capture (GNU as binds a reference to `n` to
 the section's local symbol `n`): a reserved identifier (C17 7.1.3:
 `__` or `_` and an uppercase letter, the runtime's and libgcc's, as
-`__stack_chk_fail`, `__udivti3`), or a library function GCC synthesises
-calls to: the four GCC requires even freestanding (`memcpy`, `memmove`,
-`memset`, `memcmp`), and those its builtin folding introduces (`printf`
-to `puts` or `putchar`, `fprintf` to `fputs`, `fputc` or `fwrite`,
-`sprintf` and the string functions to `strcpy`, `stpcpy`, `strcat`,
-`strchr`, `strlen` or `memcpy`, `malloc` and `memset` to `calloc`, `sin` and `cos` to
-`sincos`, `pow` to `exp2` or `sqrt`; and `abort`). -/
+`__stack_chk_fail`, `__udivti3`), or an identifier without an `_` after
+its first character, the spelling of every library function GCC
+synthesises calls to: the four it requires even freestanding
+(`memcpy`, `memmove`, `memset`, `memcmp`), and those its builtin
+folding introduces, which may be any function of the C library or the
+maths library (`printf` to `puts`, `sprintf` to `strcpy`, `round` on a
+`float` to `roundf`, `sin` and `cos` to `sincos`, and so on). A list of
+them would miss one; the spelling rule does not, and leaves the user
+sections of the `my_sec` kind (**model restriction**: a section `sec` or
+`data1` is refused). -/
 def compilerCalls (n : String) : Bool :=
   (match n.toList with
     | '_' :: '_' :: _ => true
     | '_' :: c :: _ => c.isUpper
     | _ => false) ||
-  ["memcpy", "memmove", "memset", "memcmp", "puts", "putchar", "putc", "fputs", "fputc", "fwrite",
-   "strcpy", "stpcpy", "strcat", "strlen", "strchr", "calloc",
-   "sincos", "sincosf", "sincosl", "exp2", "exp2f", "exp2l", "sqrt", "sqrtf", "sqrtl", "abort"].contains n
+  (cIdent n && !(n.toList.drop 1).contains '_')
 
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
