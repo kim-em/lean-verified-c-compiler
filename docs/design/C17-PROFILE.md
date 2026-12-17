@@ -205,7 +205,14 @@ except where C17 ties the choice to a declaration rather than to the
 code running: a `restrict` association lasts for the execution of the
 pointer's associated block (6.7.3.1p2, p4), calls into other units
 included, so `Restrict.enforced` is read from the declaring unit's
-profile and recorded with the association, not from the callee's. The
+profile and recorded with the association, not from the callee's.
+An object has one association whatever its declarations: when a
+file-scope `int *restrict p` is defined in one unit and declared
+`extern` in others with other profiles (`Linked.objDecls` keeps them
+all), the profile is that of the unit holding its definition (the
+declaration that allocates it), independent of link order, and every
+access through `p` or by name, in whichever unit, is checked against
+that one association. The
 declaration and the associated block are two facts: the declaring unit
 selects the profile, and the associated block sets the obligation's
 lifetime. The declaration is the one that provides a means of
@@ -479,8 +486,10 @@ structure Block where
   fresh occurrence. A copy re-bases it: a byte tagged `(T, i, o)` copied
   to offset `d` of block `b` gets the occurrence for the key `(o, k, b,
   d - i)`: the source occurrence, the source subobject the tag is
-  re-based to (its offset `k` in `o`'s object, with its type; the whole
-  object when the tag is not re-based), the destination block's identity
+  re-based to (`k`, its member designation in `o`'s object, the path
+  of members and indices, which tells apart union members `x` and `y`
+  of one offset and type; the whole object when the tag is not
+  re-based), the destination block's identity
   and where the copy's `T` starts in it (not an address, which a freed
   and reused block could share), fresh on that key's first use and the
   same for every later byte of it. So chunks of one subobject copied
@@ -1240,13 +1249,12 @@ value store does, one fresh identity per identity of the value, not per
 bit: bits that share an identity in the value keep sharing one, so the
 correlations within a value survive the store. Its `.fill` bits keep
 their identities, since today's copy of a filled byte copies the bits
-the fill fixed. A signed bit-field's
-promotion (`bfValue`, two's complement) makes the sign-extended bits
-copies of the field's sign bit, with its identity, so for a
-never-written `signed int x:1` the promoted `r = p->x`, stored and
-then passed in a structure to a foreign function, crosses as 0 or -1,
-never 1, the transfer concretising all its bits under one valuation
-(section 5.2; arithmetic on `r` itself is an indeterminate use); a representation copy the C semantics models
+the fill fixed, and so do `.indet` bits whose value main's oracle keeps
+across the copy, drawn yet or not (under #267's rules, a union tail a
+member store made unspecified, which `union U v = u` copies through
+`PadStore` for `union U { unsigned char c, a[2]; }`, so `1 / (1 +
+before - v.a[1])` after `before = u.a[1]` stays defined); only the
+`.indet` bits the oracle leaves free are freshened. A representation copy the C semantics models
 (`Red.memcpy` for the `memcpy` builtin, `CasWriteBack`) keeps the
 identities too. A copy made by an external function (an ordinary call
 of `memmove`, or of `memcpy` not lowered to the builtin) is an
@@ -1300,10 +1308,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   makes the field's bits determinate and fills the others as above (a
   fresh `.fill` identity for an `.indet` bit, a `.fill` bit keeping its
   own; an indeterminate value stored gives the field's bits a fresh
-  one); a bit-field read is determinate
-  exactly when every bit of the field is, and otherwise yields a
-  `Val.mixed` of its bits with the known bits kept (section 6), so a
-  copy of a field with only some bits written keeps those bits.
+  one); a bit-field read is determinate when every bit of the field is
+  known or `.fill` (the read choosing the `.fill` ones), and otherwise
+  wholly indeterminate, as today's `bfVal` makes it (section 6).
   This represents the model choice that gives a partly initialised
   byte's other bits arbitrary determinate values (`fillIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`) as `.fill`
@@ -1445,15 +1452,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
   partly indeterminate byte is seen as 1 by the environment. The
   `.fill` bits take the run's choices, as everywhere. The `.indet` bits
-  are concretised by one valuation of `(UndefId, bit index)` per
-  transfer, as `ReprSame` does for a comparison: a whole `AbiBytes`
-  list is one transfer, so bits that share an identity get the same
-  value (a structure passed by value to a foreign function, holding the
-  promoted value of an indeterminate `signed int x:1` in an `int`
-  member, passes 0 or -1, never 1). `Mem.EnvOps.read` and the assembly
-  reads take one byte per operation and cannot show which bytes form
-  one foreign load, so each such read is its own transfer: two foreign
-  reads of one never-written byte may differ, as today's `Mem.ReadOK`
+  are concretised freely, bit by bit, at every boundary, sharing an
+  identity or not, as today's `none` byte lets the environment see any
+  byte: a correlation the semantics keeps between copies of an
+  indeterminate byte is not imposed on the environment, since C17
+  (DR 260, DR 451) does not make such copies agree either, and
+  imposing it would drop an outcome no named entry covers. So two
+  foreign reads of one never-written byte may differ, as today's `Mem.ReadOK`
   lets each return any byte and as C17 allows (3.19.3: an unspecified
   value need not be the same at two reads). Fresh valuations apply only
   where the baseline allows independent observations: an `.indet`
@@ -1488,16 +1493,14 @@ stores are owed as any store is.
 
 `Bridge.ByteRel` relates a `bits` byte to a machine byte by
 `ByteConcr` (each determinate bit equal); identities are not related to
-machine bytes. That is not enough once PR 4 gives values correlated
-unknown bits (section 5.1's sign-extended bit-field promotion): an ABI
-transfer or environment read of such a value uses one valuation
-(section 5.1), and a bridge relating only determinate bits would relate
-the source's 0 or -1 to a machine `int` of 1. So PR 4's bridge
-invariant adds, per bit, that two bits indeterminate in the semantics
-with the same identity and bit index have equal machine bits, for
-every byte that can reach `AbiBytes.cons` or `Mem.ReadOK`, not only
-once compiled code compares indeterminate bytes (a compare-exchange,
-with atomic aggregates in the intake, which uses the same invariant). It is per bit because a copy followed by
+machine bytes. That is not enough where the semantics relies on
+identities: a committed choice (below), and a compare-exchange of
+atomic aggregates (section 7, `ReprSame`), whose comparison reads one
+valuation for the whole operation. So PR 4's bridge invariant adds,
+per bit, that two bits indeterminate in the semantics with the same
+identity and bit index have equal machine bits (the boundaries
+concretise `.indet` bits freely, so it is not needed for them, but it
+holds there too). It is per bit because a copy followed by
 a partial write keeps it, where a per-byte form does not: after copying
 a byte whose bits are already `.fill` (its neighbour field written) and
 writing a bit-field in one copy, both bytes keep the `.fill` identities
@@ -1525,12 +1528,17 @@ load rule of section 5.1 does, and yields a determinate value, as
 today's `BFRead` does after `BFWrite` has filled the byte: so after `p->a
 = 1` in a fresh `struct { unsigned a:1, b:1, c:1; }`, `p->c = p->b`
 goes through `Red.bfAssign` with a concrete value and `1 / (p->b ==
-p->c)` is defined. Only a read with an `.indet` bit yields a `Val.mixed`
-of its bits, known bits
-kept (as section 5.1's copy invariant asks: a full-width field with only
-its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
-and only a use that needs the value (arithmetic, a branch) treats the
-unknown bits as indeterminate. Where 6.3.2.1p2 applies (an automatic
+p->c)` is defined. A read with an `.indet` bit stays wholly
+indeterminate, as today's `bfVal` makes it (`undef`, all its bits
+fresh `.indet` identities), not a `Val.mixed` with the known bits kept:
+for a fresh `struct { unsigned a:32; }` whose low byte alone was
+written through `unsigned char *`, `out = s.a` leaves every byte of
+`out` indeterminate, and a foreign read of `out` may see any low byte,
+as today. C17 makes that value wholly indeterminate (C-SEMANTICS,
+*Known imprecisions*: "Bit-field accesses are value-level about
+indeterminacy"), so keeping the known byte would drop an outcome C17
+allows with no named entry covering it; a precise bit-field read is a
+later narrowing, with its own justification. Where 6.3.2.1p2 applies (an automatic
 object that could have been declared `register` and whose address is
 never taken), the lvalue conversion itself is undefined, so the read is
 to be checked there, not at a later use (a read that is only copied or
