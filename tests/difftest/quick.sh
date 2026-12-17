@@ -373,8 +373,9 @@ mkdir -p "$lc/nolink"; printf 'int missing(int x);\nint main(void) { return miss
 mkdir -p "$lc/uninit"; printf 'int main(void) { int x; int y = 0; if (y) { x = 1; } return x == 0; }\n' > "$lc/uninit/u.c"
 d="$out/corpus-gcc"
 if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
-   && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['counts'] == {'agree': 2, 'compile-only': 1}"; then
-  pass "corpus mode: 3 of 4 local files in the slice, 2 run and agree, 1 compile-only"
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['not_in_slice'] == {'dir': 1} and d['counts'] == {'agree': 2, 'compile-only': 1}" \
+   && grep -q 'dir: 3 of 4 in the slice (1 excluded by the .* slice check)' "$d.log"; then
+  pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 d="$out/corpus-fault"
 dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?

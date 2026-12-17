@@ -882,11 +882,17 @@ def cmd_corpus(a):
         counts, failures, three = tally([(os.path.relpath(p, harness.REPO), r, c) for p, r, c in selected], "file")
         nfail = sum(counts.get(c, 0) for c in FAILURES)
         by_corpus = {}
+        # The files the slice check excluded, per corpus: with the lexical
+        # fallback, which refuses what it cannot classify, a growing count
+        # shows coverage lost (docs/TESTING.md, *Slice restriction*).
+        not_in = {}
         for _, r, _ in results:
             b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
             b["candidates"] += 1
             b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
-        summary = {"harness": "difftest-corpus", "corpora": by_corpus, "counts": counts, "failures": nfail,
+            not_in[r["corpus"]] = not_in.get(r["corpus"], 0) + (r["class"] == "not-in-slice")
+        summary = {"harness": "difftest-corpus", "corpora": by_corpus, "not_in_slice": not_in,
+                   "counts": counts, "failures": nfail,
                    "three_way": three, "interp_coverage": interp_coverage(cfg, counts, three),
                    "slice_check": "frontend" if sl else "lexical", "config": cfg.to_json(),
                    "seconds": round(time.time() - t0, 1), "init_guard": guard,
@@ -896,7 +902,9 @@ def cmd_corpus(a):
                                 for _, r, _ in selected]}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
-        per = ", ".join(f"{k}: {v['in_slice']} of {v['candidates']} in the slice" for k, v in sorted(by_corpus.items()))
+        checker = "real" if sl else "lexical"
+        per = ", ".join(f"{k}: {v['in_slice']} of {v['candidates']} in the slice ({not_in.get(k, 0)} excluded by "
+                        f"the {checker} slice check)" for k, v in sorted(by_corpus.items()))
         print(f"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing "
               f"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, "
               f"{counts.get('reference-rejects', 0)} rejected by the reference compiler, "
