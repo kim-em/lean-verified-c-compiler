@@ -61,10 +61,11 @@ relocations that rules it out.) The model then maps it writable,
 which is less protection than GCC's RELRO gives but sound. The C
 semantics makes a store to a `const` object undefined, and the units
 never make one. Lowering keeps it read-only (`Lc.Global.readOnly`), so
-`Component.writable` still leaves it out. Modelling RELRO as read-only
-after relocation (a fifth section kind) is deferred. It would also move
-the RELRO check, which today keeps our pieces out of RELRO
-(`ImageCheck.dynamicProblems`).
+`Component.writable` still leaves it out. The model maps the checked
+file's foreign RELRO pages read-only (`Linked.relro`, D5, PIC PR 2);
+what stays deferred is emitting our own objects into `.data.rel.ro`
+(a fifth section kind), which would also move the RELRO check, which
+keeps our pieces out of RELRO (`ImageCheck.dynamicProblems`).
 
 One case links differently in the non-PIE link too: a read-only object
 whose address word is the only reference to a shared library's object.
@@ -685,10 +686,11 @@ open:
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A stray write through a cast is then not trapped
    at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
-   it. To revisit when `const` enters the intake: emit `.data.rel.ro`
-   and model `PT_GNU_RELRO` as writable while the loader relocates and
-   read-only afterwards. That adds a trusted loader fact (the `mprotect`
-   after relocation) and a section kind to the link model.
+   it. To revisit when `const` enters the intake: emit `.data.rel.ro`,
+   which adds a section kind to the link model. The trusted loader fact
+   (the `mprotect` after relocation) and the read-only mapping of the
+   checked file's `PT_GNU_RELRO` pages are in already (`Linked.relro`,
+   D5, PIC PR 2); our own objects are not yet emitted there.
 
 ## 10. PIC shared libraries
 

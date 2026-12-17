@@ -1071,8 +1071,12 @@ its boundary assumes of the other code in the process:
   compares the file's nonempty ranges with the link's `Linked.relro`
   (`Problem.relroDropped`). So a checked image drops no range, and the
   model and the process agree on the checked file's `PT_GNU_RELRO`
-  pages (the coordinator's ruling on PIC PR 2). That is all they agree
-  on: the model reads no shared library's headers (`libc.so.6`'s own
+  pages (the coordinator's ruling on PIC PR 2), for the operations the
+  model checks against read-only data: our units' stores
+  (`X64.Image.perms`) and the environment's allocations
+  (`Open.Ops.alloc`). An environment write (`Open.Ops.write`) needs only
+  a mapped byte there, as in `.rodata`: the model does not enforce the
+  loader's `mprotect` on foreign writes. That is all they agree on: the model reads no shared library's headers (`libc.so.6`'s own
   RELRO is outside it, as are its pieces), and it models `.rodata` as
   the byte hull of its pieces rather than as the pages the loader
   maps.

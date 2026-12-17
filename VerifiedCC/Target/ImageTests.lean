@@ -456,6 +456,40 @@ theorem model_relro : True := by
     | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial
 
+/-- `relroFile relro` with a writable loadable segment mapping
+`[0x400000, 0x410000)`, so that its RELRO page is mapped. -/
+def relroMappedFile (relro : Nat) : Elf.File :=
+  { relroFile relro with
+    segments := (relroFile relro).segments ++
+      [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }] }
+
+/-- The problems of `modelFast` (the model `checkFile` builds) of
+`relroMappedFile 0x404000` with `auxWritesY`, and the file's
+`dynamicProblems` against that model. -/
+def relroMappedProblems : List Problem × List Problem :=
+  match modelFast (relroMappedFile 0x404000) relroRawY [auxWritesY] [] envRetL with
+  | .ok (ps, L) => (ps, dynamicProblems (relroMappedFile 0x404000) L)
+  | .error ps => (ps, [])
+
+/-- **A dropped range is refused when nothing else is** (`checkFile`,
+`checkFile_model`): with its RELRO page mapped, the file passes
+`dynamicProblems` (and so `relroMapProblems`), and the only problem of
+the model `checkFile` builds is `relroDropped`, for the page our
+declaration of `y` reaches beyond `y`'s symbol. -/
+theorem model_relro_only : True := by
+  run_tac expectEq relroMappedProblems ([.relroDropped 0x404000 0x405000], [])
+  trivial
+
+/-- `checkFile` reports every problem of the model it builds. -/
+theorem checkFile_model {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {start : Option Label} {iface : Option Open.Iface} {f : Elf.File} {R : RawImage}
+    {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ ps) :
+    p ∈ checkFile b listing units foreign envRet start iface := by
+  simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
+  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_append_left _ (List.mem_append_left _ hp)))))
+
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
 `0x10000` (`Linked.rebase`). -/
