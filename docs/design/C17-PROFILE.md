@@ -226,7 +226,13 @@ access through `p` or by name, in whichever unit, is checked against
 that one association. The
 declaration and the associated block are two facts: the declaring unit
 selects the profile, and the associated block sets the obligation's
-lifetime. The declaration is the one that provides a means of
+lifetime. Obligations are keyed by the restricted object and the
+execution of its associated block, not by the object alone: for a
+block-scope `static int *restrict p` in `void f(int n) { static int
+*restrict p = &g; if (n) { *p = 1; f(0); } else g = 2; }`, the outer
+call's association is still active during the inner call, whose `g =
+2` violates it (6.7.3.1p2, p4, p5), while the inner call's own
+execution has its own. The declaration is the one that provides a means of
 designating the restricted pointer (6.7.3.1p1, p2, p12), the object's,
 not the member's: for a file-scope `struct S { int *restrict p; };`
 and a local `struct S s = {x};`, `s.p`'s association belongs to `s`'s
@@ -1215,9 +1221,13 @@ correlation is lost (a later comparison matches the untouched bits with
 their copies, and the written ones with nothing but their own copies).
 The untouched bits follow today's fill, which happens at the store: an
 untouched bit that is `UndefSrc.indet` (from allocation, or a value
-copy of an indeterminate value) is filled there, getting a fresh
-`.fill` identity at that store, as `fillIndet` chooses it there today,
-and an untouched bit already `.fill` keeps its identity and so the value
+copy of an indeterminate value) and that the baseline still treats as
+indeterminate at the write is filled there, getting a fresh `.fill`
+identity at that store, as `fillIndet` chooses it there today; an
+untouched `.indet` bit of a stable identity (section 5.2: a union tail
+#267 has already given a value, copied by `memcpy` into a byte two
+bit-fields share) keeps its identity and value, as the baseline keeps
+the chosen byte; and an untouched bit already `.fill` keeps its identity and so the value
 the run has chosen or will choose for it. So an indeterminate byte
 copied to two places and given a partial bit-field store in each gets
 two independent fills, as today, while a filled byte copied before the
@@ -1476,10 +1486,14 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   lets each return any byte and as C17 allows (3.19.3: an unspecified
   value need not be the same at two reads). Fresh valuations apply only
   where the baseline allows independent observations. A *stable*
-  identity, a `.fill` one or an `.indet` one whose value main's oracle
-  keeps for the run (a union tail made unspecified by a member store,
-  under #267's rules), is concretised at the boundary with the run's
-  value, drawn there if this is its first observation: `Mem.ReadOK`,
+  identity is a `.fill` one or an `.indet` one whose value main's oracle
+  keeps for the run; it is *boundary-stable* when the baseline also
+  correlates it across the boundary: `.fill` ones, and #267's unspecified
+  union tails, whose one value C and foreign reads share. A never-written
+  byte that σ_gcc keeps stable for C reads (`indet.charRead`) is not
+  boundary-stable while `Mem.ReadOK` lets a foreign read report another
+  byte, so foreign reads of it stay free. A boundary-stable identity is
+  concretised at the boundary with the run's value, drawn there if this is its first observation: `Mem.ReadOK`,
   the assembly reads and `AbiBytes` transfers record the draw as a C
   read does, so a foreign read that is the first to observe such a tail
   and the next C read of it agree, where #267 makes them agree.
@@ -1685,7 +1699,13 @@ After PR 4, with typed blocks and `ByteSame`:
   PR 5, `Step.initAggV` accepts an `.atomic` whose non-atomic type is a
   `.composite` (`_Atomic(struct S) a = seed;`), and `subobject`
   traverses `.atomic` as the frontend's `WellTyped.pathType` does, so a
-  brace initialiser reaches the members (Open for PR 5).
+  brace initialiser reaches the members (Open for PR 5). The aggregate
+  prefill comes with it: `Step.initAgg`, gated today by `holdsComp`,
+  which excludes `.atomic`, also takes an `.atomic` whose non-atomic type
+  is a `.composite`, so `_Atomic(struct S) a = {1, 2}` for `struct S {
+  unsigned char c; int n; }` has padding byte 1 zeroed and readable
+  through `((unsigned char *)&a)[1]` (6.2.6.1p6), whether or not #267's
+  read fix is in main.
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), judged by the object, not only the lvalue's type, and
   only at an access (3.1: a read or a modification), not at the
