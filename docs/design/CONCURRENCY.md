@@ -1054,10 +1054,15 @@ unwitnessed edge removed at once, and happens-before recomputed from
 the witnessed edges only, every read has the same eligible entries,
 every race verdict is the same, and so is every **overlap verdict**
 (1.2.6: a retirement that is ordered only through an unwitnessed edge
-is unordered without it). That is what "relies on" means
+is unordered without it) and every **lifetime verdict** (1.2.10: an
+access ordered before its object's end only through an unwitnessed
+edge is a lifetime violation without it). That is what "relies on" means
 below: an execution is outside the corollary exactly when removing
 all its unwitnessed edges together changes a read's eligible entries,
-a race verdict or an overlap verdict. A test has two relaxed stores of
+a race verdict, an overlap verdict or a lifetime verdict. A regression
+has a worker access an allocation and register an exit handler that
+frees it on another thread, ordered only by `exitFuncs`, and checks
+that the execution is outside the corollary. A test has two relaxed stores of
 different widths to reused allocated storage, ordered only by a stream
 lock hand-off, and checks that the execution is outside the
 corollary. Testing edges one at a time would not do: two
@@ -1539,8 +1544,12 @@ from identities in the current order.
   last release-fence snapshot, which is the hypothetical release
   sequence of 7.17.4p2–3. This applies to relaxed stores and to RMWs
   with relaxed or acquire order alike. The snapshot is computed from the
-  current order when the read happens. **It cannot change afterwards.**
-  If the reader is not `e`'s writer, `e` is now published, and no store
+  current order when the read happens. **The synchronisation it gives
+  is stable**, though the computed snapshot itself can change in one
+  case: if A release-stores `1`, relaxed-stores `2` and acquire-loads
+  its own `2`, B can still insert a relaxed store between the two,
+  which removes A's release from the sequence; that loses no ordering,
+  since A has its own snapshot (below). If the reader is not `e`'s writer, `e` is now published, and no store
   can be inserted before it (3.4). If the reader is `e`'s writer, the
   heads it can gain anything from are other threads': its own heads
   give it nothing it does not have. For a head `h` of another thread,
@@ -2024,8 +2033,14 @@ load. **The accesses
   *Value-dependent* undefined behaviour: an overflow in the update of
   an RMW, entry bytes that do not decode at the access's type (an
   invalid representation), and **a compare-exchange's write-back to
-  `*expected` when that object is not writable** (an `expected` that
-  points, through a cast, to an object defined `const`): the write
+  `*expected` when that object is not writable**, checked **in the
+  write-back's pending phase** (4.1), when the write is attempted, not
+  at the comparison: a peer that calls `_Exit` between the comparison
+  and the write leaves the prefix defined, for the GNU form, whose
+  `expected` need be writable only if it is written; tests run both
+  schedules, an exit before the write (defined) and an attempted write
+  (`wrong`). Such an `expected` points, through a cast, to an object
+  defined `const`. The write
   happens only on a mismatch or a spurious weak failure, so for a
   strong compare-exchange it is undefined only for the entries that
   mismatch, while a weak one may also take the undefined write-back on
@@ -2189,7 +2204,13 @@ which is a trusted change:
   object takes the same `genLoad` route with a constant order. The
   proposal is rejection, with frontend-to-trace tests: a runtime-order
   load of a `volatile _Atomic int`, and a constant-order load of a
-  `volatile _Atomic` 16-byte structure, are both refused. **The same
+  `volatile _Atomic` 16-byte structure, are both refused, **with R11's
+  own diagnostic**: before kim-em/lean-c-frontend#228 intake refuses
+  every generic helper call anyway, so a test that only expects a
+  rejection would pass with R11 missing. The tests check R11's message
+  (or test the pre-lowering check directly), and once the gate is
+  lifted the end-to-end comparison runs with an accepted non-volatile
+  control. **The same
   holds for a `volatile` buffer argument** (`out`, `val`, `ret`,
   `expected`, `desired`): `typedBuf` refuses a `volatile` buffer for the
   inline lowering, but the fallback passes it as `void *`, so a
@@ -2469,10 +2490,16 @@ Steps:
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
     forbidden. On the hardware side the test calls the sized entry point
-    `__atomic_store_4` directly, since GCC 11.5 emits an inline `xchg`
-    for a naturally aligned 4-byte store with a runtime order even
-    through the generic builtin, and the harness checks the binary's
-    disassembly for the call; the frontend's lowering to the helper is
+    `__atomic_store_4` through **a non-builtin C identifier whose
+    assembler name is `__atomic_store_4`** (`extern void
+    store4(volatile void *, unsigned, int) __asm__("__atomic_store_4");`),
+    or an assembly wrapper, since GCC 11.5 at `-O2` emits an inline
+    `xchg` for a naturally aligned 4-byte store with a runtime order
+    through the generic builtin and also for a direct C call spelled
+    `__atomic_store_4`, which it recognises as the builtin; the harness
+    checks the binary's disassembly for the transfer to that symbol.
+    The sized-load fixtures take the same precaution, since GCC inlines
+    `__atomic_load_4` as a `mov`; the frontend's lowering to the helper is
     checked separately. **A naturally aligned 16-byte object takes a
     path the helper selects at run time from the CPU's features.** The
     model fixes one: **the helpers resolve to their `vmovdqa` and
