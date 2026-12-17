@@ -1693,7 +1693,9 @@ met by its address, none without it; and, if the image is not empty, no
 other allocated section meeting it; every defined thread-local
 symbol in a thread-local section or at `SHN_ABS` (GNU ld's absolute
 alias of one, also a TLS offset), and no other symbol (but a section or
-file symbol) in one. `.tdata` is then a foreign
+file symbol) in one, in the symbol table or the dynamic one; and no
+field the reader reads (a GOT slot's lazy stub address,
+`Elf.File.readAddr`) read from a thread-local section. `.tdata` is then a foreign
 section of the reader's view like any other, its contents opaque to the
 model (`ImageCheck.foreignPieces`), `.tbss` is left out of the view (its
 addresses are offsets in a TLS block, which `ld` also gives to the

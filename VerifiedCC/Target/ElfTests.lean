@@ -2002,6 +2002,13 @@ theorem tls_inside : True := by
   -- A thread-local symbol defined outside a thread-local section.
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
     (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
+  -- The same in the dynamic symbol table.
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 7, value := 0x401208, size := 8 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) is defined in a thread-local section but is not STT_TLS")))
+  -- No field the check reads (a GOT slot's lazy stub address) is read
+  -- from the initialization image; outside it, it is.
+  run_tac expectEq (tlsF.readAddr 0x401200 8) none
+  run_tac expectEq ((tlsF (tdataFlags := 3)).readAddr 0x401200 8).isSome true
   -- `SHF_TLS` without `SHF_ALLOC`.
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 0x401 }))) (some (.badSection 7 "thread-local section .tbss is not allocated (SHF_ALLOC)"))
   trivial

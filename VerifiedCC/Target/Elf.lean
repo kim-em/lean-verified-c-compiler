@@ -776,9 +776,10 @@ def jmprel : Option RelocSection := do
   (f.dynRelaAt a n).head?
 
 /-- The bytes `[a, a + n)` of the image's file contents at address `a`, if
-one allocated section with contents holds them all. -/
+one allocated section with contents holds them all, not a thread-local
+one (the TLS initialization image, which the check does not read). -/
 def readAddr (a n : Nat) : Option Nat :=
-  (f.sections.find? fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size).map fun s =>
+  (f.sections.find? fun s => s.alloc && !s.nobits && !s.tls && s.addr ≤ a && a + n ≤ s.addr + s.size).map fun s =>
     le f.bytes (s.offset + (a - s.addr)) n
 
 /-- The size of the field a dynamic relocation writes: 8 bytes, or the
@@ -992,6 +993,12 @@ def tlsErrors : R Unit := do
           throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
       else if inTls && y.type != STT_SECTION && y.type != STT_FILE then
         throw (.badSymbol y.index s!"symbol {y.name} is defined in a thread-local section but is not STT_TLS")
+  -- Likewise in the dynamic symbol table (whose thread-local symbols
+  -- `dynamicErrors` refuses).
+  for d in f.dynsyms do
+    if d.defined && d.index != 0 && d.type != STT_TLS && d.type != STT_SECTION &&
+        d.shndx < SHN_LORESERVE && (secs[d.shndx]?.map (·.tls)).getD false then
+      throw (.dynamic s!"dynamic symbol {d.name} (entry {d.index}) is defined in a thread-local section but is not STT_TLS")
 
 /-! ### Position-independent executables (milestone 6)
 
