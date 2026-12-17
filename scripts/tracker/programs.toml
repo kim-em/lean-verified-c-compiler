@@ -422,7 +422,7 @@ args = ["hello", "lean-cc"]
 
 [[program]]
 name = "collatz"
-title = "Collatz total stopping times (printf)"
+title = "Collatz stopping-time records (printf)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"

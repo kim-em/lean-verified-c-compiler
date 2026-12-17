@@ -904,7 +904,8 @@ try:
         demo_("d-nocode", "strings"),
         demo_("d-link", "strings", status="link-failed"),
         demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
-        dict(demo_("d-noO1", "strings"), results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1,
+        dict(demo_("d-noO1", "strings"), results={"gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={})},
+                                                  "lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1,
                                                                            units={})}}),
         refused_("plain", "slice.function", "slice.vla")])
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Lean FRO, LLC.
  *
- * scripts/tracker/classics/collatz.c: Collatz total stopping times (the
- * steps to reach 1), printed with printf (software tracker, docs/TRACKER.md).
+ * scripts/tracker/classics/collatz.c: Collatz total stopping-time records
+ * (each start whose steps to reach 1 beat every smaller start's), then the
+ * overall longest, printed with printf (software tracker, docs/TRACKER.md).
  *
  * The varargs-calls demo: its only construct outside lean-cc's intake is
  * the call of a variadic function (printf). Its format strings are char
