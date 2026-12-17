@@ -2168,7 +2168,7 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   (`__builtin_memcpy`, the overflow builtins) are one step, so nothing
   interleaves with them, but they are no call, and a read-modify-write
   in progress does not hold them back (*Known imprecisions*,
-  `rmw_builtin_outcomes`). With threads (PR #149), another thread has no right to
+  `rmw_builtin_steps`). With threads (PR #149), another thread has no right to
   see the store before the call either: it is not sequenced before
   anything in the call.
 * **An early read** (`Red.compoundRead`). A compound assignment
@@ -2179,9 +2179,11 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   objects (`Mem.RevealMore`), it is undefined (`RedUB.earlyRead`,
   `early_read_dead_ub`), as that order is, provided no call is left in
   the right operand (`RExpr.earlyOk false`: with one, the read comes
-  after it if it is made, conservatively). The memory is left as it
-  is (`compound_read_pure`): the read's exposures are made when the
-  compound steps, and the bytes are held undecoded. Bytes read as a
+  after it if it is made, conservatively). The read must leave the
+  memory as it is: one that would expose an object (pointer fragments
+  read as an integer) or commit an ambiguous pointer is not made early
+  (`compound_read_expose_refused`), but when the compound steps, with
+  its exposures. The bytes are held undecoded. Bytes read as a
   pointer are held only when they are a pointer copied whole
   (`heldBytes`, `Mem.wholePtr`), which decode to it whatever the memory.
   Other bytes read as a pointer are an integer's (`Mem.Decode.ptrInts`,
@@ -2210,8 +2212,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   value, not a store deferred by `Red.defer`, which would put back the
   object's present bytes), so its result is the compound with the
   earlier read. Its undefined cases are those of that step
-  (`RedUB.held`, `held_placement_ub`), and that it has none
-  (`RedUB.heldNoStep`, `held_no_step_ub`). The read's conflict check is the compound's
+  (`RedUB.held`, `held_placement_ub`); when it has none, neither has
+  the node with its read held, which is of the slice, so the order is
+  undefined by `Step.exprUB` (`held_no_step_ub`). The read's conflict
+  check is the compound's
   (`CompoundNoConflict`), with the same footprint: the right operand's
   accesses after an early read are all unsequenced with it (a call in
   it gives the read up, and none in another operand starts while the
@@ -2235,9 +2239,10 @@ missed: *Known imprecisions*, *Stores made when the node reduces* and
 *Volatile and bit-field compound assignments read last*): the store of
 a bit-field (`Red.bfAssign` and its kin), of a volatile object
 (`VolStep`, `VolRMW`: an event, *Volatile read-modify-write*), of a
-structure or union (`Red.assignAgg`), and of an initialisation
-(`Red.litStore`); the read of a compound assignment to a bit-field or a
-volatile object. The compiler makes every store when its node reduces
+structure or union (`Red.assignAgg`); the read of a compound
+assignment to a bit-field or a volatile object. (A compound literal's
+initialisation, `Red.litStore`, is not deferred either, but its value is
+the object initialised, 6.5.2.5p5, so no order is lost by it.) The compiler makes every store when its node reduces
 and every compound read last, which are among the orders allowed.
 
 ### Unsequenced accesses (6.5p2)
@@ -7020,18 +7025,22 @@ checked for compatibility (*Type compatibility*).
   back, unlike `Step.call`. So the builtin may run between the read of
   `i++` and its deferred store: `i++ + __builtin_add_overflow(5, 0, &i)`
   from `i == 0` may leave `i` 1, as well as 5 or 6
-  (`rmw_builtin_outcomes`). The semantics allows more outcomes here than
+  (`rmw_builtin_outcomes`, `rmw_builtin_steps`). The semantics allows more outcomes here than
   the call model intends, so the guarantee is weaker for these
   programs. None is undefined, and the compiler's order (no store
   deferred) is among the allowed ones. The fix, a premise of
   `Step.exprStep` for such builtins, is queued.
 * **Stores made when the node reduces.** The store of a volatile
   object (`VolStep.store`, `VolRMW`), of a bit-field (`Red.bfAssign` and
-  its kin), of a structure or union (`Red.assignAgg`) and of an
-  initialisation (`Red.litStore`) is made when its node reduces, and
-  its value is given after it; `Red.defer` does not apply to them. C17
-  also allows the value computation, and the accesses it selects, before
-  the store (6.5.16p3, 6.5.2.4p2). So with `g.i` a volatile member,
+  its kin) and of a structure or union (`Red.assignAgg`) is made when
+  its node reduces, and its value is given after it; `Red.defer` does
+  not apply to them. C17 also allows the value computation, and the
+  accesses it selects, before the store (6.5.16p3, 6.5.2.4p2). (A
+  compound literal's initialisation, `Red.litStore`, is no such store:
+  the literal's value is that of the object initialised (6.5.2.5p5). What
+  may be pending there is a side effect of an initialiser, as the store
+  of `i++` in `(int){i++}`: *Stores pending in a compound literal's
+  initialiser*.) So with `g.i` a volatile member,
   `a[g.b[(g.i = 1) - 1]]++ + a[0]` is undefined in C17 in the order that
   reads `g.b[0]` before the store (6.5p2), as its non-volatile
   counterpart is (*Deferred stores and early reads*), while the
@@ -7069,14 +7078,17 @@ checked for compatibility (*Type compatibility*).
   their value is not held (`litSlotsEarlyOk`); the one being evaluated
   counts as written, so a call it has already made still holds the read
   back, conservatively.
-* **Exposures of an early read.** An early read leaves the memory as it
-  is (`Red.compoundRead`): a read into an integer of a pointer's bytes
-  exposes the pointer's object (`Mem.ExposeFrags`) only when the compound
-  steps. C17 also allows the exposure before the right operand's
-  evaluation. With `u.p = &x` and `x` not exposed,
-  `u.n += *(int *)addr_of_x` has a defined order in which the read of
-  `u.n` exposes `x` before the cast, and the semantics misses it. Fewer
-  orders, and their outcomes, are allowed. Dropping orders cannot create
+* **Exposures of an early read.** An early read must leave the memory
+  as it is (`Red.compoundRead`): a read into an integer of a pointer's
+  bytes, which exposes the pointer's object (`Mem.ExposeFrags`), is made
+  only when the compound steps, with its exposure. C17 also allows the
+  read, and the exposure, before the right operand's evaluation. With
+  `u.p = &x` and `x` not exposed, `u.n += *(int *)addr_of_x` has a
+  defined order in which the read of `u.n` exposes `x` before the cast,
+  and the semantics misses it. Fewer orders, and their outcomes, are
+  allowed. The read is not made early with its exposure left to the
+  compound: that joins an early value to a late exposure, an order C17
+  does not have, which can be undefined when none of C17's is. Dropping orders cannot create
   undefined behaviour: a program is undefined when some allowed order is,
   and every order kept is one C17 allows. So the compiler's obligation
   becomes stricter, never weaker. The compiler's order is among the

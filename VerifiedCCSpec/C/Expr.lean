@@ -1803,13 +1803,16 @@ has a volatile member. -/
   when the call is ready (`compoundDrop`), so `x += f(x = 4)` reads 4;
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
-  compound steps (`compoundHeld`), and the memory is left as it is (the
-  read's exposures are made then). Bytes read as a pointer are held only
+  compound steps (`compoundHeld`). The read must leave the memory as it
+  is (`m₁ = m`: it exposes no object and commits no ambiguous pointer); a
+  read that would change it is made when the compound steps, so no
+  order joins an early read's value to a late read's effects. Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m.blocks b = some blk →
+      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →
+      m.blocks b = some blk →
       heldBytes c (Mem.getBytes blk off c.size) = some bs →
       Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m
   /-- A compound assignment with its read held (`compoundRead`): its step,
@@ -2012,16 +2015,6 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | held {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
       accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →
-      RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
-  /-- ... and when that step has none, the compound of the slice
-  (`RedInSlice`): the order with the earlier read is undefined. Here the
-  right operand is a value, so the read can no longer be given up
-  (`Red.compoundDrop` needs a call ready in it): that is a choice only
-  while the right operand is evaluated. -/
-  | heldNoStep {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
-      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
-      RedInSlice X.L.target (.op n ty [.loc p f₁, .val y f₂]) →
-      (¬ ∃ r' m', Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) r' m') →
       RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
   /-- A compound assignment whose early read (`Red.compoundRead`) would
   fail: its right operand still being evaluated, with no call or builtin

@@ -72,6 +72,9 @@ inductive Plug2 : RExpr → RExpr → RExpr → RExpr → RExpr → RExpr → Pr
   | kid {n ty kids i k r a ka b kb} : kids[i]? = some k → Plug2 k r a ka b kb →
       Plug2 (.op n ty kids) r a (.op n ty (kids.set i ka)) b (.op n ty (kids.set i kb))
   | seqd {n ty fp e r a ea b eb} : Plug2 e r a ea b eb → Plug2 (.seqd n ty fp e) r a (.seqd n ty fp ea) b (.seqd n ty fp eb)
+  /-- Under a pending store, as `Plug.pend`: the expression evaluates on
+  while the store is pending (`Red.defer`). -/
+  | pend {st e r a ea b eb} : Plug2 e r a ea b eb → Plug2 (.pend st e) r a (.pend st ea) b (.pend st eb)
 
 /-- The first replacement of a `Plug2` is a `Plug`. -/
 theorem Plug2.plug {e r a ea b eb : RExpr} (h : Plug2 e r a ea b eb) : Plug e r a ea := by
@@ -79,6 +82,7 @@ theorem Plug2.plug {e r a ea b eb : RExpr} (h : Plug2 e r a ea b eb) : Plug e r 
   | here => exact .here
   | kid hk _ ih => exact .kid hk ih
   | seqd _ ih => exact .seqd ih
+  | pend _ ih => exact .pend ih
 
 /-- A read-modify-write's result after its read only: the footprint
 without the write, its last access (`Step.volRMW`,

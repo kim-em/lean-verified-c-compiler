@@ -4175,7 +4175,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
 `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.held`,
-`RedUB.heldNoStep`, `RedUB.earlyRead`, `heldRead` and the `pend` arm of
+`RedUB.earlyRead`, `heldRead` and the `pend` arm of
 `RedInSlice` (`C/Expr.lean`), the `RExpr.rmwOpen` premises of `Step.call`
 and `Step.stmtExprS` (`C/Step.lean`), with `liftThrough`, `liftSeqd`, `seqRestEarlyOk` and
 `rmwNode` (`C/EvalOrder.lean`); checked by `C/SemTestsEvalOrder.lean`
@@ -4193,13 +4193,12 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
-| `eo-compoundread-pure` | C/Expr | Red.compoundRead: the early read leaves the memory its load gives (its exposures made at once) | C/SemTestsEvalOrder `compound_read_pure` | not measured |
+| `eo-compoundread-noexpose` | C/Expr | Red.compoundRead: a read that would expose an object is made early, its exposure left to the compound | C/SemTestsEvalOrder `compound_read_expose_refused` | not measured |
 | `eo-compoundread-wholeptr` | C/Expr | heldBytes: bytes read as a pointer are held early when they are an integer's | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
 | `eo-earlyok-lit` | C/EvalOrder | exprEarlyOk: a compound literal holds an early read back | C/SemTestsEvalOrder `compound_read_lit` | not measured |
 | `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-compoundread-ready` | C/Expr | Red.compoundRead: a read is made with a call ready in the right operand, so it may alternate with compoundDrop | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-stmtexpr-rmw` | C/Step | Step.stmtExprS: a statement expression starts while a read-modify-write is in progress | C/SemTestsCompLit `stmt_expr_rmw_blocked` | not measured |
-| `eo-held-nostep` | C/Expr | RedUB.heldNoStep: a compound with its read held whose step has none is not undefined | C/SemTestsEvalOrder `held_no_step_ub` | not measured |
 | `eo-early-read-ub` | C/Expr | RedUB.earlyRead: an early read with no result is not undefined | C/SemTestsEvalOrder `early_read_dead_ub` | not measured |
 | `eo-seqrest-earlyok` | C/EvalOrder | seqRestEarlyOk: a builtin or call in a sequenced operator's later operand is not counted | C/SemTestsEvalOrder `seq_rest_call` | not measured |
 | `eo-rmwnode-incdec` | C/EvalOrder | rmwNode: `++`/`--` is no read-modify-write, so a call may start with its store pending | C/SemTestsEvalOrder `inc_defer` | not measured |
@@ -4211,6 +4210,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-atomicubsome-rmw` | C/Step | Step.atomicUBSome: an undefined atomic operation is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_some_rmw_blocked` | not measured |
 | `eo-callub-rmw` | C/Step | Step.callUB: a call with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `call_ub_rmw_blocked` | not measured |
 | `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
+| `eo-plug2-pend` | C/VolRMW | Plug2.pend: a volatile read-modify-write steps under a pending store only if that store is a read-modify-write's | C/SemTestsVolRMW `vol_add_under_pend` | not measured |
 | `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 
 ### Initialiser store order (C17 6.7.9p19, p23)

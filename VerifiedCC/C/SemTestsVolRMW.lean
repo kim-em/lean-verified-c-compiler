@@ -220,6 +220,18 @@ theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
     ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val nofun, by simp⟩
   simpa using Star.step h₁ (emit_drain L E _ _ log)
 
+/-- **A volatile read-modify-write steps under a pending store**
+(`Plug2.pend`): with the store `st` of an unrelated assignment pending
+over it (`Red.defer`, `Red.pendLift`), `v += 3` makes its read and its
+write without the store being made first, as C17 allows the store after
+both (6.5.16p3). -/
+theorem vol_add_under_pend (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (st : PendStore) :
+    ∃ m', Step L E log (.expr (.pend st (vadd 3)) .discard k a [] (mem 8 seven)) none
+      (.emit [rdEv, .vol true 20 (.mk 32 10)] (.expr (.pend st (.val (.int 10) [rd, wr])) .discard k a [] m')) := by
+  obtain ⟨m', hv, -⟩ := vol_add_events
+  exact ⟨m', .volRMW (noConflict_le1 _ (by simp [RExpr.touched]; decide)) (.pend .here) hv
+    (noConflict_le1 _ (by simp [RExpr.touched, rmwAfterRead])) nofun⟩
+
 /-! ### `v++` and `--v` -/
 
 def incN (pre inc : Bool) : ExprNode := .incDec pre inc (lv vintTy) (.signed 32) intTy false
@@ -475,7 +487,6 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | bitFieldAt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | bfFcompoundBack => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | held => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-    | heldNoStep => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | earlyRead hl hv =>
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       all_goals first | exact absurd hv (by decide) | simp_all [compoundLhs, RExpr.done]

@@ -36,8 +36,8 @@ before the side effects of its right operand (`Red.compoundRead`,
   right operand the read is given up when the call is ready,
   nor is one made with a builtin left in a later operand of a sequenced operator
   (`seq_rest_call`); a pointer is read early only when copied whole
-  (`compound_read_ptr_ints_refused`), and an early read exposes nothing
-  (`compound_read_pure`);
+  (`compound_read_ptr_ints_refused`), and one that would expose an object
+  is not made (`compound_read_expose_refused`);
 * a held read is given up when a call is ready in the right operand
   (`compound_read_call_drop`); no read is made with a builtin left
   (`compound_read_builtin_refused`), but one may be with a call in an
@@ -303,7 +303,7 @@ theorem order_compound_early :
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
   ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl, _, cN_held_step⟩
+      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
 held byte): the value is 1, from the byte read early, while the object
@@ -388,7 +388,7 @@ theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) 
       some ((List.range 8).map fun i => .frag (.blk b 0) i) := by
   refine ⟨fun h => ?_, by simp [heldBytes, Mem.wholePtr, List.range, List.range.loop]⟩
   cases h with
-  | compoundRead hl _ ha _ _ _ _ hb hh =>
+  | compoundRead hl _ ha _ _ _ _ _ hb hh =>
     simp only [compoundLhs, pN, Option.some.injEq] at hl; subst hl
     have : accessOf X.L.target (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
     rw [this] at ha; cases ha
@@ -437,18 +437,11 @@ theorem seq_rest_call :
 def dN : ExprNode := .compoundAssign .add kInt SemTestsCharMember.derefQ (rv (.intConst 1) intTy) intTy .intPromotion
   .assign false
 
-/-- **A held read whose compound would have no step is undefined**
-(`RedUB.heldNoStep`): `*q += (g.i = 2, 1)` with `g.c` read early. The
-compound's read of the byte conflicts with the write to `g.i` as in
-`SemTestsCharMember.compound_repr_over_wide_ub`, with the bytes read put
-back as with any. -/
-theorem held_no_step_ub :
-    RedUB X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2) := by
-  refine .heldNoStep (c := .int 1 true) (al := 1) rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-    ⟨by simp [RExpr.done], by simp only [NodeInSlice, dN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩⟩ ?_
-  rintro ⟨r', m', h⟩
-  revert h
-  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
+/-- `*q += _` with `g.i`'s write in its right operand has no step, in any
+memory: the compound's read of the byte conflicts with the write
+(`SemTestsCharMember.compound_repr_over_wide_ub`). -/
+theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs]]) m r' m' := by
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_)
   cases h with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -461,6 +454,31 @@ theorem held_no_step_ub :
       cases hr with
       | blk => exact hnc.2 (by unfold Conflict Touch.Same wIs; decide)
   | fcompound _ _ _ _ _ hk => simp [kInt, arithFltOf] at hk
+
+/-- **A held read whose compound would have no step is undefined**
+(`Step.exprUB`): `*q += (g.i = 2, 1)` with `g.c` read early. With the
+bytes read put back the compound has no step (`dN_no_step`), so neither
+has the node with its read held (`Red.compoundHeld`), which is of the
+slice: the order with the earlier read is undefined. -/
+theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step X.L E log (.expr (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) c k X.act
+      stk (uMem 2)) none .wrong := by
+  have hno : ∀ r' m', Red X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+      r' m' → (∀ st e, r' ≠ .pend st e) → False := by
+    intro r' m' h hnp
+    cases h with
+    | compoundHeld _ _ _ _ h₂ => exact dN_no_step _ _ _ h₂
+    | compoundDrop _ hr => obtain ⟨_, _, _, _, _, _, _, hp, _⟩ := hr; cases hp
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | defer => exact hnp _ _ rfl
+  refine .exprUB (r' := .val (.int 0) []) .here ⟨by simp [RExpr.done], by simp only [NodeInSlice, dN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩⟩ ?_
+  rintro ⟨r', m', h⟩
+  by_cases hp : ∃ st e, r' = .pend st e
+  · cases h with
+    | defer _ _ hi => exact hno _ _ hi (fun _ _ h => by cases h)
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | _ => obtain ⟨_, _, hp⟩ := hp; first | cases hp | (split at hp <;> cases hp)
+  · exact hno _ _ h fun st e he => hp ⟨st, e, he⟩
 
 /-- `g` dead. -/
 def deadU : Mem := (uMem 0).update 0 { uBlk 0 with alive := false }
@@ -776,15 +794,55 @@ theorem held_restore : heldMem.update 0 (Mem.setBytes xb0 0 (Mem.getBytes SemTes
     · simp [h, SemTestsR3.frag_bytes]
   rw [hb]; unfold heldMem Mem.update SemTestsR3.fragMem; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
 
-/-- **An early read leaves the memory as it is** (`Red.compoundRead`):
-`x += _` on `SemTestsR3.fragMem`, whose `x` holds a fragment of a
-pointer to block 1, does not expose block 1 when `x` is read early; the
-read's exposures are made when the compound steps, as a late read's. -/
-theorem compound_read_pure (r : RExpr) (bs : List AByte) (m' : Mem)
-    (h : Red SemTests.ctxA (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r]) SemTestsR3.fragMem
-      (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m') : m' = SemTestsR3.fragMem := by
+/-- Reading `SemTestsR3.fragMem`'s `x` as an integer exposes block 1,
+whose pointer's low byte `x` holds: the memory read from is changed. -/
+theorem frag_expose_changes (m₁ : Mem)
+    (h : Mem.ExposeFrags SemTestsR3.fragMem (Mem.getBytes SemTestsR3.fragBlk 0 4) m₁) :
+    m₁ ≠ SemTestsR3.fragMem := by
+  rw [SemTestsR3.frag_bytes] at h
   cases h with
-  | compoundRead => rfl
+  | fragDead hd _ => exact absurd ⟨_, rfl, rfl⟩ hd
+  | other hne _ => exact absurd rfl (hne _ _)
+  | fragLive _ hp hr =>
+    cases hp with
+    | blk hb _ he =>
+      cases he with
+      | mk hrev hb' =>
+        cases hr with
+        | other _ hr => cases hr with
+          | other _ hr => cases hr with
+            | other _ hr =>
+              cases hr
+              intro heq
+              have h1 := congrArg (fun m : Mem => (m.blocks 1).map Block.exposed) heq
+              cases hrev with
+              | fresh hb₁ _ _ =>
+                simp [SemTestsR3.fragMem, SemTestsR3.tgtBlk, Mem.update, SemTests.blk0] at h1
+              | known hb₁ _ _ =>
+                simp [SemTestsR3.fragMem, SemTestsR3.tgtBlk, Mem.update, SemTests.blk0] at h1
+
+/-- **An early read that would expose an object is not made**
+(`Red.compoundRead`, `m₁ = m`): `x += _` on `SemTestsR3.fragMem`, whose
+`x` holds a fragment of a pointer to block 1, reads `x` when the compound
+steps, exposing block 1 then. An early read with the exposure left to
+the compound would join the early value to a late exposure, an order C17
+does not have. -/
+theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
+    ¬ Red SemTests.ctxA (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r]) SemTestsR3.fragMem
+      (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
+  intro h
+  cases h with
+  | compoundRead hl _ ha _ _ _ hld he _ _ =>
+    subst he
+    simp only [compoundLhs, SemTestsR2.compNode, Option.some.injEq] at hl; subst hl
+    cases ha
+    cases hld with
+    | mk hres hb hd =>
+      cases hres
+      simp only [SemTestsR3.fragMem, ite_true, Option.some.injEq] at hb; subst hb
+      cases hd with
+      | int hx _ => exact frag_expose_changes _ hx rfl
+      | indet _ _ hx _ => exact frag_expose_changes _ hx rfl
 
 /-- **`x += 4` with `x` read early is undefined when it would be with the
 bytes read** (`RedUB.held`): the bytes held are `SemTestsR3.fragBlk`'s,
@@ -837,6 +895,24 @@ theorem rmw_builtin_outcomes (fp : Footprint) :
     unfold SemTests.intObj SemTests.mem1 Mem.update; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
   refine ⟨_, _, _, .pendFire rfl rfl, h₁ ▸ ovf5_step _ rfl rfl rfl rfl, rfl, by decide⟩
 
+
+/-- **...as steps of the full expression** (`Step.exprStep`): in `i++ +
+__builtin_add_overflow(5, 0, &i)` with `i++`'s store pending, the builtin
+steps although a read-modify-write is in progress (`RExpr.rmwOpen`), and
+the store, made after it, leaves `i` 1. -/
+theorem rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ m₁ m₂ blk,
+      Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.pend stI (.val (.int 0) []), SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)])
+        c k SemTests.actA stk SemTests.intObj) none
+        (.expr (.op SemTests.plusNode intTy [.pend stI (.val (.int 0) []), .val (.int 0) []]) c k SemTests.actA stk m₁) ∧
+      Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.pend stI (.val (.int 0) []), .val (.int 0) []]) c k SemTests.actA stk m₁) none
+        (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], .val (.int 0) []]) c k SemTests.actA stk m₂) ∧
+      m₂.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 1).map .int := by
+  obtain ⟨-, ⟨m₁, m₂, blk, h₁, h₂, hb, hv⟩, -⟩ := rmw_builtin_outcomes []
+  refine ⟨m₁, m₂, blk, .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) ?_ h₁,
+    .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) h₂, hb, hv⟩
+  simp only [PlugRed, SemTestsOverflow.ovfR, RExpr.isBuiltin]
+  exact .kid (i := 1) rfl .here
 /-- **A full expression with a pending store does not end**: from
 `.expr (.pend st e) .discard k`, no step reaches the statement after it
 (`Step.discardV` and every other rule ending an expression take a `.val`
