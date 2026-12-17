@@ -73,11 +73,6 @@ theorem decl_of_mem_syms {S : Linked} {s : Sym} (hs : s ∈ S.syms) : S.objDecls
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     exact .inr (List.ne_nil_of_mem (mem_funDecls hP (List.mem_filter.1 hf).1))
 
-theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = true) : a = b := by
-  simp only [BEq.beq] at h
-  simp only [instBEqArrayLen.beq] at h
-  simpa using h
-
 theorem scalarSize_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
@@ -101,11 +96,7 @@ theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (
       cases k <;> cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn hn' h
       rename_i a b
       obtain ⟨⟨-, hc⟩, hk⟩ := h
-      have hab : a = b := by
-        rcases hk with (hk | hk) | hk
-        · exact arrayLen_beq hk
-        · simp only [BEq.beq, instBEqArrayLen.beq] at hk; cases hk
-        · simp only [BEq.beq, instBEqArrayLen.beq] at hk; cases hk
+      have hab : a = b := by simpa [arrayLenCompat] using hk
       obtain ⟨x, hx, rfl⟩ := hn; obtain ⟨y, hy, rfl⟩ := hn'
       rw [scalarSize_compat hc hx hy, hab]
     | _ => simp [tyCompatIn] at h
@@ -132,7 +123,7 @@ theorem objSize_incomplete {T : Target} {R E : Nat → Nat → Bool} {cs : Array
     case incomplete => simp [scalarSize] at hn'
     case «variable» => simp [scalarSize] at hn'
     case unspecified => simp [scalarSize] at hn'
-    have hc := h.2
+    have hc := h.1.2
     obtain ⟨y, hy, rfl⟩ := hn'
     rw [objSize_compat hc hn] at hy
     rw [scalarSize_compat hc hn hy]; simp
@@ -147,7 +138,7 @@ theorem sizeOf_incomplete {T : Target} {R E : Nat → Nat → Bool} {e : QualTyp
   | array e' k' =>
     obtain ⟨t', q', w'⟩ := e'
     cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn' h
-    have hc := h.2
+    have hc := h.1.2
     obtain ⟨y, hy, rfl⟩ := hn'
     rw [scalarSize_compat hc hn hy]; simp
   | _ => simp [tyCompatIn] at h
