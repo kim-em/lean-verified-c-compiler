@@ -945,9 +945,10 @@ executable; and that each folding is justified. An indeterminate value
 on constants (signed overflow, a division by zero) is left unfolded.
 Folding a branch and dropping blocks that no executable edge reaches
 (except a block holding the last reference to a foreign symbol, which is
-kept, section 2.1). A kept block's edges to blocks that are otherwise
-removed are retargeted, with no arguments, to one new block with no
-parameters that ends in `trap` (`Cfg.Term.trap`). The kept blocks are
+kept, section 2.1). A kept block whose successors are otherwise removed
+has its terminator replaced by `trap` (`Cfg.Term.trap`) directly, so no
+new edge is made and the slot discipline (which checks every edge,
+unreachable ones included) is unaffected. The kept blocks are
 unreachable, so this changes no execution, and every retained block's
 edges stay inside the function, so `Cfg.FuncOk` holds.
 This changes the graph but no path's `alloc` and `free`, so the slot
@@ -1172,7 +1173,10 @@ harness-managed check, outside the recorded flag list: after the timed
 builds, the harness rebuilds every workload with the same flags plus
 `--time-report` (and every untimed build the harness makes too, such as
 CoreMark's validation build with `-DVALIDATION_RUN=1`, whose reports
-are checked in the same way), requires each timed object to be
+are checked in the same way, and the separate `sqlite3.c -c`
+repetitions behind the compile-time verdict, whose reports `bench/run.py`
+already reads for timing and peak memory and now also checks for
+completeness and zero fallbacks, every repetition), requires each timed object to be
 byte-identical to the timed
 build's (F8, so the reports describe the measured binaries), and fails
 unless every unit's report is complete and every fallback count zero. So milestone
