@@ -499,7 +499,14 @@ and a `memcpy` of `u` (6.2.6.1p7: that byte's value is unspecified)
 stays defined. A union member's own leaves still decide an access that
 designates it. The elements of an
 array of unknown size (a flexible array member, `extern int a[];`) are
-those that fit in `n`. -/
+those that fit in `n`. A flexible array member's bytes inside the
+structure's size (`struct S { _Alignas(8) int n; volatile unsigned char
+data[]; }` has size 8, `data` at byte 4) are also padding of the
+structure, as `PadAt.fam` reads them (6.7.2.1p18 ignores the member in
+the whole-structure view), so they keep an unqualified padding leaf
+beside the element leaves: `VolatileAt` is false there and a plain
+`memcpy` of a declared `struct S` stays defined, while an access that
+designates `data` is decided by the element leaves. -/
 inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → QualType → Quals → Prop
 ```
 
@@ -646,7 +653,13 @@ unreachable, and decision 52 makes it exact.
   alternative the initialiser selects (its designated member, or the
   first named one) is followed, and the scalar leaves of every
   volatile-qualified subobject on the selected alternatives (its own
-  qualifiers or inherited ones, however deep) are masked; where no alternative is selected (an
+  qualifiers or inherited ones, however deep) are masked. Where a union
+  is initialised by a whole value (`.u = make_u()`, an expression of the
+  union's type rather than a brace list), no alternative is known, as
+  `Step.initAggV` stores whichever member the value has active: every
+  bit of the union that a volatile scalar leaf of any member covers is
+  masked (so the non-constant-initialiser refusal below covers it).
+  Where an alternative is selected and a bit lies beyond it (an
   inactive tail), nothing is masked: like a volatile aggregate's
   padding, the tail is no scalar leaf of what the initialiser stores, so
   it is zeroed by the plain write, with no event, and reads as a defined
@@ -1154,7 +1167,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   byte's other bits arbitrary determinate values (`fillIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`) as `.fill`
   bits, without narrowing it. In particular a value that is not wholly
-  determinate, stored into a bit-field (`Red.bfAssignIndet`), gives
+  determinate, stored into a bit-field (`Red.bfAssignIndet`, reached
+  only by a value with an `.indet` bit, since reads choose `.fill`
+  bits), gives
   every stored bit a fresh `.fill` identity, its known bits included,
   as today's rule makes the whole field arbitrary. Keeping the known
   bits there would drop outcomes C17 allows. For an uninitialised
@@ -1305,8 +1320,14 @@ section 5.1).
 ## 6. Bit-fields under the new bytes
 
 `BFRead`/`BFWrite` (`BitField.lean`) read and write through `bits`:
-`bfVal` takes the bytes' determinate masks; a read of a field whose bits
-are not all determinate yields a `Val.mixed` of its bits, known bits
+`bfVal` takes the bytes' determinate masks. A read of a field whose
+unknown bits are all `.fill` takes the run's choice for them, as the
+load rule of section 5.1 does, and yields a determinate value, as
+today's `BFRead` does after `BFWrite` has filled the byte: so after `p->a
+= 1` in a fresh `struct { unsigned a:1, b:1, c:1; }`, `p->c = p->b`
+goes through `Red.bfAssign` with a concrete value and `1 / (p->b ==
+p->c)` is defined. Only a read with an `.indet` bit yields a `Val.mixed`
+of its bits, known bits
 kept (as section 5.1's copy invariant asks: a full-width field with only
 its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
 and only a use that needs the value (arithmetic, a branch) treats the
