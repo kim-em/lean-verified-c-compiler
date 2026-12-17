@@ -229,10 +229,12 @@ theorem condVoid_branch {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
-theorem commaVoid_right {X : ECtx} {Y : Typed.Ctx} {a b ty cc l} (h : SrcT Y (.mk (.comma a b) ty cc l))
-    (hv : ty.ty = .void) {n code r n'} (hl : LowR X b n code r n') : r = none := by
+theorem commaVoid_right {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
+    (h : SrcTAt Y fl (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+    r = none := by
   rcases h with h | h | h
-  · simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
+  · replace h := expr_void h hv (fun _ _ _ h => by cases h)
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
     obtain ⟨⟨-, hb⟩, h⟩ := h
     refine h.elim (fun h => lowR_void hl hb (isVoidTy_ty h.2)) (fun h => ?_)
     have := h.1; rw [slice_none_of_void hv] at this; cases this
