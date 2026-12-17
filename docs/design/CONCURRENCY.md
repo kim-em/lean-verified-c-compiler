@@ -1454,8 +1454,13 @@ The contracts use them like this:
   bytes as they were), where 7.26.5.1p4 gives `thrd_nomem` when no
   memory could be allocated for the thread; the contract follows the
   runtime, a status departure recorded in `docs/TRUST.md` with the
-  `tss_set` one, and a test checks the status and the unchanged handle
-  together. A
+  `tss_set` one. **That failure also writes `errno`**: the failed
+  stack mapping leaves `ENOMEM` in it (observed: a cleared `errno` is
+  `ENOMEM` after the call), so the contract performs that write by
+  2.3's rule (`tlsPriv` before `errno` is shared, an ordinary write
+  with origin `prog` after). A test checks the status, the unchanged
+  handle and `errno` together, and a variant shares `errno` and
+  expects the race with a peer's unordered read. A
   late failure (the clone fails) has made the ordinary write to
   `*thr`, with origin `prog`, and spawns nothing. **A creation counts
   in the thread count while it is pending.** The pinned
@@ -2841,7 +2846,20 @@ gives:
   with the worker already holding the stream through `flockfile`, a
   peer's `ftrylockfile` still returns `EBUSY` after the join).
   Regressions run those sequences and the caller-managed and nested
-  cases. A null flush spans several environment steps (one per
+  cases. **The second pass of the exit-time cleanup has the same
+  unwind.** `_IO_cleanup` registers `flush_cleanup` again for its
+  second pass (`0x85e77`). It records each visited stream in `run_fp`
+  (`0x85f56`) and clears it after the stream (`0x85f3b`). So a
+  second-pass callback (a foreign seek function called by the
+  unbuffering sync) that calls `thrd_exit` gets the same counted
+  releases: one release of `streamList`, and one of the visited
+  stream's lock if that stream is default-mode. The contract keeps the
+  second pass's current stream as the same contract state. A
+  regression gives a default-mode `fopencookie` stream a seek callback
+  that calls `thrd_exit` during an explicit `exit`. A surviving worker
+  joins that thread, checks that its `ftrylockfile` of the stream
+  succeeds, and ends the process with `_Exit` (it was observed to
+  succeed on the pinned runtime). A null flush spans several environment steps (one per
   stream lock it takes, and it may block on a stream lock another
   thread holds), and while its caller owns the list lock, another
   thread's null flush, and its open or close, block before their
@@ -3143,11 +3161,16 @@ standard's own formulation. Decision D1.
 The machine allows a subset of C17's executions (section 1.2). Every
 execution it allows is one C17's **memory model** allows, and it
 detects every race in every execution it allows. These are claims of
-memory-model consistency, not of the library's conformance: the
-documented runtime departures (the `aligned_alloc` answer for an
-unsupported alignment, 2.2, the address-sensitive, the
-under-aligned-aggregate and the 16-byte lock-free query answers, 6.2) are the environment's, outside the
-transcription, and the C17 corollary does not cover them. Both claims are about the program **after
+memory-model consistency, not of the library's conformance. Some
+documented runtime departures change only a call's **result**: the
+`aligned_alloc` answer for an unsupported alignment (2.2), and the
+address-sensitive, under-aligned-aggregate and 16-byte lock-free
+query answers (6.2). These are the environment's and outside the
+transcription. An execution that uses such a result is still covered
+as a memory-model execution, but the corollary does not certify that
+the result conforms. Departures that change a call's **memory accesses
+or ordering** take the execution outside the corollary altogether
+(6.2's hypotheses). Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
 atomic operators sequenced like calls (1.2.8), `atomic_init` as a
 relaxed store (1.2.12), and the runtime orders the frontend makes
@@ -5370,7 +5393,17 @@ once, which the per-thread proofs plug into:
    integer and cast it back, and the history then holds an integer, not
    a pointer fragment, while `Mem.Expose` does not set the block's
    `shared` bit; so the closure is seeded with all live exposed blocks,
-   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure).
+   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure). **Helper-word
+   bytes are never private**, even with no pointer to them. If a byte
+   shares a containing helper word (2.6) with a reachable object that
+   a partial-word `libatomic` helper may access, a store to that byte
+   can drain between a peer's helper snapshot and its `cmpxchg`. That
+   forces a retry that no source write justifies. So the frame layout
+   must not place a spill or any other private slot in such a byte, and
+   the obligation counts any store a pass makes to one. A negative
+   simulation test places a spill slot in the fourth byte of the word
+   that holds a shared three-byte object, and expects the obligation to
+   reject the pass.
    The footprint obligation counts every access to the rest. Tests
    publish a local through an atomic pointer, and through an atomic
    `uintptr_t` cast back on the worker, have the worker write it, join,
