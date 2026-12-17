@@ -39,7 +39,7 @@ emission's checks (`unitChecks`) and the distinctness of the symbol
 definitions; each failure is an internal error (see `emit`). None
 happens on an `Mx.Ok` unit with `NamesOk'` and `unitChecks`, given the
 checker's specification `CheckSpec` (`Proof.Emit.Emit.total'`;
-`CheckSpec` is `Proof.Emit.checkSpec`).
+`CheckSpec` is proved by `Proof.Emit.checkSpec`).
 
 Data: a defined object goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
@@ -338,16 +338,18 @@ every directive of the model is placeable (`dirPlaceable`), every call
 passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
 every direct call of an external function the unit does not define has
 its declaration's widths (`callDeclared`), and every function the unit
-declares has at most six parameters (the
-declarations are those the unit uses, and slice 1 has no function
-pointers, so each is called, and `Bounds` bounds the call) and no
+declares has at most six parameters (the declarations are those the
+unit uses, and `Bounds` bounds every one the unit keeps,
+`Bounds.check`) and no
 floating type (emission passes everything in the INTEGER registers, so
 a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
 floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
 again here so that `emit` refuses such a unit on its own). Each
-failure is an internal error, owed by `Emit.total`. -/
+failure is an internal error. `Emit.total` and `Emit.total'` take
+`unitChecks` as a premise; `Main.total_intake` proves it of the
+compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&

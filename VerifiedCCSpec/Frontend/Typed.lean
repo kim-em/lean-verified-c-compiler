@@ -8,13 +8,15 @@ import VerifiedCCSpec.C.Step
 /-!
 # `Typed`: the typing facts the first slice's lowering uses
 
-`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: the totality
-of the lowering (`Proof.Lower.total`) is proved from this decidable
-predicate on the AST, which states exactly the typing facts the lowering
-relies on, and keeps it as a premise. Against the frontend's `WellTyped`
-judgement, `WellTyped Target.x86_64_linux p → InSlice p → Typed p` is
-proved (`Proof.WellTyped.typed_of`), and `Main.compile_total_wt` takes
-`WellTyped` and `InSlice` in place of `Typed`. It is about the AST only,
+`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: this decidable
+predicate on the AST states exactly the typing facts the lowering
+relies on, and is one of the premises of the lowering's totality
+(`Proof.Lower.total`; see it for the others). Against the frontend's
+`WellTyped` judgement, `WellTyped Target.x86_64_linux p → InSlice p →
+Typed p` is proved (`Proof.WellTyped.typed_of`), and
+`Main.TotalWTStatement` takes `WellTyped` where
+`Main.TotalIntakeStatement` takes `Typed` and `Scoped` (see the two
+statements). It is about the AST only,
 never about the lowering's result.
 
 The facts, all at the slice's types (`Slice.Ty`: the integer types of
@@ -32,8 +34,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   integer operators, performed in that type's signedness and width
   (`arithOk`, `cmpOk`), the same type for both operands but a shift's
   right one (`rightOk`), `int` for the result of a comparison and of
-  `!`, `&&`, `||`, pointers for pointer arithmetic and
-  comparison (with a positive element size), the left operand's type for an assignment's right operand
+  `!`, `&&`, `||`, pointers for pointer arithmetic (with a positive
+  element size) and comparison, the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
@@ -50,7 +52,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
-  a designator (a variable or `*e`); a call is to a named function;
+  a designator (`lvalue`: a variable, `*e` or a member of one); a call
+  is to a named function;
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
@@ -67,11 +70,13 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   `case` value of the `switch` is a value (`caseRanges`); every `break`
   is inside a loop or `switch` of the function, and every `continue`
   inside a loop (`jumps`; C17 6.8.6.3p1, 6.8.6.2p1);
-* each parameter and each local has an object type of the slice, and
-  their names are distinct; each local is an object of at most one
+* each parameter has a type of the slice (`QualType.slice?`) and each
+  parameter and local a sized object type of positive size and an
+  alignment dividing 16 (see `func`), and their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
   once);
-* every global object has a type of positive size (C17 6.7.6.2p1:
+* every global object the unit defines, or declares and uses, has a
+  type of positive size (`checkAt`; C17 6.7.6.2p1:
   `int a[0]` is a constraint violation; the startup memory's blocks of
   the units' objects then have positive sizes).
 

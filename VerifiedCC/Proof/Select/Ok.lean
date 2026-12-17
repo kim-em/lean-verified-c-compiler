@@ -57,8 +57,9 @@ def termEdges : Cfg.Term → List Cfg.Edge
 /-- The block with label `l` of a `Cfg` function. -/
 def lookup (f : Cfg.Func) (l : IR.Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
 
-/-- What selection needs of a `Cfg` function: the part of `Cfg.Ok` about
-labels, edges, block parameters, the signature and slots. -/
+/-- What selection needs of a `Cfg` function: facts about labels,
+edges, block parameters, the signature and slots, from `Cfg.Ok` and
+`ShapeExtra` (`Shape.of_ok`). -/
 structure FuncShape (f : Cfg.Func) : Prop where
   labels : (f.blocks.map (·.1)).Nodup
   entry : ∃ b, lookup f f.entry = some b ∧ b.params = []
