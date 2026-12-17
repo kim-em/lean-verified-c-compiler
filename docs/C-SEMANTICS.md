@@ -785,7 +785,7 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-7"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. <a id="c17-8"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. An automatic object
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-7"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. That covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The intake refuses that case (`slice.goto-reinit`), and the PR 3 prefill change of docs/design/C17-PROFILE.md removes it. <a id="c17-8"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. An automatic object
 of structure or union type (or an array of them) without an initialiser
 is outside the intake (`Slice.checkCompInit`). In the semantics,
 reaching its declaration runs the frontend's initialisation with no
@@ -2758,7 +2758,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   an array of them, first zeroes the indeterminate bytes that no step
   initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
   bytes of a union's other members, which take unspecified values
-  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-37"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, storing anything (a fresh zero included) to those bytes once they are determinate. On
+  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-37"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, changing the value of those bytes once they are determinate (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees). On
   a re-evaluation those bytes are determinate and keep their values: a
   character store that set a padding byte to a nonzero value before a
   backward jump re-evaluates the literal is read back after it, where
@@ -6497,7 +6497,7 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Statements](#c17-34) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Compound literals](#c17-35) | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
 | [Compound literals](#c17-36) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union |
-| [Compound literals](#c17-37) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, storing anything (a fresh zero included) to those bytes once they are determinate |
+| [Compound literals](#c17-37) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, changing the value of those bytes once they are determinate (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
 | [Compound literals](#c17-38) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
 | [Compound literals](#c17-39) | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*) |
 | [Calls](#c17-40) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined because the environment's definition might be incompatible with it, when a compatible one would make it defined (the call must keep the ABI of such a definition) |
@@ -6547,9 +6547,9 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Known imprecisions (TODO)](#c17-84) | 6.2.7p1, p2, 6.7.5p7 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
 | [Known imprecisions (TODO)](#c17-85) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
 | [Known imprecisions (TODO)](#c17-86) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
-| [Known imprecisions (TODO)](#c17-87) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly |
+| [Known imprecisions (TODO)](#c17-87) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
 | [Known imprecisions (TODO)](#c17-88) | 6.5p2 | treating an unsequenced character read of a bit-field's byte as undefined, and interleaving the read-modify-writes of two overlapping fields, which loses a store |
-| [Known imprecisions (TODO)](#c17-89) | 6.5p2, 6.5.16p3 | interleaving the field's read-modify-write with the other store |
+| [Known imprecisions (TODO)](#c17-89) | 6.5p2, 6.5.16p3 | interleaving the field's read-modify-write with the other store, and treating the execution as unreachable on the basis of the unsequenced overlapping writes |
 | [Known imprecisions (TODO)](#c17-90) | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
 | [Known imprecisions (TODO)](#c17-91) | 6.2.6.1p1 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
 
@@ -7587,7 +7587,7 @@ checked for compatibility (*Type compatibility*).
   that overlaps the one stored, other than exactly and with a compatible
   type, is undefined): `u.narrow = u.wide`, of two overlapping
   bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
-  defined, the stored value being the one read; more defined than C. <a id="c17-87"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a bit-field or member assignment do not overlap inexactly.
+  defined, the stored value being the one read; more defined than C. <a id="c17-87"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`).
   The compiled code, which reads before it stores, gives that value.
 * A bit-field access reads the bytes that hold it, in its footprint
   (*Bit-fields*, *Unsequenced accesses*), so an unsequenced character
@@ -7602,7 +7602,7 @@ checked for compatibility (*Type compatibility*).
   to such a byte unsequenced with it (`*(unsigned char *)&s = s.a++`)
   does not clash (`WriteClash` compares the store with the operands'
   writes, and the bit-field's write is at its bit offsets): defined,
-  more defined than C (6.5p2, 6.5.16p3). <a id="c17-89"></a>*More defined than C17 (6.5p2, 6.5.16p3): forbids* interleaving the field's read-modify-write with the other store. The other direction,
+  more defined than C (6.5p2, 6.5.16p3). <a id="c17-89"></a>*More defined than C17 (6.5p2, 6.5.16p3): forbids* interleaving the field's read-modify-write with the other store, and treating the execution as unreachable on the basis of the unsequenced overlapping writes. The other direction,
   `s.a = (*(unsigned char *)&s = 2)`, is undefined (`BFClash`). The
   compiler must not interleave the field's read-modify-write with the
   other store, so it gives the result of one of the orders.

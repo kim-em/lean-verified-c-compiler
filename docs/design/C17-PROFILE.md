@@ -450,6 +450,14 @@ type-punned or character lvalue to a byte that only some leaves make
 `const` or `volatile` (`*(int *)&u.v` for `union { int i; volatile int v;
 } u`, where 6.7.3p6 makes it undefined), forbidding nothing a compiler
 does. Decision 52's subobject provenance makes them exact (section 8).
+The attributes are per bit, so one access can take its witnesses from
+different layouts: for overlapping union members laid out as `{ const
+int a; int b; }` and `{ int a; const int b; }`, a character copy over
+the whole of either writes a `const` subobject under each designation,
+yet every bit has a writable witness in one layout or the other, so
+`WritableAt` accepts the copy. This is part of the same conservative
+interim, named under the convention: it forbids treating such a copy as
+unreachable, and decision 52 makes it exact.
 
 ### 4.4 What each attribute is used for, and the folded items
 
@@ -644,8 +652,15 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   replaces the selection. In untyped storage, a byte with no tag accepts any access
   (6.5p6's last sentence: the lvalue's type is the effective type for
   that access, so `memset` to zero, then an `int` read, is defined); the
-  tagged bytes of the range must carry tags of one object `O` at
-  consecutive offsets, and the same check is made in `O`. A character-wise copy loop
+  tagged bytes of the range must either carry tags of one object `O` at
+  consecutive offsets, the same check then being made in `O`, or agree
+  with the accessed type itself: each run of tags `(T, i)` starting at
+  offset `k` of the access matches when the lvalue's type has, at `k`,
+  a subobject whose type 6.5p7 allows `T` for (through `Sub`), at
+  offset `i` in it. So for a `malloc`-backed `struct S { int a, b; } *p`,
+  `p->a = 1; p->b = 2;` leaves two `int` runs, and `struct S copy =
+  *p;` is defined, as each run is an `int` member of `S`; no prior
+  whole-structure store is needed. A character-wise copy loop
   cannot carry the tags: the character load yields a `Val.int` and the
   store sees no source (6.5p6's "copied as an array of character type").
   The enforcing PR either makes a character lvalue's value carry its
