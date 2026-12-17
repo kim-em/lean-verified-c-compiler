@@ -3776,10 +3776,8 @@ Steps:
     `mem`;
   - **`libatomic` operations follow the path the helper takes**, by size
     and alignment, under a premise recorded in `docs/TRUST.md`: **each
-    direct `libatomic` helper call is one atomic step for its C-observable
-    effects** (a call through an environment-supplied pointer is an
-    ordinary foreign call under the generic contract, with no such
-    promise), its access to the object and its copies to and from the
+    `libatomic` helper call is one atomic step for its C-observable
+    effects**, its access to the object and its copies to and from the
     caller's buffers together, applied by one `envStep` of the calling
     thread while the call is pending (as the condition wait's first step
     is, 2.2), with the call's `extRet` applying none; **an `_Exit`
