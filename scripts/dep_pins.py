@@ -73,8 +73,10 @@ def git(path, *args, input=None, raw=False):
     stripped text, or bytes when RAW."""
     # The caller's GIT_* variables are dropped, except those that carry
     # configuration (GIT_CONFIG_*), which Lake's own git runs would see too
-    # (for example a url.*.insteadOf rewrite).
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG")}
+    # (for example a url.*.insteadOf rewrite). Not the legacy GIT_CONFIG:
+    # git config reads only that file, where Lake's fetches ignore it.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GIT_") or k.startswith("GIT_CONFIG") and k != "GIT_CONFIG"}
     # An empty GIT_ALLOW_PROTOCOL allows no transport, whatever the
     # configuration says, so a partial clone's lazy fetch fails on a git
     # older than 2.45 too (GIT_NO_LAZY_FETCH).
@@ -357,12 +359,17 @@ def promisor_problems(name, d):
     """A partial clone fetches missing objects from its promisor remotes
     whenever git needs them. Lake's clones are partial, from origin (whose
     URL is checked); any other promisor would fetch past that check."""
-    rc, out = git(d, "config", "--get-regexp", r"^(remote\..*\.promisor|extensions\.partialclone)$")
+    # The flags as git reads booleans (no, off, 0 ...); status 1 is none set.
+    rc, out = git(d, "config", "--type=bool", "--get-regexp", r"^remote\..*\.promisor$")
+    if rc not in (0, 1):
+        return [f"{name}: git cannot read the checkout's remote.*.promisor settings"]
     for line in out.splitlines() if rc == 0 else []:
         key, _, val = line.partition(" ")
-        if key == "extensions.partialclone" and val != "origin" or \
-                key != "extensions.partialclone" and key != "remote.origin.promisor" and val.lower() != "false":
-            return [f"{name}: the checkout fetches missing objects from a promisor remote other than origin ({line})"]
+        if key != "remote.origin.promisor" and val != "false":
+            return [f"{name}: the checkout fetches missing objects from a promisor remote other than origin ({key})"]
+    rc, out = git(d, "config", "--get-all", "extensions.partialclone")
+    if rc == 0 and any(v != "origin" for v in out.splitlines()) or rc not in (0, 1):
+        return [f"{name}: the checkout fetches missing objects from a promisor remote other than origin (extensions.partialclone)"]
     return []
 
 
@@ -372,8 +379,10 @@ def cached_problems(name, d, url):
     return rewrite_problems(name, d, url) + promisor_problems(name, d)
 
 
-def check_checkout(name, d, rev, url):
-    """The problems of the checkout D of package NAME, pinned at REV from URL."""
+def check_checkout(name, d, rev, url, at_pin=True):
+    """The problems of the checkout D of package NAME, pinned at REV from URL.
+    Without AT_PIN (before the build: Lake checks out the pin), HEAD may
+    be another commit, but the checkout must still be clean."""
     # The checkout's own top level, so that a directory that is not a
     # git checkout is not taken for part of the enclosing repository.
     rc, top = git(d, "rev-parse", "--show-toplevel")
@@ -385,7 +394,7 @@ def check_checkout(name, d, rev, url):
     problems = []
     # Exactly HEAD as git prints it: Lake compares the strings, and fetches
     # for any other spelling (upper-case hex included).
-    if head != rev:
+    if at_pin and head != rev:
         problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {rev}")
     # The URL git would fetch from, after any url.*.insteadOf rewrite.
     rc, origin = git(d, "remote", "get-url", "origin")
@@ -393,6 +402,12 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout has no origin remote")
     elif norm_url(origin) != norm_url(url):
         problems.append(f"{name}: the checkout fetches from {redact(origin)}, lake-manifest.json from {redact(url)}")
+    else:
+        # One origin URL, so that Lake's set-url could not leave another
+        # one, from a configuration file read earlier, the effective one.
+        rc, urls = git(d, "config", "--get-all", "remote.origin.url")
+        if rc != 0 or len(urls.splitlines()) != 1:
+            problems.append(f"{name}: git configuration gives the checkout's origin more than one URL")
     problems += cached_problems(name, d, url)
     problems += compare_tree(name, d)
     # An untracked .gitignore could hide itself and new sources; the
@@ -421,7 +436,7 @@ def check(root, checkouts=True, tests_dir=False):
     pkgs, pkgs_dir, requires = load(root)
     problems = []
     # As spelled: no other spelling, which a link could send elsewhere.
-    if tests_dir and [c for c in pkgs_dir.split("/") if c not in ("", ".")] != [".lake", "packages"]:
+    if tests_dir and (pkgs_dir.startswith("/") or [c for c in pkgs_dir.split("/") if c not in ("", ".")] != [".lake", "packages"]):
         problems.append(f"the packagesDir is {pkgs_dir!r}: the tests read the dependencies from .lake/packages")
     by_name = {}
     # In a git checkout, the lockfile must be the committed one: a build
@@ -494,8 +509,10 @@ def check(root, checkouts=True, tests_dir=False):
             continue
         d = os.path.join(root, pkgs_dir, name)
         if not checkouts:
-            if os.path.isdir(d):
-                problems += cached_problems(name, d, url)
+            # Lake reuses a checkout when it has a .git (a restored cache),
+            # and otherwise initializes one.
+            if os.path.lexists(os.path.join(d, ".git")):
+                problems += check_checkout(name, d, rev, url, at_pin=False)
                 # The configuration Lake would load from it: the path itself,
                 # with no link on the way.
                 sel = cfg if ext else (cfg + ".lean" if os.path.exists(os.path.join(d, cfg + ".lean")) else cfg + ".toml")
@@ -508,7 +525,9 @@ def check(root, checkouts=True, tests_dir=False):
                 problems += rewrite_problems(name, root, url)
                 rc, inc = git(root, "config", "--name-only", "--get-regexp", r"^includeif\.")
                 if rc == 0 and inc:
-                    problems.append(f"{name}: git configuration has a conditional include ({inc.splitlines()[0]}), "
+                    # Only its kind: a hasconfig:remote.*.url condition can hold a credential.
+                    kind = inc.splitlines()[0][len("includeif."):].split(":", 1)[0]
+                    problems.append(f"{name}: git configuration has a conditional include (includeIf.{kind}:...), "
                                     "which could change the URL a fresh checkout fetches from")
             continue
         if not os.path.isdir(d):
@@ -596,7 +615,7 @@ def main(argv):
         return 1
     if tomllib is None:
         print("dep-pins: note: lakefile.toml was not compared with the manifest (needs Python 3.11 tomllib)")
-    print("dep-pins: the manifest's sources and pins pass (checkouts not checked)" if source_only
+    print("dep-pins: the manifest's sources and pins pass, and the existing checkouts are clean (revisions not checked)" if source_only
           else "dep-pins: every dependency checkout is at its pinned revision")
     return 0
 
@@ -715,7 +734,7 @@ def selftest_cases():
             ok = any("the tests read the dependencies from .lake/packages" in x for x in got)
             print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the gate refuses a packagesDir the tests do not read" + ("" if ok else f" (got {got})"))
             fails += not ok
-        for pd, want in ((".lake/anchor/../packages", False), ("./.lake/packages/", True)):
+        for pd, want in ((".lake/anchor/../packages", False), ("/.lake/packages", False), ("./.lake/packages/", True)):
             write(new, pkgs_dir=pd)
             got = check(root, checkouts=False, tests_dir=True)
             ok = (not any("the tests read" in x for x in got)) == want
@@ -940,6 +959,14 @@ def selftest_cases():
         os.environ["GIT_CONFIG_VALUE_0"] = "/var/tmp/no-such-config"
         try:
             expect_source_only("refuses a conditional include with no checkout", "conditional include")
+            os.makedirs(pkg)  # an interrupted initialization: no .git, so Lake initializes it
+            expect_source_only("refuses a conditional include with an empty package directory", "conditional include")
+            os.rmdir(pkg)
+            os.environ["GIT_CONFIG_KEY_0"] = "includeIf.hasconfig:remote.*.url:https://u:s3cret@example.com/**.path"
+            got = check(root, checkouts=False)
+            ok = any("includeIf.hasconfig:..." in x for x in got) and not any("s3cret" in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only reports a conditional include by its kind only" + ("" if ok else f" (got {got})"))
+            fails += not ok
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
@@ -1033,7 +1060,34 @@ def selftest_cases():
         ok = any("promisor remote other than origin" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's other promisor" + ("" if ok else f" (got {got})"))
         fails += not ok
+        g("config", "remote.mirror.promisor", "no")
+        expect("a promisor flag set to no (a git boolean) passes", root, None)
+        g("config", "remote.mirror.promisor", "true")
+        with open(os.path.join(root, "legacy.cfg"), "w") as fh:
+            fh.write("")
+        os.environ["GIT_CONFIG"] = os.path.join(root, "legacy.cfg")
+        try:
+            expect("a legacy GIT_CONFIG file does not hide the checkout's promisor", root, "promisor remote other than origin")
+        finally:
+            del os.environ["GIT_CONFIG"]
+        os.remove(os.path.join(root, "legacy.cfg"))
         g("config", "--remove-section", "remote.mirror")
+        g("config", "--add", "remote.origin.url", gh)
+        expect("an origin with two URLs fails", root, "more than one URL")
+        g("config", "--unset-all", "remote.origin.url")
+        g("config", "remote.origin.url", gh)
+        with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
+            fh.write("# edited\n")
+        got = check(root, checkouts=False)
+        ok = any("has local changes" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a tracked edit in a cached checkout" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("checkout", "-q", "--", "lakefile.toml")
+        write(pinned)
+        ok = check(root, checkouts=False) == [] and any("pins" in x for x in check(root))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes a clean cached checkout at another commit, the full check does not")
+        fails += not ok
+        write(new)
         g("config", "remote.origin.promisor", "true")
         g("config", "remote.origin.partialclonefilter", "tree:0")
         expect("a partial clone from origin (as Lake clones) passes", root, None)
