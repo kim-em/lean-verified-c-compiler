@@ -113,8 +113,10 @@ rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
 behaviour, through the refinement's `SilentBad` escape (section 2.1),
 but a rewrite that is exact only below it is simplest to prove there.
-That escape is genuine undefined behaviour only where the model fails
-no more often than the standard; section 2.1 states that premise.
+A failure's cause is what it is (a zero divisor is genuine undefined
+behaviour, C17 6.5.5p5); section 2.1's stronger guarantee, that every
+escape is genuine undefined behaviour or an environment contract
+violation, holds when no model-only failure is reachable.
 
 ### Decisions
 
@@ -472,10 +474,11 @@ writer stores, the replay reader reads, and the explicit-source checker
 associates with each source), and the agreement of the AST record's
 identity and of the unit-note check with the level passed to
 `Compile.Opts`, which docs/LVCC-COMPILE.md's identity specification
-states. That trust is for replay fidelity only:
-record contents stay untrusted for the image's soundness, which rests
-on comparing the image with the verified compilation at the level
-supplied (docs/TRUST.md).
+states. The record checker is trusted to recompile at the identity's
+level and to check that level against the note, since a consumer's
+premise names the identity's `Compile.Opts`. Record contents stay
+untrusted for the image's soundness, which rests on comparing the image
+with the verified compilation it compares (docs/TRUST.md).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link, when the link is checked,
@@ -765,10 +768,11 @@ C source, made only to estimate, and each output was checked against
 
 * **Direct branches**: rewriting each `lea; jmp *r11` to `jmp l`, and
   each `cmov`-selected target to `jcc l_false; jmp l_true`, takes the
-  geometric mean from 8.79 to **6.31** (−28 %). These are bare label
+  geometric mean from 8.79 to **6.31** (−28 %; one-off measurement, raw
+  results not kept). These are bare label
   branches, which GNU `as` may relax to short forms; B2 forces near
-  forms, so its code is larger than the experiment's and its benefit may
-  be slightly smaller. Also dropping the jumps
+  forms, which can make its code larger than the experiment's and its
+  benefit slightly smaller. Also dropping the jumps
   to the next block changes nothing measurable (6.36).
 * **Identity conversions**: on top of direct branches, also dropping
   the 32-bit pattern `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`
@@ -1295,11 +1299,11 @@ enable its optimisation (section 7).
    is until milestone 9's VLA and atomics slices and the workloads' further
    prerequisites (sections 3.3, 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
-   9, and closes on the first protocol verdict that passes, with the
-   code-size target met, zero fallbacks and checked images in the exit
-   builds (a failing
-   verdict may come earlier; section
-   4.2), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
+   9, and closes on the first protocol verdict that passes and meets the
+   rest of section 4.2's exit criterion (the code-size target, zero
+   fallbacks, checked images and independently established expected
+   outputs in the exit builds; a failing
+   verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
    **Recommended: (a).** Milestones already overlap (4 is open while 7 is
