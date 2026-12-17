@@ -133,7 +133,8 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   first argument is not the expression `&f` for a static-storage
   `once_flag f` initialised with `ONCE_FLAG_INIT` (a pointer to such an
   `f` included), whose function is not defined in a linked unit, or that
-  is not a direct call, and any other use of a `once_flag` object. C17
+  is not a direct call, any other use of a `once_flag` object, and any
+  type with a `once_flag` member or element. C17
   defines these (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
   7.26.5.3, 7.26.2.1);
 * calls to `setbuf`, and to `setvbuf` with a buffer argument that is

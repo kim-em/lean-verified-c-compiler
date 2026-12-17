@@ -1177,8 +1177,8 @@ with the concurrency statements.
   foreign wait on or signal of a condition variable a unit waits on, a
   foreign lock of a unit's mutex, a unit's call on a mutex, condition
   variable or attribute object that a foreign component set up, a
-  foreign join or detach of a thread a unit created, or a foreign call
-  that ends the thread from inside a unit's TSS destructor), that is
+  foreign join or detach of a thread a unit created, or a thread-ending
+  operation that foreign code issues from inside a unit's TSS destructor), that is
   `envBad`: it excuses the guarantee from that point, and is never the
   program's undefined behaviour. **Process-level steps are not such
   sharing** (the coordinator's process-level ruling): a foreign `main`
@@ -1234,7 +1234,7 @@ with the concurrency statements.
   `thrd_nomem`, not 7.26.6.4p4's `thrd_error`; a `thrd_create` that
   fails before the clone returns `thrd_error`, not 7.26.5.1p4's
   `thrd_nomem`; an `aligned_alloc` with an alignment of zero or one that is not a
-  power of two, up to `SIZE_MAX / 2 + 1`, rounds it up and attempts the
+  power of two, up to `SIZE_MAX / 2 + 1`, is not refused (one up to 16 is served by `malloc`, whose storage is 16-byte aligned; a larger one is rounded up to the next power of two) and attempts the
   allocation (which may fail with `ENOMEM`) instead of returning null
   (7.22.3.1p2), and above that bound returns null with `EINVAL`; an
   `atexit` registration can fail for lack of memory before 32 have
@@ -1247,8 +1247,9 @@ with the concurrency statements.
   ordinary accesses, under 6.2's hypotheses whatever the status), so an
   execution that takes one is covered only as a memory-model execution,
   not as evidence the result conforms. A successful `aligned_alloc` on
-  that path is not result-only: it also creates a live block and
-  consumes the previous deallocation's channel generation, so an
+  that path is not result-only: it also creates a live block and, when
+  it reuses freed storage, consumes the previous deallocation's channel
+  generation, so an
   execution that accesses the storage or relies on an allocator edge the
   call enabled is outside the corollary (CONCURRENCY.md 6.2), and
   otherwise it is covered only as a memory-model execution. The
