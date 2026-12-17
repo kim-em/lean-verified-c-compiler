@@ -951,12 +951,18 @@ call into the units at `start` with argument `arg`. So:
      default mode and, between them, for an oriented buffered stream
      only, the output event of its pending bytes and the switch to
      unbuffered output, after which a write by a thread still running is
-     written at once. **A pushback area is discarded first**: if the
-     stream is reading from its pushback area (`_IO_IN_BACKUP`, tested
-     at `0x86078`), `_IO_cleanup` switches it back to the main get area
-     before calling `setbuf`, so the pushed-back bytes are dropped and the
+     written at once. **A pushback area is discarded first, on every
+     visited stream**: before its unbuffered and orientation tests (at
+     `0x85ef3`), whatever the stream's buffering, `_IO_cleanup` frees
+     the stream's backup area and, if the stream is reading from it
+     (`_IO_IN_BACKUP`, tested at `0x85f9b`), switches it back to the main
+     get area (`0x86078`), so this happens on an already-unbuffered
+     stream too, not only before `setbuf`, so the pushed-back bytes are dropped and the
      sync below starts from the main buffer's position, not the logical
-     one that counts them (observed: a first-pass callback reads `b` and
+     one that counts them (observed: on an already-unbuffered
+     `fopencookie` stream, which the first pass did not sync, a later
+     read by a second-pass callback returns `b`, not the pushed-back `X`;
+     and a first-pass callback reads `b` and
      pushes back `X`, and the second pass's seek callback sees file
      offset 2, not 1). **The switch syncs input first**: the pinned
      `_IO_default_setbuf` calls the stream's sync operation before
@@ -1771,7 +1777,12 @@ The contracts use them like this:
   minimum chunk, `malloc(0)`, and `realloc(NULL, 0)` through the same
   path, return null (7.22.3p1, 7.22.3.5p3), with no block created and
   no region acquired. **A failed allocation writes `errno`**: the pinned
-  glibc sets it to `ENOMEM` (observed for `malloc(SIZE_MAX)` and
+  glibc sets it to `ENOMEM` for a failed allocation, and to `EINVAL` when
+  `aligned_alloc` rejects an alignment above `SIZE_MAX / 2 + 1`, which no
+  power of two it could round to fits (observed: `aligned_alloc(SIZE_MAX,
+  96)` returns null with `EINVAL`, while `aligned_alloc(2^63, 96)` returns
+  null with `ENOMEM`); the contract distinguishes the two, and a
+  regression checks both (`ENOMEM` observed for `malloc(SIZE_MAX)` and
   `realloc(p, SIZE_MAX)`, which return null and change a cleared
   `errno` to `ENOMEM`), so every allocation failure path, `calloc` and
   `aligned_alloc` included, performs the `errno` write as 2.3 requires:
@@ -2328,7 +2339,12 @@ compares the word it got back with `*pe` again and, if the object's
 bytes still match, reads `*pd` again and attempts again. Another
 thread's store to a neighbouring byte, which is not part of `a`'s
 location and does not race with the call, can cause that. So a retry
-step re-observes an entry of `a`'s history that still equals `*pe`
+needs a **failed full-word attempt**: it is allowed only when some
+other step has written a byte of the containing word since the
+attempt's snapshot (in the source, the neighbour's write is that
+interference; with none, the pinned helper's strong `lock cmpxchg`
+succeeds or fails on the object's own bytes, and cannot loop), and
+it re-observes an entry of `a`'s history that still equals `*pe`
 (coherence-at-or-after the last observation), reads `*pd`, and
 continues the call with another attempt step; like the snapshot, a
 re-observation is not a C17 read. **Each retry reads `*pe` again**,
@@ -2629,10 +2645,19 @@ gives:
   the call completes. **A callback that ends its thread releases the
   flush's locks**: if a stream callback (a foreign `fopencookie` write
   function) calls `thrd_exit` during `fflush(NULL)`, the pinned glibc
-  runs `flush_cleanup` (at `0x84610`) in the unwind, which releases the
-  stream's lock and `list_all_lock` **once each**, by the ordinary
-  counted release. So the contract's unwind (phase 1 of `thrd_exit`,
-  2.1) performs one counted release of each before the thread ends
+  runs `flush_cleanup` (at `0x84610`) in the unwind, which releases
+  `list_all_lock` **once**, by the ordinary counted release, and the
+  stream lock once **only if** the flush's current stream is recorded
+  (`run_fp` non-null) and that stream is default-mode (no
+  `_IO_USER_LOCK`). A caller-managed stream's explicit `flockfile` hold
+  is therefore kept, and so is a default-mode stream's lock when a
+  nested `fflush(NULL)` inside the callback has cleared `run_fp` before
+  the outer callback exits (observed for both: a peer's `ftrylockfile`
+  returns `EBUSY` after the join). So the contract keeps the flush's
+  current stream as contract state, cleared at the end of each stream's
+  step, nested flushes included, and its unwind (phase 1 of `thrd_exit`,
+  2.1) performs one counted release of `streamList`, and of the current
+  stream's lock under those two conditions, before the thread ends
   (the depth lowered by one, with the `syncRel` and the owner's
   clearing only when it reaches zero), and later flushes and stream
   operations proceed (observed: the worker is joined with status 42,
@@ -2640,7 +2665,8 @@ gives:
   completes); a hold the thread had before the flush survives (observed:
   with the worker already holding the stream through `flockfile`, a
   peer's `ftrylockfile` still returns `EBUSY` after the join).
-  Regressions run both sequences. A null flush spans several environment steps (one per
+  Regressions run those sequences and the caller-managed and nested
+  cases. A null flush spans several environment steps (one per
   stream lock it takes, and it may block on a stream lock another
   thread holds), and while its caller owns the list lock, another
   thread's null flush, and its open or close, block before their
@@ -4055,7 +4081,9 @@ Steps:
     exchange takes no failed attempt and cannot retry forever; it reads `*val` (an ordinary
     access), and the successful attempt is the `astoreR` or `armwR`.
     A quiescent schedule (no other thread steps during the call)
-    checks for each helper that the first attempt succeeds. A
+    checks for each helper, the partial-word compare-exchange included,
+    that the first attempt succeeds (or, for a compare-exchange whose
+    object differs from `*pe`, fails once with no retry). A
     fixed-schedule test for each helper changes a neighbouring byte
     after the first snapshot and before the first locked attempt, and
     checks the access list (`*val`, failed attempt, `*val`, successful
@@ -4569,7 +4597,7 @@ one thread (thread 0) in the state `ImageStart` gives, with the
 initial thread's TLS instances (`Linked.mainTls`), no histories (every
 location starts with its implicit initial entry, 3.2), empty race
 records and channels, and the empty trace. -/
-def ConcImageStart (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
+def ConcImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
     (c : C.Conc.CState × List C.Conc.TEvent) : Prop := …
 
 /-- **The concurrency theorem (refinement), its statement.** Every
@@ -4579,27 +4607,27 @@ C semantics of the source units. A data race of the units is undefined
 behaviour of the source (5.1.2.4p35), so it is covered by the
 version with undefined behaviour: after a prefix at which some source
 execution races, the target is unconstrained. -/
-def ConcRefinesStatement (compile : Compiler) : Prop :=
+def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (E : C.Conc.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
-        (C.Conc.lts (srcOf units) E) c₀
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+    Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
+      Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
+        (C.Conc.lts (srcOf T units) E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
-def ConcNoStuckStatement (compile : Compiler) : Prop :=
+def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+    Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls) bt →
-        ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+    ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
+      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
+        ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
 If no source execution from an initial state matching the image reaches
@@ -4608,18 +4636,28 @@ race of the program, `C.Conc.RaceFree`), every machine behaviour is a
 source behaviour, or extends a prefix after which the environment broke
 its contract (a race of the environment's among them), or is a
 stack-exhaustion fault after a source trace prefix. -/
-def ConcSafeStatement (compile : Compiler) : Prop :=
+def ConcSafeAt (T : Target) (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
-    ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls) bt →
-        ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+    Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) E) c₀) →
+    ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
+      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
+        ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+
+/-- The statements for x86-64 Linux, at the C-level target of the
+x86-64 instance, as `RefinesStatement` is `RefinesAt Target.x86_64_linux`. -/
+def ConcRefinesStatement (compile : Compiler) : Prop := ConcRefinesAt Target.x86_64_linux compile
+def ConcNoStuckStatement (compile : Compiler) : Prop := ConcNoStuckAt Target.x86_64_linux compile
+def ConcSafeStatement (compile : Compiler) : Prop := ConcSafeAt Target.x86_64_linux compile
 ```
+
+The sketches bind the C-level target `T` once, for `srcOf`, `ifaceOf`
+and `ConcImageStart` alike, as the current `RefinesAt` does (`srcOf T`,
+`ifaceOf T` and `ImageStart T` on `origin/main`).
 
 `C.Conc.lts L E : LTS (CState × List TEvent) TEvent` is the machine of
 section 3. Its `ub` states are `wrong`, which includes the units' races;
@@ -4847,7 +4885,7 @@ permissions, foreign ones included. The check reads those permissions
 difference the mixed-page check needs, so the check reads the original
 byte permissions of the image, and the three statements run the TSO
 model on the rounded image of that same checked image
-(`Tso.image (Open.image L st (ifaceOf units))`).
+(`Tso.image (Open.image L st (ifaceOf T units))`).
 **The stack counts as writable bytes of the image.** `Open.LinkLoaded`
 checks only that the stack's range is disjoint from the linked pieces,
 so it admits a 16-byte-aligned stack top just below `.rodata` on the
