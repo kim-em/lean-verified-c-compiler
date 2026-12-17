@@ -670,7 +670,12 @@ unreachable, and decision 52 makes it exact.
   selected alternatives is shared with a non-volatile designation (a
   test pins it, and a less-defined tag in C-SEMANTICS names it), so no
   accepted initialiser can read a masked byte through such an
-  alternative (static initialisers are constant). Only an initialiser reached after the
+  alternative (static initialisers are constant) Main refuses every
+  such program today, so the refusal takes nothing main accepts: the
+  intake admits no `volatile` member of a structure or union
+  (`Slice.memberOk`, `volatileHeld`) and no `volatile` object
+  (`sliceQuals`). Had main accepted one, PR 3 would keep main's
+  behaviour for it instead (coordinator, 2026-12-17). Only an initialiser reached after the
   object's bytes have been written in its lifetime writes no prefill
   and zeroes in the member stores: a re-entry (a backward `goto`
   reaching the declaration again), and a first run after a jump past
