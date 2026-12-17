@@ -1020,7 +1020,14 @@ names another, and that PR may refine, merge or replace them.
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
-  subobject may lie anywhere in it. An unqualified
+  subobject may lie anywhere in it. It is a premise on the concrete
+  caller, in docs/TRUST.md, not a source-level `envBad` case.
+  `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
+  writable block for an `int` and a `volatile int` with the same
+  address, size and bytes, so the source events cannot tell them
+  apart. A source-level violation there would also excuse a
+  continuation after a valid announcement. The premise instead
+  restricts which real executions the guarantee covers. An unqualified
   `struct S { volatile int v; }` whose `&s.v` reaches an export as an
   `int *` is excluded with the rest.
   Carrying source-level qualifiers in the announcement is the later
@@ -1191,8 +1198,17 @@ call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 `jmp *G(%rip)` through its checked `R_X86_64_JUMP_SLOT` slot, and
 `Open`'s `extCall` intercepts the call at the entry with the import's
 contract. That is the first slice's exit criterion for the lowering
-theorem: PR 3's call lowering theorem over the `SimCall` proof, and
-the PLT-entry bridge, with no GOT lowering and no change to `Open`. It holds for
+theorem: PR 3's call lowering theorem over the `SimCall` proof, the
+PLT-entry bridge, and the data-address lowering, with no GOT lowering
+and no change to `Open`. The first slice still emits `lea R, [rip + l]`
+(`Frame.leaLabel`) for static and localised objects. That is proved
+today by `wp_lea` (`VerifiedCC/Proof/Emit/Access.lean`) with
+`norm_leaLabel`, at link-time addresses. The library transfer then
+rebases it like the PIE's: `PieTransfer.checkFile_nil_at` runs the
+model as `L.rebase β` (section 5), so a PC-relative address computed
+in the rebased image is the rebased object address. The library's
+version of that transfer (the entry-free one above) must keep this
+property, and reusing it is part of the criterion. It holds for
 either boundary. With today's `Open`, the machine's `extCall` at the
 PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
 emits an address-based `callOut` at that entry instead, and `AbiMatch`
@@ -1617,11 +1633,16 @@ Each PR is reported before it starts.
    and pass them to an export as writable storage. Then the source
    would have writable storage where the real page is read-only.
 
-   The compiled image itself is covered the same way. Throughout the
-   run, our pieces and the active stack keep the access permissions
-   that the model assumes for them (`X64.Image.perms`: code executable,
-   writable data writable, read-only data readable), as well as their
-   bytes and mappings. A host that made a page with a private writable
+   The compiled image itself is covered the same way, with one
+   distinction. Throughout the run, our pieces and the active stack
+   stay mapped and keep the access permissions that the model assumes
+   for them (`X64.Image.perms`: code executable, writable data
+   writable, read-only data readable). Code, read-only data and the
+   loader metadata also keep their bytes. Writable data and the stack
+   do not: their bytes change through compiled stores (a prologue's
+   frame, the `static` update of the fixture below) and through the
+   environment writes the boundary permits, and through nothing else.
+   A host that made a page with a private writable
    counter read-only between calls would otherwise let the model
    increment the counter on the next export call while the real store
    faults. This changes the contract's statement, and it goes to Kim
