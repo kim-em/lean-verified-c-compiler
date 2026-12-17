@@ -592,7 +592,7 @@ def badPragma? (l : String) : Bool :=
   let r := r.trimAsciiStart.toString
   -- (Any prefix of a string literal, C17 6.4.5: L, u, U and u8 too;
   -- Codex round 14 on PR #213.)
-  r.startsWith "\"" || r.startsWith "8\"" || ["L\"", "u\"", "U\"", "u8\""].any r.startsWith
+  r.startsWith "\"" || r.startsWith "8\"" || ["L\"", "u\"", "U\"", "u8\""].any (fun p => r.startsWith p)
 
 /-- Why the host preprocessor whose predefined macros under `flag` are
 `dm` (its `-dM` output) cannot preprocess C23 for `-std={name}`: its
@@ -779,19 +779,6 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- acted on or refused: such a pragma is refused (`badPragma?`).
     if let some l := (text.splitOn "\n").find? (badPragma? ·) then
       return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which starts with a string literal: it may be a _Pragma of a u, U or u8 string literal that the host preprocessor did not destringize as C17 6.10.9p1 requires, which cannot be told from a pragma written so; a pragma starting with a string literal is not supported"
-    -- A unit whose preprocessing depends on #embed's result macros, which
-    -- the frontend's command removes, however their names are formed
-    -- (`__STDC_ ## EMBED_FOUND__`; Codex round 14 on PR #213): the
-    -- same command with them defined as C23 has them must give the same
-    -- text.
-    unless path == "-" do
-      let a := ExternalCpp.cppArgs checked.env fo' path
-      let run (extra : Array String) := ExternalCpp.runCapture checked.env.compiler ((a.pop ++ #["-w"] ++ extra).push a.back!)
-      match ← run #[], ← run #["-D__STDC_EMBED_NOT_FOUND__=0", "-D__STDC_EMBED_FOUND__=1", "-D__STDC_EMBED_EMPTY__=2"] with
-      | .ok o1, .ok o2 =>
-        if o1.exitCode != 0 || o2.exitCode != 0 || o1.stdout != o2.stdout then
-          return .error s!"lean-cc: {path}: the unit's preprocessing depends on #embed's result macros (__STDC_EMBED_FOUND__ and the others), which lean-c-frontend's command removes (perhaps under a name formed by ##); not supported"
-      | _, _ => return .error s!"lean-cc: {path}: cannot run the host preprocessor to check the unit for #embed's result macros; not supported"
     -- The files the unit read, checked for what the host preprocessor
     -- takes otherwise (`gnuDirectiveUse?`), but the frontend's own headers.
     let own := checked.env.frontendIncludeDir
@@ -820,6 +807,20 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
         | none =>
           unless path == "-" && (f == "-" || f == "<stdin>") do
             return .error s!"lean-cc: {path}: cannot read {f}, a file the unit read, to check it for directives the host preprocessor does not take in every dialect; not supported"
+    -- A unit whose preprocessing depends on #embed's result macros, which
+    -- the frontend's command removes, however their names are formed
+    -- (`__STDC_ ## EMBED_FOUND__`; Codex round 14 on PR #213): the
+    -- same command with them defined as C23 has them must give the same
+    -- text (after the files it read are checked, so that none is read a
+    -- third time when it cannot be read again).
+    unless path == "-" do
+      let a := ExternalCpp.cppArgs checked.env fo' path
+      let run (extra : Array String) := ExternalCpp.runCapture checked.env.compiler ((a.pop ++ #["-w"] ++ extra).push a.back!)
+      match ← run #[], ← run #["-D__STDC_EMBED_NOT_FOUND__=0", "-D__STDC_EMBED_FOUND__=1", "-D__STDC_EMBED_EMPTY__=2"] with
+      | .ok o1, .ok o2 =>
+        if o1.exitCode != 0 || o2.exitCode != 0 || o1.stdout != o2.stdout then
+          return .error s!"lean-cc: {path}: the unit's preprocessing depends on #embed's result macros (__STDC_EMBED_FOUND__ and the others), which lean-c-frontend's command removes (perhaps under a name formed by ##); not supported"
+      | _, _ => return .error s!"lean-cc: {path}: cannot run the host preprocessor to check the unit for #embed's result macros; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

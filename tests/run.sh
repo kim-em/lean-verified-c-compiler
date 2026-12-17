@@ -2297,6 +2297,31 @@ mv "$vd/h.old" "$vd/h.h"; printf '#include "h.h"\n/* # 1 "h.h" */\nint x;\n' > "
 if (cd "$vd" && PATH="$vd:$PATH" "$cc" -std=c17 -fsyntax-only x.c 2>"$out/s1.err"); then fail "intake: a header gone before the scan, with a marker in a comment, must be refused"
 else grep -q "cannot read h.h, a file the unit read" "$out/s1.err" && pass "intake: a header gone before the directive scan is refused, a marker in a comment no excuse" \
   || fail "intake: vanish2: $(head -2 "$out/s1.err")"; fi
+# Codex round 14 on PR #213: a test of #embed's result macros formed by
+# ##, a prefixed string literal after #pragma, a FIFO read by the reads
+# pre-pass (an output that exists), a library-only link's time report
+# over a recorded source, and a query's report named a.out.
+r14="$out/r14"; rm -rf "$r14"; mkdir -p "$r14"
+printf '#define P(a,b) a ## b\n#if P(__STDC_, EMBED_FOUND__) == 1\nint x = 1;\n#else\nint x = 2;\n#endif\nint main(void) { return x; }\n' > "$r14/p.c"
+if "$cc" -std=c17 -c "$r14/p.c" -o "$r14/p.o" 2>"$out/s1.err"; then fail "intake: #embed's result macro formed by ## must be refused"
+else grep -q "depends on #embed's result macros" "$out/s1.err" && pass "intake: #embed's result macro formed by ## is refused" || fail "intake: paste: $(head -2 "$out/s1.err")"; fi
+for pr in 'L"note"' 'u8"note"'; do
+  printf '#pragma %s\nint main(void) { return 0; }\n' "$pr" > "$r14/pr.c"
+  if "$cc" -std=c17 -c "$r14/pr.c" -o "$r14/pr.o" 2>"$out/s1.err"; then fail "intake: #pragma $pr must be refused"
+  else grep -q "which starts with a string literal" "$out/s1.err" && pass "intake: #pragma $pr is refused" || fail "intake: #pragma $pr: $(head -2 "$out/s1.err")"; fi
+done
+mkfifo "$r14/g.h"; printf '#include "g.h"\nint main(void) { return g; }\n' > "$r14/f.c"; : > "$r14/f.o"
+{ printf 'int g;\n' > "$r14/g.h"; } & fpid=$!
+if (cd "$r14" && timeout 120 "$cc" -std=c17 -c f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header with an existing output must be refused"
+else grep -q "g.h, a file the unit reads, is not a regular file" "$out/s1.err" && pass "intake: a FIFO header read by the reads pre-pass is refused" || fail "intake: fifo pre-pass: $(head -2 "$out/s1.err")"; fi
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+printf 'int lib(void) { return 1; }\n' > "$r14/lib.c"; cp "$r14/lib.c" "$r14/lib.keep"
+if (cd "$r14" && "$cc" -c lib.c -o lib.o && ar rcs libentry.a lib.o) 2>"$out/s1.err" \
+   && ! (cd "$r14" && "$cc" -L. -lentry -Wl,-Map=- --time-report=lib.c 2>"$out/s1.err") && cmp -s "$r14/lib.c" "$r14/lib.keep"; then
+  pass "driver: a refused library-only link writes no time report over a recorded source"
+else fail "driver: library-only link: $(head -2 "$out/s1.err")"; fi
+if (cd "$r14" && "$cc" --version --time-report=a.out > /dev/null 2>"$out/s1.err") && [ -s "$r14/a.out" ]; then pass "driver: --version --time-report=a.out writes the report"
+else fail "driver: --version --time-report=a.out: $(head -2 "$out/s1.err")"; fi
 # A header read from a FIFO is refused, not read again (which would
 # block; Codex round 13 on PR #213).
 ffd="$out/fifo"; rm -rf "$ffd"; mkdir -p "$ffd"; mkfifo "$ffd/gen.h"

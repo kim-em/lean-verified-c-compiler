@@ -908,7 +908,7 @@ either is refused, when the frontend rejects the attribute
 of a `u8`, `u` or `U` string literal undestringized (`_Pragma(u8"pack(1)")`
 gives `#pragma 8"pack(1)`, C17 6.10.9p1 drops the prefix), which cannot
 be told from a pragma written that way, so a pragma whose text starts
-with `"` or `8"` is refused, a valid unknown one too (C17 6.10.6p1 would
+with a string literal (`"`, `8"`, `L"`, `u"`, `U"` or `u8"`) is refused, a valid unknown one too (C17 6.10.6p1 would
 have it ignored): a documented restriction. Compiled C is preprocessed by
 one command only, the frontend's own (lean-c-frontend's
 `ExternalCpp.cppArgs`: `-undef -nostdinc`, its predefined macros, its
@@ -936,7 +936,11 @@ character names in it too, so `__STDC_EMBED_\u00e9` is refused and
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
-supplied.
+supplied. As a name of those macros can be formed by `##`, which no scan
+of the text sees, the unit is also preprocessed twice more by the same
+command, once as it is and once with them defined as C23 has them
+(`__STDC_EMBED_NOT_FOUND__` 0, `__STDC_EMBED_FOUND__` 1,
+`__STDC_EMBED_EMPTY__` 2), and refused if the two texts differ.
 Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
 user's options.
 
