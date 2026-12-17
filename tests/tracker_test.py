@@ -872,7 +872,9 @@ try:
     }
 
     def demo_fix_(name, pairs):
-        return dict(refused_(name), witness=DEMOS[name][1],
+        # diagnostics_total as collect.py writes it: the kept diagnostics'
+        # repeats, nothing dropped.
+        return dict(refused_(name), witness=DEMOS[name][1], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in DEMOS])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
@@ -897,7 +899,9 @@ try:
         d_["results"]["lean-cc"]["-O1"]["status"] = status
         return d_
     dres_ = dict(results, programs=[
-        demo_("d-on", "strings", "slice.string"),
+        demo_("d-on", "strings", "slice.string", diagnostics_total=1),
+        dict(demo_("d-onrep", "strings"), diagnostics=[dict(code="slice.string", message="m", repeats=3)],
+             diagnostics_total=3),
         demo_("d-ok", "varargs-calls", status="ok"),
         demo_("d-okcap", "strings", "slice.vla", status="ok", diagnostics_total=5),
         demo_("d-off", "strings", "slice.string", "slice.function"),
@@ -912,6 +916,12 @@ try:
                                                   "lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1,
                                                                            units={})}}),
         refused_("plain", "slice.function", "slice.vla")])
+    # Two units: one refused for strings, one without a code (collect.py's
+    # unit record), so unclassified is observed beside the witness.
+    dun_ = demo_("d-uncoded", "strings", "slice.string", diagnostics_total=1)
+    dun_["results"]["lean-cc"]["-O1"]["units"] = {"a.c": dict(rc=1, refused=True, coded=True),
+                                                  "b.c": dict(rc=1, refused=True, coded=False)}
+    dres_["programs"].insert(-1, dun_)
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
     check("off_target: a demo refused for its witness alone, or compiled (capped diagnostics or not), is on "
           "target; one refused for more, without a code "
@@ -923,7 +933,8 @@ try:
               ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
               ("d-nocode", "strings", ["unclassified"]),
               ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["inputs missing"]),
-              ("d-noO1", "strings", ["lean-cc -O1 not collected"])])
+              ("d-noO1", "strings", ["lean-cc -O1 not collected"]),
+              ("d-uncoded", "strings", ["strings", "unclassified"])])
     # The same matrix published: the index names each off-target demo with
     # its observations and links its page, and names no on-target one
     # (d-noO1 renamed, as a published name is lower case).
@@ -943,10 +954,11 @@ try:
           and dmoff_.group(1) == "; ".join(
               f'<a href="p/{n_}.html">{n_}</a> ({w_}): {", ".join(g_)}'
               for n_, w_, g_ in gen.off_target(dpub_, dpubpp_, wubs_))
-          and len(gen.off_target(dpub_, dpubpp_, wubs_)) == 9
+          and len(gen.off_target(dpub_, dpubpp_, wubs_)) == 10
+          and '<a href="p/d-uncoded.html">d-uncoded</a> (strings): strings, unclassified' in dmoff_.group(1)
           and all(os.path.isfile(os.path.join(work, "site-dm", "p", f"{n_}.html"))
                   for n_, _, _ in gen.off_target(dpub_, dpubpp_, wubs_))
-          and not any(f'p/{n_}.html">{n_}</a> (' in dmoff_.group(1) for n_ in ("d-on", "d-ok", "d-okcap")))
+          and not any(f'p/{n_}.html">{n_}</a> (' in dmoff_.group(1) for n_ in ("d-on", "d-onrep", "d-ok", "d-okcap")))
     bad_wits_ = []
     for bw_ in (["strings"], None, 3, "unclassified"):
         try:
@@ -1108,6 +1120,9 @@ try:
                  demo_("d-num", "strings", status=1),
                  demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"]),
                  demo_("d-empty", "strings", status=""), demo_("d-other", "strings", status="crashed")]
+    # A valid demo ahead of the bad one: every row is checked, not only the
+    # first.
+    bad_rows_.append([demo_("d-good", "strings", "slice.string"), demo_("d-later", "float", "slice.string")])
     for rec_ in (None, "ok", [1]):
         whole_ = demo_("d-whole", "strings")
         whole_["results"]["lean-cc"]["-O1"] = rec_
@@ -1119,8 +1134,10 @@ try:
     bad_rows_.append(nostat_)
     bad_rcs_ = []
     for br_ in bad_rows_:
+        rows_ = br_ if isinstance(br_, list) else [br_]
+        br_ = rows_[-1]
         with open(dpath_, "w") as f:
-            json.dump(dict(results, programs=[br_]), f)
+            json.dump(dict(results, programs=rows_), f)
         berr_ = io.StringIO()
         try:
             with contextlib.redirect_stderr(berr_):
@@ -1134,8 +1151,9 @@ try:
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
           "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
           "from its record, or whose -O1 record is null, a string or a list, or whose results or lean-cc entry "
-          "is not an object, exit 1 and leave the earlier site exactly as it was",
-          bad_rcs_ == [1] * 13 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+          "is not an object (also after a valid demo), exit 1, naming the row and field, and leave the earlier site "
+          "exactly as it was",
+          bad_rcs_ == [1] * 14 and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
@@ -2202,15 +2220,15 @@ try:
     with open(tw_, "w") as f:
         f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
                 'root = "scripts/tracker/classics"\nsrcs = ["no-such-demo.c"]\nlink = true\nrun = true\n'
-                'witness = "strings"\n')
+                'witness = "volatile"\n')
     _, cwm_ = run_collect('exit 1\n', "cwm.json", extra=("--levels=-O1", "--programs", tw_))
     cwm_p_ = cwm_["programs"][0]
     cwm_pp_ = gen.analyse(cwm_, wubs_, wrules_)[0]
     check("collect: a row's witness is carried into its results, also when its source is missing (and the "
           "demo is then off target); a row without one has none",
           cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0]
-          and cwm_p_.get("witness") == "strings" and cwm_p_.get("missing")
-          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "strings", ["inputs missing"])])
+          and cwm_p_.get("witness") == "volatile" and cwm_p_.get("missing")
+          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "volatile", ["inputs missing"])])
     # A row's unset_env is removed from its runs' environment (sqlite3-shell:
     # SQLITE_DEBUG_BREAK).
     os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
@@ -3607,7 +3625,18 @@ check("tracker.yml: the witness check warns, and never fails the build (only ano
 # the step's real arguments.
 wf_run_ = re.search(r"(?ms)^        run: \|\n(.*)", gen_step_).group(1)
 wf_run_ = "\n".join(ln_[10:] for ln_ in wf_run_.splitlines())
-WF_STUB_ = ('stubgen() { res= out= cw=; while [ $# -gt 0 ]; do case $1 in --) break;; '
+# The real parser first (generate.main with its loaders and generation
+# stubbed out): an argument it refuses fails the stub as it would the step.
+WF_PARSE_ = ("import sys; sys.path.insert(0, sys.argv[1]); import generate as g\n"
+             "g.load_results = g.load_bench = lambda *a: {}\n"
+             "g.load_unblockers = lambda *a: ({}, [])\n"
+             "g.generate = lambda *a, **k: None\n"
+             "g.analyse = lambda *a: ({}, {}, {})\n"
+             "g.off_target = lambda *a: []\n"
+             "sys.exit(g.main(sys.argv[2:]))\n")
+WF_STUB_ = (f'stubgen() {{ python3 -I -c {shlex.quote(WF_PARSE_)} {shlex.quote(os.path.join(ROOT, "scripts", "tracker"))} '
+            '"$@" >/dev/null 2>&1 || return 2; '
+            'res= out= cw=; while [ $# -gt 0 ]; do case $1 in --) break;; '
             '--results) res=$2; shift;; --out) out=$2; shift;; --check-witnesses) cw=1;; esac; shift; done; '
             '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] '
             '&& [ "$cw" = 1 ] || return 2; '
@@ -3636,10 +3665,13 @@ wf_stubbed_ = wf_stub_(wf_run_)
 wf_res_ = {rc_: wf_step_(wf_stubbed_, rc_) for rc_ in ("0", "1", "3")}
 wf_wrong_ = wf_run_.replace('--out "$RUNNER_TEMP/site"', '--out "$RUNNER_TEMP/wrong"')
 wf_dashdash_ = wf_run_.replace(" --check-witnesses ", " -- --check-witnesses ")
+wf_benches_ = wf_run_.replace(" --bench ", " --benches ")
 check("tracker.yml: the generation step, run with a stub generator checking its arguments: 0 and 3 publish "
-      "results.json (3 with a warning), 1 fails, and a wrong --out or --check-witnesses after -- fails",
+      "results.json (3 with a warning), 1 fails, and a wrong --out, --check-witnesses after -- or an option "
+      "the generator's parser refuses fails",
       "stubgen " in wf_stubbed_ and "generate.py" not in wf_stubbed_ and wf_wrong_ != wf_run_
       and wf_dashdash_ != wf_run_ and wf_step_(wf_stub_(wf_dashdash_), "0")[0] == 2
+      and wf_benches_ != wf_run_ and wf_step_(wf_stub_(wf_benches_), "0")[0] == 2
       and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
       and wf_step_(wf_stub_(wf_wrong_), "0")[0] == 2)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
