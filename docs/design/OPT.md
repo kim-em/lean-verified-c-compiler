@@ -465,7 +465,7 @@ holds after selection: the unit-to-options pairing is kept through
 every level-dependent stage (B6's allocation, B7), and each such
 stage's refinement is proved for the actual per-unit choices, in its
 PR. `Main/Theorems.lean` proves the statements of
-`Compile.compileObj` that `scripts/main-proved.txt` lists, as before. Its type, `Compiler`, is unchanged. The
+`Compile.compileObj` that `scripts/main-proved.txt` lists, as before. The `Compiler` abbreviation keeps its spelling. The
 driver audit is not unaffected, though: `scripts/CheckStatementType.lean`
 also checks the pinned `compileProgram_eq` and `emitText_eq` equations in
 `scripts/main-compiler.txt` (docs/TRUST.md), which forward the unit tag
@@ -640,7 +640,7 @@ section 3.3), only its completeness is at stake, and that is observed and measur
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
 forgets the frames. The counts therefore come from the audited path
-(`compileProgram`, docs/TRUST.md) and the object that is written, and
+(`compileProgram`, docs/TRUST.md) and the compiler object returned alongside the assembly, and
 `--time-report` prints them. No theorem says the counts tally the
 outcomes of the runs that produced the bodies: the tally is trusted
 test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
@@ -679,7 +679,8 @@ to temporaries** (`Opt.TEq`): equal memories and traces; suspended frames, inter
 pending, related through corresponding continuations and live
 temporaries other than a pending call's destination (a pending foreign call keeping its callee's name, its arguments, result type
 and history), as the SSA proof's frame relation does
-(`Proof/Ssa/Rel.lean`); activations equal except for temporaries and
+(`Proof/Ssa/Rel.lean`), with corresponding continuations related again
+once the returned value is installed; activations equal except for temporaries and
 code, with the
 temporaries agreeing on every temporary live at the current point, as
 `Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
@@ -1088,8 +1089,9 @@ the ratios of `size.exe.load_memsz`, candidate over `gcc -O1`, over the
 workloads' size records, one per distinct build (`build_id`;
 CoreMark's validation build is not one), and evidence that each `lean-cc` exit executable passed the
 linked-image check (evidence collection deferred to the exit PR), with every
-timed workload's output check against an independently established
-expected output (not a `recorded` status from the candidate's own run;
+timed workload's output check, for the `gcc -O1` reference and the
+candidate alike, against the same independently established expected
+output (not a `recorded` status from the candidate's own run;
 CoreMark's validation build keeps its seed-validation check). The exit
 report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
@@ -1326,8 +1328,9 @@ enable its optimisation (section 7).
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes and meets the
    rest of section 4.2's exit criterion (the code-size target, zero
-   fallbacks, checked `lean-cc` images and independently established expected
-   outputs for the timed workloads; a failing
+   fallbacks, checked `lean-cc` images, and the reference and candidate checked
+   against the same independently established expected outputs for the
+   timed workloads; a failing
    verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
