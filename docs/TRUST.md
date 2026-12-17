@@ -1284,8 +1284,8 @@ concurrency PRs land.
   store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
   internal samples) are not modelled. **A process-wide termination by
-  another thread (`_Exit`, `abort`, or the final `exit` that stops every
-  thread) inside a helper call, cutting its grouped effects, is outside
+  another thread (`_Exit`, `abort`, a trap, or the final `exit` that
+  stops every thread) inside a helper call, cutting its grouped effects, is outside
   the model.** The store orders the
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
