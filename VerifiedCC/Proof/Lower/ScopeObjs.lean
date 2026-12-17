@@ -305,7 +305,7 @@ theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs 
   | int | f32 | f64 => exact .refl _
   | ptr _ h => exact funBack_ptrToInt h
   | agg _ _ h _ => exact funBack_exposeFrags h
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
 
 theorem funBack_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : FunBack m m' := by
   induction h with
@@ -321,7 +321,7 @@ theorem funBack_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet
 
 theorem funBack_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) : FunBack m m' := by
   induction h with
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
   | _ => exact .refl _
 
 theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by

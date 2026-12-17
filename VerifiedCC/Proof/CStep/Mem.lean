@@ -579,7 +579,7 @@ theorem toAbi_pres {T : Target} {cs es} {m m' : Mem} {t : CType} {v : Val} {a : 
   | int | f32 | f64 => exact Pres.refl m
   | ptr _ hp => exact ptrToInt_pres hp
   | agg _ _ hx _ => exact exposeFrags_pres hx
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
 
 theorem toAbiList_pres {T : Target} {cs es} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
     (h : ToAbiList T cs es m vs m' as) : Pres m m' := by
@@ -595,7 +595,7 @@ theorem ofAbi_pres {T : Target} {cs es} {m m' : Mem} {t : CType} {a : AbiVal} {v
   | ptr => exact bumpAmb_pres m
   | funPtr | f32 | f64 => exact Pres.refl m
   | agg => exact Pres.refl m
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
 
 theorem ofAbiList_pres {T : Target} {cs es} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
     (h : OfAbiList T cs es m ts as m' vs) : Pres m m' := by

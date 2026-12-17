@@ -3862,12 +3862,24 @@ After round 7, `eraseEnums` keeps an incomplete enumerated type (its
 compatible type is a placeholder): `ea-enumcompatty` re-anchored and the
 new `ea-erase-incomplete`, run once with `LAKE_ARTIFACT_CACHE=false
 -j 4`: both killed.
+After round 8, `OfAbi.enum`, `ToAbi.enum` and `ToAbiRet.missingEnum`
+ask a complete entry: `ea-ofabi-compatible`, `ea-toabi-compatible` and
+`ea-missingenum-width` re-anchored, the replacements of
+`m4v-ptr-expose-init`, `m4v-ptr-expose-load` and `m4v-ptr-expose-store`
+given the enum-table argument they lacked (`ToAbi L.target #[] #[]`),
+and the new `ea-ofabi-complete`, `ea-toabi-complete`,
+`ea-missingenum-complete` and `ea-retoutub-enums`, run once with
+`LAKE_ARTIFACT_CACHE=false -j 4`: all ten killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
 | `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
 | `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
+| `ea-ofabi-complete` | C/Value | OfAbi.enum: an incomplete entry read as its placeholder type | C/SemTestsEnumAbi `ofAbi_enum_width` | not measured |
+| `ea-toabi-complete` | C/Value | ToAbi.enum: an incomplete entry passed as its placeholder type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
+| `ea-missingenum-complete` | C/Step | ToAbiRet.missingEnum: an incomplete entry has a missing value | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
+| `ea-retoutub-enums` | C/Step | Step.retOutUB: checked with unit 0's enum table | C/SemTestsEnumAbi `retOut_enum_own_table` | not measured |
 | `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
 | `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |

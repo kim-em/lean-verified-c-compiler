@@ -133,7 +133,7 @@ theorem objPos_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs e
   | funPtr => exact hp
   | f32 | f64 => exact hp
   | agg => exact hp
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
 
 theorem objPos_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) (hp : ObjPos m) :
     ObjPos m' := by

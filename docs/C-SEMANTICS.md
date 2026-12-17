@@ -3891,7 +3891,10 @@ a callback):
   representation, in which the enumerated type has every value of its
   compatible type (6.7.2.2p4 asks only that the constants be among them;
   GCC neither narrows nor checks a value). Another width, an SSE
-  value, or an entry the table lacks is none, so the environment broke
+  value, an entry the table lacks, or an incomplete entry (a GNU forward
+  declaration `enum P;`, whose compatible type is only the frontend's
+  placeholder; for `ToAbi.enum` and `ToAbiRet.missingEnum` too) is none,
+  so the environment broke
   the ABI (`ofAbi_enum_width`, `ext_enum_ret_bad_width`,
   `callIn_enum_readable`). The call returns the value
   (`ext_enum_ret_step`);
@@ -3977,10 +3980,14 @@ the program defines or calls at `Slice.checkFunType`;
 `tests/intake/reject/enum-return.c`, `enum-param.c`), and the frontend's
 profile refuses `_Atomic`, so no compiled program meets these rules yet.
 It keeps what involves no such value: the enumeration constants of an
-enumeration without a fixed underlying type, which have type `int`
-(C17 6.7.2.2p3; `enum E { A }; int f(void) { return A; }`; a C23
-enumeration with one gives its constants the enumerated type, so
-`enum E : int { A }; int f(void) { return A; }` is refused), and a
+enumeration without a fixed underlying type whose constants all fit in
+`int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
+f(void) { return A; }`). The pinned frontend gives the constants of
+other enumerations the enumerated type, so a use of one as a value is
+refused: those of a C23 enumeration with a fixed underlying type (`enum
+E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
+enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
+WIDE = 4294967296UL };`). It also keeps a
 declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
 signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
@@ -6393,6 +6400,10 @@ checked for compatibility (*Type compatibility*).
   caller's `struct S { unsigned x; }` and the callee's `struct S { enum
   E x; }` are compatible (6.2.7p1), but `CompMatch` compares their
   members by `tyCompatIn` and `alignEnums` does not enter structures.
+  A third (Codex round 8): a call of `enum E get(void)`, declared so by
+  the caller, whose definition the environment's typed contract gives as
+  `unsigned get(void)`: `ExtDefOK` compares the two by
+  `Linked.CompatTy`, so the call is undefined before it can return.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is

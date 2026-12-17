@@ -620,8 +620,9 @@ inductive ToAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
   -- Enumerated types at the boundary (enum-abi).
   /-- As `missing`, for a function of the enumerated type of entry `e` of
   the unit's enum table `es`: any bits of the width of its compatible
-  integer type (`ToAbi.enum`, C17 6.7.2.2p4). -/
-  | missingEnum {m e info w} {a : BitVec w} : es[e]? = some info → abiWidth L.target (.int info.compatible) = some w →
+  integer type (`ToAbi.enum`, C17 6.7.2.2p4), the entry complete. -/
+  | missingEnum {m e info w} {a : BitVec w} : es[e]? = some info → info.complete = true →
+      abiWidth L.target (.int info.compatible) = some w →
       ToAbiRet cs es m (.enum e) .void m (some (.mk w a))
 
 /-- The value an external function returns, as a unit value (`cs`: the

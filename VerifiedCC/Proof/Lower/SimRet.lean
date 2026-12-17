@@ -50,7 +50,7 @@ theorem objPos_toAbi {T : Target} {cs es} {m m' : C.Mem} {t v a} (h : C.ToAbi T 
   | int | f32 | f64 => exact hp
   | ptr _ h => exact objPos_ptrToInt h hp
   | agg _ _ h _ => exact objPos_exposeFrags h hp
-  | enum _ _ ih => exact ih
+  | enum _ _ _ ih => exact ih
 
 theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L cs es m t v m' r) (hp : ObjPos m) :
     ObjPos m' := by

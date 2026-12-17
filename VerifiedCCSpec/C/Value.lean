@@ -822,8 +822,10 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   fixed underlying type as written). An
   enumerated type has the size, alignment and representation of that
   type, and psABI §3.2.3 classifies it as it (INTEGER), so the ABI value
-  is that type's. -/
-  | enum {e info v m' a} : es[e]? = some info → ToAbi T cs es m (.int info.compatible) v m' a →
+  is that type's. The entry must be complete: an incomplete one (a GNU
+  forward declaration, `enum P;`) records only a placeholder compatible
+  type, and a value of an incomplete type has no ABI value. -/
+  | enum {e info v m' a} : es[e]? = some info → info.complete = true → ToAbi T cs es m (.int info.compatible) v m' a →
       ToAbi T cs es m (.enum e) v m' a
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
@@ -891,8 +893,9 @@ inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   GCC's representation, in which the enumerated type has the compatible
   type's values (6.7.2.2p4 asks only that it represent the constants;
   GCC neither narrows nor checks a value), so a value the constants do
-  not name is no violation. -/
-  | enum {e info a m' v} : es[e]? = some info → OfAbi T cs es m (.int info.compatible) a m' v →
+  not name is no violation. The entry must be complete, as for
+  `ToAbi.enum`. -/
+  | enum {e info a m' v} : es[e]? = some info → info.complete = true → OfAbi T cs es m (.int info.compatible) a m' v →
       OfAbi T cs es m (.enum e) a m' v
 
 inductive OfAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List CType → List AbiVal → Mem → List Val → Prop

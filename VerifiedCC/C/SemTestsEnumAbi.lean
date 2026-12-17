@@ -33,7 +33,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   missing value of an `enum` function is any bits of the compatible
   type's width, and no other width);
 * the unit's own table at the steps: `extRet_enum_unit_table`,
-  `retOut_enum_step`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
+  `retOut_enum_step`, `retOut_enum_own_table`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
   wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
   `CallStep.external` use the table of the activation's unit, and a
   callback's violation the callee's);
@@ -98,7 +98,7 @@ the value 1** (`Step.extRet`): the 32 bits are read as an `unsigned int`. -/
 theorem ext_enum_ret_step (m : Mem) :
     Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 32 1)) []))
       (.expr (.val (.int 1) (Footprint.settleCall [])) .discard .stop actA [] m) :=
-  .extRet trivial .nil (.val (.enum rfl (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl))) .here
+  .extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl))) .here
 
 /-- The bits are read with the compatible type's signedness: all ones are
 4294967295 for `enum u` (`unsigned int`) and -1 for `enum s` (`int`);
@@ -108,39 +108,44 @@ theorem ofAbi_enum_compatible (m : Mem) :
     OfAbi T #[] enums m (.enum 0) (.mk 32 0xFFFFFFFF) m (.int 4294967295) ∧
       OfAbi T #[] enums m (.enum 1) (.mk 32 0xFFFFFFFF) m (.int (-1)) ∧
       OfAbi T #[] enums m (.enum 1) (.mk 32 0x7FFFFFFF) m (.int 2147483647) :=
-  ⟨.enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl), .enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl),
-    .enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
+  ⟨.enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl), .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl),
+    .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
 
 /-- A packed enumeration (compatible type `unsigned char`) is one byte:
 255 reads as 255, which no constant names. -/
 theorem ofAbi_enum_packed (m : Mem) :
     OfAbi T #[] enums m (.enum 2) (.mk 8 255) m (.int 255) :=
-  .enum rfl (OfAbi.int (n := 1) (by decide) rfl rfl)
+  .enum rfl rfl (OfAbi.int (n := 1) (by decide) rfl rfl)
 
-/-- Another width than the compatible type's, an SSE value, or an entry
-the unit's table does not have, is no value of an enumerated type. -/
+/-- Another width than the compatible type's, an SSE value, an entry
+the unit's table does not have, or an incomplete entry (`enum p;`, its
+compatible type a placeholder, even at that placeholder's width), is no
+value of an enumerated type. -/
 theorem ofAbi_enum_width (m m' : Mem) (v : Val) (x : BitVec 64) (y : BitVec 32) (z : BitVec 32) :
     ¬ OfAbi T #[] enums m (.enum 0) (.mk 64 x) m' v ∧ ¬ OfAbi T #[] enums m (.enum 2) (.mk 32 y) m' v ∧
-      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 5) (.mk 32 z) m' v := by
-  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
+      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 5) (.mk 32 z) m' v ∧
+      ¬ OfAbi T #[] enums m (.enum 4) (.mk 32 z) m' v := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
   · cases h with
-    | enum he h =>
+    | enum he _ h =>
       cases he
       generalize hav : AbiVal.mk 64 x = av at h
       cases h with
       | int _ _ hn => cases hn; cases hav
   · cases h with
-    | enum he h =>
+    | enum he _ h =>
       cases he
       generalize hav : AbiVal.mk 32 y = av at h
       cases h with
       | int _ _ hn => cases hn; cases hav
   · cases h with
-    | enum he h =>
+    | enum he _ h =>
       cases he
       cases h
   · cases h with
-    | enum he _ => cases he
+    | enum he _ _ => cases he
+  · cases h with
+    | enum he hc _ => cases he; cases hc
 
 /-- **A 64-bit return from `enum u get(void)` is the environment's
 violation**, and `Step.extRet` does not take it: the program is not
@@ -166,7 +171,7 @@ theorem callIn_enum_readable (m : Mem) :
   refine ⟨?_, ?_⟩
   · simp only [ArgsReadable, show noAbiTy LE.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
       and_true]
-    exact ⟨_, _, .enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
+    exact ⟨_, _, .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
   · simp only [ArgsReadable, show noAbiTy LE.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
       and_true, not_exists]
     intro m₁ v h
@@ -185,25 +190,33 @@ theorem enum_toBool (m m' : Mem) (v : Val) :
 /-- An enumerated value is passed as the bits of its compatible type
 (-1 of `enum s` as all ones, 200 of the packed `enum c` as one byte); an
 indeterminate one has no ABI value (undefined to pass, as for an
-integer). -/
+integer); a value of an incomplete one (`enum p;`) has none either. -/
 theorem toAbi_enum_compatible (m m' : Mem) (a : AbiVal) :
     ToAbi T #[] enums m (.enum 1) (.int (-1)) m (.mk 32 0xFFFFFFFF) ∧
       ToAbi T #[] enums m (.enum 2) (.int 200) m (.mk 8 200) ∧
-      ¬ ToAbi T #[] enums m (.enum 0) .undef m' a := by
-  refine ⟨.enum rfl (.int (n := 4) rfl), .enum rfl (.int (n := 1) rfl), fun h => ?_⟩
-  cases h with
-  | enum he h => cases he; cases h
+      ¬ ToAbi T #[] enums m (.enum 0) .undef m' a ∧ ¬ ToAbi T #[] enums m (.enum 4) (.int 0) m' a := by
+  refine ⟨.enum rfl rfl (.int (n := 4) rfl), .enum rfl rfl (.int (n := 1) rfl), fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | enum he _ h => cases he; cases h
+  · cases h with
+    | enum he hc _ => cases he; cases hc
 
 /-- The missing value of an `enum u` function (C17 6.9.1p12): any 32
-bits, and not 64 (`ToAbiRet.missingEnum`). -/
+bits, and not 64 (`ToAbiRet.missingEnum`); of an incomplete `enum p`,
+none. -/
 theorem toAbiRet_missing_enum (a : BitVec 32) (b : BitVec 64) (m m' : Mem) :
     ToAbiRet LE #[] enums m (.enum 0) .void m (some (.mk 32 a)) ∧
-      ¬ ToAbiRet LE #[] enums m (.enum 0) .void m' (some (.mk 64 b)) := by
-  refine ⟨.missingEnum rfl rfl, fun h => ?_⟩
-  cases h with
-  | val h => cases h with | enum he h => cases he; cases h
-  | missing _ hw => cases hw
-  | missingEnum he hw => cases he; cases hw
+      ¬ ToAbiRet LE #[] enums m (.enum 0) .void m' (some (.mk 64 b)) ∧
+      ¬ ToAbiRet LE #[] enums m (.enum 4) .void m' (some (.mk 32 a)) := by
+  refine ⟨.missingEnum rfl rfl rfl, fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | val h => cases h with | enum he _ h => cases he; cases h
+    | missing _ hw => cases hw
+    | missingEnum he _ hw => cases he; cases hw
+  · cases h with
+    | val h => cases h with | enum he hc _ => cases he; cases hc
+    | missing _ hw => cases hw
+    | missingEnum he hc _ => cases he; cases hc
 
 /-! ### The unit's own table, at the steps
 
@@ -257,13 +270,13 @@ theorem extRet_enum_unit_table (m : Mem) :
     Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
         (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m) ∧
       EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
-  refine ⟨.extRet trivial .nil (.val (.enum rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))) .here,
+  refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))) .here,
     .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, ?_⟩)⟩⟩
   rintro ⟨m₂, v, h⟩
   cases h with
   | val h =>
     cases h with
-    | enum he h =>
+    | enum he _ h =>
       cases he
       generalize hav : AbiVal.mk 8 7 = av at h
       cases h with
@@ -277,8 +290,30 @@ theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem}
     Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7))))
         (.wait (recordEv [] (.retOut (some (.mk 32 7)))) m₃) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
-  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl (.int (n := 4) rfl))) hcl,
-    .enum rfl (.int (n := 1) rfl)⟩
+  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl,
+    .enum rfl rfl (.int (n := 1) rfl)⟩
+
+/-- An activation of unit 1, of a function returning its enum 1 (`enum s`,
+compatible type `int`), an entry unit 0's table does not have. -/
+def act1s : Act :=
+  { actA with unit := 1, fn := { actA.fn with type := .mk (eTy 1) [] false true } }
+
+/-- **A return of unit 1's own enum 1 to the environment is a return, and
+not undefined** (`Step.retOut` with unit 1's table, and no
+`Step.retOutUB`, which would hold had the step looked in unit 0's table,
+where entry 1 is missing). -/
+theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) :
+    Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7))))
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)))) m₃) ∧
+      (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
+  have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
+      (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
+  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl, rfl, fun h => ?_⟩
+  have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
+  cases h with
+  | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩
+  | retNoreturnUB hn => exact hnr hn
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
 (`CallStep.external`, `take(get())` with unit 1's table): the event is
@@ -296,7 +331,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7]))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
-    (by rw [hargs]; exact .cons (.enum rfl (.int (n := 4) rfl)) .nil) rfl hcl
+    (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl
 
 /-- **The environment's `void take(enum u)` matches unit 1's declaration**
 (`ExtCallOK`: its definition read in unit 1's table, the call
@@ -341,12 +376,12 @@ it, `take_enum_step`), with no enumerated object in between. -/
 theorem get_take_roundtrip (m : Mem) (x : BitVec 32) :
     OfAbi L2e.target (L2e.comps 1) (L2e.enums 1) m (.enum 0) (.mk 32 x) m (.int x.toNat) ∧
       ToAbi L2e.target (L2e.comps 1) (L2e.enums 1) m (.enum 0) (.int x.toNat) m (.mk 32 x) := by
-  refine ⟨.enum rfl (OfAbi.int (n := 4) (v := x) (by decide) rfl rfl), ?_⟩
+  refine ⟨.enum rfl rfl (OfAbi.int (n := 4) (v := x) (by decide) rfl rfl), ?_⟩
   have h := ToAbi.int (T := L2e.target) (cs := L2e.comps 1) (es := L2e.enums 1) (m := m) (k := .uint)
     (v := (x.toNat : Int)) (n := 4) rfl
   have hx : BitVec.ofInt (8 * 4) (x.toNat : Int) = x := by simp
   rw [hx] at h
-  exact .enum rfl h
+  exact .enum rfl rfl h
 
 /-- **The environment's `enum u get(void)` matches unit 1's declaration**
 (`ExtCallOK`), before any call has fixed its definition. -/
@@ -398,7 +433,7 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
         act1 [] m (some (.extCall "take" [.mk 32 7]))
         (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false)) := by
-  refine ⟨.extRet trivial .nil (.val (.enum rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
+  refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here), ?_⟩
   have hnc : NoConflict [[], []] := by
     intro i j f g _ hf _ ⟨x, hx, _⟩
@@ -424,7 +459,7 @@ theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {
       and_true, not_exists]
     intro m₂ v h
     cases h with
-    | enum he h =>
+    | enum he _ h =>
       cases he
       generalize hav : AbiVal.mk 8 5 = av at h
       cases h with
@@ -438,7 +473,7 @@ theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {
       rw [hp]
       simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
         and_true]
-      exact ⟨_, _, .enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
+      exact ⟨_, _, .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
 
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
