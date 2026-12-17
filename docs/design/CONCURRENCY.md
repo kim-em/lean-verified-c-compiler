@@ -814,7 +814,7 @@ anyway; section 5.3 and 7.2 give the argument.
    follows it (2.2). It binds only the runtime. An execution with a
    `cnd_wait` or `cnd_timedwait` at depth above 1 is outside the C17
    corollary (6.2), because C17 may require the wait to release the
-   mutex, and POSIX warns that it may not. Its `docs/C-SEMANTICS.md` entry is *Departure from C17 (7.26.3.5p2, 7.26.3.6p2), follows glibc*, at anchor c17-127.
+   mutex, and POSIX warns that it may not. Its `docs/C-SEMANTICS.md` entry is *Departure from C17 (7.26.3.5p2, 7.26.3.6p2), follows glibc*, at anchor c17-128.
 29. **Reinitialising a completed `once_flag` reruns its function
    (follows the pinned runtime).** 7.26.2.1p2 says that `call_once`
    calls `func` "only the first time `call_once` is called with that
