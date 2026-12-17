@@ -1100,7 +1100,8 @@ its boundary assumes of the other code in the process:
   comparison's operand conversion (LeanCFrontend Elab/Expr.lean:889);
   assignment, argument and return discards are frontend errors
   (`conv.discards-qualifiers`, tests/lean/VoidPtrTests.lean), and the
-  atomic builtins that make one are refused (`profile.atomics`).
+  atomic builtins that make one are refused (`profile.atomics`;
+  tests/intake/reject/atomic-store-discards-const.c).
   **The environment's announcements are of storage the process can
   write** (milestone 6; the coordinator's ruling on #169's eighteenth
   to twentieth reviews): an `EnvOp.alloc` announces only storage the

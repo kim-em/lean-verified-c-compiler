@@ -10,23 +10,25 @@ import VerifiedCC.C.SemTestsEnumFloat
 
 When the two pointer operands of a comparison have different types, the
 frontend converts the right one to the left one's type (C17 6.5.8p2,
-6.5.9p2), an implicit pointer-to-pointer conversion (`cst = false`) that
-may remove a qualifier of the pointed-to type. Such a conversion keeps
-the value with no alignment check (`Red.convQualImplicit`, `qualsOnly`).
-The tests are of the conversion step, on a pointer at address 1 that a
-foreign caller may pass (`OfAbi.ptr`; SemTestsR4 `qual_conv_misaligned_ok`),
-with any footprint; the comparison itself (`Red.ptrEq`, `Red.ptrRel`) has
-no alignment premise. tests/lean/VoidPtrTests.lean checks that the
-frontend tags these conversions so (`retPtp`).
+6.5.9p2), an implicit pointer-to-pointer conversion (`cst = false`).
+When the pointees have the same unqualified type and GNU alignment
+(`qualsOnly`) it may remove a qualifier, and it keeps the value with no
+alignment check (`Red.convQualImplicit`). The positive tests are of the
+conversion step, for any pointer (a foreign caller may pass a misaligned
+one, `OfAbi.ptr`; SemTestsR4 `qual_conv_misaligned_ok`) and footprint;
+the comparison itself (`Red.ptrEq`, `Red.ptrRel`) has no alignment
+premise. tests/lean/VoidPtrTests.lean checks the frontend's tags of these
+conversions (`retPtp`).
 
 * the conversions of the four cases of #406: `eq1_conv`, `eq2_conv`,
-  `eq3_conv`, `eq4_conv`;
-* a cast that removes a qualifier has no step: `cast_drop_no_step`
-  (SemTestsR4 `qual_conv_drop_ub`);
-* an implicit conversion that changes the type, or between pointees of
-  different GNU alignments, is not `Red.convQualImplicit`'s, so has no
-  step at address 1: `implicit_other_type_no_step`,
-  `implicit_align_no_step`.
+  `eq3_conv`, `eq4_conv`; a `restrict` removed: `restrict_conv`;
+* the cast `(int *)q` of a `const int *q` at address 1 has no step
+  (`cast_drop_no_step`: `Conv.ptrToPtr` checks it, SemTestsR4
+  `qual_conv_drop_ub`);
+* the implicit conversions of `int *` at address 1 to `const unsigned *`
+  (another type) and to `const A *` for an `aligned(16)` typedef `A`
+  are not `Red.convQualImplicit`'s, and `Conv.ptrToPtr` refuses them:
+  `implicit_other_type_no_step`, `implicit_align_no_step`.
 
 `scripts/mutation_check.py` checks that the tests reject their
 mutations (docs/design/MUTATIONS.md, *Comparisons of pointers that
@@ -43,37 +45,47 @@ open VerifiedCC.C.SemTests (intTy)
 /-- `void *`, and `void *const`, the pointee of `void *const *`. -/
 def vpQT : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def cvpQT : QualType := .mk (.pointer (.mk .void {} none)) { const := true } none
+/-- `int *`, and `int *restrict`, the pointee of `int *restrict *`. -/
+def intPQT : QualType := .mk (.pointer intTy) {} none
+def rIntPQT : QualType := .mk (.pointer intTy) { restrict := true } none
 
 /-- The conversion node by kind `pointerToPointer`, implicit (`cst =
 false`) or a cast (`cst = true`), of an operand of type `src` evaluated
-to the misaligned pointer at address 1 with footprint `fp`. -/
-def ptp (cst : Bool) (src dst : CType) (fp : List Touch := []) : RExpr :=
-  .op (.conv .pointerToPointer (rv src) cst false) (qt dst) [.val (.ptr (.addr 1)) fp]
+to the pointer `p` (by default the misaligned address 1) with footprint
+`fp`. -/
+def ptp (cst : Bool) (src dst : CType) (fp : List Touch := []) (p : Ptr := .addr 1) : RExpr :=
+  .op (.conv .pointerToPointer (rv src) cst false) (qt dst) [.val (.ptr p) fp]
 
 /-! ### The four cases of #406 -/
 
 /-- `int eq1(int *p, const int *q) { return p == q; }`: `q` converts to
 `int *`, removing `const`. -/
-theorem eq1_conv (m : Mem) (fp : List Touch) :
-    Red ctxE (ptp false (.pointer cIntQT) (.pointer intTy) fp) m (.val (.ptr (.addr 1)) fp) m :=
+theorem eq1_conv (m : Mem) (fp : List Touch) (p : Ptr) :
+    Red ctxE (ptp false (.pointer cIntQT) (.pointer intTy) fp p) m (.val (.ptr p) fp) m :=
   .convQualImplicit rfl
 
 /-- `int eq2(const int *q, int *p) { return q == p; }`: `p` converts to
 `const int *`. -/
-theorem eq2_conv (m : Mem) (fp : List Touch) :
-    Red ctxE (ptp false (.pointer intTy) (.pointer cIntQT) fp) m (.val (.ptr (.addr 1)) fp) m :=
+theorem eq2_conv (m : Mem) (fp : List Touch) (p : Ptr) :
+    Red ctxE (ptp false (.pointer intTy) (.pointer cIntQT) fp p) m (.val (.ptr p) fp) m :=
   .convQualImplicit rfl
 
 /-- `int eq3(void **p, void *const *q) { return p == q; }`: `q` converts
 to `void **`, removing `const`. -/
-theorem eq3_conv (m : Mem) (fp : List Touch) :
-    Red ctxE (ptp false (.pointer cvpQT) (.pointer vpQT) fp) m (.val (.ptr (.addr 1)) fp) m :=
+theorem eq3_conv (m : Mem) (fp : List Touch) (p : Ptr) :
+    Red ctxE (ptp false (.pointer cvpQT) (.pointer vpQT) fp p) m (.val (.ptr p) fp) m :=
   .convQualImplicit rfl
 
 /-- `int eq4(void *const *q, void **p) { return q == p; }`: `p` converts
 to `void *const *`. -/
-theorem eq4_conv (m : Mem) (fp : List Touch) :
-    Red ctxE (ptp false (.pointer vpQT) (.pointer cvpQT) fp) m (.val (.ptr (.addr 1)) fp) m :=
+theorem eq4_conv (m : Mem) (fp : List Touch) (p : Ptr) :
+    Red ctxE (ptp false (.pointer vpQT) (.pointer cvpQT) fp p) m (.val (.ptr p) fp) m :=
+  .convQualImplicit rfl
+
+/-- `int f(int **p, int *restrict *q) { return p == q; }`: `q` converts
+to `int **`, removing only `restrict` (C17 6.7.3p2). -/
+theorem restrict_conv (m : Mem) (fp : List Touch) (p : Ptr) :
+    Red ctxE (ptp false (.pointer rIntPQT) (.pointer intPQT) fp p) m (.val (.ptr p) fp) m :=
   .convQualImplicit rfl
 
 /-! ### Still checked -/
