@@ -73,7 +73,12 @@ top of `docs/C-SEMANTICS.md`, next to the existing paragraph on
 implementation-defined choices, with the reverse marker for completeness:
 an entry that is **less** defined than C17 (spurious undefined behaviour)
 stays under *Restrictions* or *Known imprecisions*, as today, and says
-"less defined than C17". A new section *The profile and its costs* lists
+"less defined than C17". A part of an inventoried entry in that
+direction (undefined where C17 is defined, or an outcome C17 excludes)
+is not only annotated (decision 72): it names the tested intake refusal
+that keeps such programs out, or a blocking follow-up refusal PR
+("*Less defined than C17 (clause): kept out by*" or "*: blocking*"),
+and *The profile and its costs* lists these in their own table. A new section *The profile and its costs* lists
 every "more defined" entry in one table (choice, clause, forbidden
 optimisation, profile field if any, link to the entry), so a reader sees
 the whole cost of the current semantics in one place.
@@ -90,7 +95,7 @@ J.2 is checked). Representative rows:
 | `restrict` ignored | 6.7.3.1 | restrict-based alias analysis (vectorising a copy loop, or hoisting a load past a store, where `restrict` would supply the disjointness proof) |
 | no FP contraction | 6.5p8 | contraction that changes the separately rounded result, such as an FMA over an inexact product (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction proven to give that result stays allowed |
 | side-effect-free infinite loops kept | 6.8.5p6 | deleting such loops; hoisting that assumes termination |
-| uninitialised register-class read not undefined | 6.3.2.1p2 | treating such reads as `undef` in SSA |
+| uninitialised register-class read not undefined | 6.3.2.1p2 | deleting the path that makes such a read, even when the value read is discarded or only copied (an SSA `undef` value stays allowed) |
 | padding and union tails zeroed at static and aggregate initialisation | 6.7.9p10, 6.2.6.1p6 | eliminating the zeroing stores; cheaper aggregate initialisation |
 | padding kept by a member store | 6.2.6.1p6–p7 | a store wider than the member that changes the padding (or a union's other bytes) next to it, when a character read can observe them |
 | bounds are the whole object | 6.5.6p8, J.2 | field-sensitive alias analysis; `__builtin_object_size(p, 1)` (decision 52) |
