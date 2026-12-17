@@ -90,6 +90,7 @@ rows for the SDM sections and the GCC manual section to
 9. The PRs
 10. Decisions for Kim
 11. Cross-repository requests (drafts, not filed)
+12. Open for implementing PRs
 
 ## 1. The fragment of the C11 model
 
@@ -1156,7 +1157,15 @@ call into the units at `start` with argument `arg`. So:
   the initial thread, that call-in is marked in the thread's state on
   both sides, and the contract answers its `retOut`, and only its, by
   starting exit processing with the returned status. When `main` is
-  foreign there is no such call-in and nothing is converted. Tests:
+  foreign there is no such call-in and nothing is converted. **Exit
+  processing that a foreign `main`'s return starts still sets the
+  machine's `exiting` mode.** The startup contract's step that begins
+  exit processing for a foreign return is an environment step. Like
+  the converted return, it sets `exiting` to `normal` before it calls
+  in any `atexit` handler. So a compiled handler that then calls
+  `exit` makes a second call, `wrong` by the repeated-exit check below.
+  A regression has a foreign `main` register a compiled handler that
+  calls `exit`, return, and expect `wrong`. Tests:
   `main` returns while a worker is live, and an `atexit` handler
   signals the worker through an atomic and waits for its
   acknowledgement, which must arrive, before the terminal event; no
@@ -1797,8 +1806,10 @@ The contracts use them like this:
   non-null, the first at an address divisible by 32 but not 24). The
   contract follows glibc, requiring for such an argument a base that
   is a multiple of the next power of two and of 16, and the departure
-  is recorded in `docs/TRUST.md` with the others (6.2), outside the C17
-  corollary. Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
+  is recorded in `docs/TRUST.md` with the others (6.2). It changes only
+  the call's result, so the C17 corollary still covers an execution
+  that uses it as a memory-model execution, but does not certify the
+  result (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
   base under the contract, and `aligned_alloc(32, 96)` with a base not
   divisible by 32 is the environment's violation. **The deallocation arguments are
   the program's obligation**: 7.22.3.3p2 and 7.22.3.5p3 make `free` and
@@ -2182,7 +2193,19 @@ those bytes inside the live chunk's usable space and writes none of
 them while the chunk is allocated, so this is a premise of the same
 kind, recorded in `docs/TRUST.md`; a fixed-schedule test checks that
 the target has no silent write to that fourth byte while the block
-lives. What must not happen is such a write
+lives. **The same holds for foreign neighbours.** A supported
+partial-word atomic object in static or automatic storage can share
+its containing helper word with a foreign object that `Open.Private`
+lets the environment write silently, such as an undeclared foreign
+global placed after it by the linker. The environment may not write a
+byte of that word silently while the atomic object lives. A foreign
+write there is either an `envStep` write that the source sees, and
+that justifies a retry under 2.6, or the environment's violation.
+That is a premise on linked layouts, recorded in `docs/TRUST.md` with
+the heap one. A link-level test places a three-byte `_Atomic` global
+next to a foreign one-byte global in the same word, has a foreign
+thread write that byte with an `envStep`, and checks that the helper's
+retry is justified. What must not happen is such a write
 draining into the chunk after another thread has reused it, and that
 is checked **at the reuse**, the one place it matters. A cross-thread
 test frees a chunk on A, reuses it on B through the allocator's
@@ -2264,7 +2287,12 @@ therefore takes a **thread-aware environment specification**,
 `C.Conc.EnvSpec`. **A blocked call waits silently**: a call that
 cannot proceed (a lock on a held mutex, a join of a running thread, a
 condition wait not yet woken, a `call_once` waiting for completion)
-takes silent waiting steps, by `diverge`, on both machines, so an
+takes silent waiting steps on both machines. These are the unguarded
+idle rules of 2.1 (`Step.envIdle` for a pending call, and its `Tso.lts`
+counterpart, which does not take `E`), and they consult neither
+`contract` nor `diverge`. `diverge` stays an obligation on the
+environment, as now: it says which silent runs the documented
+environment may take, and it does not gate the machines' steps. So an
 execution in which every thread is blocked (two threads each holding
 one mutex and locking the other's, while the main thread waits in
 `thrd_join`) diverges silently instead of being `.stuck`, and
@@ -6011,3 +6039,30 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > Item 1 blocks requirement R11 of `lean-verified-c-compiler`'s
 > `docs/design/CONCURRENCY.md` (milestone 10); item 2 is conditional
 > on its decision D13.
+
+## 12. Open for implementing PRs
+
+From Codex round 80 on, the coordinator's design-level trim applies.
+A finding about the exact behaviour of the pinned glibc belongs to the
+PR that implements that library contract (C4c, or the stream and exit
+contracts in its follow-ups), and it is listed here instead of being
+designed in this document. That covers `errno` values, unwind order,
+cleanup passes, specific code offsets and spill placement. Each entry
+names its round and finding. The implementing PR checks it against
+the pinned runtime, writes the contract and adds the regression.
+
+- **Round 80, finding 1: `errno` on `thrd_create`'s clone path.** A
+  late failure under `RLIMIT_NPROC` returns `thrd_error`, has written
+  the handle, and leaves `errno == EAGAIN`. `__clone_internal` also
+  reads `errno` before trying `clone3` and restores it before it falls
+  back to `clone` on `ENOSYS`, even when creation succeeds. The
+  `thrd_create` contract should make these accesses by 2.3's rule, and
+  a regression should check the value and the race on a shared `errno`.
+- **Round 80, finding 3: streams opened during a null flush.**
+  `_IO_flush_all` follows the current stream's next pointer, so a
+  stream that a callback opens during the traversal (inserted at the
+  head) is not visited by that flush. Codex observed a `tmpfile` with
+  four buffered bytes still at size zero after the outer `fflush(NULL)`,
+  and written only by the next flush. The `fflush(NULL)` contract should
+  state the traversal rule, and the callback regression should check
+  when the new stream's output becomes visible.
