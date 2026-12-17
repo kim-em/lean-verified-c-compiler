@@ -204,13 +204,18 @@ through the source's `envBad`, but the closed C model (`C.CStep`) has no
 `Main/Compose` and not statement text, keeps the open theorem's exception.
 A closed target behaviour is improved by a closed source behaviour, or
 there is a witness of a violation. The witness is a closed source
-execution, followed by one open environment step from its last state that
-goes `envBad`, whose trace *including that step's event* is
+execution, followed by one open step from its last state that goes
+`envBad`, whose trace *including that step's event* is
 `HasPrefixBy`-matched by the target's, as in `Beh.ImprovesBy`. The
 violation must be something the target did. A hypothetical step the
 target never made, such as a `threadStart`, excuses nothing (Codex's
 twentieth review of PR #230). This means the environment (libc, for a
-closed program) broke its contract. The witness
+closed program) broke its contract. The step is usually an environment
+step. It can also be a program step that the C semantics makes `envBad`
+because of something the environment handed over earlier, such as a
+`va_arg` on a list the environment started (§8). That excuses the target
+only from that step on: everything before it, the handoff included, is
+matched (Codex's twenty-second review of PR #230). The witness
 is anchored to a *closed* source prefix, so it covers a bad callback
 during implicit exit processing too. There the target has already made
 `mainExit`, matched only by the closed model's `extCall "exit"`, and the
@@ -696,12 +701,16 @@ review).
   twentieth review of PR #230). The restriction also covers *indirect*
   handoffs, which no signature reveals. The environment can pass `&ap` as
   a `void *` to a covered callback that casts it back. So `va_arg`,
-  `va_copy` and `va_end` on a `va_list` object that is no object of our
-  units (it lies in environment memory, which the C memory model tells
-  apart from our own blocks) go `envBad` in the C semantics: the
-  environment handed us a list it started. Only a missing cursor on an
-  object of our own is program UB (Codex's twenty-first review of PR
-  #230). Either way the direct case goes `envBad`
+  `va_copy` and `va_end` on a `va_list` object *with no cursor record*
+  that is no object of our units go `envBad` in the C semantics: the
+  environment handed us a list it started. The object lies in environment
+  memory, which the C memory model tells apart from our own blocks. A
+  missing cursor on an object of our own is program UB (Codex's
+  twenty-first review of PR #230). A cursor our code creates is always
+  usable, wherever its object lives. `va_start` into a writable
+  `extern va_list` defined by foreign code, or a `va_copy` there, records
+  a cursor, and that record makes our later `va_arg` and `va_end` on it
+  ordinary (Codex's twenty-second review of PR #230). Either way the direct case goes `envBad`
   at the boundary and the body never runs, so this is not program UB.
   Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
   `.in` excludes `va_list` parameters, and `.out` admits them through
