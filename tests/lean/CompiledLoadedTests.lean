@@ -73,20 +73,21 @@ def ccDefs : List SymDef := [{ name := "f", size := 38 }]
 /-- The foreign component: `g` (no arguments) and the environment's
 return label, in foreign `.text` after our code. -/
 def ccEnv : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]]
   defs := [{ name := "g", size := 8, arity := some 0 }, { name := envRetL }]
 
 /-- The compiled unit's component, its `.text` at `0x401000`. -/
 def ccComp : Component :=
-  { foreign := false, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs }],
+  { relro := [], foreign := false, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs }],
     defs := ccDefs, writable := [] }
 
 def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], []⟩
+  | .error _ => ⟨[], [], [], "", [], [], []⟩
 
 /-- The interface: the import `void g(void)`, the entry `void f(void)`. -/
 def ccF : Open.Iface := { ext := [("g", ⟨[], none⟩)], entries := [⟨"f", "f", ⟨[], none⟩⟩] }
@@ -135,7 +136,7 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], []⟩
+    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
