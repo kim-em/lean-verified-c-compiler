@@ -423,3 +423,4 @@ import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsEvalOrder
+import VerifiedCC.C.SemTestsEvalOrderSteps
