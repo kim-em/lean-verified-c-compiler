@@ -1122,9 +1122,9 @@ BODY
 # MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 # MPERF_PMU=NAME names the events by that PMU (a hybrid host's
-# `cpu_core/instructions:uD/`), with cpu_atom's rows not counted;
-# MPERF_PMU=split gives cpu_core's counts at 100.00 % (rounded) and
-# small positive counts on cpu_atom at 0.00 %: a brief migration.
+# `cpu_core/instructions:uD/`) at 100.00 % (rounded), with cpu_atom's
+# rows not counted; MPERF_PMU=split gives cpu_core's counts at 100.00 %
+# and small positive counts on cpu_atom at 0.00 %.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
 [ "$1 $2 $3 $4" = "stat --no-scale -x, -o" ] && [ "$6 $7" = "-e instructions:uD,cycles:uD" ] && [ $# -eq 10 ] || { echo "perf stub: unexpected arguments: $*" >&2; exit 99; }
@@ -1366,14 +1366,18 @@ MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, 
   "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int5.tsv" fib 2> "$mm/int5.err" &
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
-kill -STOP "$ipid"; kill -TERM "$ipid"; kill -INT "$ipid"; kill -CONT "$ipid"; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -eq 130 ] && ! grep -q Traceback "$mm/int5.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int5.tsv" ] \
+kill -STOP "$ipid"
+for _ in $(seq 100); do case $(ps -o stat= -p "$ipid") in T*) break ;; esac; sleep 0.05; done
+st=$(ps -o stat= -p "$ipid")
+kill -TERM "$ipid"; kill -INT "$ipid"; kill -CONT "$ipid"; mrc=0; wait "$ipid" || mrc=$?
+[ "${st:0:1}" = T ] && [ $mrc -eq 130 ] && ! grep -q Traceback "$mm/int5.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int5.tsv" ] \
   && pass "micro measure: SIGTERM and SIGINT pending together: SIGINT is handled first (exit 130)" || fail "micro measure: pending signals (rc=$mrc): $(tail -n 2 "$mm/int5.err")"
-# A SIGINT as soon as its handler is installed (the test hook) is handled:
-# exit 130, no traceback.
+# SIGINT and SIGTERM between the two handlers' installations (the test
+# hook): both wait for both handlers, SIGINT is handled first: exit 130,
+# no traceback.
 mrc=0; MICRO_TEST_SIGNAL_AT_START=1 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/int6.tsv" fib 2> "$mm/int6.err" || mrc=$?
 [ $mrc -eq 130 ] && ! grep -q Traceback "$mm/int6.err" && [ ! -e "$mm/int6.tsv" ] \
-  && pass "micro measure: a SIGINT right after its handler is installed exits 130" || fail "micro measure: signal at start (rc=$mrc): $(tail -n 2 "$mm/int6.err")"
+  && pass "micro measure: SIGINT and SIGTERM while the handlers are installed: exit 130" || fail "micro measure: signal at start (rc=$mrc): $(tail -n 2 "$mm/int6.err")"
 # Bytes read after the deadline are late: with every read of the
 # workload delayed past it (the test hook), its endless output is a
 # timeout, not an overflow.
@@ -1437,16 +1441,19 @@ mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 -
 MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: the workload exited 0, perf exit 5)" "$mm/perfrc.err" \
   && pass "micro measure: perf exiting nonzero, with full counts and the workload's exit 0, is 'mismatch'" || fail "micro measure: perf exit (rc=$mrc): $(tail -n 2 "$mm/perfrc.err")"
-# Events named by their PMU (a hybrid host): one PMU's full counts are
-# taken; counts from two PMUs (a workload that moved) are 'no-counters'.
-MPERF_PMU=cpu_core mrun pmu --cc "$mm/cc-good" --levels O1 fib
-[ $mrc -eq 0 ] && grep -q $'^fib\tlean-cc-O1\tok\t[1-9][0-9]*\t[1-9]' "$mm/pmu.tsv" \
-  && pass "micro measure: PMU-qualified event names (cpu_core/instructions:uD/) are read, the other PMU's uncounted rows ignored" || fail "micro measure: PMU names (rc=$mrc): $(tail -n 2 "$mm/pmu.err")"
-MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
-[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; counts from 2 PMUs (cpu_atom, cpu_core), no one whole-run count)" "$mm/pmusplit.err" \
-  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" && grep -q $'^fib\tbase-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" \
-  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both)" "$mm/pmusplit.err" \
-  && pass "micro measure: counts split over two PMUs are 'no-counters'" || fail "micro measure: PMU split (rc=$mrc): $(tail -n 2 "$mm/pmusplit.err")"
+# Events named by their PMU (a hybrid host, on which the suite does not
+# measure): 'no-counters', with the reason, whether the other PMU's rows
+# are uncounted (a rounded 100.00 % on cpu_core may hide a gap) or
+# positive.
+MPERF_PMU=cpu_core mrun pmu --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; the events are counted per PMU (cpu_atom, cpu_core): a hybrid host, on which the suite does not measure)" "$mm/pmu.err" \
+  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmu.tsv" && grep -q $'^fib\tbase-O1\tno-counters\t\t\t\t$' "$mm/pmu.tsv" \
+  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both)" "$mm/pmu.err" \
+  && pass "micro measure: PMU-qualified counts (a hybrid host), the other PMU uncounted, are 'no-counters', the comparison inconclusive" || fail "micro measure: PMU names (rc=$mrc): $(tail -n 2 "$mm/pmu.err")"
+MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; the events are counted per PMU (cpu_atom, cpu_core): a hybrid host" "$mm/pmusplit.err" \
+  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" \
+  && pass "micro measure: counts on two PMUs are 'no-counters' too" || fail "micro measure: PMU split (rc=$mrc): $(tail -n 2 "$mm/pmusplit.err")"
 # The GCC headlines: each build over gcc -O1, per program (2 and 4 for
 # the candidate, 6 and 12 for gcc -O0), not over gcc -O0 (1/3).
 [ -e "$mm/counts" ] && cp "$mm/counts" "$mm/counts.save"
@@ -1495,6 +1502,21 @@ mrc=0; PATH="$mm/badperf:$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh
 mrc=0; (cd "$mm/badperf" && PATH=":$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/noperf2.tsv" fib 2> "$mm/noperf2.err") || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (cannot run $mm/badperf/perf" "$mm/noperf2.err" \
   && pass "micro measure: a perf found through an empty PATH entry is run by its absolute path" || fail "micro measure: empty PATH entry (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/noperf2.err")"
+# A PATH entry with `..` after a symlink: the tool is run by the path it
+# was found by, not one with the `..` collapsed (which names $mm/bin2,
+# where there is none).
+mkdir -p "$mm/phys/a/b" "$mm/phys/a/bin2"; ln -sfn "$mm/phys/a/b" "$mm/sl"
+cp "$mm/badperf/perf" "$mm/phys/a/bin2/perf"
+mrc=0; PATH="$mm/sl/../bin2:$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/noperf3.tsv" fib 2> "$mm/noperf3.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -qF "fib lean-cc-O1: no-counters (cannot run $mm/sl/../bin2/perf" "$mm/noperf3.err" \
+  && pass "micro measure: a tool found through a symlink and '..' is run by the path it was found by" || fail "micro measure: symlinked PATH entry (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/noperf3.err")"
+# measure.sh runs the measure.py beside it physically: through a symlink
+# and `..`, not the logical directory's (a decoy that exits 3).
+mkdir -p "$mm/phys/a/micro2" "$mm/micro2"; cp "$root/bench/micro/measure.sh" "$root/bench/micro/measure.py" "$mm/phys/a/micro2/"
+printf 'import sys\nsys.exit(3)\n' > "$mm/micro2/measure.py"
+mrc=0; "$mm/sl/../micro2/measure.sh" --levels bogus > /dev/null 2> "$mm/phys.err" || mrc=$?
+[ $mrc -eq 2 ] && grep -q -- "--levels is a list of distinct levels" "$mm/phys.err" \
+  && pass "micro measure: measure.sh runs the measure.py of its physical directory" || fail "micro measure: measure.sh's directory (rc=$mrc): $(tail -n 1 "$mm/phys.err")"
 # A workload killed by a signal after printing the reference, under a
 # perf that exits 0 for it, is a mismatch: its own wait status decides.
 MPHASE_K=2 MPHASE_MODE=sig MPERF_RC0=1 mrun sig --cc "$mm/cc-phase" --levels O1 fib

@@ -63,8 +63,10 @@ shipped before it.
   if every run it uses exited 0, its paired inputs are not empty, every
   file `ok` in one of those runs is `ok` in all of them, and the
   denominator is positive; otherwise that set is *inconclusive* (its
-  figure, if any, is still reported). A cap holds when neither set's
-  figure exceeds it, and is not decided while a set is inconclusive.
+  figure, if any, is still reported). A cap then has three outcomes:
+  it *fails* if a set's conclusive figure exceeds it (whatever the
+  other set gives); it *holds* if both sets are conclusive and neither
+  figure exceeds it; otherwise it is *inconclusive*.
   `compileUnit` is reported beside `wall_ns` by the same rule, and does
   not decide.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance

@@ -45,11 +45,11 @@ workload killed by a signal. A row's status is the first failure:
   be started, or reports a count not of the whole run; the events are
   pinned, so a count is of the whole run or not given, never
   multiplexed, perf is asked for raw counts (`--no-scale`), and the
-  100 % running figure is read back as a safeguard; on a hybrid host
-  the events may be named by their PMU, `cpu_core/instructions:uD/`
-  say, and are taken from one PMU: a positive count on a second PMU, at
-  any running figure, means the workload moved between core types, and
-  is `no-counters`);
+  100 % running figure is read back as a safeguard; the suite does not
+  measure on a hybrid host: there perf names the events by their PMU,
+  `cpu_core/instructions:uD/` say, and an event a core type cannot
+  schedule leaves a gap that a rounded 100.00 % does not show, so any
+  PMU-qualified row is `no-counters`, with a diagnostic saying so);
 * `no-size` (`size` cannot be run, fails, does not finish within
   `--timeout`, or gives no report with a `.text` row).
 A profiled run cut off by the deadline or the output bound is
@@ -319,30 +319,31 @@ def perf(exe, ref, timeout, d, waiter):
     # Raw counts (`--no-scale`): a count is never extrapolated.
     rc, out, err = run_group([TOOLS["perf"], "stat", "--no-scale", "-x,", "-o", csv, "-e", ",".join(EVENTS), waiter, st, exe],
                              timeout, launch_status="no-counters", cap=len(ref), env=env)
-    # Every positive count, by PMU (`instructions:uD`, or on a hybrid
-    # host `cpu_core/instructions:uD/`; None for the bare spelling), with
-    # whether it is of the whole run: the running percentage, read back
-    # as a safeguard (the events are pinned, `:D`).
+    # The whole-run counts of the events by their bare names. A row
+    # naming an event by its PMU (`cpu_core/instructions:uD/`: a hybrid
+    # host) refuses the run: an event one core type cannot schedule
+    # leaves a gap in the count that a rounded 100.00 % does not show.
     vals = {}
+    pmus = set()
     if os.path.exists(csv):
         with open(csv) as f:
             for line in f:
                 # value,unit,event,running time,running percentage,...
+                # The events are pinned (`:D`), so a count is of the whole
+                # run; the percentage is read back as a safeguard.
                 fs = line.strip().split(",")
-                if len(fs) > 4 and fs[0].isdigit() and int(fs[0]) > 0:
-                    m = re.fullmatch(r"([A-Za-z0-9_]+)/(.+)/", fs[2])
-                    pmu, ev = (m.group(1), m.group(2)) if m else (None, fs[2])
-                    if ev in EVENTS:
-                        vals.setdefault(pmu, {})[ev] = (int(fs[0]), fs[4] == "100.00")
-    # One PMU counted the run, and it counted all of it: any positive
-    # count on a second PMU (a workload that moved between a hybrid
-    # host's core types, however briefly) means neither PMU's is whole.
-    if len(vals) > 1:
-        raise Failed("no-counters", f"perf exit {rc}; counts from {len(vals)} PMUs ("
-                     + ", ".join(sorted(k or "unqualified" for k in vals)) + "), no one whole-run count")
-    one = next(iter(vals.values()), {})
-    i, c = (one[e][0] if e in one and one[e][1] else None for e in EVENTS)
-    if i is None or c is None:
+                if len(fs) < 3:
+                    continue
+                m = re.fullmatch(r"([A-Za-z0-9_]+)/(.+)/", fs[2])
+                if m and m.group(2) in EVENTS:
+                    pmus.add(m.group(1))
+                elif len(fs) > 4 and fs[0].isdigit() and fs[4] == "100.00" and fs[2] in EVENTS:
+                    vals[fs[2]] = int(fs[0])
+    if pmus:
+        raise Failed("no-counters", f"perf exit {rc}; the events are counted per PMU ({', '.join(sorted(pmus))}): "
+                     "a hybrid host, on which the suite does not measure")
+    i, c = vals.get(EVENTS[0]), vals.get(EVENTS[1])
+    if i is None or c is None or i <= 0 or c <= 0:
         # perf itself failed (the events refused, say) or gave no full
         # count: its exit and diagnostic, not the workload's.
         raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
@@ -426,14 +427,22 @@ def main():
     a = ap.parse_args()
 
     try:
-        # The handlers are installed inside the `try`, so that a signal
-        # right after either is handled.
-        signal.signal(signal.SIGINT, _on_signal)
-        signal.signal(signal.SIGTERM, _on_signal)
-        if os.environ.get("MICRO_TEST_SIGNAL_AT_START"):
-            # Test only (tests/bench-smoke.sh): a SIGINT as soon as its
-            # handler is installed.
-            os.kill(os.getpid(), signal.SIGINT)
+        # The handlers are installed inside the `try`, with both signals
+        # blocked until both are installed: a signal between the two
+        # waits for both handlers (and of the two pending, SIGINT is
+        # handled first).
+        stops = {signal.SIGINT, signal.SIGTERM}
+        signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+        try:
+            signal.signal(signal.SIGINT, _on_signal)
+            if os.environ.get("MICRO_TEST_SIGNAL_AT_START"):
+                # Test only (tests/bench-smoke.sh): SIGINT and SIGTERM
+                # between the two installations.
+                os.kill(os.getpid(), signal.SIGINT)
+                os.kill(os.getpid(), signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _on_signal)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)
         # Wait statuses need SIGCHLD's default action: an inherited SIG_IGN
         # makes the kernel reap children unasked, and their statuses read as
         # 0. It is inherited by the children too (perf waits for its own).
@@ -474,8 +483,9 @@ def run(a, ap):
         if found is None:
             sys.exit(f"measure: '{tool}' is not on PATH")
         # Absolute (an empty PATH entry gives a bare name, which Popen
-        # would look up on PATH again).
-        TOOLS[tool] = os.path.abspath(found)
+        # would look up on PATH again), with its components as found: no
+        # lexical `..` collapse, which after a symlink names another file.
+        TOOLS[tool] = found if os.path.isabs(found) else os.path.join(os.getcwd(), found)
     gcc = TOOLS["gcc"]
     builds = [(f"lean-cc-{l}", [a.cc, f"-{l}"]) for l in levels]
     builds += [("gcc-O0", [gcc, "-O0", "-w"]), ("gcc-O1", [gcc, "-O1", "-w"])]

@@ -3431,6 +3431,15 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (lvl : VerifiedCC.Compile
   | _ => false)
 -- The driver's code model of each PIE level.
 #guard Driver.CUnit.codeModelOf 0 == .nonPic && Driver.CUnit.codeModelOf 1 == .pie && Driver.CUnit.codeModelOf 2 == .pie
+-- Every level is its own theorem input: the identity at each of the six
+-- names it, and the six identities are distinct.
+def identityAt (l : String) : Option String :=
+  (do
+    let a ← LeanCFrontend.Json.parse ("{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":0,\"optLevel\":\"" ++ l ++ "\"}}}")
+    Driver.AstRecord.identity a : Except String String).toOption
+#guard ["O0", "O1", "O2", "O3", "Os", "Og"].all fun l => identityAt l ==
+  some ("{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codeModel\":\"nonPic\",\"optLevel\":\"" ++ l ++ "\"}}")
+#guard (["O0", "O1", "O2", "O3", "Os", "Og"].map identityAt).eraseDups.length == 6
 -- The code model and the level together: PIE level 1 at O1 names both.
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1,\"optLevel\":\"O1\"}}}"

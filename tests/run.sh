@@ -925,7 +925,7 @@ sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o"
 #     compiled program has a deadline (`timeout 60`).
 lv="$out/stage/lvl"; mkdir -p "$lv"
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/a.c"
-printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) { return at_a(v, 1) + at_b(v, 2) == 5 ? 0 : 1; }\n' > "$lv/b.c"
+printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = at_a(v, 1);\n  return r + at_b(v, 2) + q[r - 2] == 6 ? 0 : 1;\n}\n' > "$lv/b.c"
 idx='lea (%[a-z0-9]*,%[a-z0-9]*,8)'
 lvl_s() {  # FILE.s LEVEL: the assembly is that level's (imul at -O0, the indexed lea at -O1)
   case $2 in
@@ -946,6 +946,9 @@ for l in O O2 O3 Os Og; do "$cc" -$l -S "$lv/a.c" -o "$lv/a-$l.s" && lvl_s "$lv/
 #     --emit-c-unit takes the level.
 "$cc" --emit-c-unit="$lv/a.c" -O0 -o "$lv/e0.s" && "$cc" --emit-c-unit="$lv/a.c" -O1 -o "$lv/e1.s" && lvl_s "$lv/e0.s" O0 && lvl_s "$lv/e1.s" O1 \
   && pass "level: --emit-c-unit -O0 and -O1 emit each level's code" || fail "level: --emit-c-unit with a level"
+"$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
+  && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
+  && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
@@ -1018,29 +1021,34 @@ if "$cc" -O1 -fPIE -c "$lv/pa.c" -o "$lv/pa.o" 2>"$out/stage.err" && "$cc" -O0 -
 else fail "level: the compiles at -O1 -fPIE and -O0 -fpie: $(head -3 "$out/stage.err")"; fi
 #     Level 0 and a nonzero PIE level (the .nonPic and .pie code models)
 #     with different levels: a at -O1 -fno-pie, b at -O0 -fpie, linked
-#     -no-pie (a's absolute addresses), checked from the records.
+#     -no-pie (the link mode of a non-PIC unit), checked from the records.
 printf '#ifndef __PIE__\nlong at_a(long *p, long i) { return p[i]; }\n#else\nlong at_a(long *p, long i) { return p[i] + 100; }\n#endif\n' > "$lv/na.c"
 if "$cc" -O1 -fno-pie -c "$lv/na.c" -o "$lv/na.o" 2>"$out/stage.err" && "$cc" -O1 -fno-pie -S "$lv/na.c" -o "$lv/na.s" && lvl_s "$lv/na.s" O1; then
   lv_link "a at -O1 -fno-pie (non-PIC) and b at -O0 -fpie (PIE), linked -no-pie, replayed at each unit's level and PIE level" "$lv/appn" -no-pie "$lv/na.o" "$lv/pb.o"
   check_lv "--check-image replays a at -O1, PIE level 0 and b at -O0, PIE level 1" ok "$lv/appn"
 else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
-#     A foreign call-in across the levels: b (-O1) calls a foreign shim
-#     (gcc), which calls a's level-sensitive function (-O0) while b is
-#     suspended; b resumes after the foreign return. (Indirect calls are
-#     outside the C slice: it has no function pointers.)
+#     A foreign call-in across the levels: b's main (-O1) calls a foreign
+#     shim (gcc), which calls a's level-sensitive function (-O0) while
+#     main is suspended; main resumes after the foreign return into its
+#     own level-sensitive code (q[r], whose -S differs between the
+#     levels). (Indirect calls are outside the C slice: it has no
+#     function pointers.)
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
-printf 'long shim(long *p, long i);\nlong at_b(long *p, long i) { return p[i] * 10; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long r = at_b(v, 2);\n  r = r + shim(v, 1);\n  return r == 32 ? 0 : 1;\n}\n' > "$lv/fb.c"
+printf 'long shim(long *p, long i);\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = shim(v, 1);\n  r = r + q[r];\n  return r == 5 ? 0 : 1;\n}\n' > "$lv/fb.c"
 printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"
-if "$cc" -O0 -c "$lv/fa.c" -o "$lv/fa.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/fb.c" -o "$lv/fb.o" 2>>"$out/stage.err" && gcc -c "$lv/shim.c" -o "$lv/shim.o" 2>>"$out/stage.err"; then
+if "$cc" -O0 -c "$lv/fa.c" -o "$lv/fa.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/fb.c" -o "$lv/fb.o" 2>>"$out/stage.err" && gcc -c "$lv/shim.c" -o "$lv/shim.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -S "$lv/fb.c" -o "$lv/fb1.s" && lvl_s "$lv/fb1.s" O1 && "$cc" -O0 -S "$lv/fb.c" -o "$lv/fb0.s" && lvl_s "$lv/fb0.s" O0; then
   lv_link "a foreign call-in to -O0 while an -O1 caller is suspended, which resumes after the foreign return" "$lv/appf" "$lv/fa.o" "$lv/fb.o" "$lv/shim.o"
 else fail "level: the foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
 #     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
 #     each run within a deadline and its output kept to one byte more
-#     than the reference's (more fails: the program dies of SIGPIPE).
+#     than the reference's (more fails: the program dies of SIGPIPE),
+#     the reference's to 1 MiB.
 mok=1
 for p in fib sieve matmul collatz interp isort; do
-  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" > "$lv/$p.ref" || { mok=0; fail "micro suite: gcc -O0 of $p"; continue; }
+  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" | head -c 1048577 > "$lv/$p.ref" \
+    && [ "$(wc -c < "$lv/$p.ref")" -le 1048576 ] || { mok=0; fail "micro suite: gcc -O0 of $p (or more than 1 MiB of output)"; continue; }
   n=$(( $(wc -c < "$lv/$p.ref") + 1 ))
   for l in -O0 -O1; do
     "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout 120 "$lv/$p$l" | head -c "$n" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
