@@ -288,7 +288,22 @@ also records, from `P`'s declaration, whether the type `P` points to is
 based on `P` and modified in the block, by any means, is undefined
 (6.7.3.1p4), so `const int *restrict p = &g; *(int *)p = 1; return
 *p;` for a non-`const` `int g` is undefined though every access is
-based on `p`. The unknown accesses above are more defined than C17,
+based on `p`. Two more parts of 6.7.3.1p4 are checked. Modifying an
+object through an lvalue based on `P` also counts as modifying `P`
+itself, so the bookkeeping marks `P`'s own object modified for every
+association that covers it: with `int *restrict q = &g; int *restrict
+*restrict p = &q;`, a read of `*p` followed by `*q = 1` violates `p`'s
+association, since the write to `g` modifies `q` and `*q` reads `q`
+by name, not through `p`. And each association records the block
+execution it belongs to, so an assignment to a restrict pointer `P`
+of a value known to be based on another restrict pointer `P2` is
+undefined unless `P2`'s block began before `P`'s (an outer-to-inner
+transfer) or ended before the assignment: in the body of `f(int
+*restrict p)`, `int *restrict q; q = p; *q = 1;` is undefined (both
+belong to one execution of `f`'s block, as in p11's example), while
+`{ int *restrict q = p; *q = 1; }` in a nested block is not. A value of
+unknown relation (above) is no such transfer. The unknown accesses
+above are more defined than C17,
 named under the convention, until the boundary carries based-on
 information. The
 semantics stays one relation, parameterised by the program, so no
@@ -1334,11 +1349,14 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   uninitialised `unsigned *p` still has no volatile write, as today;
   "today" is main when PR 4 lands, so PR 4 lands after #267's character-
   read fix if that fix is in main by then, and keeps it: a character
-  read of a byte with `.indet` bits then chooses them, per identity and
-  stable for the run through the same `Choice`, as #267's
-  `indet.charRead` chooses the byte at its first read and keeps it, so
-  `unsigned char a[1]; unsigned char *p = &a[0]; return 1 + *p - *p;`
-  returns 1 under PR 4 as there),
+  read of a byte with `.indet` bits then has exactly the outcomes main's
+  oracle admits for `indet.charRead`, drawn through the same `Choice`:
+  under σ_gcc one choice per identity, stable for the run (the byte
+  chosen at its first read and kept), so `unsigned char a[1]; unsigned
+  char *p = &a[0]; return 1 + *p - *p;` returns 1, and under an oracle
+  that admits fresh reads (DR 260, DR 451) a fresh value at each read,
+  so it may return 0 there as on main; `.fill` identities stay stable
+  under every oracle),
   chooses
   the unknown bits at the load, for every scalar type, consistently
   with the known ones and with the values the run has already chosen for
