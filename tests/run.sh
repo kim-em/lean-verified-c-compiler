@@ -1680,7 +1680,7 @@ if plt=$(mktemp -d); then
   # Each fixture ends with the delimiter as Bash reads it, so the refusal
   # is of the delimiter, not of an unterminated here-document (Codex round
   # 19 on PR #206).
-  for pair in ':<( : )|:' '"${x:-"a b"}"|${x:-a b}' '${END}|${END}' "\$'EOF'|EOF" '"E\qF"|E\qF' "''|"; do
+  for pair in ':<( : )|:<(:)' 'true<( : )|true<(:)' '"${x:-"a b"}"|${x:-a b}' '${END}|${END}' "\$'EOF'|EOF" '"E\qF"|E\qF' "''|"; do
     hd=${pair%%|*}; term=${pair#*|}
     printf 'cat <<%s\nbody\n%s\n' "$hd" "$term" > "$plt/hdword.sh"
     msg=$("$root/scripts/pipefail-lint.sh" "$plt/hdword.sh" < /dev/null 2>&1 > /dev/null); r=$?
@@ -1694,6 +1694,14 @@ if plt=$(mktemp -d); then
   printf 'seq 100000 | { grep -q 1 </dev/stdin; }\n' > "$plt/ltstdin.sh"
   printf 'seq 100000 | { grep -q 1 /proc/self/fd/0; }\n' > "$plt/procfd0.sh"
   printf 'seq 100000 | { grep -q 1 </dev/null; }\n' > "$plt/ltnull.sh"
+  # Codex round 20 on PR #206: for NAME do, an operand that may expand to
+  # -, and </dev/stdin after </dev/null (which reopens /dev/null).
+  printf 'seq 100000 | for if do grep -q 1; done\n' > "$plt/forvdo.sh"
+  printf 'yes -- - | { grep -q -- - "$input"; }\n' > "$plt/expop.sh"
+  printf 'seq 100000 | { grep -q 1 </dev/null </dev/stdin; cat; }\n' > "$plt/reopen.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forvdo.sh" "$plt/expop.sh" "$plt/reopen.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "forvdo.sh:1 expop.sh:1 " ] && pass "#104: the lint follows for NAME do, expanded operands and a reopened stdin" \
+    || fail "#104: the lint reports '$got' for forvdo.sh, expop.sh and reopen.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
     || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"

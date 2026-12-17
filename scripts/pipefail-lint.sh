@@ -127,7 +127,7 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
 # subshell after one (PF), an output substitution (OSUB) or a piped
@@ -141,7 +141,7 @@ function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
 # (PST), else that of a piped compound it is in (KPS), else its own line.
 function pstart(k) { return (KPL[k] && KW[k] >= KPL[k] && KPS[k]) ? KPS[k] : (PST[k] ? PST[k] : 0) }
-function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
+function push(t,   p) { p = d; d++; T[d] = t; PM[d] = 0; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); if (piped && (PIPED[o] || t == "pst") && inpipedframe(o)) nested("a piped group, subshell or process substitution"); push(t); PF[d] = piped
@@ -160,6 +160,19 @@ function finding(l, e, kind,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = ki
   o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
   for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
 function isstdin(w) { return w ~ /^\/(dev\/stdin|dev\/fd\/0+|proc\/self\/fd\/0+)$/ }
+# Whether a word with an expansion (\001) may expand to `-` or a name of
+# stdin: its literal pieces in order, anything between them.
+function maystdin(w,   n, p, i, r, m) {
+  if (w !~ /\001/) return 0
+  # Braced expansions whole, innermost first; then a name after $.
+  do m = gsub(/\001\003[^\003\002]*\002/, "\004", w); while (m)
+  if (w ~ /[\003\002]/) return 1
+  gsub(/\001([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/, "\001", w); gsub(/\004/, "\001", w)
+  n = split(w, p, "\001"); r = ""
+  for (i = 1; i <= n; i++) { gsub(/[][\\.^$*+?(){}|\/]/, "\\\\&", p[i]); r = r (i > 1 ? ".*" : "") p[i] }
+  r = "^" r "$"
+  return "-" ~ r || "/dev/stdin" ~ r || "/dev/fd/0" ~ r || "/proc/self/fd/0" ~ r
+}
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
 # GNU grep 3 long option a word names, resolving an unambiguous
@@ -200,7 +213,9 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   }
   std = 0
   # /dev/stdin and its spellings name the pipe too (Codex round 19 on PR #206).
-  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i])) std = 1
+  # An operand with an expansion may be either, if its text allows it
+  # ("$input" may be -, "$l.txt" may not; Codex round 20 on PR #206).
+  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i])) std = 1
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
@@ -265,7 +280,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
 }
 function endcmd(k) {
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
-  NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0
+  NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0; LV[k] = 0
 }
 # Close a compound command (fi, done, esac): at the outermost, the
 # first line of the command is that of the compound (KST), so that a pipe after it
@@ -281,11 +296,13 @@ function closekw(k) {
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
 }
-function endword(   k, w, r, q, st, fv) {
+function endword(   k, w, r, q, st, fv, lv) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
   # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
-  if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = 0; RED[k] = ""; RSIN[k] = 0; return }
+  # It reopens what stdin was before it (`</dev/null </dev/stdin` is
+  # /dev/null; Codex round 20): RSIN is 1 plus that binding.
+  if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
   # A case command (#104): the words of its header up to `in`, then patterns
   # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
@@ -304,6 +321,11 @@ function endword(   k, w, r, q, st, fv) {
   # The variable of for or select is a name, a reserved word too (`for
   # case in x`; Codex round 16 on PR #206).
   fv = FV[k]; FV[k] = 0
+  # `for NAME do`: a do straight after the variable starts the body
+  # (Codex round 20 on PR #206: for if do grep -q 1; done).
+  lv = LV[k]; LV[k] = 0
+  if (lv && !q && w == "do") { NW[k] = 0; CL[k] = 0; return }
+  if (fv) LV[k] = 1
   if (NW[k] == 0 && !q && !fv) {
     if (TK[k] && w ~ /^-/) return                # time -p (#104)
     TK[k] = 0
@@ -443,6 +465,9 @@ function hdword(line, i,   n, c, q, nul, x, m, v, s0) {
     if (c == "\047" || c == "\"") { q = c; HDQW = 1; i++; continue }
     if (c == "\\" && i == n) { HDCONT = 1; i++; continue }
     if (c == "\\" && i < n) { HDQW = 1; HDW = HDW substr(line, i + 1, 1); i += 2; continue }
+    # A process substitution attached to the word is part of it, which
+    # Bash respells (`<<true<( : )` ends at true<(:); Codex round 20).
+    if ((c == "<" || c == ">") && substr(line, i + 1, 1) == "(" && i > s0) { HDX = 1; return n + 1 }
     if (index(" \t;|&<>()", c)) break
     HDW = HDW c; i++
   }
@@ -500,12 +525,13 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         if (t == "dq" && !index("$`\"\\", substr(line, i + 1, 1))) addc("\\")
         addc(substr(line, i + 1, 1)); i += 2; continue }
       if (t == "dq" && c == "\"") { d--; i++; continue }
-      if (t == "param" && c == "}") { d--; i++; continue }
+      # A braced expansion is \001\003 ... \002 in the word (maystdin).
+      if (t == "param" && c == "}") { if (PM[d]) { PM[d] = 0; d--; addc("\002") } else d--; i++; continue }
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
       if (t == "param" && c == "\"") { push("dq"); i++; continue }
       if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
       if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
-      if (two == "${") { addc("\001"); push("param"); i += 2; continue }
+      if (two == "${") { addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (c == "`") { addc("\001"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "$" && substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\001"); i++; continue }
       addc(c); i++; continue
@@ -525,7 +551,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "$") {
       if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
       if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
-      if (two == "${") { addc("\001"); push("param"); i += 2; continue }
+      if (two == "${") { addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { addq(); push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
       if (two == "$\"") { addc("\001"); addq(); push("dq"); i += 2; continue }
@@ -614,7 +640,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # of the pipe (3>&0, 3</dev/stdin; Codex rounds 11 and 18 on PR #206):
       # only <&- and 0>&-, which close it, count as replacing it; any other
       # operand is taken to leave the pipe (0>&0, 0>& 0, 0>&"0", 0>&3).
-      if (c == "<" && toin && two != "<&") { SIN[k] = 1; RSIN[k] = 1 }
+      if (c == "<" && toin && two != "<&") { RSIN[k] = 1 + SIN[k]; SIN[k] = 1 }
       # Each copy rebinds: the last one into stdin decides (Codex round 15
       # on PR #206: 3>&0 4<<<x 0>&4 0>&3 reads the pipe again).
       if (two == "<&" || two == ">&") {
