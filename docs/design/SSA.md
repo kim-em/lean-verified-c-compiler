@@ -19,7 +19,11 @@ open, and where each item now lives:
 * the work deliberately left out (section 11: live-range splitting,
   rematerialisation, caller-saved registers, iterated coalescing,
   cross-instruction selection such as folding a `ptrAdd` into an
-  address, slot promotion): milestone 8, whose design is separate.
+  address, slot promotion): milestone 8, whose design is separate;
+* that the parameter placement is minimal (Cytron et al.'s criterion),
+  or that the trivial-parameter removal reaches it on reducible graphs,
+  is not proved and is not scheduled: it stays a measured quality
+  property (section 11; the tests count block parameters).
 
 This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
@@ -45,8 +49,9 @@ unchanged; the main theorems keep their statements and get new links in
 the chain that proves them (section 8). If a later step finds that it
 needs a trusted change, it stops and asks first.
 
-Statements marked *(to prove)* are not in Lean yet. Each is owed by the
-PR named in section 10.
+Statements were marked *(to prove)* while not yet in Lean, each owed by
+the PR named in section 10; every one has landed, and the marks now
+name the PR that proved it (*proved, PR n*).
 
 ## 1. Where SSA sits in the pipeline
 
@@ -1126,12 +1131,12 @@ greedy colouring is merely a heuristic; correctness does not change.
 * **A1. Liveness is sound**: the solver's result is a post-fixpoint
   (section 7).
 * **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
-  `σ v ≠ σ w` *(to prove, PR 2)*. Greedy colouring keeps the invariant
+  `σ v ≠ σ w` *(proved, PR 2: `Regalloc.colour_sep`)*. Greedy colouring keeps the invariant
   "the coloured registers are properly coloured", since each new register
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.
 * **A3. Renaming by a proper colouring refines** `Alloc.correct`
-  *(to prove, PR 2)*: for every `FL` and `f₀`,
+  *(proved, PR 2: `Proof.Alloc.correct`)*: for every `FL` and `f₀`,
 
   ```lean
   Refines (Mx.lts (ms.map Alloc.unit) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)

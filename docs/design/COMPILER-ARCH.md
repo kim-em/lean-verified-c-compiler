@@ -468,8 +468,14 @@ the target of its simulation).
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching; milestone 7 turned
-  these tiles into the baseline rules of the rule DSL, whose coverage
-  check is now this exhaustiveness.
+  these tiles into the baseline rules of the rule DSL. Exhaustive
+  matching makes the selector total but is not the coverage check: that
+  is `Backend/X64/RulesTests.lean`, where `sigs_complete_expr`,
+  `sigs_complete_instr`, `sigs_complete_inst` and `sigs_complete_term`
+  show every IR node has a signature in `Sigs.all`, and `coverage` and
+  `fixed_coverage` that every table and fixed signature has a baseline
+  or fixed rule, the refused signatures (`Sigs.refused`) accounted for
+  without a lowering.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
