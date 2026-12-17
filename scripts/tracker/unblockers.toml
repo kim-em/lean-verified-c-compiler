@@ -461,6 +461,15 @@ code = "slice.expr"
 match = "\\b(float|double)\\b|floating"
 unblocker = "floats"
 
+# Without the floats flag, a comparison, arithmetic or unary operator the
+# intake refuses is one in a floating type (Slice.lean, checkExpr: the
+# CmpKind or ArithKind is float or double; long double and the complex
+# types are refused by the profile first), though the message names none.
+[[rule]]
+code = "slice.expr"
+match = "^(a comparison outside integer and pointer comparison|an? (arithmetic|unary) operator outside integer arithmetic)$"
+unblocker = "floats"
+
 [[rule]]
 code = "slice.expr"
 match = "statement expression"

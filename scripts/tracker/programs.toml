@@ -388,3 +388,69 @@ srcs = ["strrev.c"]
 link = true
 run = true
 args = ["hello", "lean-cc"]
+
+# The only-blocker demos (docs/TRACKER.md, Unblockers): small programs of
+# our own, each outside lean-cc's intake for one unblocker alone (as its
+# header says), so that the unblocker landing turns a row green whatever
+# order the others land in. `generate.py --check-witnesses` lists the
+# unblockers that still have none.
+
+[[program]]
+name = "collatz"
+title = "Collatz stopping times (printf)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["collatz.c"]
+link = true
+run = true
+
+[[program]]
+name = "fizzbuzz"
+title = "FizzBuzz (string literals)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fizzbuzz.c"]
+link = true
+run = true
+
+[[program]]
+name = "roman"
+title = "Roman numerals (a string initialiser)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["roman.c"]
+link = true
+run = true
+
+[[program]]
+name = "listsort"
+title = "Linked-list merge sort (malloc and free)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["listsort.c"]
+link = true
+run = true
+
+[[program]]
+name = "mandel"
+title = "Mandelbrot set as text (double)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["mandel.c"]
+link = true
+run = true
+
+[[program]]
+name = "ticks"
+title = "A polled device (volatile registers)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["ticks.c"]
+link = true
+run = true

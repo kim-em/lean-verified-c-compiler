@@ -32,6 +32,17 @@ import tomlsubset  # noqa: E402
 
 fails = 0
 
+# The only-blocker demos (docs/TRACKER.md, Unblockers): each classic and
+# the one unblocker it is outside the intake for.
+DEMOS = {
+    "collatz.c": "varargs-calls",
+    "fizzbuzz.c": "strings",
+    "roman.c": "string-init",
+    "listsort.c": "void-ptr",
+    "mandel.c": "floats",
+    "ticks.c": "volatile",
+}
+
 
 def check(name, ok):
     global fails
@@ -225,6 +236,21 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
+# Without the floats flag, the intake's refusal of a comparison, an
+# arithmetic operator or a unary operator names no type, but only a floating one is refused
+# (Slice.lean, checkExpr); the messages are read from the source, so a
+# rewording fails here rather than falling to aggregates.
+with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
+    slice_src_ = f.read()
+flt_msgs_ = ["a comparison outside integer and pointer comparison",
+             "an arithmetic operator outside integer arithmetic",
+             "a unary operator outside integer arithmetic"]
+check("classify: a refused comparison, arithmetic or unary operator without the floats flag is floats",
+      all(f'reject "slice.expr" loc "{m}")' in slice_src_ for m in flt_msgs_)
+      and all(gen.classify("slice.expr", m, rules) == "floats" for m in flt_msgs_)
+      # Other refusals that name no floating type keep their catch-all.
+      and gen.classify("slice.expr", "a compound assignment to a _Bool is outside the slice", rules)
+      == "aggregates")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 # lean-c-frontend's own refusals, each in its named unblocker with its
@@ -348,6 +374,45 @@ try:
         occ_ = sum(len(re.findall(rf"\b{knob}\b(?!\s+must)", ln)) for ln in uses_)
         check(f"classics: {src_} names {knob} once, as IN_RANGE's argument, for the constant its check and use share",
               len(uses_) == 1 and occ_ == 1 and uses_[0].startswith(f"enum {{ {const} = IN_RANGE({knob}, 0, "))
+    # The only-blocker demos avoid the constructs of the other demos'
+    # unblockers, so that each is outside the intake for its own alone (the
+    # observed sets are on the page; these tests do not run lean-cc).
+    def demo_code(name):
+        with open(os.path.join(ROOT, "scripts", "tracker", "classics", name), encoding="utf-8") as f:
+            text = f.read()
+        # Comments and character constants out; string literals stay.
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        return re.sub(r"'(\\.|[^'\\])'", "0", text)
+    demo_rows_ = {p["srcs"][0]: p for p in progs if p.get("root") == "scripts/tracker/classics"}
+    check("classics: every only-blocker demo is a linked, run classic row",
+          all(d in demo_rows_ and demo_rows_[d]["kind"] == "classic" and demo_rows_[d].get("link")
+              and demo_rows_[d].get("run") for d in DEMOS))
+    demo_bad_ = []
+    for d, u in DEMOS.items():
+        code_ = demo_code(d)
+        lits_ = re.findall(r'"(?:\\.|[^"\\])*"', code_)
+        # Every demo includes with <...>, so any string literal is in the code.
+        if (u != "varargs-calls") and re.search(r"\b[a-z]*printf\s*\(", code_):
+            demo_bad_.append((d, "printf"))
+        if u == "strings" and not lits_:
+            demo_bad_.append((d, "no string literal"))
+        if u == "string-init" and len(lits_) != 1:
+            demo_bad_.append((d, "string literals"))
+        if u not in ("strings", "string-init") and lits_:
+            demo_bad_.append((d, "string literal"))
+        if u != "floats" and re.search(r"\b(float|double)\b|\d\.\d", code_):
+            demo_bad_.append((d, "floating"))
+        if u != "volatile" and re.search(r"\bvolatile\b", code_):
+            demo_bad_.append((d, "volatile"))
+        if u != "void-ptr" and re.search(r"\bvoid\s*\*|\b(malloc|calloc|realloc|free)\b", code_):
+            demo_bad_.append((d, "void *"))
+        if f"The {u} demo:" not in open(os.path.join(ROOT, "scripts", "tracker", "classics", d),
+                                         encoding="utf-8").read():
+            demo_bad_.append((d, "header"))
+    check("classics: each only-blocker demo uses no other demo's construct and names its unblocker",
+          not demo_bad_)
+    if demo_bad_:
+        print(f"  demos: {demo_bad_}")
     if shutil.which("gcc"):
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
@@ -357,7 +422,8 @@ try:
             bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir="/var/tmp")
             try:
                 exe = os.path.join(bd, "a.out")
-                if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
+                if subprocess.run(["gcc", "-std=gnu17", "-O1"] + ([d] if d else [])
+                                  + [os.path.join(ROOT, src), "-o", exe],
                                   capture_output=True).returncode != 0:
                     return None
                 r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
@@ -439,6 +505,23 @@ try:
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=2.5")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(__LINE__ - __LINE__ + 46)"))
+        # The only-blocker demos (docs/TRACKER.md, Unblockers): strict C17,
+        # and they run to the outputs their headers describe.
+        check("classics: the only-blocker demos compile as strict C17 (-std=c17 -pedantic-errors)",
+              all(strict(f"scripts/tracker/classics/{d}", None) for d in DEMOS))
+        collatz_ = runs("scripts/tracker/classics/collatz.c", None) or ""
+        fizz_ = (runs("scripts/tracker/classics/fizzbuzz.c", None) or "").splitlines()
+        roman_ = (runs("scripts/tracker/classics/roman.c", None) or "").splitlines()
+        list_ = (runs("scripts/tracker/classics/listsort.c", None) or "").splitlines()
+        mandel_ = (runs("scripts/tracker/classics/mandel.c", None) or "").splitlines()
+        ticks_ = runs("scripts/tracker/classics/ticks.c", None) or ""
+        check("classics: the only-blocker demos run (gcc -O1) to the outputs they describe",
+              collatz_.endswith("longest below 100000: 77031 (350 steps)\n")
+              and len(fizz_) == 100 and fizz_[14] == "FizzBuzz" and fizz_[2] == "Fizz" and fizz_[3] == "4"
+              and roman_[:4] == ["I", "II", "III", "IV"] and "MMMCMXCIX" in roman_
+              and len(list_) == 11 and list_[10].startswith("20000 ") and list_[10].endswith(" y")
+              and len(mandel_) == 32 and all(len(ln) == 78 for ln in mandel_) and "@" in "".join(mandel_)
+              and re.fullmatch(r"[0-9a-f]{8}\n", ticks_) is not None)
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'

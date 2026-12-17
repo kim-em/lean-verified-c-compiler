@@ -18,7 +18,7 @@ No other verified C compiler is run, read or shown (decision 47).
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
-| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0); `wc.input` is the word count's standard input |
+| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `wc.input` is the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/1`) |
@@ -376,7 +376,22 @@ capped, `MAX_DIAGS` in `collect.py`, is no one's only-blocker program, as the
 dropped ones could be another unblocker's);
 `generate.py --check-witnesses` exits 3 when any is; the tracker workflow
 turns that into a warning annotation, never a failure, since a failing
-step would stop the page from publishing. The rows keep their order. A reason is a diagnostic
+step would stop the page from publishing.
+The *only-blocker demos* among the classics are there so that the
+unblockers expected to land soon each have such a program: small programs
+of our own, each outside the intake for one unblocker alone, so that its
+landing turns a row green whatever order the others land in. Real software
+rarely needs one alone (nearly every program calls `printf` with a string
+literal, which is both `varargs-calls` and `strings`), so each demo avoids
+the others' constructs: `collatz.c` (`varargs-calls`) builds its `printf`
+formats as brace-initialised `char` arrays, not string literals;
+`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
+variadic; `roman.c` (`string-init`) uses a string literal only to
+initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
+and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
+`putchar`. Each header says which unblocker it is for; that the observed
+set is that one alone is checked on the page, not by the tests, which do
+not run lean-cc. The rows keep their order. A reason is a diagnostic
 code with its message, with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
