@@ -23,7 +23,7 @@ entry. The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsEnumAbiFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTestsSmallGapsFrontend (parse)
 
 /-- The compatible types of the program's enum entries, in order. -/

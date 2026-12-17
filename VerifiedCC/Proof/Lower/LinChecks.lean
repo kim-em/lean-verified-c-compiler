@@ -287,7 +287,7 @@ end VerifiedCC.Compile.Linearise
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB exprFltFree instrFltFree calleeFltFree
   sigFltFree)

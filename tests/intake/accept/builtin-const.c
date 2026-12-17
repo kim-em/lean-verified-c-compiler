@@ -1,4 +1,4 @@
-/* In the slice since the CFrontend repin (original work, Apache-2.0): a
+/* In the slice since the LeanCFrontend repin (original work, Apache-2.0): a
    byte swap or bit count in a constant expression, which lean-c-frontend
    folds to a constant as GCC does, in an enumeration constant and in a
    case label. (lean-cc's own scan refuses an identifier in the static

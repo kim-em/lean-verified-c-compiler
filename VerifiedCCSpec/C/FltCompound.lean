@@ -14,7 +14,7 @@ format, and the nodes of the slice whose computation type is floating.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- `1.0` in the format (`0x3F800000`, `0x3FF0000000000000`): the
 operand `++E` and `--E` add or subtract (C11 6.5.3.1p2: `++E` is

@@ -524,7 +524,7 @@ theorem model_wf : L.model.Wf where
 unit's definitions (the hypothesis `hplace` of the asm library's lowering
 theorems). -/
 theorem model_place (l : Label) : L.exe.labels.label? l = L.model.defAddr l := by
-  simp only [X86Asm.Link.LinkModel.defAddr, model, Option.map_map, addr_eq]
+  simp only [VerifiedAsm.Link.LinkCore.defAddr, model, Option.map_map, addr_eq]
   cases L.addr l <;> rfl
 
 /-- `S` for a relocation: the address the name binds to. -/

@@ -21,7 +21,7 @@ Owner: lane A (with lane C's `Bridge.FuncSymsUnique`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
 
 /-- The symbols of the function definitions of linked C units, unit by
 unit, in order. -/

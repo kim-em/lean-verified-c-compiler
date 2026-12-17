@@ -24,7 +24,7 @@ external one.
 
 namespace VerifiedCC.Backend.X64.RefLabelTests
 
-open CFrontend VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Compile
 
 /-- `int x = 1;` with internal linkage. -/
 def xInternal : Ast.GlobalVar :=

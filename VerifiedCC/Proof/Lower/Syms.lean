@@ -23,7 +23,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
 
 /-! ### Lists of results -/
 
@@ -110,7 +110,7 @@ source predicates and `Typed` at the flag (`sourceRejectionsAt`,
 `true`.
 
 As for `sourceCheck`, a caller must check the frontend's `WellTyped`
-judgement first (`CFrontend.Check.checkWellTyped`), at either flag:
+judgement first (`LeanCFrontend.Check.checkWellTyped`), at either flag:
 `TypedAt` does not check all of C's constraints on `switch` (`case` and
 `default` only inside a `switch`, C17 6.8.1p2, among others; docs/TRUST.md,
 *Callers of the AST API check `WellTyped` first*), so an AST violating

@@ -49,7 +49,7 @@ The layouts are the frontend's (`frontend_layouts`), with `struct S1` of
 namespace VerifiedCC.C.SemTestsBitFoot
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsBitfields (bfA bfB bfC bfD bfF bfU uintTy s1Ty X memB gccS1 charW charR parse
   compNamed expectEq sE ex fE bfL uE uAssign afterStore uMembers blkB noConflict_nil exposeFrags_ints
