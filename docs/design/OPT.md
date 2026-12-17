@@ -148,10 +148,13 @@ rather than the first.
 
   A fallback is not an error, but PLAN.md's *Testing* item 7 counts every
   one as a failure (section 6). A malformed certificate is made
-  unrepresentable by the certificate's type where possible. Where a
-  residual shape check remains, its failure is an internal error with a
-  row in `docs/COMPLETENESS.md` and a proof that it is unreachable, as
-  PLAN.md asks.
+  unrepresentable by the certificate's type, for every pass: the
+  certificate's type indexes it by the function it describes, so that no
+  shape check remains to fail. A pass whose certificate cannot be typed
+  so is redesigned before it lands; if one ever needs a residual shape
+  check, its `run` returns a separate internal-error result with a row in
+  `docs/COMPLETENESS.md` and a proof that it is unreachable, as PLAN.md
+  asks, and that PR changes this contract explicitly.
 * **F7. Passes keep the units' headers, with one named exception.** The
   headers are the target, the ordered symbol list, the globals and the
   declarations, and for each function its name, signature, slots and
@@ -203,7 +206,10 @@ structure Opt.Pass where
   /-- Emission's checks read only references the input already had. -/
   refs   : ∀ g, Opt.Refs (unit g) ⊆ Opt.Refs g
   /-- The new link of the chain, for every mixture of levels. -/
-  correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g) → Opt.Start gs m₀ → Some gs gs' →
+  /-- Whether `correct` may assume SSA of the non-floating temporaries. -/
+  needsSsa : Bool
+  correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g ∧ (needsSsa → Cfg.SsaInt g)) →
+    Opt.Start gs m₀ → Some gs gs' →
     Sem.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
@@ -409,7 +415,9 @@ that copy propagation, value numbering and LICM use. `Cfg.SsaInt` is carried thr
 chain, not assumed: `Opt.Pass` has a field `ssa : Cfg.SsaInt g →
 Cfg.SsaInt (unit g)` for every pass that runs before the last pass
 consuming it, and `Opt.run` proves `SsaInt` of every consumer's input
-from the construction's output and those fields *(to prove, PR 3)*. A
+from the construction's output and those fields *(to prove, PR 3)*, and so
+discharges the premise of `correct` for every pass with `needsSsa`
+(section 2.1). A
 pass that cannot keep it runs after all its consumers, or reruns
 construction. Construction may also be rerun, as slot promotion
 does (M3). It is proved for every `Cfg.Ok` input with distinct block
@@ -423,7 +431,7 @@ needs `Opt.run_pre` and `Opt.run_refs`. `Pre` contains `Cfg.Ok`,
 and selection take, and `refs` carries emission's body-dependent facts
 (section 2.1). A pass that cannot keep `Pre` for some input falls back to
 that input, so `pre` is always provable. `docs/COMPLETENESS.md` gains no
-row unless a pass keeps a residual certificate-shape check (F6).
+row (F6).
 
 ### 2.5 An `Mx` pass
 
@@ -625,12 +633,13 @@ size would depend on the layout. B2 has three steps:
 3. Each terminator's sequence and its Kraken proof change
    (`Proof/Emit/Seq*`).
 
-A fixed width does not make the displacement reach. Emission uses a
-direct branch only when the function's emitted code, edge trampolines
-included, is shorter than 2^31 bytes, which it checks from the sizes it
-already computes for the layout. Otherwise the function keeps the
-present indirect sequence. Both cases are proved, so the lowering stays
-total and reach is proved, not assumed, with no new source restriction.
+A fixed width does not make the displacement reach. B2 needs no more
+reach than the present sequence: `lea r11, [rip + l]` (`Frame.leaLabel`)
+already has a signed 32-bit RIP-relative displacement to the same
+targets. So whatever establishes that reach today (the object model's
+layout and the code model, docs/design/CODE-MODELS.md) establishes B2's,
+and B2's PR shows it from the same premise, with no new source
+restriction and no new premise.
 
 A jump to the next block is kept: removing it would make the size of the
 code depend on its layout, and it measured nothing.
@@ -644,8 +653,11 @@ between, and fails exactly when the source's did, so no undefined
 behaviour is removed. The substitution counts the branch's edge
 arguments as uses: `t` may be passed to a successor's block parameter,
 and then it is not substituted. Selection's terminator lowering then
-selects `branch (cmp op a b)` as `cmp; jcc` through `Mx.Term.br` (flags
-fused, COMPILER-ARCH.md D4), at `O1` and above. This is not an optional
+selects `branch (cmp op a b)` as one compare feeding `Mx.Term.br` (flags
+fused, COMPILER-ARCH.md D4), at `O1` and above. Before B2, emission
+lowers that `Mx.Term.br` with its present `cmov` and indirect jump, which
+already removes the `setcc`, the copies and the compare with zero. With
+B2 it becomes `cmp; jcc`. Only the second needs B2's object model. This is not an optional
 rule: PR 6c's rules (`RuleSound`) are straight-line `Mx` code, and
 `selTermK` uses the fixed branch rule and passes the optional list only
 to the operands, so no rule can choose a terminator. B3 is a second case
@@ -661,7 +673,9 @@ without `.slot` is witnessed in the IR by two `Expr.eval` results of
 `.slot s` around a `free s; alloc s` that differ (a C-level comparison
 of the two pointers would itself be undefined, since one is dead).
 
-**M3. Slot promotion.** A slot is *promotable* when it is not floating,
+**M3. Slot promotion.** A slot is *promotable* when it is writable (a
+`const` local, initialised by `init`, is not: a write-back to it would
+be a `store` to a non-writable block, which is undefined), not floating,
 every access to it is a whole `load`, `store` or `init` of one
 non-floating scalar type whose size is the slot's, and its address
 `.slot s` appears nowhere else: not in pointer arithmetic, comparison or
@@ -679,9 +693,16 @@ Two side conditions make the change unobservable:
   comes before a load. This is checked with the proved liveness of the
   promoted function. Without it, a fresh instance in a loop would read
   the previous iteration's value where the source reads an indeterminate
-  one. With it, the source never reads the indeterminate contents, and
-  the load-after-store lemma at one type *(to prove)* gives the value
-  the temporary holds.
+  one. With it, the source never reads the indeterminate contents.
+* **The temporary holds what a load would return.** A store does not
+  imply defined bytes: storing `.undef` and loading it back at a
+  multi-byte integer type gives `.mixed`. So the promoted temporary is
+  not related to the stored value but to its round trip through memory
+  at the slot's type (`decode (encode v)`), and a store `store (.slot s)
+  v` becomes `t := v` only where PR 5 proves that every consumer of `t`
+  (expressions, stores, call arguments, returns) behaves the same on `v`
+  and on its round trip. Where it cannot, the slot is not promoted. The
+  load-after-store lemma *(to prove)* states the round trip.
 * **Memory is equal wherever something else can look.** An external
   call's contract precondition sees the whole memory
   (`Contract.pre` receives `Mem.envView`, which hides only the
@@ -693,7 +714,12 @@ Two side conditions make the change unobservable:
   promoted value is **stored back to its slot before every call**,
   internal or external (an internal callee may make an external call),
   **and before every free of the slot**, explicit or at return, so that
-  the bytes of every dead instance are the source's. A loop without calls
+  the bytes of every dead instance are the source's. A write-back is made
+  only where the current instance has been stored on every path from its
+  `alloc`. Where it has been stored on none, its bytes are still the
+  fresh ones in both programs and nothing is written. Where it has been
+  stored on some paths but not others, the slot is not promoted, so a
+  write-back never reads a temporary that the instance has not set. A loop without calls
   keeps the full benefit, and the store at a scope's exit runs once per
   exit. No reload is needed after a call, because nothing can write the
   slot without a pointer. Memory, including the block table and the
@@ -764,8 +790,16 @@ operands are defined outside a loop are hoisted to a new preheader. An
 expression that can fail (a division, a signed overflow) is never
 hoisted: even one executed on every first iteration could fail before an
 event that the source emits first, which `Beh.Improves` does not allow.
-Non-failure is decided syntactically (constant non-zero divisors,
-unsigned arithmetic) or certified by M5's constants. The certificate is the
+Non-failure is about the operands as well as the operator: `Expr.eval`
+fails on an indeterminate operand (`asInt`), and `INT_MIN / -1` fails
+with a non-zero constant divisor. So an expression is hoisted only when
+every operand is certified defined at the preheader (a constant, or a
+temporary whose dominating definition is an operation that yields a
+defined integer whenever it succeeds) and its operator is total on
+every defined integer of its type (unsigned and bitwise arithmetic,
+comparisons, conversions, shifts by a constant in range). A division is
+hoisted only when M5 certifies both operands constant and the quotient
+defined. The certificate is the
 loop's blocks, header and preheader. Induction-variable simplification
 rewrites an address recomputed from the loop counter (`v + 4 * j`) into
 an incremented pointer where the increment stays in bounds of the
@@ -778,8 +812,12 @@ including every block ever allocated, its bytes, and the allocation
 counter (`Mem.envView`). So above the bridge a store may be removed only
 if the same bytes are overwritten before any point where the environment,
 a callee or a contract can run, or the slot's lifetime ends (a call, a
-free, a return), and nothing reads them in between. That is what M8
-covers, with `Opt.MEq`.
+free, a return), and nothing reads them in between. A store has effects
+besides its bytes: one through an ambiguous pointer can fix
+`Mem.ambChoice`, which a later overwrite does not undo and a contract
+can see. So M8 removes only stores to `.slot s` of the current function
+directly, which are never ambiguous and affect only their bytes. That is
+what M8 covers, with `Opt.MEq`.
 
 Removing an unused slot, or splitting an aggregate slot into scalar
 slots, changes the block table that contracts can inspect, and no
@@ -950,12 +988,15 @@ removed to pay for it without a measurement.
 * **Zero fallbacks** (PLAN.md, *Testing* item 7). The driver defaults to
   `-O0` (F3), and the existing intake and differential tests run
   `lean-cc` without a level, so at that level no pass runs and a count of
-  zero would prove nothing. PR 1 therefore adds `-O1` runs of every
-  area of `tests/run.sh` that compiles C with `lean-cc` and expects
-  success (the intake and fixture areas, the ABI harness, the
-  differential seeds, and every later area), and of the corpus script,
-  with `--time-report`. A helper that every such area calls, rather than
-  a list, makes the `-O1` run cover new areas by default. They fail
+  zero would prove nothing. PR 1 therefore puts the `-O1` run and the
+  report check in the shared harnesses, not in `tests/run.sh` alone: the
+  differential driver, the ABI harness, the external-corpus scripts and
+  the corpus script each compile at `-O1` as well, with `--time-report`,
+  whoever calls them. So the nightly workflow's direct invocations (the
+  full seed ranges, the external corpora, the ABI runs) are covered as
+  well as `tests/run.sh`'s quick modes and its intake and fixture areas.
+  A helper that every such harness calls, rather than a list, makes the
+  `-O1` run cover new areas by default. They fail
   unless every unit's report has a record for every pass of the level
   (so a pass that did not run is caught) and the fallback count of every
   pass is zero. "No change" decisions are counted separately and are not
@@ -1023,7 +1064,10 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    into 1a (framework, with an empty pass list and no code change) and
    1b (M1) if the first grows past review size.
 2. **Identity conversions (B1)**, an optional rule after SSA.md's PR 6c
-   (question 2), and **compare-and-branch (B3)**, after 1.
+   (question 2), and **compare-and-branch (B3)**, after 1, with the
+   present `cmov` lowering; its `cmp; jcc` form comes with 4. The 9 %
+   estimate was measured with direct branches, so B3's full benefit is
+   measured after 4, and its row records both.
 3. **SSA of the non-floating temporaries and the value lemma (M2).**
 4. **Direct branches (B2)**: first the cross-repository check, then the
    `TRUSTED` object-model PR, then the sequences.
