@@ -20,12 +20,15 @@ whose listing `listing` gets). The driver links freestanding C
 (`-nostdlib`) statically without PIE (`-static -no-pie`) with its own
 startup code (`Driver.startupAsm`, whose return site is
 `defaultEnvRet`), and C with the host C library against the shared
-library with eager binding (`dynLinkFlags`: `-no-pie -Wl,-z,now`), both
-keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
+library with eager binding (`dynLinkFlags`: `-Wl,-z,now`), a PIE or not
+as gcc's own default gives it (`Driver.hostLinkArgs` adds neither
+`-pie` nor `-no-pie`; a user's `-pie` or `-no-pie` selects the kind,
+also checked),
+both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
 if the image defines it, else the startup symbol (`envRetFor`). A link
-the check cannot read (a user's `-pie`, `-static` with the C library, or
-lazy binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
+the check cannot read (a user's `-static` with the C library, or lazy
+binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
 docs/TRUST.md records this temporary deviation from PLAN.md).
 
 The check also runs on its own, on a file linked by hand, against
@@ -44,8 +47,9 @@ with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
 image against that compiled unit (`CUnit.unitOfObj`: its sections,
 symbols and writable objects), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
-`-I`, `-include`, `-std`, `-w`, wherever they appear) replay the units'
-compilation: every `--c-unit` is elaborated with them, as the driver
+`-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
+`pieArgs`, wherever they appear; without a code-model flag, the host
+gcc's default) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
@@ -106,9 +110,12 @@ static one (`Elf.File.dynamicErrors`, docs/design/LINKING.md,
 here, apart from the link itself (`Driver/Build.lean`): -/
 
 /-- The link flags the check needs of a link against the shared C
-library: no PIE (the model is at the link addresses), eager binding (the
-reader covers only `-z now`) and the relocations kept. -/
-def dynLinkFlags : List String := ["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+library: eager binding (the reader covers only `-z now`) and the
+relocations kept. The kind is gcc's own default with the link's
+options (`Driver.hostLinkArgs`): the check reads a PIE at its link addresses,
+and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
+and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
+def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
 /-- **The environment's return label** of the image `b`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
@@ -236,16 +243,22 @@ def parseForeign (s : String) : Except String ForeignFn :=
 with their operand in the next argument. -/
 def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
 
+/-- The code-model flags `--check-image` takes for its `--c-unit`s, as the
+driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
+the unit is elaborated with (#187's first review). -/
+def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
-one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w` and
+one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
+and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
-    a.startsWith "-std=" || a == "-w" || a == "-pthread"
+    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -258,16 +271,45 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
-for a C file (`CUnit.compileC`). -/
-def emitC (path : String) (args : List String) : IO UInt32 := do
+/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+verified pipeline's assembly
+for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
+(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
+options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
+third review). The output may not be the source nor a header the
+code-model probes read (`isOneOf`). -/
+def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String → List String → IO Bool)
+    (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
-  let out ← match args with
-    | [] => pure none
-    | ["-o", f] => pure (some f)
-    | _ => return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT"
-  match ← CUnit.compileC path with
-  | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
+  let mut out : Option String := none
+  let mut flags : Array String := #[]
+  let mut rest := args
+  while !rest.isEmpty do
+    match rest with
+    | "-o" :: f :: more => out := some f; rest := more
+    | a :: more =>
+      if pieArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+    | [] => rest := []
+  let o ← match Driver.parse flags.toList with
+    | .ok o => pure o
+    | .error e => return ← fail e
+  let (o, reads) ← if o.codegen.pie.isSome then pure (o, []) else do
+    let (n, rs) ← hostPieLevel o
+    pure ({ o with hostPieLevel := n }, rs)
+  -- Not over the source or a header the probes read (#187's twentieth
+  -- review).
+  if let some f := out then
+    if f != "-" then
+      if ← isOneOf f (path :: reads) then
+        return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
+  match ← CUnit.compileC path o with
+  | .ok o =>
+    -- `-o -` is standard output, as the driver's (#187's twenty-first
+    -- review).
+    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
+                    | none => IO.print o.asm.print)
+    return 0
   | .error e => fail e
 
 /-- The foreign functions a `--check-image` run declares: the explicit
@@ -288,11 +330,18 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
-(`CUnit.withReplayCpp`; the driver's `mkTempDir`). -/
-def main (scratch : IO String) (args : List String) : IO UInt32 := do
+(`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
+host gcc's compile default for the frontend options given
+(`Driver.pieLevelOf`, as the driver reads it
+for a compile; #187's sixth review), which a C unit
+given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
+driver compiles it (#187's first review); a unit record carries its
+level. -/
+def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List String))
+    (isOneOf : String → List String → IO Bool) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel isOneOf v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
@@ -333,12 +382,18 @@ def main (scratch : IO String) (args : List String) : IO UInt32 := do
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
+  -- `--emit-unit` writes a registered unit: a C unit would be compiled
+  -- for nothing, its probes' reads unprotected from `-o` (#187's
+  -- twenty-third review).
+  if emit.isSome && !cUnits.isEmpty then
+    return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).

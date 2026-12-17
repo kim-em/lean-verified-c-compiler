@@ -229,11 +229,137 @@ def rejection_ids(text):
     return ids, tagged
 
 
+# lean-cc's own refusals of a C input that lean-c-frontend accepted (a
+# constant it folded that could hide undefined behaviour, a pointer
+# converted to _Bool in a static initialiser, a folded '%'; Driver/
+# Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
+# not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
+# with this summary line. Only these messages, in full, are subset
+# refusals; the driver's other errors (a failed preprocessor probe, a
+# checker that rejects the frontend's output, an internal error, and any
+# other) stay checker errors. A #line name is printed raw, so it may hold
+# any text, a newline included: the rules below are such that no name
+# can make a checker error look like a refusal (each case is in
+# harness_test.py).
+# slice_check gives the driver one C input: its summary is "1 of 1".
+DRIVER_REFUSED = re.compile(r"^lean-cc: 1 of 1 C inputs rejected$")
+# The driver's failure messages for a C input (after `lean-cc: PATH: `),
+# by their fixed start or end (Driver/Frontend.lean; harness_test.py
+# checks the texts).
+FAILURE_STARTS = ("internal compiler error in ", "the frontend's preprocessor probe failed: ")
+FAILURE_ENDS = ("; this is a bug in lean-c-frontend", "; this is a bug in lean-cc's intake",
+                " (a bug in lean-cc: this error branch is unreachable for units in the slice, "
+                "docs/COMPLETENESS.md)")
+# The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
+# prints them). Those located at the input's path, as given to lean-cc:
+OVERFLOW_MSG = ("a constant expression overflows (C11 6.6p4); "
+                "the frontend folded it, so it is outside the verified subset")
+OVERFLOW_SYS = re.compile(
+    r"a constant expression overflows \(C11 6\.6p4\)( at .*:\d+(:\d+)?)?; the frontend folded it, "
+    r"so it is outside the verified subset \(checked in system headers too\)")
+INCOMPLETE = re.compile(
+    r"the check for overflowing constant expressions \(C11 6\.6p4\) could not be completed: "
+    r"the program depends on the leniency the frontend gives system headers, and elaborated "
+    r"without it, it is rejected \(.*\); outside the verified subset")
+# Those located at a source position, FILE:L or FILE:L:C:
+FOLDED_REM_MSG = (
+    "a '%' (or '%=') that the program does not evaluate at run time is outside the verified "
+    "subset: lean-cc conservatively refuses every one the frontend folds in a constant "
+    "expression, rather than depend on how completely its fold checks for undefined behaviour "
+    "(C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is "
+    "discarded")
+BOOL_INIT_MSG = (
+    "this token of the initialiser of an integer, structure or union object with static storage "
+    "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
+    "(C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside "
+    "the verified subset (a _Bool's static initialiser may have only integer and character "
+    "constants and operators, another integer object's no identifier and no _Bool or typeof "
+    "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
+    "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
+    "typedef name of _Bool)")
+POSITION = re.compile(r".*:\d+(:\d+)?")
+# The frontend's warnings and notes, which it prints before the driver's
+# verdict on the unit.
+NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
+
+
+def driver_failed(err, path=None):
+    """Is one of lean-cc's `lean-cc: PATH: ` lines, other than a whole
+    subset refusal, one of the driver's failure messages (FAILURE_STARTS,
+    FAILURE_ENDS)? A diagnostic merely quoting such words is not. Then the
+    run is a checker error, whatever diagnostics it quotes (a failed
+    preprocessor probe's message may be a `file:line:col: error:` one)."""
+    text = err.decode(errors="replace") if isinstance(err, bytes) else err
+    for l in text.split("\n"):
+        # The driver locates its failures at the input's path; a line
+        # at any other location (a #line name may start "lean-cc: ") is
+        # a diagnostic, and a whole subset refusal is no failure.
+        if not l.startswith("lean-cc: ") or subset_reason(l, path):
+            continue
+        msg = l[len("lean-cc: "):]
+        if path:
+            if not msg.startswith(path + ": "):
+                continue
+            msg = msg[len(path) + 2:]
+        if msg.startswith(FAILURE_STARTS) or msg.endswith(FAILURE_ENDS):
+            return True
+    return False
+
+
+def subset_reason(line, path):
+    """Is LINE, in full, one of lean-cc's subset refusals of the input
+    PATH? `lean-cc: PATH: ` and one of the overflow messages, or
+    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
+    or _Bool-initialiser message, to the end of the line."""
+    if not line.startswith("lean-cc: "):
+        return False
+    rest = line[len("lean-cc: "):]
+    if path and rest.startswith(path + ": "):
+        msg = rest[len(path) + 2:]
+        if (msg == OVERFLOW_MSG or OVERFLOW_SYS.fullmatch(msg)
+                or INCOMPLETE.fullmatch(msg)):
+            return True
+    # FILE may be a #line name, but one holding ": " fails closed: every
+    # other driver message starts `lean-cc: X: `, so its own text, with
+    # a #line name it quotes, could otherwise pass for FILE.
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+        loc = rest[:-len(m) - 2]
+        if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
+            return True
+    return False
+
+
+def is_driver_refusal(st, err, path=None):
+    """Exit 1; the frontend's warnings and notes, if any; then one line, a
+    subset refusal of PATH (`subset_reason`; the driver stops at a unit's
+    first refusal); and last the driver's summary of rejected C inputs:
+    lean-cc refused the input on purpose, not on a failure of its own or
+    of a tool it runs.
+
+    Fail closed on a #line name holding a newline: after the first
+    `lean-cc: ` line only the summary may follow, so the rest of a split
+    message (a checker error whose diagnostic quotes the name) is never
+    taken for a warning. The lines before it are the frontend's own, and
+    may quote any words."""
+    text = err.decode(errors="replace") if isinstance(err, bytes) else err
+    # Split on newlines only: a file name may hold \v, \f or U+2028,
+    # which splitlines would treat as line breaks.
+    lines = [l for l in text.split("\n") if l.strip()]
+    if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
+        return False
+    body = lines[:-1]
+    first = next((i for i, l in enumerate(body) if l.startswith("lean-cc: ")), len(body))
+    if not all(NONFATAL.match(l) for l in body[:first]):
+        return False
+    return first == len(body) - 1 and subset_reason(body[first], path)
+
+
 def slice_check(argv, path, timeout=120, exempt=()):
     """(verdict, diagnostics) of one file under the real slice check.
     verdict is "in" (exit 0), "out" (exit 1 with at least one
     `file:line:col: error:` diagnostic: the frontend or the slice check
-    rejects the source), or "error" for anything else: a launch failure,
+    rejects the source; or lean-cc's own refusal, `is_driver_refusal`),
+    or "error" for anything else: a launch failure,
     a timeout, a death by signal, another status, or a failure without a
     diagnostic. A checker error is never a rejection, so it cannot
     silently remove a program from a run. A rejection whose every reason
@@ -242,6 +368,8 @@ def slice_check(argv, path, timeout=120, exempt=()):
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
+    if driver_failed(err, path):
+        return "error", msg
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the
         # slice, such as the ABI harness's stack arguments, Bounds's
@@ -249,6 +377,8 @@ def slice_check(argv, path, timeout=120, exempt=()):
         ids, tagged = rejection_ids(err.decode(errors="replace"))
         if exempt and tagged and ids and ids <= set(exempt):
             return "in", msg
+        return "out", msg
+    if is_driver_refusal(st, err, path):
         return "out", msg
     return "error", f"slice checker failed (status {st}): {msg}"
 

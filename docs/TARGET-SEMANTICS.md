@@ -1367,7 +1367,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects. A PIE given
   to `lean-cc --check-image` is checked at its link addresses and the
   result carried to every load bias (`PieTransfer.checkFile_nil_at`,
-  docs/design/CODE-MODELS.md). The driver's own links do not reach that
-  check yet: it skips the post-link check of a `-pie` link, and refuses
-  one under `-fvcc-require-image-check`, until the driver PR of the
-  series (#169's twenty-third review).
+  docs/design/CODE-MODELS.md). For a hosted link within the check's
+  scope, the driver's post-link check reads either kind, a PIE
+  included; a link outside it (`Driver.uncheckedReason`: lazy binding,
+  `-static`, …) is not checked, gets a note, and is refused under
+  `-fvcc-require-image-check` (docs/DRIVER.md; #169's twenty-third and
+  #187's twelfth reviews).

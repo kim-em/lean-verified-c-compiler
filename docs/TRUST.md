@@ -178,7 +178,7 @@ itself, these packages and the toolchain (an allowlist of owners).
 `ImageCheck.lean`, `ImageUnits.lean`; *The linked-image check in the
 driver* below) is trusted executable code that the driver runs on the
 links of executables with C compiled by lean-cc that are in its scope
-(*Which links get the check*, below: not, for example, a PIE, and under
+(*Which links get the check*, below: not, for example, a static glibc, and under
 `-fvcc-require-image-check` the others are refused), not a definition
 the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
@@ -1666,11 +1666,11 @@ at its link addresses, together with the reader's PIE rules
 **Which links get the check** (a summary of the rest of this section):
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
-its inputs: freestanding (`-nostdlib`) or with the host C library,
-non-PIE, eager binding. A partial link (`-r`) makes an object, not an
-executable, and is checked when it is linked into one. Not checked, and
-said so on standard error, never silently: a PIE (`-pie`), a static
-glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
+its inputs: freestanding (`-nostdlib`) or with the host C library, a PIE
+or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
+makes an object, not an executable, and is checked when it is linked
+into one. Not checked, and said so on standard error, never silently: a
+static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
 includes none of the recorded units, or units with no code or data.
 `-fvcc-require-image-check` refuses each of these (before the link
@@ -1688,11 +1688,14 @@ interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
 (`Driver.startupAsm`: `_start` calls `main`, whose return site is
 `__vcc_env_ret`, and exits with its result), and a **link with the host
-C library** (the default), which the driver links non-PIE against the
-shared C library with eager binding and the relocations kept
-(`Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`: `-no-pie -Wl,-z,now
--Wl,--emit-relocs`; the environment's return label is then `_start`,
-`CheckImage.envRetFor`; *The dynamic loader* above).
+C library** (the default), which the driver links against the shared C
+library with eager binding and the relocations kept, a PIE or not as
+gcc links by default or as the user's `-pie` or `-no-pie` asks
+(`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
+-Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
+check reads the kind from the image's ELF type, either checked; the environment's
+return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
+loader* and *Position-independent executables* above).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
@@ -1755,24 +1758,26 @@ auxiliary linker output may alias it, and a link to `/dev/null` is
 checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
-outside the check's scope (`Driver.uncheckedReason`): a **PIE** (the
-user's `-pie`), a **static glibc** (`-static`: IFUNC, TLS and IRELATIVE
-relocations, which the reader refuses) and **lazy binding** (the user's
-`-z lazy`, as `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each
-decided on the effective options of the link the driver runs, in link
-order (`Driver.effectivePie`, `Driver.effectiveLazy`): the last of `-pie`
-and `-no-pie` wins, and the last of the linker's `-z lazy` and `-z now`
+outside the check's scope (`Driver.uncheckedReason`): a **static
+glibc** (`-static`: IFUNC, TLS and IRELATIVE relocations, which the
+reader refuses) and **lazy binding** (the user's `-z lazy`, as
+`-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
+effective options of the link the driver runs, in link order
+(`Driver.effectiveLazy`): the last of the linker's `-z lazy` and `-z now`
 (GCC passes the driver's own `-z KEYWORD` before every `-Wl,` word, so
 the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
-`-fvcc-require-image-check` refuses such a link before anything runs.
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs (under the compile default, after the code-model probes,
+which write no output of the build, only private dependency files in
+the driver's scratch directory; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
-build fails, it does not pass unchecked. A PIE is not: the reader and
-the check accept a supported PIE, and `lean-cc --check-image` checks one
-by hand; only the driver's own post-link check still skips an explicit
-`-pie` link, until the driver PR.)
+build fails, it does not pass unchecked. A PIE is not missed: the
+reader and the check accept a supported PIE, and the driver's post-link
+check reads one, from an explicit `-pie` or the host's default, before
+it publishes the image.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
 archive of them, assembly made by `lean-cc -S`) and linked in a later

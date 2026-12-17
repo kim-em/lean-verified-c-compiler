@@ -60,6 +60,7 @@ theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.R
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | unary => exact hv.2.2.1 _ rfl
   | fneg hf hneg =>
     rw [hka] at hf; cases hf
@@ -89,6 +90,7 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | arith _ hnc' => exact hnc hnc'
       | farith _ hnc' => exact hnc hnc'
 
@@ -103,6 +105,7 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith => exact hx.2.2.1 _ rfl
   | farith hf _ hfa =>
     rw [hka] at hf; cases hf
@@ -134,6 +137,7 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | cmpFlt _ hnc' => exact hnc hnc'
       | cmpInt _ hnc' => exact hnc hnc'
       | ptrEq _ hnc' => exact hnc hnc'
@@ -151,6 +155,7 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt hf _ ht =>
     rw [hck] at hf; cases hf
     exact h ⟨_, _, .set (by simp only [Expr.eval, hx.1, hy.1, cmpOf_op, ht]; rfl)⟩
@@ -187,6 +192,7 @@ theorem step_itof {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
       · obtain ⟨r', m'', hred⟩ := hc
         have hred' := hred
         cases hred with
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | conv hc =>
           rw [he, hfk] at hc
           cases hc with
@@ -221,6 +227,7 @@ theorem step_itof_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
     cases hred with
     | conv hc => rw [he, hfk] at hc; cases hc <;> simp_all
     | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-- **A floating value to an integer type**: the lowered `ftoi` is C's
@@ -249,6 +256,7 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
     · obtain ⟨r', m'', hred⟩ := hc
       have hred' := hred
       cases hred with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         rw [hk₂] at hc
         cases hc with
@@ -284,6 +292,7 @@ theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     rw [hk₂] at hc
     cases hc with
@@ -318,6 +327,7 @@ theorem step_fconv {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType}
     by_cases hc : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv ck e cf fe) ty [.val xv fp]) m r' m''
     · obtain ⟨r', m'', hred⟩ := hc
       cases hred with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         cases hc with
         | fltToFlt hk' hsrc hf₁ hdst hf₂ hfc' =>
@@ -350,6 +360,7 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     cases hc with
     | fltToFlt hk' hsrc hf₁ hdst hf₂ hfc' =>

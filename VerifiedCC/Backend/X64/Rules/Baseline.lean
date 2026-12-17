@@ -357,51 +357,51 @@ theorem baselineFor_covers (s : TSig) : (baselineFor s).pat.covers s = true := b
 /-- A direct call: the arguments into registers, then `call`. -/
 def callDirectRule (r : Option Sty) : FixedRule (.callDirect r) where
   name := "call"
-  lower := fun T (dst, f, args) =>
-    let (ia, rs, _) := selArgs T args 0
-    ia ++ [.call f rs (selDst dst)]
+  lower := fun T (dst, f, args) k =>
+    let (ia, rs, k₁) := selArgs T args k
+    (ia ++ [.call f rs (selDst dst)], k₁)
 
 /-- An indirect call: the callee pointer into a register, then the
 arguments, then `callInd`. -/
 def callIndRule (r : Option Sty) : FixedRule (.callInd r) where
   name := "callInd"
-  lower := fun T (dst, p, args) =>
-    let (ip, rp, k₁) := toReg (T _ p 0)
-    let (ia, rs, _) := selArgs T args k₁
-    ip ++ ia ++ [.callInd rp rs (selDst dst)]
+  lower := fun T (dst, p, args) k =>
+    let (ip, rp, k₁) := toReg (T _ p k)
+    let (ia, rs, k₂) := selArgs T args k₁
+    (ip ++ ia ++ [.callInd rp rs (selDst dst)], k₂)
 
 /-- Slot lifetimes have no code. -/
-def allocRule : FixedRule .alloc := { name := "alloc", lower := fun _ _ => [] }
+def allocRule : FixedRule .alloc := { name := "alloc", lower := fun _ _ k => ([], k) }
 
-def freeRule : FixedRule .free := { name := "free", lower := fun _ _ => [] }
+def freeRule : FixedRule .free := { name := "free", lower := fun _ _ k => ([], k) }
 
 /-- A jump: its arguments into registers first. -/
 def jumpRule : FixedRule .jump where
   name := "jump"
-  lower := fun T e =>
-    let (is, e', _) := selEdge T e 0
-    (is, .jmp e')
+  lower := fun T e k =>
+    let (is, e', k₁) := selEdge T e k
+    ((is, .jmp e'), k₁)
 
 /-- A branch on an integer: the condition into a register, then each
 edge's arguments, then `br ne` against 0. -/
 def branchRule (w : Bits) (s : Bool) : FixedRule (.branch w s) where
   name := "branch"
-  lower := fun T (c, t, f) =>
-    let (ic, rc, k₁) := toReg (T _ c 0)
+  lower := fun T (c, t, f) k =>
+    let (ic, rc, k₁) := toReg (T _ c k)
     let (it, et, k₂) := selEdge T t k₁
-    let (iF, ef, _) := selEdge T f k₂
-    (ic ++ it ++ iF, .br w .ne rc (.imm 0) et ef)
+    let (iF, ef, k₃) := selEdge T f k₂
+    ((ic ++ it ++ iF, .br w .ne rc (.imm 0) et ef), k₃)
 
-def retNoneRule : FixedRule (.ret none) := { name := "ret", lower := fun _ _ => ([], .ret none) }
+def retNoneRule : FixedRule (.ret none) := { name := "ret", lower := fun _ _ k => (([], .ret none), k) }
 
 /-- A return of a value: the value into a register. -/
 def retRule (t : Sty) : FixedRule (.ret (some t)) where
   name := "ret"
-  lower := fun T e =>
-    let (is, r, _) := toReg (T t e 0)
-    (is, .ret (some (Mx.width t, r)))
+  lower := fun T e k =>
+    let (is, r, k₁) := toReg (T t e k)
+    ((is, .ret (some (Mx.width t, r))), k₁)
 
-def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ => ([], .trap) }
+def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ k => (([], .trap), k) }
 
 /-- The fixed rule of a signature. -/
 def fixedFor : (s : FSig) → FixedRule s

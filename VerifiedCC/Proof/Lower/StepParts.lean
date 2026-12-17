@@ -34,8 +34,8 @@ equals it but for `extDefs` (`MemEq`), which no instruction reads.
 
 The head shapes are indexed by the flag of the lowering (`CondHeadAt`,
 `PtrConvHeadAt`, `OvfHeadAt`, `CopyHeadAt`), for the decomposition at
-either flag (`MRAt.decomp`); `HeadSteps` and the parts take the
-instances without it (`CondHead`, …).
+either flag (`MRAt.decomp`); the head parts (`cond`, `ptrConv`, `ovf`,
+`copy`) are at either flag (`HeadStepsAt`), the stuck parts flag-free.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -306,13 +306,13 @@ structure StepParts : Prop where
     FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- The own code of `&&`, `||`, `?:`. -/
-  cond : HeadSteps CondHead
+  cond : ∀ fl, HeadStepsAt fl (fun X G ρ m => CondHeadAt X G ρ m fl)
   /-- The offset conversion and negation of pointer arithmetic. -/
-  ptrConv : HeadSteps PtrConvHead
+  ptrConv : ∀ fl, HeadStepsAt fl (fun X G ρ m => PtrConvHeadAt X G ρ m fl)
   /-- The `set`s and the store of the overflow-checking builtins. -/
-  ovf : HeadSteps OvfHead
+  ovf : ∀ fl, HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl)
   /-- The `copy` of `__builtin_memcpy`. -/
-  copy : HeadSteps CopyHead
+  copy : ∀ fl, HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl)
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →

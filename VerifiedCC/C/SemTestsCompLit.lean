@@ -313,6 +313,7 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
         [.seqd (litN ⟨[stB b]⟩) int2Ty fp.settle (.src b), op1 int2Ty, op1 int2Ty]) ∧
       m' = litMem := by
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ hst =>
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨.inl rfl, rfl⟩
@@ -343,6 +344,8 @@ theorem lit_write_waits (a b : Ast.Expr) (v : Val) (fp : Footprint) (r' : RExpr)
     r' = .op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, .val v []] ∧
       m' = litMem := by
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
+  | compoundDrop hl => simp [compoundLhs, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ hst hsl =>
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
@@ -363,6 +366,8 @@ theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExp
     (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, .val u [], .val v []]) litMem r' m') :
     r' = .op (litN ⟨[stB b]⟩) int2Ty [.val .void (fp ++ [⟨true, 0, 0, 4, true, false, false⟩]), .val v []] := by
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
+  | compoundDrop hl => simp [compoundLhs, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | @litPickBF x steps hs ty fp m lv path e off bf i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | litStore hb hl hs hsub hacc =>
@@ -672,6 +677,7 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     ¬ ∃ r' m', Red (XL ptTy) (.op (litN #[.store #[] e]) ptTy [.val .void [], op1 ptTy]) (litMem) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i hl hst _ hal hsub hv =>
     have el : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [el] at hl; cases hl
@@ -820,6 +826,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
   rintro ⟨r', m', h⟩
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i hl hst _ hal hsub hv =>
     rw [el] at hl; cases hl
     rcases i with _ | i <;> simp at hst
@@ -860,6 +867,7 @@ theorem lit_packed_zero_stuck :
       some (1, intTy) := rfl
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i _ hst => rcases i with _ | i <;> simp at hst
   | litZero hb hl hs hsub _ _ _ _ _ _ ha =>
     rw [el] at hl; cases hl
@@ -901,6 +909,7 @@ theorem lit_packed_wstring_stuck :
       some (1, int2Ty) := rfl
   have el : (XV pkwTy).act.localVar litName = some { lvOf pkwTy with align := 1 } := rfl
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i _ hst => rcases i with _ | i <;> simp at hst
   | litZero _ _ hs => simp at hs
   | litZeroAgg _ _ hs => simp at hs
@@ -1379,6 +1388,7 @@ theorem lit_void_store_ub :
     (fun ⟨_, hi⟩ => by cases hi with | mk _ _ he => cases he) slots_nil, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | @litPickBF x steps hs ty fp m lv path e off bf i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | litStore _ hl hst hs ha _ hi =>
@@ -1404,6 +1414,7 @@ theorem lit_volatile_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i hl hst _ _ hsub hv =>
     have e : (XL volIntTy).act.localVar litName = some (lvOf volIntTy) := rfl
     rw [e] at hl; cases hl
@@ -1453,7 +1464,21 @@ theorem stmt_expr_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     Step LS E log (.expr (.op plusNode intTy [seSrc #[sx] (some three), .val (.int 1) []]) c k a stk m) none
       (.stmt .null (.seq [sx]
         (.stmtExpr [] (some three) [sx] (.op plusNode intTy [.hole [], .val (.int 1) []]) c k)) a stk m) :=
-  .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil
+  .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil rfl
+
+/-- **Not entered with a read-modify-write in progress** (C17
+6.5.2.4p2, 6.5.16.2p3, as for a call): `({ s; 3; }) + x++` with `x++`'s
+store pending (`PendStore.rmw`) has `RExpr.rmwOpen`, so
+`Step.stmtExprS` does not apply; the store is made first. -/
+theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (st : PendStore) (hst : st.rmw = true) (ev : Option Event) (s : State)
+    (h : Step LS E log
+      (.expr (.op plusNode intTy [seSrc #[sx] (some three), .pend st (.val (.int 1) [])]) c k a stk m) ev s) :
+    ∀ body bs v b e' c' k' a' m', s ≠ .stmt .null (.seq body (.stmtExpr bs v b e' c' k')) a' stk m' := by
+  intro body bs v b e' c' k' a' m' he
+  subst he
+  cases h with
+  | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
 def mI (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
@@ -1477,7 +1502,7 @@ theorem stmt_expr_local (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
         (.expr (.op plusNode intTy [.val (.int 2) [], .val (.int 1) []]) c k a' stk (m'.freeAll [m.next])) ∧
         ∀ blk, (m'.freeAll [m.next]).blocks m.next = some blk → blk.alive = false := by
   intro e a' k'
-  refine ⟨.stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) (.cons (lv := iLv) rfl rfl hc .nil),
+  refine ⟨.stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) (.cons (lv := iLv) rfl rfl hc .nil) rfl,
     by simp [a', Act.bind], fun fp m' => ⟨.stmtExprVal (.kid (i := 0) rfl .here), ?_⟩⟩
   intro blk hb
   cases h : m'.blocks m.next with
@@ -1696,7 +1721,7 @@ theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     Step LS E log (.expr (.op plusNode intTy [.src (.mk (.stmtExpr #["big"] #[] none) intTy .rvalue default),
         .val (.int 1) []]) c k actBig stk m) none .wrong :=
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
-    (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m)
+    (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
 /-- `({ { char big[2^47]; L: s; } goto L; })`: the `goto` to the label
 inside the statement expression enters the block of `big`, which cannot

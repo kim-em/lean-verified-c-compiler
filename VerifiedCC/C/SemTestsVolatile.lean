@@ -146,8 +146,10 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
 asks a non-volatile lvalue) has a step for it, so it cannot happen
 without its event. -/
 theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ vload (mem) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load hv => revert hv; decide
   | loadNullptr hv => revert hv; decide
   | loadAgg hv => revert hv; decide
@@ -157,8 +159,11 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
 store without its event (`VolStep.store`, `vol_store_event`). -/
 theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem) :
     ¬ Red ⟨L, a⟩ (vstore v fp) (mem) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign hv => revert hv; decide
   | assignNullptr hv => revert hv; decide
   | assignAgg hv => revert hv; decide
@@ -620,6 +625,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
   | here => subst hr; simp [RExpr.touched]
   | kid hk _ ih => have := touched_get_le _ _ _ hk; have := ih hr; simp [RExpr.touched]; omega
   | seqd _ ih => have := ih hr; simp [RExpr.touched]; omega
+  | pend _ ih => have := ih hr; simp [RExpr.touched]; omega
 
 /-- An expression that has made at most one access has no unsequenced
 conflict. -/

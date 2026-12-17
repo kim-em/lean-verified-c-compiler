@@ -144,6 +144,7 @@ theorem ovfp_no_store (m m' : Mem) (r : RExpr) :
       r = .val (.int 1) [] ∧ m' = m := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflowP _ => exact ⟨rfl, rfl⟩
 
 /-- `__builtin_add_overflow_p(i++, i, 0)` is undefined (C17 6.5p2): the
@@ -154,6 +155,7 @@ theorem ovfp_conflict_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflowP hnc => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
 /-- `c` is not evaluated: the builtin unfolds to `a` and `b` only. A `c`
@@ -617,6 +619,7 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
   refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fltBuiltin hb _ hp =>
     cases hb
     simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
@@ -647,6 +650,7 @@ theorem sqrt_step (m : Mem) :
     .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | fltBuiltin hb _ hp =>
       cases hb
       simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
@@ -659,6 +663,7 @@ theorem sqrt_step (m : Mem) :
       exact ⟨congrArg (fun b => RExpr.val (.f64 b) []) (hp.1 hn), rfl⟩
   · rintro ⟨r, m', h⟩
     cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | fltBuiltin hb hd _ => exact absurd (hd rfl) (by decide +kernel)
   · rintro ⟨-, h⟩; simp [NodeInSlice, fltbN, bitWidthOk] at h
   · rintro (⟨⟨-, h⟩, -⟩ | h)
@@ -682,7 +687,7 @@ theorem sqrt_indet_ub (m : Mem) :
       RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.mixed []) []]) m ∧
       ¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val .undef []]) m r m' :=
   ⟨.inr (.sqrtOperand fun _ h => by cases h), .inr (.sqrtOperand fun _ h => by cases h),
-    fun ⟨_, _, h⟩ => by cases h⟩
+    fun ⟨_, _, h⟩ => by cases h with | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)⟩
 
 /-- An indeterminate operand of `fabs` has no step: the redex is in the
 slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
@@ -691,7 +696,8 @@ theorem fltb_indet_ub (m : Mem) :
       ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
-  cases h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
