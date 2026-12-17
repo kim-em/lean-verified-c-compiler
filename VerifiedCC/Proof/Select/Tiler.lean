@@ -473,18 +473,18 @@ theorem regsHold_instr {fa : Cfg.FAct} {i : IR.Instr} {temps : FTemps} {ρ₀ ρ
 runs to the same memory, with the registers holding the new temporaries. -/
 theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : Legal i) {temps : FTemps} {m' : FMem}
-    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
-    ∃ ρ', execs P FL R a m (tileInstr opt i) = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
+    ∃ ρ', execs P FL R a m (tileInstr opt i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   unfold tileInstr
   split
   · rename_i s hsig
     dsimp only
     generalize ipick opt i s hsig = p
     have hrun := tileHoles_ok (P := P) (R := R) (ET opt) p.m.holes (fun _ _ => tilerOK opt _)
-      (matchI_defined p.hmatch hs.1 hi) (m := m) h 0
+      (matchI_defined p.hmatch hs.1 hi) (m := m) h k
     have hshape := tileHoles_shape (ET opt) p.m.holes (fun _ _ _ e k _ =>
-      selExpr_shape opt _ e (Nat.lt_succ_self _) k) 0
-    obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes 0 = x := ⟨_, rfl⟩
+      selExpr_shape opt _ e (Nat.lt_succ_self _) k) k
+    obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes k = x := ⟨_, rfl⟩
     rw [hx] at hshape hrun ⊢
     obtain ⟨hsh, -⟩ := hshape
     obtain ⟨ρ₁, he₁, hf₁, -, hh₁⟩ := hrun
@@ -505,15 +505,15 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
 /-- Every instruction other than a call: the flat result is the tile's. -/
 theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : Legal i) {temps : FTemps} {m' : FMem}
-    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
-    ∃ ρ', execs P FL R a m (selInstr opt i) = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
+    ∃ ρ', execs P FL R a m (selInstr opt i k).1 = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | call => simp [Cfg.FAct.instr] at hi
-  | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]; exact tileInstr_flat opt h _ hs hi
+  | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]; exact tileInstr_flat opt h _ hs hi k
 
 /-- A straight-line instruction's tile is never empty. -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
-    (hff : instrFltFree i = true) : tileInstr opt i ≠ [] := by
+    (hff : instrFltFree i = true) (k : Nat) : (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
   · rename_i s hsig
@@ -531,7 +531,8 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
 
 /-- The code of an instruction with no floating operation is never
 empty (a refused one has none). -/
-theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hff : instrFltFree i = true) : selInstr opt i ≠ [] := by
+theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hff : instrFltFree i = true) (k : Nat) :
+    (selInstr opt i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
     have hr : sig.ret.all (!·.isFlt) = true := by
@@ -540,6 +541,6 @@ theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hff : instrFltFree i =
     · rw [selInstr_direct _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
     · rw [selInstr_indirect _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) hff
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) hff k
 
 end VerifiedCC.Backend.X64.Select

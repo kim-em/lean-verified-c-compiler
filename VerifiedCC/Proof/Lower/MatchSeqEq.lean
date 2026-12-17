@@ -47,6 +47,7 @@ theorem seqEq_flat {e e' : C.RExpr} (h : SeqEq e e') (hf : Flat e) : e' = e := b
   cases h with
   | op hs => rw [seqEqL_leafy hs hf]
   | seqd => simp [Flat, Leafy] at hf
+  | pend => simp [Flat, Leafy] at hf
   | _ => rfl
 
 theorem seqEq_opL {n ty ks e'} (h : SeqEq (.op n ty ks) e') : ∃ ks', e' = .op n ty ks' ∧ SeqEqL ks ks' := by

@@ -165,6 +165,7 @@ inductive TRAt (Y : Typed.Ctx) (fl : Bool) : C.RExpr → Prop
   | hole {fp} : TRAt Y fl (.hole fp)
   | op {n ty kids} : (∃ c l, SrcTAt Y fl (.mk n ty c l)) → (∀ k ∈ kids, TRAt Y fl k) → TRAt Y fl (.op n ty kids)
   | seqd {n ty fp r} : (∃ c l, SrcTAt Y fl (.mk n ty c l)) → TRAt Y fl r → TRAt Y fl (.seqd n ty fp r)
+  | pend {st r} : (∀ e₀, r ≠ .src e₀) → TRAt Y fl r → TRAt Y fl (.pend st r)
 
 /-- The typing facts without the flag. -/
 abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y false
@@ -301,19 +302,34 @@ theorem valR_ptr {p : Expr .ptr} {q : C.Ptr} (h : p.eval G ρ = some (.ptr q)) :
 
 theorem cu_arrayDecay {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv .arrayDecay e cf fe) ty)
     (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.conv .arrayDecay e cf fe) ty [k]) m (some ⟨.ptr, p⟩) :=
-  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+  CU.node1L hn hk fun _ _ _ _ hq hr => by
+    cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | defer hs => cases hs
+    | _ => exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
 
 theorem cu_funDecay {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv .functionDecay e cf fe) ty)
     (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.conv .functionDecay e cf fe) ty [k]) m (some ⟨.ptr, p⟩) :=
-  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+  CU.node1L hn hk fun _ _ _ _ hq hr => by
+    cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | defer hs => cases hs
+    | _ => exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
 
 theorem cu_addrOf {e ty k p} (hn : C.NodeInSlice L.target (.addrOf e) ty)
     (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.addrOf e) ty [k]) m (some ⟨.ptr, p⟩) :=
-  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+  CU.node1L hn hk fun _ _ _ _ hq hr => by
+    cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | defer hs => cases hs
+    | _ => exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
 
 theorem cu_deref {sb : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.deref e sb) ty)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) : CUL L a G ρ (.op (.deref e sb) ty [k]) m p :=
-  CUL.node1 hn hk fun _ _ _ _ hv hr => by cases hr; exact ⟨rfl, _, _, rfl, hv.1⟩
+  CUL.node1 hn hk fun _ _ _ _ hv hr => by
+    cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | _ => exact ⟨rfl, _, _, rfl, hv.1⟩
 
 /-- No enumerated-floating conversion (`C.Red.convEnumFlt`) is to an
 integer or a pointer type. -/
@@ -328,6 +344,7 @@ theorem cu_toVoid {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.co
     (hk : CU L a G ρ k m r₁) : CU L a G ρ (.op (.conv .toVoid e cf fe) ty [k]) m none :=
   CU.node1 hn hk fun _ _ _ _ _ hr => by
     cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, rfl⟩ | simp_all
     | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
@@ -343,6 +360,7 @@ theorem cu_nullPtr {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.c
     | some ⟨.flt _, _⟩, hv => exact hv.2.1
   refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     cases hc with
     | nullInt => exact ⟨rfl, _, _, rfl, rfl, fun z h => by cases h⟩
@@ -355,6 +373,7 @@ theorem cu_nullKeep {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.con
     CU L a G ρ (.op (.conv .nullToPointer e cf fe) ty [k]) m (some ⟨.ptr, p⟩) :=
   CU.node1 hn hk fun _ _ _ _ hv hr => by
     cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc =>
       cases hc with
       | nullInt => exact absurd rfl (hv.2 0)
@@ -367,6 +386,7 @@ theorem cu_ptrPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv 
     CU L a G ρ (.op (.conv .pointerToPointer e cf fe) ty [k]) m (some ⟨.ptr, p⟩) :=
   CU.node1 hn hk fun _ _ _ _ hv hr => by
     cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc =>
       cases hc with
       | ptrToPtr => exact ⟨rfl, _, _, rfl, hv⟩
@@ -398,6 +418,7 @@ theorem cu_castPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv
   CU.node1 hn hk fun _ _ _ _ hv hr => by
     obtain ⟨q, hq⟩ := hq
     cases hr with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc =>
       cases hc with
       | castPtr => exact ⟨rfl, _, _, rfl, hv⟩
@@ -616,7 +637,9 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .unreachable (nm := nm) (fe := fe), _, _, _ => by
     have hk : C.kidsOf (.builtin .unreachable ⟨[]⟩ nm fe) = some [] := rfl
     exact unfold_cu hk
-      (.inr ⟨fun x => x, _, _, IsCtx.id, .refl, .inl ⟨⟨by simp, trivial⟩, fun ⟨_, _, h⟩ => by cases h⟩⟩)
+      (.inr ⟨fun x => x, _, _, IsCtx.id, .refl, .inl ⟨⟨by simp, trivial⟩, fun ⟨_, _, h⟩ => by
+        cases h with
+        | pendLift _ hi => simp at hi⟩⟩)
   | _, _, _, _, _, _, .fconst32 hs, _, _, _ => fconst_cu hA.LT hA.T hs rfl
   | _, _, _, _, _, _, .fconst64 hs, _, _, _ => fconst_cu hA.LT hA.T hs rfl
   | _, _, _, _, _, _, .fltConv .., hc, _, _ | _, _, _, _, _, _, .fneg .., hc, _, _
@@ -675,6 +698,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf | fltToWide _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
         | _ => rcases hkk with h | h <;> cases h
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | convEnumFlt _ hs =>
         cases t with
         | int k₂ => rw [show (QualType.mk (CType.int k₂) qs wr).ty = .int k₂ from rfl, enumFltConvTys_int] at hs; cases hs

@@ -59,6 +59,7 @@ import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
@@ -247,6 +248,7 @@ import VerifiedCC.Proof.Ssa.Construct
 import VerifiedCC.Proof.Ssa.Correct
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Ssa.Fresh
+import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -264,6 +266,8 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
+import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -345,6 +349,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.ScopeTests
+import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv
 import VerifiedCC.Bridge.Correct
@@ -392,6 +397,9 @@ import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
 import VerifiedCC.Sem.MatchTests
+-- Linkage attributes and inline-only definitions (semantics first).
+import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
@@ -413,3 +421,4 @@ import VerifiedCC.Proof.Destruct.Keep
 import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
+import VerifiedCC.C.SemTestsEvalOrder

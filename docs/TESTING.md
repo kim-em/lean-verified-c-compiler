@@ -112,7 +112,39 @@ from then on:
 
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
-may contain spaces). The startup probe's out-of-slice program must be
+may contain spaces), or exits 1 with lean-cc's own refusal. A refusal is
+the frontend's warnings and notes, if any, then exactly one
+`lean-cc: LOCATION: MESSAGE` line (the driver stops at a unit's first
+refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
+harness gives the checker one C input). The line
+must be one of the driver's subset refusals, compared in full with its
+text in `Driver/Frontend.lean` (`harness.subset_reason`). These are
+refusals of units that lean-c-frontend accepted (`frontendSlice`), and
+the driver does not print them as diagnostics:
+- an overflowing constant, or an overflow check that could not be
+  completed, located at the input's path;
+- a folded `%`, or a pointer that may be converted to `_Bool` in a
+  static initialiser, located at `FILE:L` or `FILE:L:C`.
+
+The diagnostic rule comes first, unchanged from before: any
+`file:line:col: error:` line with exit 1 is a rejection, whoever printed
+it, unless the run is a driver failure (below). The refusal rule
+applies only to runs without such a line. In that rule, whatever a path
+or a `#line` name holds, it cannot turn a failure into a rejection. lean-cc prints `#line` names raw, so they may contain any
+text, newlines included. Where a name could make the output ambiguous,
+the check fails closed and the run is a checker error:
+- the refusal's `FILE` holds `: `;
+- a `lean-cc: ` line precedes a warning;
+- anything other than the summary follows the refusal.
+
+The driver's other errors are checker errors, and so is any run where
+a `lean-cc: PATH: ` line is one of the driver's failure messages,
+recognised by its fixed start or end (`harness.driver_failed`, checked
+before the diagnostic rule). A diagnostic that only quotes such words,
+whether a frontend warning or an error at a `#line` name that starts
+`lean-cc: `, is not one. Those errors include a failed
+preprocessor probe, whose message may quote an `error:` diagnostic; the
+frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a
@@ -871,6 +903,14 @@ self-hosted `bench-pinned` label). In CI actionlint is mandatory: the
 (`[actionlint]`, v1.7.12, archive and binary checksums; `bench/fetch.sh
 actionlint`) and runs `tests/run.sh` with `REQUIRE_ACTIONLINT=1`, under
 which a missing actionlint fails. Elsewhere it runs if installed.
+actionlint checks each `run:` script with shellcheck, which
+`tests/workflow_check.py` hands it explicitly (`$SHELLCHECK`, else on
+`PATH`): without one the integration is off and the check says so, and
+under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (`ci.yml`
+installs the image's). Before, actionlint used a shellcheck only if it
+found one, so the same workflow passed on a host without it and failed
+in CI. Its pyflakes integration is always off (no workflow has a
+`shell: python` step).
 
 ## Exit criteria for milestone 3
 
@@ -941,7 +981,8 @@ from the unit records of lean-cc's objects (docs/DRIVER.md, *Checking
 separate links*). The harness runs it again from the records alone
 (`lean-cc --check-image=FILE`) and against the sources
 (`--check-image --c-unit`). The projects are linked with
-`-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them.
+`-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
+host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
 The default is tried first, and must fail as an expected rejection; then
@@ -1070,8 +1111,9 @@ fallbacks): a project outside the slice fails.
 
 **Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
 CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
-missing. CI's runner (`ubuntu-latest`) installs `autoconf automake cmake
-meson ninja-build` from apt (Autoconf 2.71). On the development host
+missing. CI's job (the pinned `ubuntu:24.04` container,
+`docs/TOOLCHAIN.md`) installs `autoconf automake cmake meson ninja-build`
+from apt (Autoconf 2.71). On the development host
 (Autoconf 2.69, no Meson or Ninja) they were installed user-locally under
 `/var/tmp/m5-buildtools`, put first on `PATH`: Meson 1.12.1 and Ninja
 1.13.2 in a Python virtual environment (`python3 -m venv`, `pip install

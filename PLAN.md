@@ -173,6 +173,10 @@ repository:
     implementation (`nanoda` or `lean4lean`), as well as Lean's own. That
     closure covers definitions, inductives, axioms and the statements
     themselves.
+    Note (2026-12-17): v4.38.0-rc1 stopped bundling nanoda/lean4lean
+    (lean4#16903, temporary, pending the kernel renovation). Until they are
+    re-bundled, the independent checkers are con-leche and con-ron, both run
+    by scripts/kernel-check.sh.
 - **No fuel and no iteration caps.** Nothing the compiler runs is bounded
   by fuel or by an iteration limit. Iterative algorithms terminate by
   well-founded recursion:

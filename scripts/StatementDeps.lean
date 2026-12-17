@@ -65,7 +65,11 @@ Usage:
 where `MODULES` is a comma-separated list of modules to import. Writes
 `OUTDIR/NAME.txt` for each theorem `NAME`.
 `lake env lean --run scripts/StatementDeps.lean --selftest` checks the
-SHA-256 implementation against known answers.
+SHA-256 implementation against known answers, that each literal kind's
+constants are `leanexport`'s list, and that each of an inductive's
+`InductiveVal` fields from `numParams` to `hasLargeElim` reaches its
+fingerprint (the type and universe parameters, common to every constant,
+are held fixed; the name is printed beside the fingerprint, not hashed).
 -/
 
 open Lean
@@ -251,6 +255,7 @@ partial def encExpr (e : Expr) : EncM Unit := do
   | .letE _ t v b _ => encByte 9; encExpr t; encExpr v; encExpr b
   | .lit (.natVal n) => encByte 10; encNat n
   | .lit (.strVal s) => encByte 11; encStr s
+  | .lit (.byteArrayVal b) => encByte 13; encNat b.size; b.data.forM encByte
   | .proj s i b => encByte 12; encConst s; encNat i; encExpr b
   | .mdata _ b => encExpr b
   modify fun st => { st with seen := st.seen.insert key st.next, next := st.next + 1 }
@@ -279,24 +284,89 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .opaqueInfo d => encExpr d.value; encBool d.isUnsafe
   | .inductInfo i =>
     encNat i.numParams; encNat i.numIndices; encConsts i.all; encConsts i.ctors
-    encNat i.numNested; encBool i.isRec; encBool i.isUnsafe; encBool i.isReflexive
+    encNat i.numNested; encBool i.isRec; encBool i.isUnsafe
+    encBool i.isImpredicative; encBool i.isK; encBool i.hasProjections; encBool i.hasEta; encBool i.hasLargeElim
   | .ctorInfo c => encConst c.induct; encNat c.cidx; encNat c.numParams; encNat c.numFields; encBool c.isUnsafe
   | .recInfo r => encConsts r.all; encNat r.numParams; encNat r.numIndices; encNat r.numMotives; encNat r.numMinors
   | .axiomInfo a => encBool a.isUnsafe
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
 
+/-- Each `InductiveVal` field from `numParams` to `hasLargeElim` reaches
+the fingerprint: the same name, universe parameters and type, with one of
+those fields changed at a time, give pairwise different fingerprints
+(`--selftest`). -/
+def inductFieldsBase : InductiveVal where
+  name := `T
+  levelParams := []
+  type := .sort Level.one
+  numParams := 0
+  numIndices := 0
+  all := [`T]
+  ctors := []
+  numNested := 0
+  isRec := false
+  isUnsafe := false
+  isImpredicative := false
+  isK := false
+  hasProjections := false
+  hasEta := false
+  hasLargeElim := false
+
+def inductFieldsSelftest : Bool :=
+  let b := inductFieldsBase
+  let vs := [b, { b with numParams := 1 }, { b with numIndices := 1 }, { b with all := [`T, `U] },
+    { b with ctors := [`T.mk] }, { b with numNested := 1 }, { b with isRec := true },
+    { b with isUnsafe := true }, { b with isImpredicative := true }, { b with isK := true },
+    { b with hasProjections := true }, { b with hasEta := true }, { b with hasLargeElim := true }]
+  let fps := vs.map (fingerprint <| .inductInfo ·)
+  fps.eraseDups.length == fps.length
+
+/-- The constants a literal in `e` stands for without naming them:
+exactly the list `leanexport` adds to its closure for each literal
+(`dumpNatDeps`, `dumpStrDeps`, `dumpByteArrayDeps` in the toolchain's
+`src/lean/LeanExport/Basic.lean`). A `Nat` literal is of `Nat`. A string
+literal `s` adds `String`, `String.ofList` and `Char.ofNat` (its value as
+a list of characters), and, since `s.1` reduces to a byte-array literal,
+that literal's constants. A byte-array literal `b` (from v4.38.0-rc1)
+adds `ByteArray` and `UInt8.ofNat`: the kernel reduces `b.1` to
+`Array.mk [UInt8.ofNat …]`. It does not unfold `b` through `ByteArray.mk`,
+which is listed only as a constructor of `ByteArray`, through the
+ordinary walk. -/
+def litConstants (e : Expr) : Array Name :=
+  let has (p : Literal → Bool) := (e.find? fun s => match s with | .lit l => p l | _ => false).isSome
+  let bytes := #[``ByteArray, ``UInt8.ofNat]
+  (if has (· matches .natVal _) then #[``Nat] else #[]) ++
+  (if has (· matches .strVal _) then #[``String, ``String.ofList, ``Char.ofNat] ++ bytes else #[]) ++
+  (if has (· matches .byteArrayVal _) then bytes else #[])
+
+/-- The constants of `e`: those it names and those its literals stand for. -/
+def usedConstants (e : Expr) : Array Name := e.getUsedConstants ++ litConstants e
+
+/-- Each literal kind's direct constants are exactly `leanexport`'s list
+(`--selftest`): checked here, on the literal alone, since a listing also
+reaches some of them indirectly (`String.ofList` reaches `UInt8.ofNat`
+through UTF-8 encoding), so a probe's listing cannot tell a dropped one. -/
+def litConstantsSelftest : Bool :=
+  let set (a : Array Name) := a.toList.mergeSort (·.lt ·)
+  let bytes := [``ByteArray, ``UInt8.ofNat]
+  set (litConstants (.lit (.natVal 7))) == set #[``Nat] &&
+  set (litConstants (.lit (.strVal "ab"))) == set (#[``String, ``String.ofList, ``Char.ofNat] ++ bytes.toArray) &&
+  set (litConstants (.lit (.byteArrayVal (ByteArray.mk #[1, 2])))) == set bytes.toArray &&
+  set (litConstants (.app (.lit (.natVal 1)) (.lit (.byteArrayVal .empty)))) == set (#[``Nat] ++ bytes.toArray) &&
+  (litConstants (.const ``Nat.zero [])).isEmpty
+
 /-- The constants that `ci` refers to, for the closure (empty for theorems). -/
 def successors (ci : ConstantInfo) : Array Name :=
   match ci with
   | .thmInfo _ => #[]
-  | .defnInfo d => d.type.getUsedConstants ++ d.value.getUsedConstants
-  | .opaqueInfo d => d.type.getUsedConstants ++ d.value.getUsedConstants
-  | .inductInfo i => i.type.getUsedConstants ++ i.ctors.toArray ++ i.all.toArray
-  | .ctorInfo c => c.type.getUsedConstants.push c.induct
-  | .recInfo r => r.type.getUsedConstants ++ r.all.toArray
-  | .axiomInfo a => a.type.getUsedConstants
-  | .quotInfo q => q.type.getUsedConstants
+  | .defnInfo d => usedConstants d.type ++ usedConstants d.value
+  | .opaqueInfo d => usedConstants d.type ++ usedConstants d.value
+  | .inductInfo i => usedConstants i.type ++ i.ctors.toArray ++ i.all.toArray
+  | .ctorInfo c => (usedConstants c.type).push c.induct
+  | .recInfo r => usedConstants r.type ++ r.all.toArray
+  | .axiomInfo a => usedConstants a.type
+  | .quotInfo q => usedConstants q.type
 
 /-- `e` under its `fun` binders and metadata. -/
 partial def lamBody : Expr → Expr
@@ -338,9 +408,9 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
   -- of its type (a theorem's, not its proof) or of the whole definition
   -- (its type and value).
   let (start, tfp) ← match env.find? thm with
-    | some ci@(.thmInfo t) => pure (t.type.getUsedConstants, typeFingerprint "statement" ci)
+    | some ci@(.thmInfo t) => pure (usedConstants t.type, typeFingerprint "statement" ci)
     | some ci@(.defnInfo d) =>
-      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint ci)
+      if (d.type.getForallBody).isProp then pure (usedConstants d.type ++ usedConstants d.value, fingerprint ci)
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   -- The statement wrappers (PR #43's first and second reviews): the
@@ -415,7 +485,7 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
       -- outside the wrapper path (PR #43's fourth review).
       if let some w := ci.type.getUsedConstants.find? wrappers.contains then
         throw s!"the statement wrapper {w} is used by the type of {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
-      work := work ++ ci.type.getUsedConstants
+      work := work ++ usedConstants ci.type
     else
       out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
       let succ := successors ci
@@ -450,8 +520,15 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
 
 unsafe def main (args : List String) : IO UInt32 := do
   if args == ["--selftest"] then
-    if Sha256.selftest then IO.println "statement-deps: SHA-256 known answers ok"; return 0
-    else IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
+    unless Sha256.selftest do IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
+    IO.println "statement-deps: SHA-256 known answers ok"
+    unless litConstantsSelftest do
+      IO.eprintln "statement-deps: a literal's constants are not leanexport's list"; return 1
+    IO.println "statement-deps: each literal kind's constants are leanexport's list"
+    unless inductFieldsSelftest do
+      IO.eprintln "statement-deps: an inductive's field does not reach its fingerprint"; return 1
+    IO.println "statement-deps: each inductive field (numParams … hasLargeElim) reaches the fingerprint"
+    return 0
   let outDir :: mods :: names := args
     | IO.eprintln "usage: StatementDeps OUTDIR MODULES [--elide=FILE] NAME..."; return 2
   let (opts, names) := names.partition (·.startsWith "--")

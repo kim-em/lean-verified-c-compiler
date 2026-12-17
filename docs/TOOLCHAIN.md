@@ -2,7 +2,7 @@
 
 ## Lean
 
-`leanprover/lean4:v4.37.0`, recorded in `lean-toolchain`.
+`leanprover/lean4:v4.38.0-rc1`, recorded in `lean-toolchain`.
 
 The revisions this repository pins of the four repositories
 (`lean-hardware-float`, `lean-c-frontend`, `lean-verified-asm`,
@@ -20,6 +20,15 @@ through local paths. Bumping a pin is an ordinary commit that CI checks,
 and only to commits on the producer's `main` with green CI. (Until its
 milestones 3 and 4 reached its `main`, `lean-c-frontend` was pinned, at the
 human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
+The `v4.38.0-rc1` bump is a temporary exception, approved by the
+coordinator: `lean-verified-asm` is pinned to a compatibility branch, the
+previous pin plus its rc1 fix, and Kraken to its `integration` branch,
+until a separate TRUSTED PR adopts `lean-verified-asm` `main` together
+with `lean-c-frontend` `main` (both change interfaces the specification
+uses). `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
+Kraken pins too. Some of those commits still name an older toolchain in
+their own `lean-toolchain` (for a standalone build); in this workspace
+Lake builds them all with this repository's.
 
 A dependency's Lake package name is what `lakefile.toml` requires and what
 names its checkout under `.lake/packages/`: `CFrontend` for
@@ -33,11 +42,11 @@ until Kraken switched to `hardwarefloat`; issue #60).
 
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
-| Lean core and `Std` | the toolchain | `v4.37.0` | in use |
-| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `16f7e47fa58359fba654218f4d0b6c52bb685c57` | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
-| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31) | `076f3f988cbbb2e0dd7580474e22d0ba037ae9fe` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`; this repository pins `775e797c4` (the Kraken of lean-verified-asm's v4.37.0 bump), and Lake takes one revision per package, so this repository's pin wins |
-| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `1863eea3c374c027fd20a667f13ca93f633c9198` (tag `v4.37.0`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), at Kraken's revision: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag) | `775e797c4d493017d0f1531f4043db29f39527b1` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
+| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `82abe900dff77c27191d3d404ca105791384f6fa` | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
+| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31), plus the v4.38.0-rc1 proof fix on branch `rc1-compat/076f3f98` (`FlagsAgree.merge_old` reproved per field) | `888f030884110a448f0f740ef33a18e50688334f` (parent `076f3f98`) | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`; this repository pins `35c1bf141` (the Kraken of lean-verified-asm's v4.37.0 bump, `775e797c4`, plus the v4.38.0-rc1 import fix and toolchain bump), and Lake takes one revision per package, so this repository's pin wins |
+| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
+| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93) plus the three rc1 commits above (the dependency exception; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Switch back to upstream Kraken `main` (`github.com/AeneasVerif/kraken`)
 only once it is on the current toolchain and has every change the
@@ -48,32 +57,82 @@ No Mathlib.
 ## Proof checkers
 
 The proof-hygiene checks (PLAN.md, *Proofs* and *Testing* item 11;
-`docs/design/HYGIENE.md`) use only binaries that ship in the
-`v4.37.0` release toolchain itself (`$(lean --print-prefix)/bin`), so
-they are pinned by `lean-toolchain` and nothing is fetched separately. The
-toolchain's `src/CMakeLists.txt` at tag `v4.37.0` (Lean commit
-`8ace68f13a4e75a6379035dc8cb6366221ca8c1d`; unchanged from `v4.37.0-rc2`) records where each was built
-from:
+`docs/design/HYGIENE.md`) run the exporter and checkers that ship in the
+`v4.38.0-rc1` release toolchain itself (`$(lean --print-prefix)/bin`), so
+those are pinned by `lean-toolchain` and nothing is fetched separately.
+`scripts/kernel-check.sh` also needs the host's `python3` (3.8 or later)
+for its scan of the export and its theorem-name check (*Host tools*
+below). The
+toolchain's `src/CMakeLists.txt` at tag `v4.38.0-rc1` (Lean commit
+`4b0b4e960f459d46bcc702df65fcda065cba602f`) records where each was built
+from. From `v4.38.0-rc1` the toolchain no longer bundles nanoda and
+lean4lean (lean4#16903: temporarily, until they catch up with the kernel
+renovation), which `scripts/kernel-check.sh` ran through `v4.37.0`; it
+runs con-leche and con-ron instead (PLAN.md, *Proofs*, the dated note
+under "Independent kernel"):
 
 | Tool | Built from | Version check | Used by |
 |---|---|---|---|
-| `leanexport` | Lean core (`src/LeanExport`), NDJSON export format 3.1.0 | the format version in the export's first line | `scripts/kernel-check.sh` |
-| `nanoda_bin` | `github.com/ammkrn/nanoda_lib`, commit `8de7e0c4ed3052745a7f8725164efd9e76d84c56` (crate version 0.4.31, Apache-2.0) | first line of `nanoda_bin --help`: `nanoda_bin 0.4.31` | `scripts/kernel-check.sh` |
-| `lean4lean` | `github.com/Kha/lean4lean`, tag `lean4-bundle-4.35` (commit `456abe5015fc8f54ea595561fc39523d7733c93f` on 2026-12-13) | toolchain pin only (no version flag) | `scripts/kernel-check.sh` |
+| `leanexport` | Lean core (`src/LeanExport`), NDJSON export format 3.2.0 | the format version in the export's first line | `scripts/kernel-check.sh` |
+| `con-leche` | `github.com/leanprover/con-leche`, commit `61dd3abd7ed891256ca75f5033a3653f2f3d0179` (Apache-2.0), a checker written in Lean with a proof of consistency | toolchain pin only (no version flag) | `scripts/kernel-check.sh` |
+| `con-ron` | `github.com/leanprover/con-ron`, commit `f902c7760ff8f4a63d711d8427ba6b10401630da` (Apache-2.0), con-leche's checker ported to Rust | toolchain pin only (no version flag) | `scripts/kernel-check.sh` |
 | `leanchecker`, `leanchecker-paranoid` | Lean core (`src/LeanChecker`) | toolchain pin | `scripts/kernel-check.sh` (`--paranoid` for the second) |
 
-`scripts/kernel-check.sh` refuses to run if the nanoda version or the
-export format differs, so a toolchain bump that changes them must update
-this table. The Lean-hosted checkers (`lake check --paranoid`, which runs
-the same tools under a `bwrap` sandbox) are not used: the code being
-checked is this repository's own, so the sandbox buys nothing, and `bwrap`
-is not available on every runner.
+`scripts/kernel-check.sh` refuses to run if any of these tools is missing
+from the toolchain or the export format differs, so a toolchain bump that
+changes them must update this table. The Lean-hosted checkers (`lake check --paranoid`, which runs
+the same tools in a sandbox: `bwrap` on Linux, Seatbelt through
+`sandbox-exec` on macOS, per the toolchain's `src/lake/Lake/CLI/Check.lean`)
+are not used: the code being checked is this repository's own, so the
+sandbox buys nothing, and `bwrap` is not available on every Linux runner.
 
 ## Host tools
 
 The milestone-1 driver delegates preprocessing, assembly and linking to the
-host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
-runs the host `gcc` as its external preprocessor, as its
-`docs/PREPROCESSING.md` specifies. CI uses the `gcc` and binutils
-of `ubuntu-latest`; the benchmark machine's versions are pinned in
-`docs/BENCHMARKS.md`.
+host `gcc` (and through it `as` and `ld`), and explicit preprocessing
+(`-E`, `-M`) to the host `gcc` as well. `scripts/kernel-check.sh` needs the host's
+`python3`, 3.8 or later, for its export scan and theorem-name check (other
+scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake, `lean-c-frontend`
+preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
+built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
+there). The driver also runs the host `gcc` on C input: to probe the host
+environment, and for a `-E -M` scan of the files an ordinary build reads
+(the overwrite checks, `Driver/Build.lean`), which can reject an input
+before elaboration. The pinned host toolchain is that of
+the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
+glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
+authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
+runs on `ubuntu-latest` in a container of the official Docker Hub
+`ubuntu:24.04` image, pinned by its index digest
+`sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
+(the build of 2026-12-14, read from the registry on 2026-12-17), with
+everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
+(symbolic links in `/usr/local/bin`; the image has no other gcc),
+binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
+(`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
+link and run; the harness runs without MSan there, through
+`DIFFTEST_SANITIZERS`, since clang 18's MSan re-executes itself under
+`personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
+container's default seccomp profile denies that call, so it fails at
+start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
+needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
+lean-c-frontend's built-in preprocessor, its default at the pinned
+revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
+(the host gcc's roles for C input are above). The
+job logs `gcc --version`, `as --version`, `ldd --version`, `clang
+--version` and `python3 --version`. The known deltas from the pin:
+
+| | pin (AL2023) | CI image (ubuntu:24.04) |
+|---|---|---|
+| GCC | 11.5.0 (Red Hat 11.5.0-5) | 11.5.0 (`gcc-11`, Ubuntu 11.5.0-1ubuntu1~24.04.3: a different distribution build) |
+| binutils | 2.41 | 2.42 |
+| glibc | 2.34 | 2.39 |
+
+A change of the pinned GCC, or a new digest, is a change of this record.
+The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
+binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
+summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
+`ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
+kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
+still run on `ubuntu-latest` itself; its `pinned` job runs on the
+self-hosted benchmark machine (`docs/BENCHMARKS.md`).

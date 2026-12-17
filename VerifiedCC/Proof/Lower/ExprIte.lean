@@ -7,8 +7,8 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # The own code of `&&`, `||` and `?:`
 
-`StepParts.cond : HeadSteps CondHead`, as `cond_heads`; at either flag,
-`cond_headsAt`. The first operand's code has run, then:
+`StepParts.cond`, at either flag, as `cond_headsAt`. The first operand's
+code has run, then:
 
 * the truth value's `CondRAt` code. For a pointer, its `ptrTruth` takes
   the node to its ready state (`MRAt.logAndReady`, …), while C catches up
@@ -49,7 +49,8 @@ def SeqNode : ExprNode → Prop
 theorem seq_wrongsD {nd ty} {w : C.Val} {fp} (hnd : SeqNode nd) (ht : C.truth m w = none) :
     Wrongs L a (.op nd ty [.val w fp]) m := by
   cases nd <;> simp only [SeqNode] at hnd <;>
-    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;> simp_all
+    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;>
+    first | exact absurd (List.mem_of_getElem? ‹_ = some (C.RExpr.pend _ _)›) (by simp) | simp_all
 
 /-- **A floating condition is ready**: `ftruth x` is the C truth value
 of `x`'s value, 1 or 0 (C17 6.3.1.2, 6.8.4.1p2: a NaN is true, `-0.0`
@@ -245,8 +246,5 @@ theorem cond_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CondHeadAt X 
   | condValReady hvt hr hn _ hx hy =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     exact condVal_ready hvt hr hn hx hy
-
-/-- **The own code of `&&`, `||` and `?:`.** -/
-theorem cond_heads : HeadSteps CondHead := cond_headsAt false
 
 end VerifiedCC.Proof.Lower
