@@ -1810,11 +1810,12 @@ def constVal (T : Target) : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
   | .mk (.sizeofType _ n) _ _ _ => some n
   | .mk (.alignofType _ n) _ _ _ => some n
-  | .mk (.conv _ (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
+  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
     match fltFmt T fk with
     | some f =>
       if ik = .bool then (fltConst f n).bind fltTruth |>.map fun t => if t then 1 else 0
-      else if 64 < T.intWidth ik then none else (fltConst f n).bind (fltToInt T ik f)
+      else if 64 < T.intWidth ik && !(ck == .assign || ck == .cast) then none
+      else (fltConst f n).bind (fltToInt T ik f)
     | none => none
   | .mk (.conv _ e _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
   | .mk (.arith o k a b _) _ _ _ =>
@@ -2215,14 +2216,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   scalar: by designation for a named lvalue, otherwise by the bytes):
   `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
   access through a non-volatile lvalue (C17 6.7.3p6). The bytes are
-  those before a flexible array member (`aggVolSize`): the assignment
-  ignores it (6.7.2.1p18). Only an assignment the semantics can store
+  those the copy accesses (`aggCopyRanges`): not those of a flexible
+  array member, which the assignment ignores (6.7.2.1p18), also of one
+  in a union's member. Only an assignment the semantics can store
   (`LaidOut`, as `AggNodeIn` asks); another stays a refusal. -/
-  | volAgg {r m p t e c n al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
+  | volAgg {r m p t e c n al b off blk lo hi} : accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
       (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
-      m.blocks b = some blk → VolTouch X e blk off (aggVolSize (X.L.comps X.act.unit) c n) → RedUB X r m
+      m.blocks b = some blk → (lo, hi) ∈ aggCopyRanges X.L.target (X.L.comps X.act.unit) c →
+      VolTouch X e blk (off + lo) (hi - lo) → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

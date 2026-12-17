@@ -9,9 +9,13 @@ import VerifiedCCSpec.C.Subobject
 
 Which bytes of an object are those of its volatile-qualified subobjects
 (`volRanges`). The block of an object records those bytes
-(`Mem.Block.volatile`), and an access through a non-volatile lvalue that
-touches one is undefined (C17 6.7.3p6, `RedUB.volObj`;
-docs/C-SEMANTICS.md, *Volatile accesses*).
+(`Mem.Block.volatile`). An access through a non-volatile lvalue to an
+object defined `volatile` is undefined (C17 6.7.3p6, `RedUB.volObj`;
+docs/C-SEMANTICS.md, *Volatile accesses*): judged by the designation
+when the lvalue names its object (`VolTouch`, `namedObj`: `u.i = 1`
+beside a volatile `u.v` touches nothing, though the two share bytes),
+and by these bytes only otherwise, through a pointer. Which bytes a
+whole copy of a structure or union accesses (`aggCopyRanges`).
 -/
 
 namespace VerifiedCC.C
@@ -113,13 +117,36 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Na
   if d.isUnion then each.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else each.flatten.foldr pushRange []
 
-/-- The bytes of a structure or union `c` of size `n` that an assignment
-or a whole read of it accesses: those before its flexible array member,
-which the assignment ignores (C17 6.7.2.1p18), or all `n`. -/
-def aggVolSize (cs : Array Composite) (c n : Nat) : Nat :=
-  match cs[c]? with
-  | some d => if d.hasFlexibleArray then (d.members.back?.map (·.offset)).getD n else n
-  | none => n
+/-- `aggCopyRanges`, within `fuel` levels of unions: past them, all the
+bytes. -/
+def aggCopyGo (T : Target) (cs : Array Composite) : Nat → Nat → List (Nat × Nat)
+  | 0, c => match cs[c]? with
+    | some d => wholeRange d.size
+    | none => []
+  | fuel + 1, c => match cs[c]? with
+    | some d =>
+      if d.isUnion then
+        (d.members.toList.map fun m => match m.type with
+          | .mk (.composite c') _ _ => aggCopyGo T cs fuel c'
+          | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
+          (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
+      else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
+      else wholeRange d.size
+    | none => []
+
+/-- The bytes, from its start, that a whole read or assignment of the
+structure or union `c` accesses. A structure's are all its bytes,
+padding included, but those of its flexible array member, which the
+assignment ignores (C17 6.7.2.1p18). A union's are those of each of its
+members: a structure or union member gives its own (so a structure with
+a flexible array member, which may be a union's member, 6.7.2.1p3,
+leaves out that member's bytes), any other member all its bytes
+(`typeSize`; all the union's when it has no size here, an enumerated
+type). A union holds no union by value that holds it, so `cs.size`
+levels reach every member; a table that did would be judged by all the
+bytes past them. -/
+def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
+  aggCopyGo T cs cs.size c
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/

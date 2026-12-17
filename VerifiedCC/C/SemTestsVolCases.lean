@@ -49,7 +49,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   non-volatile lvalue of volatile bytes (`RedUB.volAgg`);
   `agg_vol_unlaid_not_ub`: an assignment of a structure without a known
   layout stays a refusal; `agg_vol_flex_not_ub`: a whole read ignores a
-  volatile flexible array member (`aggVolSize`);
+  volatile flexible array member, also in a union's member
+  (`aggCopyRanges`);
 * `volRanges_unnamed_bitfield`: an unnamed volatile bit-field, padding,
   has no volatile bytes;
 * `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
@@ -635,9 +636,12 @@ theorem agg_vol_ub :
       (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
       [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
   have hv : VolHit [(0, 16)] 0 16 := ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩
-  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve (fun _ _ _ _ h => by cases h) rfl hv,
+  have hm : (0, 16) ∈ aggCopyRanges SemTestsStructAbi.X.L.target (SemTestsStructAbi.X.L.comps SemTestsStructAbi.X.act.unit) 0 := by
+    decide
+  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve (fun _ _ _ _ h => by cases h) rfl hm
+      hv,
     .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve
-      (fun _ _ _ _ _ => SemTestsStructAbi.laidOut_flat rfl rfl) rfl hv⟩
+      (fun _ _ _ _ _ => SemTestsStructAbi.laidOut_flat rfl rfl) rfl hm hv⟩
 
 def eTyS : QualType := .mk (.composite 11) {} none
 def fvTy : QualType := .mk (.composite 0) {} none
@@ -682,9 +686,16 @@ def fvComp : Composite :=
         offset := 9, align := 1 }],
     size := 16, align := 8, complete := true, hasFlexibleArray := true, packed := false }
 
+/-- `union fu { struct fv s; double d; }`: 16 bytes. -/
+def fuComp : Composite :=
+  { tag := some "fu", isUnion := true,
+    members := #[{ name := some "s", type := .mk (.composite 0) {} none, offset := 0, align := 8 },
+      { name := some "d", type := .mk (.float .double) {} none, offset := 0, align := 8 }],
+    size := 16, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
 def fvP : Program where
   target := "x86_64-linux"
-  composites := #[fvComp]
+  composites := #[fvComp, fuComp]
   enums := #[]
   strings := #[]
   globals := #[]
@@ -697,28 +708,37 @@ def Xfv : Ctx :=
 def fvMem : Mem :=
   SemTests.mem1 { SemTestsStructAbi.objWith 16 (.object true) (.int 7) with volatile := [(9, 16)] }
 
-/-- **A whole read of a structure ignores its flexible array member**
-(C17 6.7.2.1p18; `aggVolSize`): `s = *p` for a `struct fv` whose
-`tail` is volatile is not undefined, though the structure's 16 bytes
-meet `tail`'s. -/
-theorem agg_vol_flex_not_ub :
-    aggVolSize #[fvComp] 0 16 = 9 ∧
-    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv fvTy) false false) fvTy [.loc (.blk 0 0) []]) fvMem := by
-  refine ⟨rfl, fun h => ?_⟩
+def fuTy : QualType := .mk (.composite 1) {} none
+
+/-- **A whole read of a structure or union ignores a flexible array
+member** (C17 6.7.2.1p18; `aggCopyRanges`): `s = *p` for a `struct fv`
+whose `tail` is volatile is not undefined, though the structure's 16
+bytes meet `tail`'s, and neither is `w = *q` for a `union fu` holding
+such a structure (its bytes are `s`'s but `tail`'s, and `d`'s). -/
+theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
+    aggCopyRanges T #[fvComp, fuComp] 0 = [(0, 9)] ∧ aggCopyRanges T #[fvComp, fuComp] 1 = [(0, 9)] ∧
+    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv ty) false false) ty [.loc (.blk 0 0) []]) fvMem := by
+  refine ⟨by decide, by decide, fun h => ?_⟩
+  rcases hty with rfl | rfl <;>
   cases h with
-  | volAgg ha _ _ hc hn _ hr _ hb hv =>
+  | volAgg ha _ _ hc _ _ hr _ hb hm hv =>
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨rfl, rfl, rfl⟩ := ha
     cases hc
-    rw [show objSize Xfv.L.target (Xfv.L.comps Xfv.act.unit) (SemTestsStructAbi.lv fvTy).ty.ty = some 16 from rfl] at hn
-    cases hn
     simp only [fvMem, SemTests.mem1] at hb; split at hb <;> cases hb
     cases hr with
-    | blk _ _ _ _ _ => exact absurd (show VolHit [(9, 16)] 0 9 from hv) (by decide)
+    | blk _ _ _ _ _ =>
+      first
+      | rw [show aggCopyRanges Xfv.L.target (Xfv.L.comps Xfv.act.unit) 0 = [(0, 9)] by decide] at hm
+      | rw [show aggCopyRanges Xfv.L.target (Xfv.L.comps Xfv.act.unit) 1 = [(0, 9)] by decide] at hm
+      simp only [List.mem_singleton, Prod.mk.injEq] at hm; obtain ⟨rfl, rfl⟩ := hm
+      exact absurd (show VolHit [(9, 16)] 0 9 from hv) (by decide)
   | placed _ hr _ => exact absurd hr.2.2 (by decide)
   | nullptrAccess hn => cases hn.2
   | volObj ha _ _ hc =>
     simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
-    rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fvTy).ty = none from rfl] at hc; cases hc
+    first
+    | (rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fvTy).ty = none from rfl] at hc; cases hc)
+    | (rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fuTy).ty = none from rfl] at hc; cases hc)
   | bitField _ hb => cases hb
   | volBitField ha => cases ha
   | volVa ha => cases ha

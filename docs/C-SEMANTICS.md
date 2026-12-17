@@ -3544,9 +3544,10 @@ object or the member declared `volatile`, so `s.f` sharing a byte with
 a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 `bf_member_not_touch`, `bf_shared_byte`; a whole read or assignment
 of a structure or union through an lvalue of a type without a volatile
-part (`Red.loadAgg`, `Red.assignAgg`), at the object's bytes before a
-flexible array member, which the assignment ignores (6.7.2.1p18,
-`aggVolSize`, `agg_vol_flex_not_ub`), and for an assignment only of a
+part (`Red.loadAgg`, `Red.assignAgg`), at the bytes the copy accesses,
+not a flexible array member's, which the assignment ignores, also in a
+structure that is a union's member (6.7.2.1p18, `aggCopyRanges`,
+`agg_vol_flex_not_ub`), and for an assignment only of a
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a

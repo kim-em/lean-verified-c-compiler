@@ -2605,11 +2605,19 @@ def boolDbl (b : BitVec 64) : Ast.Expr :=
   .mk (.conv .toBool (.mk (.floatConst (.binary64 b)) dblTy .rvalue default) true false) (.mk (.int .bool) {} none)
     .rvalue default
 
+/-- `(unsigned __int128)d` for a floating constant `d`: a cast to an
+integer type of more than 64 bits, as `Conv.fltToWide` evaluates it. -/
+def wideDbl (b : BitVec 64) : Ast.Expr :=
+  .mk (.conv .cast (.mk (.floatConst (.binary64 b)) dblTy .rvalue default) true false) (.mk (.int .uint128) {} none)
+    .rvalue default
+
 /-- `(_Bool)0.25` is 1 and `(_Bool)0.0` is 0 (6.3.1.2: the truth value,
-not the truncation). -/
+not the truncation); `(unsigned __int128)1.5` is 1 and
+`(unsigned __int128)0.0` is 0 (`Conv.fltToWide`). -/
 theorem constVal_float_cast :
     constVal T (castDbl 0x3FF8000000000000) = some 1 ∧ constVal T (castDbl 0) = some 0 ∧
-      constVal T (boolDbl 0x3FD0000000000000) = some 1 ∧ constVal T (boolDbl 0) = some 0 := by
+      constVal T (boolDbl 0x3FD0000000000000) = some 1 ∧ constVal T (boolDbl 0) = some 0 ∧
+      constVal T (wideDbl 0x3FF8000000000000) = some 1 ∧ constVal T (wideDbl 0) = some 0 := by
   decide +kernel
 
 end VerifiedCC.C.SemTestsVolatile

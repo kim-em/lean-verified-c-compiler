@@ -31,8 +31,9 @@ touches a volatile byte (`VolHit`) and the second, the control, none.
 (`elab_calls`): the first goes wrong (`RedUB.volCopy`, by the
 designation alone), the second copies (`Red.memcpy`) and is not
 undefined (`copy_d_not_ub`).
-`frontend_memcpy_ptr_local`, `copy_ptr_wrong` and
-`copy_ptr_plain_no_touch` do the same through pointer locals (`p = (int
+`frontend_memcpy_ptr_local`, `assign_ptrs`, `load_ptrs`, `copy_ptr_wrong`
+and `copy_ptr_plain` do the same through pointer locals, stepped from the
+assignments through the loads (`p = (int
 *)&v; __builtin_memcpy(p, &s, 4);`, and `q = &d` as the control): the
 operand designates nothing, so the mask the allocation recorded judges
 the copy, which goes wrong to `v` and touches nothing of `d`.
@@ -299,16 +300,66 @@ theorem frontend_memcpy_ptr_local : True := by
     | .error e => throwError m!"{e}"
   trivial
 
-/-- `s` (block 0), `v` (block 1) and `d` (block 2), with the masks their
-declarations give their blocks (`AllocLocals`: `volRanges` of the
-declared type; `allocLocals_volatile`). -/
+/-- `s` (block 0), `v` (block 1), `d` (block 2), `p` (block 3) and `q`
+(block 4), `v` and `d` with the masks their declarations give their
+blocks (`AllocLocals`: `volRanges` of the declared type;
+`allocLocals_volatile`). -/
 def memP : Mem :=
   { blocks := fun b =>
       if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
       else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
       else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
+      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0))
       else none,
-    next := 3, clock := 3, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 5, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+def intPT : QualType := ptrTo intT
+def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
+
+/-- The bytes of the pointer `q`, stored whole. -/
+def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
+
+/-- After `p = (int *)&v`. -/
+def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+  (ptrBytes (.blk 1 0)))
+
+/-- After `q = &d` too. -/
+def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+  (ptrBytes (.blk 2 0)))
+
+theorem noConflict_nil2 : NoConflict [[], []] := by
+  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- **The assignments store the pointers**: `p = (int *)&v` (its right
+operand evaluated to `v`'s block) stores it whole into `p`, and `q = &d`
+`d`'s into `q`. -/
+theorem assign_ptrs (rp rq : Ast.Expr) :
+    (∃ r', Red ctxF (.op (.assign (pLv "p") rp) intPT [.loc (.blk 3 0) [], .val (.ptr (.blk 1 0)) []]) memP r' memPa) ∧
+    ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0) [], .val (.ptr (.blk 2 0)) []]) memPa r' memPb :=
+  ⟨⟨_, .assign rfl rfl noConflict_nil2
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl rfl rfl)
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
+   ⟨_, .assign rfl rfl noConflict_nil2
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPa 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl rfl rfl)
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
+
+/-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
+their provenance (`Decode.ptrWhole`). -/
+theorem load_ptrs :
+    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false) intPT [.loc (.blk 3 0) []]) memPb
+      (.val (.ptr (.blk 1 0)) fp) memPb) ∧
+    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false) intPT [.loc (.blk 4 0) []]) memPb
+      (.val (.ptr (.blk 2 0)) fp) memPb :=
+  ⟨⟨_, .load rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide)))
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
+   ⟨_, .load rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide)))
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
 
 /-- A copy of 4 bytes from block 0 to block `b`, its destination operand
 `dst`, its operands evaluated. -/
@@ -316,12 +367,13 @@ def copyP (dst : Ast.Expr) (b : Nat) : RExpr :=
   .op (.builtin .memcpy #[dst, addrArg "s" intT cvoidPT 0 false, countArg 0] "__builtin_memcpy" false) voidPT
     [.val (.ptr (.blk b 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
 
-/-- **The copy through `p` goes wrong**: whatever its operand, when it
-designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
-copy to `v`'s block meets the volatile bytes its allocation recorded
-(`RedUB.volCopy`, by the bytes). -/
+/-- **The copy through `p` then goes wrong**: whatever its operand, when
+it designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
+copy to the block `p` was read as pointing to (`load_ptrs`) meets the
+volatile bytes `v`'s allocation recorded (`RedUB.volCopy`, by the
+bytes). -/
 theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (log : List Event) (c : ExprCont)
-    (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memP) none .wrong :=
+    (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memPb) none .wrong :=
   .exprUBSome (r' := .hole []) (e' := .hole []) .here
     (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
@@ -330,12 +382,16 @@ theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (
         rw [Option.bind_some, h]
         exact (show VolHit (volRanges T #[] 4 vintT) 0 4 by decide)))
 
-/-- **The control through `q` touches nothing**: `d`'s block has no
-volatile byte. -/
-theorem copy_ptr_plain_no_touch (dst : Ast.Expr) (h : addrObj dst = none) (blk : Block) (hb : memP.blocks 2 = some blk) :
-    ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+/-- **The control through `q` completes**: the copy to `d`'s block takes
+its step (`Red.memcpy`), and touches no volatile byte. -/
+theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
+    (∃ r' m', Red ctxF (copyP dst 2) memPb r' m') ∧
+    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+  refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
   rw [Option.bind_some, h]
-  simp only [memP] at hb; cases hb
+  simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
   exact (show ¬ VolHit (volRanges T #[] 4 intT) 0 4 by decide)
 
 end VerifiedCC.C.SemTestsVolCopyFrontend
