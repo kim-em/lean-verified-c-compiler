@@ -1223,7 +1223,7 @@ try:
           rcla_ == 0 and pla_["gentest"]["missing"]
           == ["generated inputs (gen-badla.sh wrote a link-args that cannot be read (UnicodeDecodeError))"]
           and pla_["wc"]["results"]["gcc"]["-O1"]["status"] == "ok")
-    # A collection stopped by SIGTERM while a step runs kills the step's
+    # A collection stopped by SIGTERM or SIGINT while a step runs kills the step's
     # process group on the way out: nothing it started keeps writing.
     tick_ = os.path.join(work, "gen-tick")
     tickgen_ = os.path.join(work, "gen-tick.sh")
@@ -1234,50 +1234,53 @@ try:
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
     stand_in("gcc", f'exec {host_gcc} "$@"\n')
-    tp_ = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
-                            "--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
-                            "--programs", gprog_, "--out", "tick.json"],
-                           cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    t0_ = time.monotonic()
-    while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
-        time.sleep(0.1)
-    tp_.send_signal(signal.SIGTERM)
-    try:
-        trc_ = tp_.wait(timeout=60)
-    except subprocess.TimeoutExpired:
-        tp_.kill()
-        trc_ = None
-    tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
-    time.sleep(1)
-    check("collect: SIGTERM during a generation step ends the collection and kills the step's process group",
-          trc_ == 128 + signal.SIGTERM and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
-    # A SIGTERM in the window between the launch and the code that owns
-    # the step is held, then acted on: the step's group is still killed.
-    # (The signal is simulated by calling the handler as Popen returns.)
-    os.remove(tick_)
-    real_popen_ = collect.subprocess.Popen
-    def popen_then_term_(*a_, **k_):
-        p_ = real_popen_(*a_, **k_)
-        if k_.get("start_new_session"):
-            t1_ = time.monotonic()
-            while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
-                time.sleep(0.05)
-            collect._terminate(signal.SIGTERM, None)
-        return p_
-    collect.subprocess.Popen = popen_then_term_
-    try:
-        run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
-        twin_ = None
-    except SystemExit as e:
-        twin_ = e.code
-    finally:
-        collect.subprocess.Popen = real_popen_
-        os.chdir(cwd)
-        collect._CANCEL.update(defer=False, pending=None)
-    tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
-    time.sleep(1)
-    check("collect: a SIGTERM between a step's launch and its cleanup is held, and the step's group is still killed",
-          twin_ == 128 + signal.SIGTERM and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
+    for sig_ in (signal.SIGTERM, signal.SIGINT):
+        if os.path.exists(tick_):
+            os.remove(tick_)
+        tp_ = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                "--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                                "--programs", gprog_, "--out", "tick.json"],
+                               cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0_ = time.monotonic()
+        while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
+            time.sleep(0.1)
+        tp_.send_signal(sig_)
+        try:
+            trc_ = tp_.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            tp_.kill()
+            trc_ = None
+        tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+        time.sleep(1)
+        check(f"collect: {sig_.name} during a generation step ends the collection and kills the step's process group",
+              trc_ == 128 + sig_ and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
+        # The same signal in the window between the launch and the code
+        # that owns the step is held, then acted on: the step's group is
+        # still killed. (Simulated by calling the handler as Popen returns.)
+        os.remove(tick_)
+        real_popen_ = collect.subprocess.Popen
+        def popen_then_term_(*a_, **k_):
+            p_ = real_popen_(*a_, **k_)
+            if k_.get("start_new_session"):
+                t1_ = time.monotonic()
+                while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
+                    time.sleep(0.05)
+                collect._terminate(sig_, None)
+            return p_
+        collect.subprocess.Popen = popen_then_term_
+        try:
+            run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
+            twin_ = None
+        except SystemExit as e:
+            twin_ = e.code
+        finally:
+            collect.subprocess.Popen = real_popen_
+            os.chdir(cwd)
+            collect._CANCEL.update(defer=False, pending=None)
+        tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+        time.sleep(1)
+        check(f"collect: a {sig_.name} between a step's launch and its cleanup is held, and the step's group is still killed",
+              twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
     # A failing step's log is shown by its tail only (4000 bytes of each).
     loud_ = os.path.join(work, "gen-loud.sh")
     with open(loud_, "w") as f:
@@ -1435,15 +1438,31 @@ try:
            "(docs/DRIVER.md, Code-generation settings)")
     bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
     check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
-          all(collect.option_refusal(bk_, ["-O1", g_, "-c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
-          and not collect.option_refusal(bk_, ["-O1", "-c"])
-          and collect.option_refusal(bkv_, ["-fvisibility=hidden"])
-          and not collect.option_refusal(bkv_, ["-g"])
-          and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2"]))
+          all(collect.option_refusal(bk_, ["-O1", g_, "-c", "a.c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
+          and not collect.option_refusal(bk_, ["-O1", "-c", "a.c"])
+          and not collect.option_refusal(bk_, ["-O1", "-g2", "-c", "b.c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=hidden", "a.c"])
+          and not collect.option_refusal(bkv_, ["-g", "a.c"])
+          and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2", "a.c"]))
+    # A source path with a newline, quoted by the backend's refusal: its
+    # two lines are the refusal, matched against the unit's own path.
+    bkn_ = bk_.replace("'a.c'", "'d\na.c'")
+    check("collect: the backend's refusal quoting a source path with a newline is a terminal refusal",
+          collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "d\na.c"]) == (bkn_, bkn_.split("\n"))
+          and collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "e\na.c"]) is None)
     # An argument with a newline: the refusal spans as many lines.
     nl_ = "-fprofile-generate=a\nb"
     _, c53 = run_collect("printf '%s\\n' \"lean-cc: '" + nl_ + "' is not supported: instrumentation is not "
                          "provided\" >&2\nexit 1\n", "c53.json", extra=wc_with_([nl_]))
+    # One of the argument's lines looks like a coded diagnostic (even a
+    # failure's): it is part of the refusal, not a diagnostic or a failure.
+    nl2_ = "-fprofile-generate=a\nx.c:1:2: error: the host preprocessor failed [cpp.failed]"
+    _, c54 = run_collect("printf '%s\\n' \"lean-cc: '" + nl2_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c54.json", extra=wc_with_([nl2_]))
+    check("collect: a refused argument's diagnostic-like line is part of the refusal, not a diagnostic or failure",
+          c54["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c54["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c54["programs"][0]["other_errors"] == [])
     check("collect: an option refusal quoting an argument with a newline is a refusal, over its two lines",
           c53["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in c53["programs"][0]["diagnostics"]] == ["driver.option"]
@@ -1451,6 +1470,17 @@ try:
           and collect.terminal_option_refusal(["x", "lean-cc: '-fa", "b' is not supported: y", ""], ["-fa\nb"])
           == ("lean-cc: '-fa\nb' is not supported: y", ["lean-cc: '-fa", "b' is not supported: y"])
           and collect.terminal_option_refusal(["lean-cc: '-fa", "b' is not supported: y", "later"], ["-fa\nb"]) is None)
+    check("unblockers: hardening, split DWARF and the backend's -g refusals go to hardening-debug (milestone 11)",
+          gen.classify("driver.option", "'-fstack-protector-strong' is not supported: the hardening options arrive in "
+                       "milestone 11, each with its stated guarantee; accepting one now would silently drop the "
+                       "protection", ru46_) == "hardening-debug"
+          and gen.classify("driver.option", "'-gsplit-dwarf' is not supported: split DWARF (.dwo files) is not "
+                           "produced; debug information is milestone 11", ru46_) == "hardening-debug"
+          and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
+                           "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
+          and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
+                           "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
+          == "unsupported")
     check("unblockers: -ftls-model= refusals go to the tls unblocker",
           gen.classify("driver.option", "'-ftls-model=local-exec' is not supported: TLS arrives in milestone 9", ru46_)
           == "tls")

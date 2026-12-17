@@ -440,11 +440,12 @@ OPTION_CODE = "driver.option"
 # argument that chose it: `-g` for -g2, -ggdb or -gdwarf-4, `-gN` for
 # another level, `-fvisibility=X`. Such a refusal counts when the unit was
 # given an option of that setting's family.
+# The source's path is the unit's own (an argument), newlines and all.
 BACKEND_REFUSAL = re.compile(
     r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
     r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
-    r"the verified backend that compiles '[^\n]+' does not implement it "
-    r"\(docs/DRIVER\.md, Code-generation settings\)")
+    r"the verified backend that compiles '(?P<path>.+)' does not implement it "
+    r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
 
 
 def terminal_option_refusal(lines, argv):
@@ -453,7 +454,7 @@ def terminal_option_refusal(lines, argv):
     (the refusal's text, its lines), or None."""
     while lines and not lines[-1].strip():
         lines = lines[:-1]
-    for n in sorted({a.count("\n") + 1 for a in argv if a.startswith("-")}):
+    for n in sorted({a.count("\n") + 1 for a in argv}):
         if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
             return "\n".join(lines[-n:]), lines[-n:]
     return None
@@ -473,10 +474,8 @@ def option_refusal(line, argv):
         # option the driver does not know to be harmless.
         if a.startswith("-") and line == f"lean-cc: unsupported option '{a}' (rejected because it may change semantics)":
             return True
-    if "\n" in line:
-        return False
     m = BACKEND_REFUSAL.fullmatch(line)
-    if m:
+    if m and m.group("path") in argv:
         flag = m.group(1)
         family = "-g" if flag.startswith("-g") else "-fvisibility=" if flag.startswith("-fvisibility=") else None
         return any(a.startswith(family) for a in argv) if family else flag in argv
@@ -884,17 +883,30 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # together, so that a fragment of a `#line` name in a refusal
         # split over lines is not taken for a failure line.
         cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
+
+        def split(text):
+            """lean-cc's lines with its refusals put back together, and a
+            terminal option refusal taken out first (its lines quote an
+            argument, which may hold anything, a failure-like line too)."""
+            ls = join_refusals(lines_of(text), src)
+            opt = terminal_option_refusal(ls, cmd)
+            if opt:
+                while ls and not ls[-1].strip():
+                    ls = ls[:-1]
+                ls = ls[:-len(opt[1])]
+            return ls, opt
+
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(cmd, bdir)
             best = sec if best is None else min(best, sec)
-            if lean and failure_in(join_refusals(lines_of(err), src)):
+            if lean and failure_in(split(err)[0]):
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        if fail_err is not None and not failure_in(join_refusals(lines_of(err), src)):
+        if fail_err is not None and not failure_in(split(err)[0]):
             err = fail_err  # publish the attempt that failed, not a later clean one
-        lines = join_refusals(lines_of(err), src) if lean else lines_of(err)
+        lines, opt = split(err) if lean else (lines_of(err), None)
         d, o = parse_diagnostics(err, lean, lines)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
@@ -902,19 +914,11 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         last = [x for x in lines if x.strip()][-1:]
         # An option refusal counts only as the unit's last line or lines
         # (the refusal itself, over as many lines as the argument it
-        # quotes); an option-shaped line before it stays an other error.
-        opt = terminal_option_refusal(lines, cmd)
-        rejected = bool(last) and bool(REJECTED.search(last[0]) or opt)
+        # quotes; split took it out); an option-shaped line before it
+        # stays an other error.
+        rejected = bool(opt) or (bool(last) and bool(REJECTED.search(last[0])))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
-            opt_lines = list(opt[1]) if opt else []
-            kept = []
-            for x in reversed(o):
-                if x in opt_lines:
-                    opt_lines.remove(x)  # one of the refusal's own lines
-                else:
-                    kept.append(x)
-            o = kept[::-1]
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
@@ -1238,7 +1242,7 @@ _CANCEL = {"defer": False, "pending": None}
 
 
 def _terminate(signum, _frame):
-    """SIGTERM or SIGHUP: unwind as an exit, so that every `finally` runs
+    """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
     (a generation step's process group, in its own session, is killed;
     the scratch directory is removed). Held, while a step is being
     launched, until the code that will kill it owns it."""
@@ -1251,4 +1255,7 @@ def _terminate(signum, _frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _terminate)
     signal.signal(signal.SIGHUP, _terminate)
+    # Ctrl-C too, so that it is held across a step's launch like the others
+    # (a KeyboardInterrupt there would leave the step's session running).
+    signal.signal(signal.SIGINT, _terminate)
     sys.exit(main())

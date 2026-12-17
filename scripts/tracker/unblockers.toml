@@ -249,6 +249,15 @@ prs = []
 issues = []
 
 [[unblocker]]
+id = "hardening-debug"
+title = "Hardening options and debug information"
+order = 70
+plan = "milestones"
+milestone = "11 (hardening and debug information)"
+prs = []
+issues = []
+
+[[unblocker]]
 id = "atomics"
 title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
@@ -609,6 +618,19 @@ unblocker = "common"
 code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "
 unblocker = "pic"
+
+# The hardening options (-fstack-protector*, -fcf-protection, -mshstk,
+# ...), split DWARF and the verified backend's debug information (-g at
+# any level): milestone 11 (Driver/Flags.lean, whyHardening; docs/DRIVER.md).
+[[rule]]
+code = "driver.option"
+match = "is not supported: (the hardening options arrive in milestone 11|split DWARF .*debug information is milestone 11)"
+unblocker = "hardening-debug"
+
+[[rule]]
+code = "driver.option"
+match = "^'-g[0-9]?' is not supported: the verified backend that compiles "
+unblocker = "hardening-debug"
 
 # -ftls-model=: thread-local storage arrives in milestone 9
 # (Driver/Flags.lean, whyTls).
