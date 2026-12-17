@@ -10581,9 +10581,14 @@ GCC 11 at `-O0` writes both elements in one 8-byte store, so its
 volatile accesses differ from the semantics' in number, width and
 order; decision 43 follows GCC, so `lean-cc` refuses every designator there, in order or
 not; a function declared
-in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
-frontend's elaboration erases: `lean-cc` rejects it from the syntax
-tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
+in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
+declares no object, only a function (also through a `typedef` name or
+`typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
+"declares no object"); a function declarator beside an object, which the
+frontend's elaboration erases, is rejected by `lean-cc` from the syntax
+tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
+walk reaches, which does not descend into expressions, so a `for` inside
+a statement expression is not checked, issue #316);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,

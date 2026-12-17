@@ -92,6 +92,10 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# after PREFIX: the rest of each line of standard input that begins with
+# the literal string PREFIX (a path, which may hold regex characters), so
+# that only the rest is matched as a pattern.
+after() { local l; while IFS= read -r l || [ -n "$l" ]; do case $l in "$1"*) printf '%s\n' "${l#"$1"}" ;; esac; done; }
 
 # The dependency checkouts on disk are the pinned ones
 # (scripts/dep_pins.py), checked before any Lake command or advice to
@@ -890,6 +894,47 @@ readelf -SW "$sl/a.o" 2>/dev/null | has "\.note\.vcc\.unit *NOTE" \
 sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o" "$sl/b.o"
 "$cc" --check-image="$sl/app" 2>"$out/stage.err" \
   && pass "separate link: --check-image=FILE alone checks the image against its records" || fail "--check-image from records: $(head -3 "$out/stage.err")"
+#     The replay enters each record's directory and returns (CUnit.withRecordedCwd):
+#     a link whose output path is relative, and a --check-image of it from a
+#     third directory by a relative path, both still find the output and the
+#     recorded sources.
+mkdir -p "$sl/deep/third"
+(cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
+  && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
+  && (cd "$sl/deep/third" && "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
+  && rm -rf "$sl/deep/third/xdg" "$sl/src/xdg" \
+  && (cd "$sl/deep/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
+  && [ -d "$sl/deep/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
+  && mkdir -p "$sl/deep/third/tz/Vcc" && cp /usr/share/zoneinfo/UTC "$sl/deep/third/tz/Vcc/Zone" \
+  && (cd "$sl/deep/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
+  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME or TZDIR is the caller's)" \
+  || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
+#     A recorded directory that is gone: the replay cannot enter it and
+#     refuses the link, publishing nothing (an absolute source with a
+#     relative -I records the directory; the source and object stay).
+mkdir -p "$sl/gone/src/inc" "$sl/gone/keep"
+printf '/* empty */\n' > "$sl/gone/src/inc/h.h"
+{ echo '#include "h.h"'; cat "$fx/a.c"; } > "$sl/gone/keep/a.c"
+rm -f "$sl/gone/app"
+if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2>"$out/stage.err" \
+   && rm -rf "$sl/gone/src" \
+   && { "$cc" -fvcc-require-image-check "$sl/gone/a.o" "$sl/b.o" -o "$sl/gone/app" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "its working directory $(cd "$sl" && pwd -P)/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
+  pass "separate link: a recorded directory that is gone is refused (cannot be entered), and nothing is published"
+else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     The same for a record-only --check-image, whose replay is not the
+#     link's dependency listing: an image linked while the recorded
+#     directory was there (an absolute source; its relative -I unused),
+#     checked after the directory is gone.
+mkdir -p "$sl/gone2/src/inc" "$sl/gone2/keep"
+cp "$fx/a.c" "$sl/gone2/keep/a.c"
+if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o") 2>"$out/stage.err" \
+   && "$cc" -fvcc-require-image-check "$sl/gone2/a.o" "$sl/b.o" -o "$sl/gone2/app" 2>"$out/stage.err" \
+   && rm -rf "$sl/gone2/src" \
+   && { "$cc" --check-image="$sl/gone2/app" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
+  pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
+else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -2173,10 +2218,27 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
+  # Each fixture's stderr is kept: the comparison check below reads the
+  # same run.
+  e="$out/reject-${n##*/}.err"; rm -f -- "$e"
+  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
+done
+# A refused comparison names its operand type (Slice.lean, checkExpr), so
+# a floating one is told from an __int128 or complex one: the whole
+# located diagnostic, with the code at the end of the line.
+for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
+  ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"; e="$out/reject-${t#*:}.c.err"
+  [ -f "$e" ] || { fail "intake: a comparison of $ty: the reject loop did not refuse ${t#*:}.c"; continue; }
+  # Through ENVIRON, not awk -v, which would read escapes in the path.
+  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer and pointer comparisons [slice.expr]" awk '
+       BEGIN { pre = ENVIRON["PRE"]; msg = ENVIRON["MSG"] }
+       index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
+         && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
+       END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
+  else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
@@ -2224,15 +2286,34 @@ for j in brk cnt cnts; do
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
-# A for clause 1 declares only auto or register objects (C17 6.8.5p3):
-# a function declarator there, which elaboration erases, is rejected from
-# the syntax tree, under -fsyntax-only and -c, as by gcc; a valid clause 1
-# with a typedef name is accepted.
+# A for clause 1 declares only auto or register objects (C17 6.8.5p3).
+# Two paths reject a function declarator there, under -fsyntax-only and
+# -c, as gcc does:
+#  - a clause 1 that declares no object at all (forfn.c: only a function,
+#    through a typedef name) is rejected by lean-c-frontend itself
+#    ([stmt.for-decl], "declares no object");
+#  - a function declarator beside an object (forfnmix.c), which the
+#    frontend elaborates to the object alone, is rejected by the
+#    driver's own check of the syntax tree (forDeclFunctions, "violates a
+#    constraint (C17 6.8.5p3)"; also tested on syntax trees in
+#    tests/lean/DriverTests.lean, for_decl_functions).
+# A valid clause 1 with a typedef name is accepted.
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
-  if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
-  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
-    && pass "intake: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+  "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err"; r=$?
+  LC_ALL=C gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>"$out/gcc.err"; g=$?
+  if [ $r = 0 ] || [ $g != 1 ] || ! has "error: declaration of non-variable .*g.* in .*for.* loop initial declaration" < "$out/gcc.err"; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc (gcc: $g, $(grep -m1 error "$out/gcc.err"))"
+  else [ $r = 1 ] && after "$out/forfn.c:" < "$out/s1.err" | has "^2:.*\[stmt\.for-decl\]" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -qxF "lean-cc: $out/forfn.c: rejected by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+    && pass "intake: a function declared in a for clause 1 is rejected by the frontend ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+done
+printf 'int main(void) { for (int x = 0, g(void); x < 1; ++x) ; return 0; }\n' > "$out/forfnmix.c"
+for m in -fsyntax-only -c; do
+  "$cc" -std=c17 $m "$out/forfnmix.c" -o "$out/forfnmix.o" 2>"$out/s1.err"; r=$?
+  LC_ALL=C gcc -std=c17 -fsyntax-only "$out/forfnmix.c" 2>"$out/gcc.err"; g=$?
+  if [ $r = 0 ] || [ $g != 1 ] || ! has "error: declaration of non-variable .*g.* in .*for.* loop initial declaration" < "$out/gcc.err"; then fail "intake: forfnmix.c must be rejected by lean-cc $m and gcc (gcc: $g, $(grep -m1 error "$out/gcc.err"))"
+  else [ $r = 1 ] && after "$out/forfnmix.c:" < "$out/s1.err" | has "^1:34: error: .*(C17 6\.8\.5p3).*\[stmt\.for-decl\]" \
+      && grep -qxF "lean-cc: $out/forfnmix.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" "$out/s1.err" && [ ! -e "$out/forfnmix.o" ] \
+    && pass "intake: a function declared beside an object in a for clause 1 is rejected by the driver's check ($m), as by gcc" || fail "intake: forfnmix.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
 "$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
@@ -2465,7 +2546,18 @@ printf '#define T int\n' > "$out/inc.h"
 # Options and inputs the frontend path does not take are refused, not dropped.
 "$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
-"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c99 must be refused" || pass "intake: dialect the frontend lacks refused"
+# -std= takes the frontend's dialects (PLAN.md), C99 among them; C89,
+# which gcc has and the frontend does not, is refused.
+# -std=c99 is taken, as the frontend's C99 (__STDC_VERSION__ 199901L),
+# not dropped: the same file fails without it, on its #error.
+printf '#if __STDC_VERSION__ != 199901L\n#error not C99\n#endif\nint main(void) { return 0; }\n' > "$out/c99.c"
+"$cc" -fsyntax-only -std=c99 "$out/c99.c" 2>"$out/s1.err" \
+  && { "$cc" -fsyntax-only "$out/c99.c" 2>"$out/c99d.err"; [ $? = 1 ]; } \
+  && after "$out/c99.c:" < "$out/c99d.err" | has "^2:2: error: #error not C99 \[cpp\.error\]$" \
+  && pass "intake: -std=c99 accepted, as C99 (__STDC_VERSION__ == 199901L)" || fail "intake: -std=c99: $(head -3 "$out/s1.err") / without it: $(head -3 "$out/c99d.err" 2>/dev/null)"
+"$cc" -fsyntax-only -std=c89 "$s1/accept/control.c" 2>"$out/s1.err"; r=$?
+[ $r = 0 ] && fail "intake: -std=c89 must be refused" \
+  || { [ $r = 1 ] && grep -q "^lean-cc: unsupported dialect '-std=c89'$" "$out/s1.err" && pass "intake: a dialect the frontend lacks (-std=c89) is refused" || fail "intake: -std=c89 message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"
 "$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "intake: .i input must be refused" \

@@ -19,8 +19,14 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`LeanCFrontend.elaborateFile`, with the host `gcc` as its external
-preprocessor), and the elaborated program is then checked against the
+(`frontendSlice`: the frontend's `preprocessFile`, then the driver's scan
+of the preprocessed text for a GNU case range, which refuses the unit
+before parsing, `[slice.case-range]`, then `Syntax.parseTextFull` and
+`Elab.elaborate`, after which the driver's other checks run on the
+syntax tree and the elaborated program; with its built-in
+preprocessor, its default;
+the host `gcc` is the frontend's probe of the host compiler, and does the
+driver's explicit preprocessing, `-E`, `-M` and `-MM`), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
 decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
 bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
@@ -72,12 +78,20 @@ writes nothing, the dependency options and `-save-temps` are refused
 
 A `for` clause 1 may declare only objects with storage class `auto` or
 `register` (C17 6.8.5p3). The frontend rejects an explicit other storage
-class, but it elaborates a function declarator there
-(`for (int f(void); 0;)`) to nothing, so the elaborated loop no longer
-shows it. `lean-cc` rejects it from the syntax tree, before elaboration
-(`forDeclFunctions`, `[stmt.for-decl]`). It does the same for a declarator
-whose type may be a function type through a `typedef` name (by name,
-whatever its scope) or `typeof`.
+class, and a clause 1 that declares no object at all
+(`for (int f(void); 0;)`, through a `typedef` name or `typeof` too:
+`[stmt.for-decl]`, "declares no object"). But it elaborates a function
+declarator beside an object (`for (int x = 0, g(void); ...)`) to the
+object alone, so the elaborated loop no longer shows it. After an
+elaboration without errors, `lean-cc` checks the syntax tree the
+frontend kept and rejects every function declarator of a clause 1 in
+the statements its walk reaches (`forDeclFunctions`, `[stmt.for-decl]`;
+it does not descend into expressions, so a `for` inside a statement
+expression is not checked, issue #316): directly, or whose type may be
+a function type through a `typedef` name (by name, whatever its scope)
+or `typeof`. With the pinned frontend this check decides the mixed
+declarations; a clause 1 of functions only never reaches it, the
+frontend having rejected it already.
 
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
@@ -263,7 +277,7 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
       | some d => pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
+      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
@@ -635,7 +649,11 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
-  -- C17 6.8.5p3, which elaboration erases for function declarators.
+  -- C17 6.8.5p3, which elaboration erases for function declarators. The
+  -- pinned frontend rejects a clause 1 that declares no object itself
+  -- ([stmt.for-decl]); a function declarator beside an object
+  -- (`for (int x = 0, g(void); ...)`) reaches this check (tests/run.sh,
+  -- forfnmix.c; tests/lean/DriverTests.lean, for_decl_functions).
   let fds := match r.tu with
     | some tu => forDeclFunctions tu
     | none => #[]
