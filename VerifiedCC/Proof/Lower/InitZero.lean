@@ -32,7 +32,7 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
   loop (`LowIs.zrun`): C's step of each (`zero_cstep`), which together
   zero the run's bytes (`zrun_cstar`), then the loop (`zeroRunH`);
 * `zeroH_of_obj`: `ZeroH` from the fact that the block of the object is
-  an object (not a function's block); `zeroH`: from `Inv.objs`;
+  an object (not a function's block); `zeroH`: from `InvAt.objs`;
   `stmtFacts_stmt_of_call`: `StmtFacts.stmt` from the calls' step lemmas.
 
 Owner: lane A (`Lower.correct`).

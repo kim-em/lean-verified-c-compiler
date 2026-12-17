@@ -29,7 +29,8 @@ before the side effects of its right operand (`Red.compoundRead`,
 * so `a[g.b[g.i++]]++ + a[0]` and `a[g.b[(g.i = 1) - 1]]++ + a[0]` are
   undefined, in the order that reads 0 (`order_postfix_member_ub`,
   `order_assign_member_ub`), where the `+` finds the conflict
-  (`order_postfix_member_conflict_ub`);
+  (`order_postfix_member_conflict_ub`; as steps of the full expression,
+  `SemTestsEvalOrderSteps.deferred_order_wrong`);
 * `g.c += (g.i = 2, 1)` may read `g.c` before the store to `g.i`, and
   gives 1 (`order_compound_early`), so `a[g.c += (g.i = 2, 1)]++ + a[1]`
   is undefined (`order_compound_member_ub`); with a call left in the
@@ -69,11 +70,11 @@ open VerifiedCC.C.SemTestsCompoundCall (aligned_of exposeInts noConflict_nil_lef
 def gI : Ast.Expr := ex (.member (ex (.var (.global "g")) uTy) 3 0) intTy
 
 /-- The read and the write of `g.i`. -/
-def rI : Touch := ⟨false, 0, 0, 4, false, false, false⟩
-def wI : Touch := ⟨true, 0, 0, 4, false, false, false⟩
+def rI : Touch := ⟨false, 0, 0, 4, false, false, false, .plain⟩
+def wI : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 
 /-- The read of `g.b[0]`, `g.c`, through a member. -/
-def rB : Touch := ⟨false, 0, 0, 1, false, false, false⟩
+def rB : Touch := ⟨false, 0, 0, 1, false, false, false, .plain⟩
 
 /-- `g.i++` with its designator evaluated. -/
 def incNode : ExprNode := .incDec false true gI kInt intTy false
@@ -211,8 +212,8 @@ theorem order_postfix_old_steps (E : EnvSpec) (log : List Event) (c : ExprCont) 
 block 1: the increment's accesses of `a[k]` after `fp`, and the read of
 `a[j]`. -/
 def incA (fp : Footprint) (k : Nat) : Footprint :=
-  fp ++ [⟨false, 1, 4 * k, 4, false, false, false⟩, ⟨true, 1, 4 * k, 4, false, false, false⟩]
-def readA (j : Nat) : Footprint := [⟨false, 1, 4 * j, 4, false, false, false⟩]
+  fp ++ [⟨false, 1, 4 * k, 4, false, false, false, .plain⟩, ⟨true, 1, 4 * k, 4, false, false, false, .plain⟩]
+def readA (j : Nat) : Footprint := [⟨false, 1, 4 * j, 4, false, false, false, .plain⟩]
 
 /-- **`a[g.b[g.i++]]++ + a[0]` is undefined** (C17 6.5p2): in the order
 of `order_postfix_old`, `g.b[0]` reads 0, the increment is of `a[0]`,
@@ -279,8 +280,8 @@ def rhsE : Ast.Expr :=
 
 /-- The settled write of `g.i = 2` (the comma's sequence point), and
 `g.c`'s write. -/
-def wIs : Touch := ⟨true, 0, 0, 4, true, false, false⟩
-def wB : Touch := ⟨true, 0, 0, 1, false, false, false⟩
+def wIs : Touch := ⟨true, 0, 0, 4, true, false, false, .plain⟩
+def wB : Touch := ⟨true, 0, 0, 1, false, false, false, .plain⟩
 
 /-- `g.c`'s byte read early, with `g.i` zero. -/
 def heldB : List AByte := Mem.getBytes (uBlk 0) 0 1
@@ -639,7 +640,7 @@ def stX : PendStore := stB true
 def stXa : PendStore := stB false
 
 /-- `x = 1`'s write. -/
-def wX : Footprint := [⟨true, 0, 0, 4, false, false, false⟩]
+def wX : Footprint := [⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- No operands conflict while only the left one has touched anything. -/
 theorem plus_call_no_conflict (k₀ : RExpr) (hk₀ : ∀ n ty kids r' e', ¬ Plug k₀ (.op n ty kids) r' e') :

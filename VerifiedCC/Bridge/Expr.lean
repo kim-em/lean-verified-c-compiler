@@ -38,10 +38,12 @@ def IntOf : (t : Sty) → BitVec t.width → Int → Prop
   | .ptr, _, _ => False
   | .flt _, _, _ => False
 
-/-- A floating value is held only by a temporary of its format. -/
+/-- A floating value is held only by a temporary of its format; a complex
+value by none (the IR has no complex temporaries). -/
 def FltOk (t : Sty) : Val → Prop
   | .f32 _ => t = .flt .f32
   | .f64 _ => t = .flt .f64
+  | .c32 _ _ | .c64 _ _ => False
   | _ => True
 
 /-- Source and flat values of a temporary of type `t` (only a pointer

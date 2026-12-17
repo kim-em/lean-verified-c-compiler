@@ -292,7 +292,7 @@ theorem strH (hS : Setting ps us) : StrH ps us E := by
   exact ⟨_, hrun S K hcf⟩
 
 /-- **The start of a zero initialisation** (`ZeroH`): the object's block
-is a block of a scope, so an object (`Inv.objs`); with the string steps
+is a block of a scope, so an object (`InvAt.objs`); with the string steps
 (`strH`). -/
 theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,

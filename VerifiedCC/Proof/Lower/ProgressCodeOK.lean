@@ -219,7 +219,7 @@ structure CtxOK (fn : Lc.Func) (X : SCtx) (B : Lc.Cont) : Prop where
   cont : ∀ d, X.cont = some d → (B.exitOut d).isSome
   slots : SlotsDecl fn X.E
 
-theorem LowK.ctxOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : CtxOK fn X B where
+theorem LowKAt.ctxOK {fl fn X k L B} (h : LowKAt fl X k L B) (hs : SlotsDecl fn X.E) : CtxOK fn X B where
   brk d hd := by obtain ⟨_, _, _, _, _, h, _⟩ := lowK_break h hd; rw [h]; rfl
   cont d hd := by obtain ⟨_, _, _, _, _, h, _⟩ := lowK_continue h hd; rw [h]; rfl
   slots := hs
@@ -336,7 +336,7 @@ theorem fullM_allOK {fn us X e c k m code B a'} (h : FullM us X e c k m code B a
   · exact (fullR_allOK hf hs).of_append
 
 /-- The slots of a related activation's objects are declared. -/
-theorem ActR.slotsDecl {ps us P a a'} (hA : ActR ps us P a a') {X : SCtx}
+theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt false ps us P a a') {X : SCtx}
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : SlotsDecl a'.fn X.E := by
   have hsl : ∀ x s, X.E.slotOf x = some s → (slotDecl a'.fn.slots s).isSome := by
     intro x s hx
@@ -388,7 +388,7 @@ theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) 
 /-- **The code a statement match runs** has its `exit`s and `scope`s
 `StOK`; or the match is of the loop of a zero initialisation still to
 run (`StR.zeroS`), which has a step. -/
-theorem StR.allOK {fn G ρ X i s k m S K m'} (h : StR G ρ X i s k m S K m') (hs : SlotsDecl fn X.E) :
+theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt false G ρ X i s k m S K m') (hs : SlotsDecl fn X.E) :
     AllOK fn (cfg S K).1 (cfg S K).2 ∨
       ∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
         a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk m') l t := by

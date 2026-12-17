@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # The own code of `&&`, `||` and `?:`
 
-`StepParts.cond`, at either flag, as `cond_headsAt`. The first operand's
+`StepPartsAt.cond`, at either flag, as `cond_headsAt`. The first operand's
 code has run, then:
 
 * the truth value's `CondRAt` code. For a pointer, its `ptrTruth` takes
