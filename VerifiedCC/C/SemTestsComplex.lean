@@ -10,6 +10,7 @@ import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsVarargs
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -586,6 +587,29 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
+
+/-- ... but `(const double _Complex *)&s.z` of that packed member is
+undefined at the conversion itself (C11 6.3.2.3p7: the result is not
+correctly aligned for `const double _Complex`; `Conv.ptrToPtr`), so
+`&__imag__ *(const double _Complex *)&s.z` is undefined though
+`isMemberLv` recognises its operand: only the forms with no conversion
+(`complexPart_packed_member`, `complexPart_packed_stmtExpr`,
+`complexPart_packed_derefAddr`) give the packed member's part. -/
+theorem packed_qualcast_ub (m' : Mem) (v : Val) :
+    ¬ Conv T (cObj 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
+      (.ptr (.blk 0 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hq ha =>
+    cases hq
+    rcases ha with ha | ha
+    · cases ha
+    · have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+        (by decide) (by simp [blk0])
+      have e : ptrAlign T (.mk (.complex .double) { const := true } none) = 8 := rfl
+      rw [e] at ha
+      exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
+  | _ => first | contradiction | simp_all
 
 /-- `&__real__ ({ s.z; })`, the packed member of `complexPart_packed_member`
 through an lvalue statement expression, is its address too, as GCC 14
@@ -2181,6 +2205,52 @@ theorem cplx_va_paths (u gp o : Nat) (v : Val) :
     (∀ c, (CType.complex .double) ≠ .composite c) ∧ vaLayout T gp o (vaArgsOf u [] []) = some ([], o) ∧
       isFltTy (.complex .double) = true ∧ vaLayout T gp o (vaArgsOf u [.complex .double] [v]) = none :=
   ⟨(fun _ h => nomatch h), rfl, rfl, rfl⟩
+
+namespace VaCplx
+open SemTestsVarargs
+
+/-- `double _Complex f(int n, ...) { return; }`, SemTestsVarargs' `f`
+with a complex result. -/
+def fVC : FunType := .mk cdTy [intTy] true true
+def fdVC : FunctionDecl := { fdV with type := fVC }
+def LVC : Linked := { target := T, units := [{ unitV with functions := #[fdVC] }] }
+def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC
+
+/-- **A variadic definition returning a complex value is entered** on
+x86-64 (`CallStep.internalVa`, as `SemTestsVarargs.call_va_enters`):
+`f(1, 5)` steps into `f`'s body with the frame and the `int` 5 laid out. -/
+theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ s k' a' stk', CallStep LVC E log (.op (callFC (exI (.intConst 5))) cdTy
+        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk SemTestsVarargs.mF none
+        (.stmt s k' a' stk' SemTestsVarargs.mE) ∧ a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16).1.alloc 1 16).1 →
+      ∀ b, 4 ≤ b → m.blocks b = none := by
+    rintro m (rfl | rfl) b hb <;>
+    · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+      have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+      have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
+      have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
+      simp [Mem.alloc, Mem.update, SemTestsVarargs.mN, SemTestsVarargs.mF, Mem.commit, h₀, h₁, h₂, h₃]
+  refine ⟨_, _, _, _, .internalVa (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (d := fdVC) (body := bodyV)
+    (gp := 8) (o := 0) (lay := layF) (osz := 0) (m' := SemTestsVarargs.mN)
+    .here rfl (noConflict_nil3) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h) (Linked.compatTy_none (by decide))
+    (.cons (.inl (Linked.compatTy_none rfl)) (.extra rfl)) (by simp [Passable, Val.Indet])
+    (.cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inl rfl)) (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
+    rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl⟩
+
+/-- **A complex variadic argument is outside the domain, not undefined**
+(`VaCallOut`, so `Step.callUB` does not apply; `callUB_notVa`):
+`f(1, z)` would enter `f` (which may well not read it) but for the
+complex value, as for the `double` of `call_va_double_out`. -/
+theorem cplx_va_arg_out :
+    VaCallOut LV 0 SemTestsVarargs.mF #[exI (.intConst 1), .mk (.intConst 0) cdTy .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.c64 one64 two64) []] :=
+  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+    rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', SemTestsVarargs.mN, bs, h⟩, .inl ⟨.mk (.intConst 0) cdTy .rvalue default, by simp, rfl⟩⟩
+
+end VaCplx
 
 /-- **An internal call with a complex signature**: `cid(w)`, with `w`
 equal to `1 + 2i`, steps silently into `cid`'s body (`CallStep.internal`):

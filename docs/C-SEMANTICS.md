@@ -1870,10 +1870,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
   s.z` is the address at offset 1, as GCC 14 gives it, and so are
   `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
-  and its footnote), `&__real__ *((&s.z + 0) + 0)` and `&__real__ *(const
-  double _Complex *)&s.z` (`isMemberLv`, the forms of `lvThrough`;
-  `complexPart_packed_member`, `complexPart_packed_stmtExpr`,
-  `complexPart_packed_derefAddr`, `frontend_member_part_forms`). The
+  and its footnote) and `&__real__ *((&s.z + 0) + 0)` (`isMemberLv`, the
+  forms of `lvThrough`; `complexPart_packed_member`,
+  `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
+  `frontend_member_part_forms`). A conversion of the misaligned address
+  is undefined itself, before any part is designated: `&__real__ *(const
+  double _Complex *)&s.z` is undefined (6.3.2.3p7, `Conv.ptrToPtr`;
+  `packed_qualcast_ub`), though `isMemberLv` recognises its operand. The
   operand is recognised by its form: through a pointer object, as in
   `p = &s.z, &__real__ *p`, the part designation is undefined, since
   `*p` with `p` misaligned designates no complex object. An access of the part is decided by
@@ -2115,7 +2118,7 @@ defined:
   (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
   `static volatile double _Complex z = 1.0;` is in the domain.
   An access that would be undefined without the volatile qualifier
-  stays undefined: a read that no load can make, or that clashes with
+  stays undefined, as far as the access itself shows: a read that no load can make, or that clashes with
   an unsettled write of the object in its designator (C17 6.5p2, as
   `Red.load`; `vol_cplx_load_clash_ub`), or a store that no
   store can make or whose operands conflict, for some placement
@@ -2130,7 +2133,13 @@ defined:
   stuck: no step to `.wrong` (`vol_cplx_valid_stuck`), and no other
   step, with or without an event (`vol_cplx_no_step`), outside an `asm`
   operand (where a conflict with an operand evaluated before is still
-  undefined, `Step.asmConflictUB`);
+  undefined, `Step.asmConflictUB`). Since the access has no step, a
+  conflict with a sibling operand that only the enclosing operator would
+  check is not seen: for a volatile `z`, `z + (__real__ z = 1.0)` is
+  stuck, though without the qualifier its unsequenced whole read and
+  part write make it undefined (6.5p2). That is in the safe direction
+  (outside the domain, not given a meaning) and goes with the volatile
+  complex events;
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`). A
   part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
