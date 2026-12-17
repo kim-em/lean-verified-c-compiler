@@ -143,6 +143,7 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
   | ptr p => exact absurd (hr.2.2.1 p rfl) (by simp)
   | f32 _ => exact absurd hr.2.2.2 (by simp [FltOk])
   | f64 _ => exact absurd hr.2.2.2 (by simp [FltOk])
+  | c32 _ _ | c64 _ _ => exact hr.2.2.2.elim
   | undef => simp [C.truth] at ht
   | mixed => simp [C.truth] at ht
   | agg => simp [C.truth] at ht

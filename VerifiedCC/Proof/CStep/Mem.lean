@@ -306,6 +306,7 @@ theorem decode_pres {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : De
   | int he _ => exact exposeFrags_pres he
   | bool he _ _ => exact exposeFrags_pres he
   | flt he _ => exact exposeFrags_pres he
+  | cplx he _ => exact exposeFrags_pres he
   | indet _ _ he _ => exact exposeFrags_pres he
   | ptrIndet _ he _ => exact revealFrags_pres he
   | fnWhole _ => exact Pres.refl m

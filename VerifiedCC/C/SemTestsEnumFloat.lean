@@ -302,7 +302,7 @@ theorem incomplete_enum_stuck (m : Mem) :
   | enumFlt _ hs => cases hs
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.float .double) (.enum 3) by
-      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
+      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
 
@@ -315,14 +315,14 @@ theorem benum_from_double_stuck (m : Mem) :
       ¬ ConvInSlice T .assign (.float .double) (.int .bool) ∧
       ¬ RedUB ctxE (cv .assign (.float .double) (.enum 4) (.f64 one64)) m := by
   have hb : ¬ ConvInSlice T .assign (.float .double) (.int .bool) := by
-    simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+    simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt, CplxConvInSlice, IsCplx]
     all_goals intros; decide
   refine ⟨rfl, hb, fun h => ?_⟩
   cases h with
   | enumFlt _ hs hin => cases hs; exact hb hin
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .assign (.float .double) (.enum 4) by
-      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
+      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
 
@@ -335,7 +335,7 @@ theorem enum_to_double_not_ub (m : Mem) :
   | enumFlt _ _ _ hn => exact hn ⟨_, _, enum_to_double m⟩
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.enum 0) (.float .double) by
-      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
+      simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
 
@@ -352,6 +352,8 @@ theorem convEnumFlt_kinds (m : Mem) (p : Ptr) :
     | ptrToInt hd => cases hd
     | fltToInt hk | fltToWide hk => rcases hk with h | h <;> cases h
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
+    | fltToCplx hk | cplxToCplx hk => rcases hk with h | h | h <;> cases h
+    | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
   | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 /-- The frontend promotes an enumerated operand of `e + 1.0` to its
@@ -360,7 +362,7 @@ int`: `frontend_enum_float_conv`); an `intPromotion` between an
 enumerated and a floating type is no conversion of the slice. -/
 theorem promotion_not_enumFlt :
     ¬ ConvInSlice T .intPromotion (.int .uint) (.float .double) := by
-  simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+  simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt, CplxConvInSlice, IsCplx]
 
 /-- `RedUB.enumFlt` has `Red.convEnumFlt`'s kinds: a `toBool` node from
 `enum U` to `double` (which the frontend never gives) with an

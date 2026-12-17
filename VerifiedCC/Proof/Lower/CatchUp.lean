@@ -409,7 +409,7 @@ theorem convPtr_cast {cf fe : Bool} {ck e ty} {T : Target}
     (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty) (hs : styOf? T ty.ty = some .ptr) : ck = .cast := by
   obtain ⟨q, hq⟩ := ptr_of_styOf hs
   rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    simp [C.NodeInSlice, C.ConvInSlice, C.IsFlt, C.IsInt64, C.IsWideInt, C.CastSame, hq] at hn ⊢
+    simp [C.NodeInSlice, C.ConvInSlice, C.CplxConvInSlice, C.IsCplx, C.IsFlt, C.IsInt64, C.IsWideInt, C.CastSame, hq] at hn ⊢
 
 /-- A cast of a pointer to its own type keeps the value (`C.Conv.castPtr`). -/
 theorem cu_castPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv .cast e cf fe) ty)
@@ -697,6 +697,10 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
         | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst | wideToFlt _ _ _ hdst =>
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf | fltToWide _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
+        | intToCplx _ _ _ hdst | fltToCplx _ _ _ hdst | wideToCplx _ _ _ hdst =>
+          simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
+        | cplxToCplx _ _ _ _ _ hre | cplxToFlt _ _ _ _ _ hre | cplxToInt _ _ _ _ _ _ hre
+        | cplxToWide _ _ _ _ _ hre => simp [C.cplxRe] at hre
         | _ => rcases hkk with h | h <;> cases h
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | convEnumFlt _ hs =>
