@@ -129,8 +129,8 @@ int f(void) { return h(); }
 #guard (labels (asmOf .pic "u1" srcInherit)).contains "u1.h:"
 #guard callsOf (asmOf .pic "u1" srcInherit) "f:" == ["\tcall u1.h"]
 
-/-- Inline definitions (C17 6.7.4p7): `extern inline` `g` is an external
-definition (function 0) and gets an alias, which `f` (2) calls; `static
+/-- Definitions with the `inline` specifier (C17 6.7.4p7): `extern
+inline` `g` is an external definition (function 0) and gets an alias, which `f` (2) calls; `static
 inline` `s` (1) keeps its unit-qualified label. -/
 def srcInline : String := "
 extern inline int g(int x) { return x + 1; }
@@ -141,8 +141,8 @@ int f(int x) { return g(x) + s(x); }
 #guard (labels (asmOf .pic "u1" srcInline)).filter (isAliasOf "u1") == [".Lvu1_0_a:", ".Lvu1_2_a:"]
 #guard callsOf (asmOf .pic "u1" srcInline) "f:" == ["\tcall .Lvu1_0_a", "\tcall u1.s"]
 
-/-- An inline-only definition (no `extern` or non-inline declaration):
-refused (`slice.function`) under every code model. -/
+/-- An inline definition in C17 6.7.4p7's sense (every file-scope
+declaration of `g` has `inline` and no `extern`): refused (`slice.function`) under every code model. -/
 def srcInlineOnly : String := "
 inline int g(int x) { return x + 1; }
 int f(int x) { return g(x); }

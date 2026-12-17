@@ -365,7 +365,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | compile under the level's code model: the flag's level (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins), and the effective level `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), which selects the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros and `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
+| `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -881,7 +881,8 @@ and fifth reviews). The link's kind is not read: gcc's link default,
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
-checked under the PIE rules: the level selects only the macros, the
+checked under the PIE rules: the level selects only the macros (it
+seeds them, before the preprocessing options apply), the
 code model, whose code is the same at levels 0, 1 and 2, the level the
 unit record holds and, with `-fvcc-ast-record=`, the record's
 `config.codegen.pie` and `source.pie` (the level itself) and its proof
