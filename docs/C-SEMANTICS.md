@@ -2194,9 +2194,13 @@ lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
 x86-64 (the frontend's tests), except at three boundaries of `double
 _Complex` division, where the semantics follows GCC (**model choice**:
 GCC 14's results, measured black-box, not the profile entry's; below,
-and lean-c-frontend issue #145); older GCCs differ: GCC 11's libgcc divides
-`double _Complex` without the scaling, so `(DBL_MAX + DBL_MAX i)/(DBL_MAX
-+ DBL_MAX i)` is `NaN + 0i` there and `1 + 0i` here. The semantics does not claim
+and lean-c-frontend issue #145); older GCCs differ in both formats:
+GCC 11's libgcc divides `double _Complex` without the scaling, so
+`(DBL_MAX + DBL_MAX i)/(DBL_MAX + DBL_MAX i)` is `NaN + 0i` there and
+`1 + 0i` here, and divides `float _Complex` in binary32, without the
+widening to binary64, so a run-time `(FLT_MAX + FLT_MAX i)/(FLT_MAX +
+FLT_MAX i)` is `NaN + 0i` with the host's GCC 11.5 at `-O0` and `1 +
+0i` here and with GCC 14 (both checked black-box on x86-64). The semantics does not claim
 Annex G conformance (docs/PROFILE.md); like the floats' operations, its
 results are those of a GCC-compiled program in the profile's dialect.
 
@@ -2540,7 +2544,13 @@ defined:
 * compound assignment with a complex kind (`y *= z`, `d += z`), and
   atomic complex objects (`_Atomic double _Complex`; the non-complex
   atomic objects have their rules, `Step.atomic`, `Step.atomicVol`,
-  *Atomics*): no rule (`slice_nodes`), and the intake refuses them as
+  *Atomics*): no rule (`slice_nodes`; an atomic complex object has no
+  chunk, `atomic_cplx_no_chunk`, so `BindParams` binds no atomic complex
+  parameter, and a call into a definition with one that `CallReady`
+  admits, `f(1.0)` into `int f(_Atomic(double _Complex) z)`, is outside
+  the domain, not undefined: `AtomicCplxParams`, `IntAtomicCplx`,
+  `CallUBGuard`, `atomic_cplx_call_not_ub`,
+  `frontend_atomic_cplx_param`), and the intake refuses them as
   it refuses every complex type (`tests/intake/reject/complex-compound.c`,
   `complex-compound-real.c`), so no program the theorems cover has one;
   complex compound assignment is left to its own change. A

@@ -803,6 +803,24 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
     m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     VolAggParams (L.comps u) body
 
+-- Atomic complex parameters (complex): parameters no rule binds.
+/-- A function some parameter of which is declared with an atomic
+complex type (`_Atomic double _Complex`): no rule binds it, as atomic
+complex objects are outside the semantics (`chunkOf`, so `accessOf`, has
+none, so `BindParams` cannot store the argument; docs/C-SEMANTICS.md,
+*Complex types*), though C17 6.9.1p10 assigns the argument to it. -/
+def AtomicCplxParams (body : FunctionBody) : Prop :=
+  ∃ q ∈ body.params.toList, ∃ fk sz al, q.var.type.ty = .atomic (.complex fk) sz al
+
+/-- A call with operands `kids` into a definition of the units with an
+atomic complex parameter (`AtomicCplxParams`), which no rule binds: not
+undefined (`Step.callUB`) when it could be made (`CallReady`), as for
+`IntVolAgg`. -/
+def IntAtomicCplx (m : Mem) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+    AtomicCplxParams body
+
 -- Enumerated types at the boundary (enum-abi): parameters no rule binds.
 /-- A function some parameter of which is declared with an enumerated
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
@@ -847,7 +865,8 @@ all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
 or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
-(`IntVolAgg`), which are outside the domain; and none that could be
+(`IntVolAgg`) or with an atomic complex parameter (`IntAtomicCplx`),
+which are outside the domain; and none that could be
 valid into a definition with a parameter of enumerated type
 (`IntEnumCall`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
@@ -858,7 +877,7 @@ to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
-      ¬ IntVolAgg L m kids) ∨
+      ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨
     ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumCall L u₀ m args fty kids
 
 /-- A call node at an evaluable position of `e`, every operand

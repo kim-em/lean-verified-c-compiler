@@ -104,6 +104,16 @@ theorem units_paramsNotComp (hU : Units L) : ParamsNotComp L := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
   exact slice_notComp (h.1.1.1.1.1.1.1.2 q hq)
 
+/-- Nor one of atomic complex type. -/
+theorem units_paramsNotAtomicCplx (hU : Units L) : ParamsNotAtomicCplx L := by
+  intro u sym d body hdef q hq
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have h := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+  exact slice_notAtomicCplx (h.1.1.1.1.1.1.1.2 q hq)
+
 /-- Nor one of enumerated type. -/
 theorem units_paramsNotEnum (hU : Units L) : ParamsNotEnum L := by
   intro u sym d body hdef q hq

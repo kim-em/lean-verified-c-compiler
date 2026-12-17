@@ -2986,6 +2986,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
 | `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
 | `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
+| `cx-callub-atomic-param` | C/Step | CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined | C/SemTestsComplex `atomic_cplx_call_not_ub` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
 | `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |

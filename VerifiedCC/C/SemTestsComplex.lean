@@ -2835,4 +2835,54 @@ theorem frontend_enum_cplx_conv : True := by
 
 end EnumCplx
 
+/-! ### Atomic complex parameters
+
+A parameter of atomic complex type has no rule to bind it (atomic
+complex objects are outside the semantics), so a call into such a
+function that could be made is outside the domain, not undefined
+(`AtomicCplxParams`, `IntAtomicCplx`, `CallUBGuard`). -/
+
+/-- An `_Atomic double _Complex` object has no chunk, so no access
+(`accessOf`), and `BindParams` cannot store an argument in it. -/
+theorem atomic_cplx_no_chunk (sz al : Nat) : chunkOf T (.atomic (.complex .double) sz al) = none := rfl
+
+/-- **A ready call into a definition with an atomic complex parameter
+is not undefined**: `f(1.0)` into `int f(_Atomic(double _Complex) z)`
+(an `IntAtomicCplx` call, `frontend_atomic_cplx_param`) that `CallReady`
+admits fails the guard of `Step.callUB`, as no rule binds the
+parameter: outside the domain. -/
+theorem atomic_cplx_call_not_ub (L : Linked) (E : EnvSpec) (log : List Event) {u₀ m args fty kids}
+    (hx : IntAtomicCplx L m kids) (hr : CallReady L E log u₀ m args fty kids) :
+    ¬ CallUBGuard L E log u₀ m args fty kids := by
+  rintro ⟨⟨-, -, -, h⟩ | h, -⟩
+  · exact h hx
+  · exact h hr
+
+open Lean Elab Tactic in
+/-- The frontend's `int f(_Atomic(double _Complex) z) { return 1; }`
+has a body whose parameter is of atomic complex type
+(`AtomicCplxParams`), and `f(1.0)` converts its argument to
+`double _Complex`, the parameter's non-atomic type (6.5.2.2p7). -/
+theorem frontend_atomic_cplx_param : True := by
+  run_tac do
+    let src := "int f(_Atomic(double _Complex) z) { return 1; }\nint g(void) { return f(1.0); }"
+    match parse src with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      match p.functions.toList.find? (·.name == "f") with
+      | some { body := some b, .. } =>
+        unless b.params.toList.any (fun q => match q.var.type.ty with
+            | .atomic (.complex .double) _ _ => true | _ => false) do
+          throwError "f: no atomic complex parameter"
+      | _ => throwError "no f with a body"
+      match p.functions.toList.find? (·.name == "g") with
+      | some { body := some { body := .block _ ss, .. }, .. } =>
+        match (ss.toList.findSome? fun | .ret (some e) => some e | _ => none : Option Ast.Expr) with
+        | some (.mk (.call _ args _) _ _ _) =>
+          unless args.size == 1 && args[0]!.ty.ty == .complex .double do
+            throwError "f(1.0): the argument is not converted to double _Complex"
+        | _ => throwError "g: no call returned"
+      | _ => throwError "no g with a block body"
+  trivial
+
 end VerifiedCC.C.SemTestsComplex

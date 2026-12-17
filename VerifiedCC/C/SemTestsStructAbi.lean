@@ -2066,7 +2066,7 @@ volatile-member structure type (`VolAggParams`): the guard of
 theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kids}
     (hx : IntVolAgg L m kids) (hr : CallReady L E log u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids := by
-  rintro ⟨⟨-, -, h⟩ | h, -⟩
+  rintro ⟨⟨-, -, h, -⟩ | h, -⟩
   · exact h hx
   · exact h hr
 

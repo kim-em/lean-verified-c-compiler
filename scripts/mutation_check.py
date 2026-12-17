@@ -9212,6 +9212,12 @@ MUTATIONS += [
          hunks=[("  | .complex fk, .enum e => (enumCompat es e).map fun k => (.complex fk, .int k)",
                  "  | .complex fk, .enum e => (enumCompat es e).map fun _ => (.complex fk, .int .int)")],
          test=(C_TESTS_CX, "cplx_to_enum_ub")),
+    dict(id="cx-callub-atomic-param",
+         what="CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined",
+         file=C_STEP,
+         hunks=[("      ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨",
+                 "      ¬ IntVolAgg L m kids ∧ True) ∨")],
+         test=(C_TESTS_CX, "atomic_cplx_call_not_ub")),
 ]
 
 # Milestone 4, floating compound assignment and ++/--: one mutation per
@@ -11168,7 +11174,7 @@ MUTATIONS += [
     dict(id="m4sv-intvolagg-ub",
          what="Step.callUB: a call into a definition with a volatile-member structure parameter is undefined, not outside the domain",
          file=C_STEP,
-         hunks=[("      ¬ IntVolAgg L m kids) ∨\n", "      True) ∨\n")],
+         hunks=[("      ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨\n", "      True ∧ ¬ IntAtomicCplx L m kids) ∨\n")],
          test=(C_TESTS_SABI, "int_vol_agg_not_ub")),
     dict(id="m4sv-callin-volaggparams",
          what="Step.callInUB: a callback into a definition with a volatile-member structure parameter is undefined",
