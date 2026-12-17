@@ -1184,7 +1184,7 @@ concurrency PRs land.
   and writes it back after, so the write-back can still be buffered at
   return. For a named call, intake and dispatch refuse a statically
   misaligned or wrongly sized operand, and an operand found misaligned
-  at execution goes `wrong` at the access check (1.4, N5, 6.3.2.3p7)
+  at execution goes `wrong` at the access check (1.4, N5, 6.3.2.3p5 and p7, 6.5.3.2p4)
   before any helper effect, so the premise covers only helper effects
   that execute after that check; a call through an
   environment-supplied pointer has no recorded site for that check, and
@@ -1192,7 +1192,7 @@ concurrency PRs land.
   conditions are on the atomic object, not the caller's buffers, whose
   copies are ordinary accesses under their own requirements, and on
   object-access helpers only: a lock-free query (whose
-  argument may be null, 7.17.5.1p2) and a fence access no object and
+  argument may be null, 7.17.5.1p3, footnote 260) and a fence access no object and
   take only the one-step premise, in either call form.
 - **Single-copy atomicity and fast strings are abstracted**
   (CONCURRENCY.md 5.4, D7): the model performs every access, and every

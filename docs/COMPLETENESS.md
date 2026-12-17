@@ -90,7 +90,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   for objects whose type is not both naturally aligned and of 1, 2, 4
   or 8 bytes (N5); an address found misaligned only at run time is not
   a source rejection but the settled misalignment verdict at the access
-  (`wrong`, 6.3.2.3p7). N3 and N5 constrain object accesses: a lock-free query
+  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4). N3 and N5 constrain object accesses: a lock-free query
   accesses no object and is exempt. The type-based refusals apply to
   the unit's objects, casts, accesses and defined functions, not to the
   prototypes of `<stdatomic.h>`. The execution-level parts are not intake
@@ -105,10 +105,12 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an unmapping of atomic storage while another thread is live
   (N4); an inline (phased) pointer compare-exchange whose saved
-  `*expected` pointee or atomic-entry pointee dies between its phases
+  `*expected` pointee or atomic-entry pointee dies after its expected read
+  and before its comparison
   (N6); any step while an `asm` frame is pending (a frame suspended
   below a callback included), or an `asm` entry, while another thread is
-  live, and with one thread live an `asm` write-only memory operand over
+  live, the step that makes a second thread live under such a frame
+  included, and with one thread live an `asm` write-only memory operand over
   atomic storage (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`

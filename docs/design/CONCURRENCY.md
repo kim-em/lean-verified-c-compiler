@@ -809,7 +809,7 @@ blocking* the follow-up that lifts the refusal.
   (the generic helpers at other sizes, the 16-byte sized entry points).
   Intake refuses what the types show; an address found misaligned only
   at run time gets the settled misalignment verdict at the access
-  (`wrong`, 6.3.2.3p7), not this refusal. This subsumes 1.2.13's partial-word and mixed-path refusal.
+  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4), not this refusal. This subsumes 1.2.13's partial-word and mixed-path refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
   execution: an inline pointer compare-exchange in which either compared
   pointer, the saved `*expected` operand or the atomic object's selected
@@ -833,8 +833,11 @@ blocking* the follow-up that lifts the refusal.
   is right with a peer running; with one thread live the sequential
   rules apply unchanged.
 
-**Known imprecisions (interim).** In these cases the design drops an
-observable `volatile` event that C17 requires, until a named fix. None
+**Known imprecisions (interim).** In these cases the design drops a
+`volatile` event, until a named fix: C17 requires it where the access is
+through a `volatile`-qualified lvalue (a generic function's parameter,
+5.1.2.3p6, 6.7.3p8), while an access through a non-`volatile` lvalue is
+already undefined (6.7.3p7). None
 makes a defined program undefined (decision 72 forbids a spurious
 `wrong`): a cast-hidden object cannot be refused at intake, so each is
 treated as a non-`volatile` access, **the volatile access is not in the
@@ -894,8 +897,7 @@ releases acquires all its earlier ones. The contract says which releases
 an acquire must include: a mutex lock all the releases so far, a join
 the joined thread's end. An acquire that leaves out a release the
 contract requires is the environment's violation. Leaving releases out
-models a library acquire that has not yet seen a release (a lock that
-acquires only the unlocks before it); a `call_once` that finds the flag
+models a library acquire that has not yet seen a release; a `call_once` that finds the flag
 complete is not such a case, and acquires the effective call's release
 (7.26.2.1p2, below).
 
@@ -1129,7 +1131,7 @@ access not happening before the end of its object's lifetime (1.2.10's
 restriction). The validation theorem states them for the normalised
 program under that transcription. It agrees with C17's own conflict
 relation on executions in which no two accesses of different threads
-touch different bytes of one scalar object, **or different bytes of one
+touch disjoint sets of bytes of one scalar object, **or disjoint bytes of one
 run of adjacent bit-fields through representation accesses** (1.2.11),
 which a hypothesis of the C17 corollary states. Accesses through distinct overlapping members of a union (an `int`
 and a `float`) conflict under 1.2.11's reading, and
@@ -1453,7 +1455,8 @@ journalled against that end, and the pair below decides. Then:
   comes second;
 - an **own failure** is charged to its access's or operation's origin,
   except that one that **depends on a value** a raced read returned (it
-  would not occur for some other value that read could return) is not
+  would not occur had that read returned some other value of its type,
+  the step's other inputs and checks held fixed) is not
   independent of that race, whose charge decides (`g += 1` after an
   unordered foreign write of `INT_MAX` is `envWrong`); one that occurs
   whatever the raced value is independent (`g /= zero` with `zero`
@@ -2104,8 +2107,9 @@ One requirement is new:
   ordinary read of `*expected`, then the atomic read), each journalled
   with its footprint and origin, and only then journals the operation's
   undefined behaviour for that entry as a value-dependent own failure,
-  which 3.3's attribution rule charges (an entry an unordered foreign
-  write supplied, `INT_MIN` for a `/= -1`, gives `envWrong`). Since
+  which 3.3's attribution rule charges (an entry a foreign atomic store
+  supplied, `INT_MIN` for a `/= -1`, gives `wrong`: atomic accesses do
+  not race, 5.1.2.4p35, so no environment pair excuses it). Since
   undefined behaviour of one execution is enough (4p2), the source takes
   that verdict if any eligible entry makes the operation undefined. This goes to the coordinator for the `atomics`
   PR.
@@ -2830,9 +2834,9 @@ operations today, and the rest of the compound-operation lowering
   10.
 
 `mov` followed by `mfence` is not used for a `seq_cst` store: the
-mapping is GCC's `xchg`. The mixed-compiler runs (8) check only that
-both compilers put the `seq_cst` barrier on the same side (store or
-load); the instruction itself is checked by the lowering check (C5).
+mapping is GCC's `xchg`. The mixed-compiler runs (8) look for the
+outcome a mismatched barrier side allows, which a finite run can miss;
+the barrier's side and instruction are checked by the lowering check (C5).
 
 **A fault inside a compare-exchange loop.** The loop computes the
 candidate before its `lock cmpxchg`, so for signed `/=` with a runtime
@@ -2863,9 +2867,9 @@ Two consequences for the proof and for interoperation:
   thread can observe the write. For an explicit compare-exchange the proof
   maps it to the source's failed read with the failure order
   (7.17.7.4p3); for an internal retry of an RMW loop (the table above)
-  there is no source step, and its write permission comes from the
-  RMW the source has enabled there, which writes the same span
-  (part B 7.2). For the destination its only visible difference is
+  there is no source step, and its write permission is that of the span
+  the source's RMW at that sample would write (1.2.7), checked whether
+  or not that RMW has a defined result (part B 7.2). For the destination its only visible difference is
   the need for write permission, restriction 1.2.7; **it also drains**,
   as any locked instruction does, so a failed relaxed `lock cmpxchg` can
   publish an earlier buffered store, which 5.2 models.
@@ -2885,8 +2889,9 @@ simulation proof, not of a particular pass:
   memory location (5.1.2.4 NOTE 19, p37; R9). One narrow exception: a
   failed `lock cmpxchg`'s write-back of the bits it read (7.1) is
   covered by the source's atomic read of the same span (an explicit
-  compare-exchange) or by the enabled RMW that writes it (an internal
-  retry, which commits no source step), only where the source checked
+  compare-exchange) or by the write permission of the span the source's
+  RMW would write (an internal retry, which commits no source step),
+  only where the source checked
   write permission there (1.2.7); the ordinary
   `*expected` write stays under the usual footprint rule.
 - **No movement of shared accesses across a sync event**: in the first
@@ -2920,8 +2925,9 @@ simulation proof, not of a particular pass:
 - Register promotion, GVN of loads, LICM and dead-store elimination of
   **non-atomic, non-`volatile`** shared accesses within a region between
   sync events are allowed. `volatile` accesses keep their events, as
-  under the sequential theorems. They are exactly the transformations DRF justifies (5.1.2.4
-  NOTE 18, p36).
+  under the sequential theorems. They remain subject to the footprint
+  and permission rules above and to each pass's simulation; DRF is what
+  makes them sound for shared accesses (5.1.2.4 NOTE 18, p36).
 
 ## 8. Validation
 
@@ -2943,7 +2949,7 @@ simulation proof, not of a particular pass:
   outcome allowed by the model), and **mixed-compiler runs** (store
   buffering with `seq_cst` and message passing, with both threads'
   stores compiled by one side and both threads' loads by the other, in
-  each assignment, which exposes a mismatched `seq_cst` convention,
+  each assignment, which can expose a mismatched `seq_cst` convention,
   7.1): deferred to PR C5b.
 - **Channels are not barriers, granularity and boundaries** (2.2,
   1.2.11, 5.2): deferred to PR C5b.
