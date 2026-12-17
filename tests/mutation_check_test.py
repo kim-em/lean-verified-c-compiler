@@ -265,6 +265,36 @@ try:
         check(f"refused: {src.splitlines()[0][:50]!r}", tryspan(src) == "refused")
     check("an `s!` string on the line after its `s!` is read as interpolated",
           tryspan('def t : String := s!\n  "{"\nopaque inside"}"\nopaque o : Nat\n') == (1, 4))
+    # #411 round 3: forms the earlier head got silently wrong where main
+    # did not; each is now refused.
+    # ("still": main refuses it too.)
+    for src, still in [('inductive t where\n  | a\n  deriving Repr,\nBEq\naxiom o : Nat\n', True),
+                       ('inductive t where\n  | a\n  deriving Repr\n, BEq\naxiom o : Nat\n', True),
+                       ('inductive t where\n  | a\n  deriving @[expose]\nRepr\naxiom o : Nat\n', True),
+                       ('def t : CoreM Unit := throwErrorAt «X».r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
+                       ('def t : CoreM Unit := throwErrorAt ℀r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
+                       ('def t : CoreM Unit := throwErrorAt `r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
+                       ('def t : String := -- s!\n"{"\ndef u : String := "}"\naxiom o : Nat\n', False)]:
+        check(f"{'still: ' if still else ''}refused: {src.splitlines()[0][:50]!r}...", tryspan(src) == "refused")
+    check("still: a name literal `` `s! `` opens no interpolated string",
+          tryspan('def t : Name := `s!\ndef u : String := "}"\naxiom o : Nat\n') == (1, 2))
+    check("a command inside a multi-line syntax quotation is part of the declaration",
+          tryspan("def t : MacroM Syntax := `(command|\n  deriving noncomputable instance Repr for S)\n"
+                  "axiom o : Nat\n") == (1, 3))
+    check("a command resumed after a comment inside a syntax quotation is part of the declaration",
+          tryspan("def t : MacroM Syntax := `(command| /- note\n-/ theorem u : True := trivial)\n"
+                  "axiom o : Nat\n") == (1, 3))
+    check("still: a one-line syntax quotation is read",
+          tryspan("def t : MacroM Syntax := `(command| axiom x : Nat)\naxiom o : Nat\n") == (1, 2))
+    for pre in ("", "  ", "-/ "):
+        lead = "def t (f : String → String) : String := f /- note\n" if pre == "-/ " else "def t : String :=\n"
+        for p_ in ("s", "m", "f"):
+            check(f"{'still: ' if pre == '-/ ' else ''}an {p_}!\" literal beginning a line ({pre!r}) continues the span",
+                  tryspan(lead + pre + p_ + '!"ok"\naxiom o : Nat\n') == (1, 3))
+    for p_ in ("m", "f"):
+        check(f"an {p_}! string with a string inside a term continues past it",
+              tryspan(f'def t (g : String → String) := {p_}!"a {{g "x\nopaque inside"}} b"\n'
+                      'axiom o : Nat\n') == (1, 3))
     check("still: an interpolated term with an identifier only is read",
           tryspan('def t (x : Nat) : MetaM Unit := throwError "a {x} b"\nopaque o : Nat\n') == (1, 2))
     check("still: a raw-string lookalike after a qualified identifier is not one",

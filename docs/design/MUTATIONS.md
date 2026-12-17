@@ -77,8 +77,9 @@ replaces a short distinctive piece of text in one definition, runs
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
   normally refused as a setup error before any mutant runs);
-* `NOTEST`: the named test is declared nowhere in its file, or the file
-  cannot be read (likewise normally a setup error).
+* `NOTEST`: the file cannot be read, or a scan of it that completes
+  finds the named test declared nowhere (a scan that refuses first
+  gives `NOSPAN`; likewise normally a setup error).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -170,12 +171,18 @@ span). A raw string literal (`r"..."`, `r#"..."#`, where the `r` is not
 part of an identifier such as `x.r`) has no escapes and ends at the first
 quote followed by the opener's number of `#` (none for `r"`; a further
 `#` begins the next token). An escaped identifier `«...»` is one token;
-one not closed on its line is refused. Only `s!"`, `m!"` and `f!"`, with
-the quote directly after the `!`, are read as interpolated: a `{` there
+one not closed on its line is refused, as is a raw-string opener after a
+backtick, `»` or a non-ASCII character (`` `r"``, `«X».r"`), where the
+identifier around it is not told apart, and a syntax quotation (`` `( ``)
+not closed on its line. Only `s!"`, `m!"` and `f!"` are read as
+interpolated, with the quote directly after the `!` (or the `!` ending
+the line before a string that begins its line; a line comment there is
+refused): a `{` there
 opens a term, lexed as code up to its `}`, and a comment in the term is
 refused; a string inside the term is read as plain unless it is itself
-`s!"` or the like. A string directly after other syntax that may
-interpolate it (a `word!` macro such as `panic!`, `throwError`,
+`s!"` or the like. A string directly after other syntax that may or may
+not interpolate it (a `word!` macro, interpolating or not: `panic!` does
+not; `throwError`,
 `throwErrorAt r`, `trace[c]`, `dbg_trace`, ..., or `s!` with a comment
 between; for a string that begins its line, at the end of the line
 before) is read as plain, and refused if a quote, backslash, apostrophe, `«` or comment
@@ -193,8 +200,8 @@ inside a named test's span, or the test's name is declared more than
 once or not at all, or the span check finds its file missing,
 unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
-`NOSPAN` (`NOTEST` for a name declared nowhere or a file that cannot be
-read). The test files are written so that this does not happen (none
+`NOSPAN` (`NOTEST` for a file that cannot be read, or a completed scan
+that finds the name nowhere). The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following
 declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
