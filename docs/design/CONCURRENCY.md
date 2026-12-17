@@ -507,7 +507,16 @@ anyway; section 5.3 and 7.2 give the argument.
    helper **through a generated helper call or a reference that intake
    can identify**. An indirect call through an environment-supplied
    pointer can reach either path, under the ordinary foreign-call
-   contract (2.6). An exact-width type's alignment keeps every
+   contract (2.6). **No generated path touches a byte outside its object**, so
+   generated code needs no race exemption for neighbouring bytes:
+   every inline atomic instruction of 7.1 (`mov`, `xchg`, the `lock`
+   forms, the `cmpxchg` loops, `cmpxchg16b`, the flag's byte `xchg`)
+   has the object's width, at an address aligned to it (1.1: sizes 1,
+   2, 4, 8 and 16, aligned to their size; 1.4 refuses the rest); the
+   accepted sized and generic helper paths (exact-width, and the lock
+   path's copy of exactly `size` bytes, 5.2) access exactly the object;
+   and the paths that touch neighbouring bytes (partial-word and mixed)
+   are reached only by the types this item refuses. An exact-width type's alignment keeps every
    address the program can form without undefined behaviour
    (6.3.2.3p7) on the exact-width path. **The semantics does not check
    that conversion** (an `int *` formed through `void *` from offset 7
@@ -950,10 +959,11 @@ call into the units at `start` with argument `arg`. So:
   use of a key created after the thread began its passes) bind the
   `tss_*` functions only. POSIX has no such restriction, and on the
   pinned glibc a pthread destructor can call `pthread_key_create` and
-  `pthread_setspecific`, and the new key's destructor then runs in a
-  later pass before `pthread_join` returns (observed), so the contract
-  allows that for the `pthread_key_*` functions; a POSIX regression
-  checks it. A test returns a heap pointer
+  `pthread_setspecific`, and the new key's destructor then runs before
+  `pthread_join` returns (observed), possibly in the current pass, so
+  the contract allows that for the `pthread_key_*` functions and does
+  not defer it to a later pass; a POSIX regression checks it, and the
+  pass-limit case is in section 12 (round 102). A test returns a heap pointer
   from a pthread worker, joins it, and dereferences the joined result; no other `callIn` on `t`
   may come first, and `threadEnd` comes only after the destructors. A
   return from any other call-in on `t` (a callback) is an ordinary
@@ -2878,8 +2888,11 @@ gives:
   other memory too, which C17 does not promise (strengthening 1.2.22,
   outside the C17 corollary, 6.2). So the contract
   of each such function performs `syncAcq` on the stream's `obj` key
-  (all its releases so far) before its accesses and `syncRel` after
-  them, **on the paths that take the lock**. **The stream lock has an
+  (all its releases so far) before **the accesses it makes under the
+  lock** and `syncRel` after them, **on the paths that take the lock**.
+  Accesses made before the lock is taken are not ordered by it (on the
+  pinned glibc `fputs` scans its string with `strlen` before taking
+  the lock; section 12, round 102). **The stream lock has an
   owner and a depth** in the stream generation's contract state, as a
   recursive mutex has (the pinned lock records the owning thread and a
   count, and a thread that already owns it only adds to the count, at
@@ -5129,8 +5142,8 @@ def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
     HelperRefsOK sites units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      Refines (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
-        (C.Conc.lts (srcOf T units) E) c₀
+      Refines (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L sites))) (Tso.init s₀ st tls)
+        (C.Conc.lts (srcOf T units) sites E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
 def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
@@ -5141,8 +5154,8 @@ def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
-        ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L sites))) (Tso.init s₀ st tls) bt →
+        ∃ bs, Behaves (C.Conc.lts (srcOf T units) sites E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
 If no source execution from an initial state matching the image reaches
@@ -5157,10 +5170,10 @@ def ConcSafeAt (T : Target) (compile : Compiler) : Prop :=
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
     HelperRefsOK sites units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
-    (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) E) c₀) →
+    (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) sites E) c₀) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
-        ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧
+      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L sites))) (Tso.init s₀ st tls) bt →
+        ∃ bs, Behaves (C.Conc.lts (srcOf T units) sites E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
 
@@ -5260,7 +5273,18 @@ with no further promise. The pointer has the environment's provenance,
 so the source's call through it is an external call at that address
 (the generic rule for a call through an environment-supplied function
 pointer, which C4c states if the open semantics lacks it), never
-`wrong`. The environment's operations are under its memory contract,
+`wrong`. **The boundary matches by address on both sides.** A
+resolver can return an address that no linked unit names, and
+`Open.Step.extCall` intercepts only the addresses in `I.ext`, while
+`AbiMatch` relates a named source call to the target by
+`X.addr f = some pc`. So C4c gives the ordinary foreign-call boundary
+an address form: the target's call to an address outside the units'
+code is a call-out at that address (before decision 50:b's switch, an
+`extCall` at an address; after it, `callOut` reports the address), and
+the match compares the source call's address with the target's PC,
+in place of the name. Nothing in it is specific to `libatomic`: no
+registration of the address and no contract beyond the generic one.
+The environment's operations are under its memory contract,
 each shared access its own step (5.2). **The object accesses of such a
 call have origin `env`**, since the environment performs the operation;
 only its copies to and from the unit's buffers (`*out`, `*val`, `*ret`,
@@ -5274,7 +5298,8 @@ performs no atomic; a `volatile` flag passed to such a call gets no
 `Event.vol` (1.4). These are the coordinator's rulings. A test calls
 `__atomic_load` through a pointer from a foreign resolver and checks
 that the source takes it as an external call under the generic
-contract; a second has two compiled threads make such calls on one
+contract, and that the target makes the matching call-out at the
+resolver's address and returns to the matching point; a second has two compiled threads make such calls on one
 object, a load between the copy stores of a compare-exchange, and
 expects `envWrong`, not `wrong`.
 
@@ -5284,14 +5309,18 @@ call at no recorded site), and the pending-call state keeps it on both
 sides until the return. The source sets it from the elaborated unit,
 where the call is at a site in `sites` (6.2), and the target from the
 image, where the calling instruction's PC is that recorded site (the
-relocation `compile` checked against `sites`). Only a call with a site
-gets the helper contract and its `LibatomicOK` constraint. Each site
-records its operand type, so two generated calls with identical ABI
-arguments, such as runtime-order loads of same-width `_Atomic unsigned`
-and `_Atomic float` union members, resolve different history keys
-(1.2.6). `AbiMatch` compares the site like any other argument. A
-regression makes those two union-member loads at two sites with
-identical arguments, and checks that each uses its member's history.
+relocation `compile` checked against `sites`). **The site requirement
+is for the four generic symbols only** (`__atomic_load`,
+`__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange`):
+only a call to one of them with a site gets the helper contract and its
+`LibatomicOK` constraint. The sized helpers, the lock-free query, the
+flag functions and the fences select their contracts by symbol, as
+before, whether or not the call is at a recorded site, so a direct
+`(atomic_thread_fence)(memory_order_release)` keeps its release edge;
+a regression runs the message-passing test with that call. The site
+does not choose a history: the key is the span (block, offset, width;
+1.2.6), which the arguments give. `AbiMatch` compares the site like any
+other argument.
 **What
 the static check cannot see is treated as non-`volatile`.**
 `(atomic_flag_clear)((void *)&f)` reaches the `volatile atomic_flag *`
@@ -5585,7 +5614,16 @@ generic symbols stays refused at intake, whatever its size. C4c adds the image's
 against the loaded memory. `HelperRefsOK` says that every reference in
 `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
 `__atomic_compare_exchange` is at a site in `sites`, or is that symbol's
-recorded binding. The pre-lowering check that produces `sites` is
+recorded binding. **The checked table reaches both machines**, since
+neither can recover it: lowering erases which route produced a call.
+The source machine takes `sites` as an input (`C.Conc.lts (srcOf T
+units) sites E`) and reads a call's `site` from it by the call's
+position in the elaborated unit. The target image takes
+`Tso.sitePCs L sites`, the map from a calling instruction's PC to its
+site that `compile`'s relocation check establishes, and reads the
+`site` of a call-out at that PC from it. All three statements use
+these two inputs, so the dispatch that the site selects is the
+checked one. The pre-lowering check that produces `sites` is
 trusted, with its specification in the statement file. Its
 definition is trusted text for Kim's review.
 
@@ -5912,9 +5950,9 @@ once, which the per-thread proofs plug into:
      reads (from `mem` or from its own buffer), and a `seq_cst` fence
      at its `mfence` or `lock or`. A lock-path schedule has a 24-byte
      `seq_cst` helper store take its locks, a peer run a `seq_cst` fence
-     and a `seq_cst` load of the object before the copy, and checks that
-     S puts the fence before the store and that the load returns the old
-     value. Locked instructions that implement
+     before the copy and then a `seq_cst` load of the object, and checks that S puts the fence before the store and that
+     the load waits for the hashed lock and returns the new value after
+     publication. Locked instructions that implement
      relaxed, acquire or release RMWs are not in S. S is then the
      source machine's order of these steps, as 3.6 requires. Every
      `seq_cst` modification earlier in S has reached `mem` (its
@@ -6569,3 +6607,16 @@ the pinned runtime, writes the contract and adds the regression.
   lock state of the static `stdout` object apart from its closed file
   association, rather than retiring the key at `fclose`, and the
   regression should add a close-then-refill case.
+- **Round 102, finding 4: reads before a stream lock.** The pinned
+  glibc's `fputs` calls `strlen` on its argument (`0x77c64`) before it
+  takes the stream lock (`0x77c90`), so the lock's acquire does not
+  order that scan. The stream contract should list each function's
+  pre-lock accesses of the caller's buffers, and a fixed-schedule
+  regression should have a peer change the string's terminator while
+  holding the stream lock and expect the race with the scan.
+- **Round 102, finding 6: a pthread key created in a destructor pass.**
+  On the pinned glibc a key-0 destructor can create and set key 1 on
+  its fourth pass, and key 1's destructor still runs before
+  `pthread_join` returns. The contract should state the pass in which a
+  new key's destructor runs and keep it within the pass limit, with the
+  fourth-pass regression.
