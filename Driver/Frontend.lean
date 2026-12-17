@@ -757,6 +757,9 @@ as a whole identifier counts, after line splices are removed: in
 comments, skipped lines and strings too, and whatever spells the `#`
 (`#/**/elifdef`, `%:elifdef`; Codex round 9), conservatively. -/
 def gnuDirectiveUseBytes? (src : ByteArray) : Option String := Id.run do
+  -- Without a leading UTF-8 byte order mark, which GCC drops (Codex round
+  -- 19 on PR #213).
+  let src := if src.size ≥ 3 && src[0]! == 0xEF && src[1]! == 0xBB && src[2]! == 0xBF then src.extract 3 src.size else src
   let cs := removeSplices src
   let pre := "__STDC_EMBED_".toUTF8
   let mut i := 0

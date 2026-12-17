@@ -680,9 +680,10 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT '$(if yes,app.o,: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT '$(if yes,app.o,}: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr2.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT 'app.o$: /dev/null other.o' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr3.o" 2>"$out/fakepie/err2" \
-   && { make -pq -f "$out/fakepie/mkexpr.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
-   && { make -pq -f "$out/fakepie/mkexpr2.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
-   && { make -pq -f "$out/fakepie/mkexpr3.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && { make -pq -f "$out/fakepie/mkexpr.d" > /dev/null 2>"$out/fakepie/err2"; [ $? -le 1 ] && ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && { make -pq -f "$out/fakepie/mkexpr2.d" > /dev/null 2>"$out/fakepie/err2"; [ $? -le 1 ] && ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && { make -pq -f "$out/fakepie/mkexpr3.d" > /dev/null 2>"$out/fakepie/err2"; [ $? -le 1 ] && ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && "$cc" -c -MD -MT 'spat.o: %.o' "$out/fakepie/s.c" -o "$out/fakepie/spat.o" 2>"$out/fakepie/err2" \
    && ! (cd "$out/fakepie" && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c2x.o) 2>"$out/fakepie/err2" && has -e "'-CC' is not supported when compiling C" -e "'-std=c23' is not supported with C input on this host" < "$out/fakepie/err2" \
    && (cd "$out/fakepie" && "$cc" -std=c2x -E -CC -D "__PIE__=1'/*' /**/ + 2" s.c -o c2x.i) 2>"$out/fakepie/err2" \
    && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c17.o) 2>"$out/fakepie/err2" && has "'-CC' is not supported when compiling C" < "$out/fakepie/err2" \
@@ -2362,6 +2363,20 @@ done
 printf '#if 0\n#elif\\\0\ndef X\n#endif\nint main(void) { return 0; }\n' > "$r14/nul.c"
 if "$cc" -std=c17 -c "$r14/nul.c" -o "$r14/nul.o" 2>"$out/s1.err"; then fail "intake: a NUL byte in a splice must be refused"
 else grep -q "has a NUL byte" "$out/s1.err" && pass "intake: a file with a NUL byte is refused" || fail "intake: nul: $(head -2 "$out/s1.err")"; fi
+# Codex round 19 on PR #213: the reads pre-pass expands macros (GCC's
+# -M does not, so __COUNTER__ there reads 0 and misses victim.h), and
+# host -E with a time report replacing a file refuses a FIFO header.
+printf 'int v;\n' > "$r14/victim.h"; cp "$r14/victim.h" "$r14/victim.keep"
+printf 'int n = __COUNTER__;\n#if __COUNTER__ == 1\n#include "victim.h"\n#endif\nint main(void) { return 0; }\n' > "$r14/ctr.c"
+if (cd "$r14" && "$cc" -std=c17 -c ctr.c -o victim.h 2>"$out/s1.err"); then fail "intake: an output over a header read under __COUNTER__ must be refused"
+else grep -q "would be overwritten" "$out/s1.err" && cmp -s "$r14/victim.h" "$r14/victim.keep" \
+  && pass "intake: the reads pre-pass expands macros (__COUNTER__), so an output over the header it reads is refused" || fail "intake: counter: $(head -2 "$out/s1.err")"; fi
+rm -f "$r14/f.i" "$r14/g.h"; mkfifo "$r14/g.h"; printf '{}\n' > "$r14/rep.json"
+{ printf 'int g;\n' > "$r14/g.h"; } & fpid=$!
+if (cd "$r14" && timeout 120 "$cc" -E f.c --time-report=rep.json -o f.i 2>"$out/s1.err"); then fail "intake: a FIFO header with -E and a time report replacing a file must be refused"
+else grep -q "g.h, a file the unit reads, is not a regular file" "$out/s1.err" && [ ! -e "$r14/f.i" ] \
+  && pass "intake: a FIFO header read by -E with a time report over an existing file is refused" || fail "intake: fifo -E report: $(head -2 "$out/s1.err")"; fi
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"; rm -f "$r14/g.h"
 printf 'int lib(void) { return 1; }\n' > "$r14/lib.c"; cp "$r14/lib.c" "$r14/lib.keep"
 if (cd "$r14" && "$cc" -c lib.c -o lib.o && ar rcs libentry.a lib.o) 2>"$out/s1.err" \
    && ! (cd "$r14" && "$cc" -L. -lentry -Wl,-Map=- --time-report=lib.c 2>"$out/s1.err") && cmp -s "$r14/lib.c" "$r14/lib.keep"; then

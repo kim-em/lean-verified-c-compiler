@@ -1003,21 +1003,25 @@ def makePrereqs (s : String) : List String :=
   | [] => []
 
 /-- The prerequisites of the first rule of a dependency file whose targets
-are the user's (`-MT '$(if a,b,: c)'`): after the rule's colon as
-`ruleColon?` finds it, a Make expression's colon not taken for it (Codex
-round 16 on PR #213). -/
+are the user's: after the rule's last `: ` that no backslash escapes. A
+target can hold one (`-MT '$(if a,b,: c)'`, a static pattern rule
+`src.o: %.o`; Codex rounds 16 and 19 on PR #213), and GCC writes a file
+name's blank escaped, so no prerequisite does. The rule ends at the first
+line that does not continue. -/
 def depPrereqs (s : String) : List String := Id.run do
-  let mut acc := ""
-  let mut found := false
-  for l in s.splitOn "\n" do
-    if found then
-      acc := acc ++ "\n" ++ l
-    else
-      match ruleColon? l with
-      | some k => found := true; acc := String.ofList (l.toList.drop (k + 2))
-      | none => pure ()
-    if found && !l.endsWith "\\" then break
-  return makeWords acc
+  let ls := s.splitOn "\n"
+  let n := (ls.findIdx? (!·.endsWith "\\")).getD (ls.length - 1)
+  let cs := ("\n".intercalate (ls.take (n + 1))).toList.toArray
+  let mut last : Option Nat := none
+  let mut k := 0
+  let mut bs := 0
+  while k + 1 < cs.size do
+    if cs[k]! == ':' && cs[k + 1]! == ' ' && bs % 2 == 0 then last := some k
+    bs := if cs[k]! == '\\' then bs + 1 else 0
+    k := k + 1
+  match last with
+  | some p => return makeWords (String.ofList (cs.toList.drop (p + 2)))
+  | none => return []
 
 /-- A file the preprocessing pass of compiled C read, listed in the
 dependency file `d` it wrote (`-MF`), that is no regular file (a FIFO), if
@@ -1411,6 +1415,21 @@ def runPrePass (what : String) (args : Array String) (cmd : String := "gcc")
     IO.eprint out.stderr
     die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {out.exitCode})"
 
+/-- The reads pre-pass of `inputReads`: `args d` with `-MD -MF d`, a full
+preprocessing run whose text is discarded, not `-M`, which GCC 11 runs
+without expanding macros in the text, so that a `__COUNTER__` there
+could change which headers the run reads (Codex round 19 on PR #213).
+`-MG` takes only `-M`: with it (`mg`), a run that fails (a missing
+header, which the compilation then fails on) falls back to `-M -MG`. -/
+def readsDepPass (what : String) (cmd : String) (env : Array (String × Option String))
+    (mg : Bool) (d : String) (args : Array String → Array String) : IO Unit := do
+  let full ← IO.Process.output { cmd, args := args #["-w", "-MD", "-MF", d, "-MT", "lean-cc-reads", "-o", "/dev/null"], env }
+  if full.exitCode != 0 then
+    unless mg do
+      IO.eprint full.stderr
+      die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {full.exitCode})"
+    runPrePass what (args #["-w", "-M", "-MG", "-MF", d, "-MT", "lean-cc-reads"]) cmd env
+
 /-- Whether the alias scan (`inputReads`) gives its `-M` pass `-MG`: when
 the user gives `-MG`, directly or forwarded. -/
 def scanMg (o : Options) : Bool := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
@@ -1418,7 +1437,7 @@ def scanMg (o : Options) : Bool := (depArgsParsed o ++ cppFwdArgs o).any (·.nam
 /-- The files the host tools read for the user's input `i`, found by
 running the reading part of the steps on their own in the private
 directory `tmp` (`n` numbers the pre-pass): the files a preprocessed
-input includes (a `-M` pass of the preprocessor with this build's
+input includes (a `readsDepPass` of the preprocessor with this build's
 arguments: for C, of `cpp`, the command of its preprocessing pass, when
 given), and the files an assembled input includes with `.include` or
 `.incbin` (a pass of the assembler with `--MD`, on the preprocessed text
@@ -1435,28 +1454,29 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) (cpp : Option 
   let mut reads : List String := []
   if let (some cpp, .c) := (cpp, i.lang) then
     let d := tmp ++ s!"/reads{n}.d"
-    let (cmd, args) := cpp { o with depArgs := #[] } i
-      (#["-w", "-M"] ++ (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads"])
-    runPrePass s!"preprocessing '{i.path}'" args cmd sidePassEnv
+    let cmd := (cpp { o with depArgs := #[] } i #[]).1
+    readsDepPass s!"preprocessing '{i.path}'" cmd sidePassEnv mg d
+      fun dep => (cpp { o with depArgs := #[] } i dep).2
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
-    -- A file it read that is no regular file (a FIFO) is refused here,
-    -- before the frontend would open it again and block (Codex round 14
-    -- on PR #213).
-    for r in reads do
-      if let some m ← (try some <$> (System.FilePath.mk r).metadata catch _ => pure none) then
-        unless m.type == .file do
-          die s!"lean-cc: {i.path}: {r}, a file the unit reads, is not a regular file, which the check for directives the host preprocessor does not take in every dialect cannot read again; not supported"
   else if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
     -- For C, with the profile's macros where `hostCpp` puts them (#187's
-    -- tenth and eleventh reviews). Its `-M` cannot select another code
+    -- tenth and eleventh reviews). Its pass cannot select another code
     -- model: `pieLevelOf` refuses a host whose `specs` would. And with
     -- `-C`/`-CC` (Codex round 11 on PR #213).
     let prof := if i.lang == .c then profileCppArgs else #[]
     let keep := o.cppOutArgs.filter (["-C", "-CC"].contains ·)
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o prof ++ keep ++ #["-w", "-M"] ++
-      (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
+    readsDepPass s!"preprocessing '{i.path}'" "gcc" ((depEnvVars.map (·, none)).toArray) mg d
+      fun dep => #["-E"] ++ cppReadArgs o prof ++ keep ++ dep ++ #["-x", langFlag i.lang, i.path]
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
+  -- A file the pass read that is no regular file (a FIFO) is refused
+  -- here, before the step that reads it again would block (Codex rounds
+  -- 14 and 19 on PR #213: `-E` with a time report over an existing file
+  -- too).
+  for r in reads do
+    if let some m ← (try some <$> (System.FilePath.mk r).metadata catch _ => pure none) then
+      unless m.type == .file do
+        die s!"lean-cc: {i.path}: {r}, a file the unit reads, is not a regular file, which the step that reads it after this pre-pass cannot read again; not supported"
   if assembled then
     let mut src := i.path
     if i.lang == .asmCpp then

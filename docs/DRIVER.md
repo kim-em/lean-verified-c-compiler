@@ -1415,8 +1415,11 @@ produces the program compiled, and the driver's passes for its
 dependency file, `.i`, `-H` list and reads, so that these have the
 same macros and search paths as what is compiled. Each is its own run,
 though, so `__TIME__` (and `__DATE__` at midnight) can expand differently
-in the saved `.i` than in the frontend's run when the two straddle a
-second boundary. `-C` and `-CC` are refused when compiling C (a
+in the saved `.i`, the dependency file or the `-H` list than in the
+frontend's run when the two straddle a second boundary (with
+`#include __TIME__`, the files named can differ too). The reads pass
+expands macros (a full `-E` run, its text discarded); with `-MG`, if
+that run fails on a missing header, it falls back to `-M -MG`. `-C` and `-CC` are refused when compiling C (a
 comment kept as a token can change which headers the pass reads).
 Preprocessing alone (`-E`, `-E -dM`, `-M`) is the host gcc's.
 

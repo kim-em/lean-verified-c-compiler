@@ -1135,6 +1135,10 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard gnuDirectiveUse? "int elifdef\\U000000e9;\n" == none
 -- `$` continues an identifier (Codex round 18 on PR #213).
 #guard gnuDirectiveUse? "int elifdef$aux;\n" == none
+-- A leading UTF-8 byte order mark is not text before the directive
+-- (Codex round 19 on PR #213).
+#guard (gnuDirectiveUseBytes? (ByteArray.mk #[0xEF, 0xBB, 0xBF] ++ "#elifdef X\n".toUTF8)).isSome
+#guard (gnuDirectiveUseBytes? (ByteArray.mk #[0xEF, 0xBB, 0xBF] ++ "elifdef: return 7;\n".toUTF8)).isSome
 #guard ruleColon? "$(if yes,x.o,{): x.c /c/f.h" == some 15
 -- Only the main file and the files a marker enters (flag 1) are read,
 -- not a #line name; a quoted name starting `<` is a file.
@@ -3300,3 +3304,8 @@ def timingThroughHandle : IO (List Bool) := do
 theorem timing_through_handle : True := by
   run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial
+
+-- A static pattern rule's target (`-MT 'spat.o: %.o'`): the prerequisites
+-- follow the last unescaped `: ` (Codex round 19 on PR #213).
+#guard depPrereqs "spat.o: %.o: a.c \\\n b\\ c.h\nx: y\n" == ["a.c", "b c.h"]
+#guard depPrereqs "a\\: b: c.c\n" == ["c.c"]
