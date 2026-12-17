@@ -191,11 +191,13 @@ included, so `Restrict.enforced` is read from the declaring unit's
 profile and recorded with the association, not from the callee's. The
 declaration and the associated block are two facts: the declaring unit
 selects the profile, and the associated block sets the obligation's
-lifetime. For a block-scope or parameter declaration it is the block
-that declares the pointer (or the function body); for a file-scope
-`int *restrict p` it is the block of `main` (6.7.3.1p2), so the
-association lives for the whole execution, whichever unit declares `p`
-and whichever defines `main`. The
+lifetime. For a block-scope declaration without `extern`, or a
+parameter, it is the block that declares the pointer (or the function
+body); for a file-scope `int *restrict p`, and for a block-scope
+`extern int *restrict p;` (which 6.7.3.1p2 excludes from the block
+rule), it is the block of `main`, so the association lives for the
+whole execution, whichever unit declares `p` and whichever defines
+`main`. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -307,9 +309,11 @@ Carrying the tables makes every attribute a function of the block alone
 
 ```lean
 inductive BlockKind where
-  /-- An object. `writable` is `false` only for storage with no declared
-  type that is read-only all the same (`EnvStatic`'s read-only blocks):
-  a typed block's `const` comes from its type (`ConstAt`). -/
+  /-- An object. `writable` is `false` only for storage whose declared
+  type is not available to the model (`ty = untyped` or `unknown`) and
+  that is read-only all the same (`EnvStatic`'s read-only blocks, `ty =
+  unknown`: a foreign `static const int` has a type the model does not
+  know): a `declared` block's `const` comes from its type (`ConstAt`). -/
   | object (writable : Bool)
   /-- Mergeable read-only storage (decision 49:d): a string literal
   (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
@@ -1011,8 +1015,12 @@ After PR 4, with typed blocks and `ByteSame`:
 - **#217's bit-field/character interim rule.** With 52's designated
   subobject, a character access is a view of a bit-field's representation
   exactly when it designates a byte of the enclosing object rather than a
-  declared member; `Touch.BitsMeet` then reads that from the pointer, not
-  from `Touch.repr`'s syntactic classification.
+  declared member. #217's rules have no check that could take that
+  answer: `bfTouch` places a field's touches above every byte offset, so
+  `Touch.Same` never relates a character access to the field's bits,
+  `Touch.repr` or not. Decision 52 must add one: a conflict between a
+  character view of the representation (known from the pointer) and an
+  unsequenced access to a field whose bits the viewed byte holds.
 - **Strict aliasing.** `Aliasing.effective` adds one premise to every
   access, loads and stores (section 4.4, *Effective type*): the access as
   a whole matches one `Sub` witness of the declared type or of the tags
