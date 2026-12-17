@@ -440,8 +440,9 @@ restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7)
 conversion that only adds qualifiers (`int *` to `const int *`) is not
 checked either (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
 integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
-int *` (`qual_conv_misaligned_ok`); one that changes the type otherwise
-is checked (`int *` to `const unsigned *`, `qual_conv_other_type_ub`).
+int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
+`const int *` to `int *` are checked (`qual_conv_other_type_ub`,
+`qual_conv_drop_ub`).
 The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
@@ -2330,8 +2331,9 @@ results are those of a GCC-compiled program in the profile's dialect.
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
   that only adds qualifiers is defined (6.3.2.3p2, `Conv.ptrToPtr`;
-  `packed_qualcast_ok`), and `isMemberLv` recognises `&__real__ *(const
-  double _Complex *)&s.z`. The
+  `packed_qualcast_ok`; from `char *`, `packed_charcast_ub`), and
+  `isMemberLv` recognises the operand of `&__real__ *(const double
+  _Complex *)&s.z`. The
   operand is recognised by its form: through a pointer object, as in
   `p = &s.z, &__real__ *p`, the part designation is undefined, since
   `*p` with `p` misaligned designates no complex object. An access of the part is decided by

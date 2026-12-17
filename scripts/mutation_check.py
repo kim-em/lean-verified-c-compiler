@@ -15761,6 +15761,16 @@ MUTATIONS += [
          file=C_VAL,
          hunks=[("  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes", "  | .pointer q' => true && q.quals.includes")],
          test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
+    dict(id="c359-qual-conv-drop",
+         what="addsQuals: qualifiers may be removed, so a misaligned foreign const int * converts to int *",
+         file=C_VAL,
+         hunks=[("CType.same q'.ty q.ty && q.quals.includes q'.quals && decide", "CType.same q'.ty q.ty && true && decide")],
+         test=(C_TESTS_R4, "qual_conv_drop_ub")),
+    dict(id="c359-qual-conv-align",
+         what="addsQuals: a larger GNU alignment counts, so a misaligned int * converts to a pointer to an aligned(16) typedef",
+         file=C_VAL,
+         hunks=[("&& decide (q.quals.align ≤ q'.quals.align)", "&& true")],
+         test=(C_TESTS_R4, "qual_conv_align_ub")),
 ]
 
 if __name__ == "__main__":

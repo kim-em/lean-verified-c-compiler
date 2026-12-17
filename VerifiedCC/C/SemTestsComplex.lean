@@ -771,6 +771,26 @@ theorem packed_qualcast_ok :
       (.ptr (.blk 0 1)) (cObj 24) (.ptr (.blk 0 1)) :=
   .ptrToPtr rfl (.inr (.inl rfl))
 
+/-- ... but `(const double _Complex *)((char *)&s + 1)` is undefined at
+the conversion (C11 6.3.2.3p7: a different object type, not correctly
+aligned). -/
+theorem packed_charcast_ub (m' : Mem) (v : Val) :
+    ¬ Conv T (cObj 24) .pointerToPointer (.pointer SemTestsR1.charQT)
+      (.pointer (.mk (.complex .double) { const := true } none)) (.ptr (.blk 0 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hq ha =>
+    cases hq
+    rcases ha with ha | ha | ha
+    · cases ha
+    · exact absurd ha (by decide)
+    · have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+        (by decide) (by simp [blk0])
+      have e : ptrAlign T (.mk (.complex .double) { const := true } none) = 8 := rfl
+      rw [e] at ha
+      exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
+  | _ => first | contradiction | simp_all
+
 /-- `&__real__ ({ s.z; })`, the packed member of `complexPart_packed_member`
 through an lvalue statement expression, is its address too, as GCC 14
 gives it (`isMemberLv`). -/
