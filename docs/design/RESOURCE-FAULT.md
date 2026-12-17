@@ -8,10 +8,8 @@ section 2 as short paragraphs, each with the reason that decided it.
 The follow-up for R1b is #313. Phase 2, the TRUSTED semantics change and
 then the proofs, is section 6.
 
-Declarations are cited by name. The note was last reviewed against `origin/main` 969c92002,
-the implementation's merge base. The phase-2 claims cover that base;
-integration with later `main` is checked when the implementation
-merges it.
+Declarations are cited by name; for each, its definition on
+`resource-fault-impl` governs.
 
 ## 1. The problem
 
@@ -446,8 +444,8 @@ exhaustion is follow-up #375 (linked to #313).
 
 Each reveal site was checked for an undefined fallback:
 
-* **Startup.** A typed static initialiser whose pointer-to-integer
-  conversion needs a reveal has `StaticExprUB` through `StartupOK`.
+* **Startup.** See `StaticExprUB`, `StartupOK`, `openInit` and
+  `CStep.bootUB`.
 * **Sites that already have one.** Conversions have `exprUB` (no `Red`
   step at all) and `RedUB.placed`, which reaches `.wrong` through
   `exprUBSome`: a cast to `int` can have a `Red` result at a low address
@@ -584,8 +582,8 @@ call of `main`:
   releases the target, and every remaining compatible witness is that
   divergence (not stuck). Then the refinement theorem gives every target
   behaviour with prefix `tr₀`, from the source start `RefinesAt`
-  supplies, as `diverge tr₀`; a guard fault before `tr₀` is the
-  separate early-fault case of `Beh.Improves`. #350
+  supplies, as `diverge tr₀` or `fault tr₀`; a guard fault before `tr₀`
+  is the separate early-fault case of `Beh.Improves`. #350
   is the proof that no execution is undefined. Not being stuck is a
   separate premise: a source progress result excludes stuck behaviours;
   `NoStuckStatement`, under its intake premises, gives only a non-stuck
@@ -617,46 +615,14 @@ not refute it). Its conclusion keeps the `envBad` release.
 
 **What stays undefined** (restriction 1, reworded):
 
-* **(R1a)** A single object that does not fit the address space on its
-  own: `¬ Block.Fits`, which for a fresh (unrevealed) object is
-  `¬ (0 < align ∧ align + size ≤ 2 ^ 47)`. A block with an address must
-  also lie below the bound there. Because of the alignment, an object
-  somewhat smaller than `2 ^ 47` bytes can fail, and an object of
-  alignment 0 always fails (`params_unfit_ub`). This happens at any of
-  its entry points (block, jump, statement expression, VLA, `alloca`, a
-  parameter, a variadic call's backing areas).
-* **(R1b)** A step that needs a legal reveal, or a completed placement,
-  and finds no address (which rules need every choice to fail, see *One
-  quantifier*). Free bytes need not be missing: alignment,
-  fragmentation, a recorded comparison, or the need to place several
-  blocks at once (`asm`) can rule out every address. In a reachable
-  memory this happens only in one with no bounded placement, which the old semantics never
-  reached. The step is undefined (the #309 rules when no choice
-  succeeds; the legacy per-placement rules as before, see *One
-  quantifier*, #375):
-  * a private static's typed initialiser that converts a pointer to an
-    integer and finds no address: `StartupOK` fails (`StaticExprUB`), so
-    the open start is `.wrong` and the closed start takes `CStep.bootUB`;
-  * a conversion (`exprUB`, and `RedUB.placed` through `exprUBSome`), an external call
-    and a return, under their guards (see `Step.callUB`, `Step.retOutUB`,
-    `Step.retOutShareUB`);
-  * a `va_list` operation whose `gp_offset` decoding needs a reveal
-    (`exprUB`, `RedUB.placed`; a pointer field instead decodes as
-    `.addr 0`, `VaPtrField.none`);
-  * a volatile or atomic access, including read-modify-write (`volUB`,
-    `volRMWUB`, `atomicUB`, `atomicVolUB`), a volatile complex load
-    (`RedUB.volCplxLoad`), a `nullptr_t` load (`nullptrAccess`), a
-    volatile initialisation
-    (`initVolUB`, `initZeroVolUB`), an aggregate node (`exprAggUB`);
-  * a bit-field's initialisation, explicit (`initBFUB`,
-    `RedUB.litStoreBFUB`) or its zero step, of a declared object
-    (`initZeroBFUB`) or of a compound literal (`RedUB.litZeroBFUB`);
-  * an `asm` start (`asmPlaceUB`, `asmS0PlaceUB`);
-  * an environment response whose read needs one (`envPlaceUB`; for
-    `readExpose`'s premises see that constructor);
-  * an ordinary read or read-modify-write, and a bit-field access
-    (`BFRead`, `BFWrite`), through the legacy rules of *One quantifier*
-    (`RedUB.placed`, `bitField`, `earlyRead`, `held`).
+* **(R1a)** An allocation with no placement, and **(R1b)** a step that
+  needs a reveal, or a completed placement, and finds no address: for
+  which UB constructors are which, see `SemTestsRestriction1.Class` and
+  `SemTestsRestriction1.table` (on `resource-fault-impl`); for the
+  quantifier of each rule, see *One quantifier* (#375). Free bytes need
+  not be missing: alignment, fragmentation, a recorded comparison, or the
+  need to place several blocks at once (`asm`) can rule out every
+  address.
 
   An example is a recursion of depth `2 ^ 43` whose every frame calls
   `printf("%p\n", (void *)&local)` on a 16-byte local before it
@@ -683,11 +649,10 @@ not refute it). Its conclusion keeps the `envBad` release.
   `MemInv.keepsBound` gives `KeepsBound` to the environment's
   allocations.
 * **Projections out of `Consistent`'s first conjunct.**
-  * `consistent_of` gains the hypothesis that each revealed address of
-    the new memory is below the bound. Its callers include `Shape.pres`,
-    `reveal_pres`, `consistent_reveal`, `observe_pres`, `free_pres`,
-    `PlaceEq.consistent` (which replays an observation across
-    `PlaceEq`) and the environment's bound-preservation proof.
+  * `consistent_of` gains a hypothesis (see `Proof.CStep.consistent_of`).
+    Its callers include `Shape.pres`, `reveal_pres`, `consistent_reveal`,
+    `observe_pres`, `free_pres`, `PlaceEq.consistent` and the
+    environment's bound-preservation proof.
   * `PlaceEq.consistent`, `MemInv.consistent` (`Block.fits_of_le`) and
     `block_size_le` are updated.
 * **Lemmas that no longer hold.** `Proof.CStep.reveal_exists`,
@@ -811,11 +776,9 @@ from any `ImageStart` is undefined; for an `E` that admits the
 recursion, A needs #350's proof, and B the corresponding universal
 proof.
 
-**Milestone 8.** (iii) removes one obstacle. The source no longer
-requires the target to give a frame room for the cumulative unrevealed
-objects of the source, so register promotion, dead-object elimination,
-scalar replacement and tail calls can let the target hold fewer objects
-than the source. Other obligations remain:
+**Milestone 8.** Passes that let the target hold fewer objects than the
+source (register promotion, dead-object elimination, scalar replacement,
+tail calls) keep these obligations:
 
 * **Recorded comparisons.** A pass that drops or merges a block must
   preserve them. `observe` can record adjacency of unrevealed blocks.
@@ -853,7 +816,7 @@ address is part of that work, not all of it.
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
 | decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
-| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | removes the cumulative-allocation obstacle; comparison, reveal and lifetime obligations remain |
+| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | comparison, reveal and lifetime obligations (section 2.3, *Milestone 8*) |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
 
 ## 4. Decision
@@ -881,8 +844,7 @@ Option (iii), as a conservative extension:
 * **R1b as a matched fault (#313).** This needs four things:
   * a counterfactual reveal with no bound, defined explicitly;
   * fault transitions at the consuming steps (conversion, call, return,
-    and every other site of the R1b inventory (section 2.3, *What stays
-    undefined*), explicit initialisers and zero steps included), and a
+    and every other R1b constructor of `SemTestsRestriction1.table`), explicit initialisers and zero steps included), and a
     decision for the startup cases (see `openInit` and `CStep.bootUB`;
     #313 must say whether it covers them), keeping the events already made and the
     other, non-resource failures. A failed attempt emits no event of its
@@ -1057,3 +1019,17 @@ with proof work between them. The steps are:
    * **Thread start.** `threadStart_room_beyond` and
      `threadStart_huge_none` (`SemTestsTls`).
 6. Build only the modules touched and their dependents.
+
+## 7. Deferred to implementation
+
+Exact coverage and precision of the summaries above; the implementation's
+declarations govern:
+
+* the placement definitions' summaries (see `Block.Fits`, `Consistent`,
+  `Bounded`, `Placement`, `ValidAddr`, `PlaceWith`, `Aligned`,
+  `KeepsBound`);
+* the fallback premises in *One quantifier*, the reveal-site inventory
+  and section 6 (see each constructor);
+* the return proof's summary (see `Proof.Lower.ret_progress` and
+  `SemTestsDeep.ret_choice_not_ub`);
+* the fixture descriptions in sections 3, 4 and 6 (see each test).
