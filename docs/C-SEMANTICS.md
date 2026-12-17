@@ -48,7 +48,9 @@ refusals*, *Not yet kept out*. Where the baseline is not C17 the
 sentence names it (GCC's builtins or images, GNU C, TS 6010's
 disambiguation, C23, the loaded image). *The profile and its costs*
 indexes a selection of them in its less-defined table; the in-place
-sentences are the complete inventory.
+sentences are the inventory, as far as the decision-72 audit has tagged
+it (later finds are added in batches: docs/design/C17-PROFILE.md, *Open
+for the inventory*).
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
@@ -6478,8 +6480,10 @@ dropping `++side` (#147), and `check` accepts the result
 behaviour: `atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x`
 returns true for `n == 0`, where evaluating the argument is undefined
 (6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects. A client of the AST intake alone does not get the driver's refusal.
-*Less defined than GCC for `__atomic_is_lock_free` (GCC evaluates the
-builtin's operands), and than C17 for its library form
+*Less defined than GCC for `__atomic_is_lock_free` in the fixture's
+form (GCC 11.5 evaluates its comma operand `(f(), &x)`; it does not
+evaluate every operand: `__atomic_is_lock_free(4, f())` folds to true
+without the call), and than C17 for its library form
 `atomic_is_lock_free` (6.5.2.2p4, 7.17.5.1; 7.1.4p1 evaluates the
 argument exactly once): kept out by* `profile.atomics`
 (tests/intake/reject/atomic-lock-free.c: the lock-free query of a comma
@@ -10153,7 +10157,7 @@ table is a selected index: an entry tagged in place without an anchor
 may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
 among others); the in-place sentences (*Less defined than ...*) are the
-complete list. One row, `c17-127`, is
+list, as far as the audit has tagged it (*Conventions*). One row, `c17-127`, is
 less defined than C99, not C17: a C99-only departure. The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
@@ -10172,7 +10176,7 @@ that direction are under *Restrictions of the supported domain* and
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out* |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out* |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #406) |
@@ -10601,8 +10605,8 @@ over-approximation, and refuses more than the programs it is for:
   can go wrong here on an execution C17 defines (`peek()` running after
   `x = 1` and returning it); a store and a compound assignment's read
   are checked only against what no sequence point, or no call, settled
-  (`WriteClash`, `CompoundNoConflict`). Sequenced pairs are not counted: a write's own operands' value computations (the store follows their value computations, 6.5.16p3, not their side effects: in `x = (x = 1)` the pair is still counted, from the inner write), accesses
-  across a sequence point from it, the root's store after a write before
+  (`WriteClash`, `CompoundNoConflict`). Sequenced pairs are not counted: a write's own operands' accesses (all of them, though the store follows only their value computations, 6.5.16p3, not their side effects: in `x = (x = 1)` the pair is still counted, from the inner write's own count), accesses
+  across a sequence point from it or in the other arm of a conditional, the root's store after a write before
   a sequence point or in a call's arguments, and a root compound
   assignment's read after a write the semantics settles by a call (in
   its arguments, or before a sequence point with a call after it that
@@ -10611,9 +10615,11 @@ over-approximation, and refuses more than the programs it is for:
   nothing to order the pair in C17 either: `x += (x = 3, skip &&
   __builtin_popcount(15u))` stays in, `*pick() += (x = 1, skip && noop(),
   1)` does not). The exemptions apply to the store and the compound's
-  read as written; a write in the left operand's designator is still
-  paired with the root's read, so `(*((x = 1), &x)) += h()` (`h` with
-  no side effect) is refused, conservatively. Two
+  read as written; a write in the left operand's designator with no call
+  to settle it is still paired with the root's read, so `(*((x = 1),
+  &x)) += h()` (`h` with no side effect) is refused, conservatively,
+  where `*idp((x = 1, &x)) += 1`, the write in a call's argument, stays
+  in. Two
   accesses may be to one object (`Slice.mayMeet`) unless they name two
   different variables, one is through a pointer and the other names an
   automatic object whose address the function never takes, or their
@@ -10621,9 +10627,10 @@ over-approximation, and refuses more than the programs it is for:
   ten(x = 4)`, `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
   EOF && n < max` stay in (`n` an automatic object whose address is
   never taken; a global `n` may meet the store through `buf`). The check counts at most 64 distinct accesses
-  and 64 writes not at the root (tested at each merge of two summaries,
-  an operator's two operands or a call's arguments joined in turn,
-  before they are merged); past either cap, a full expression with a
+  and 64 writes not at the root (tested at every merge of two summaries:
+  an operator's operands and its own access, as in `(x = x + a0 + ... +
+  a62 + h()) + 1`, whose assignment adds its write to 64 reads, and a
+  call's arguments joined in turn; before they are merged); past either cap, a full expression with a
   call and a write not at its root is refused. Test:
   tests/intake/reject/call-order.c.
 
@@ -10706,7 +10713,7 @@ profile refusal; the qualifier-removing comparison, issue #406):
   refuses does; the pointer's target is not visible to a syntactic
   check. Keeping it out means refusing copies through pointers that may
   point into a structure or union holding a pointer.
-* *`__builtin_expect` with a side effect in its operand* (issue #358).
+* *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
   `long`, and to `e` itself when `e` is a `long`, so the sequencing
   boundary the profile's reading of GCC's builtins as callees gives it
@@ -11549,11 +11556,16 @@ checked for compatibility (*Type compatibility*).
   of rows whose size nothing gives here), and committing by 0 commits
   nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
-  ambiguous pointer. The uncommitted decay only adds defined paths (the
-  more-defined part above), so there is no less-defined part; the
-  intake refuses the form anyway (`slice.type`;
-  tests/intake/reject/ptr-to-array.c and matrix.c: no pointers to arrays
-  or arrays of arrays).
+  ambiguous pointer. It is also less defined: with adjacent exported
+  arrays `a` and `b` and a foreign `int (*row(void))[2]` returning `&b`,
+  `int *p = *row(); int *q = *row(); return p < q;` keeps the two fresh
+  ambiguities `OfAbi.ptr` gives (each decay resolves its array to `b`
+  but commits neither), so the comparison is undefined here
+  (`Mem.SameObj`, restriction 3), where the decays designate `b`
+  (6.3.2.1p3) and C17 gives false (6.5.8p5). *Less defined than C17
+  (6.3.2.1p3, 6.5.8p5; TS 6010's user disambiguation): kept out by*
+  `slice.type` (tests/intake/reject/ptr-to-array.c and matrix.c: no
+  pointers to arrays or arrays of arrays).
 * The initialisation of a structure, union or array of them by an
   initialiser list zeroes the whole object first (`Step.initAgg`, as the
   lowering does), the explicitly initialised members included. Reached

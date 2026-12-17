@@ -636,10 +636,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- The member's address computed in other ways, as the source too, and a
 -- decayed member array (Codex round 14).
 #guard ids? "struct H { unsigned long tag; }; struct S { unsigned long tag; int *p; unsigned long tags[2]; struct H head; } s;
-  unsigned long w[4]; int flag; unsigned long *q;
+  unsigned long w[4]; unsigned long v[4]; int flag; unsigned long *q;
   void f(void) {
     __builtin_memcpy(w, &*(&s.tag), sizeof s); __builtin_memcpy(&s.tag + 0, w, 16);
-    __builtin_memcpy(((void)0, &s.tag), w, 16); __builtin_memcpy(flag ? &s.tag : w, w, 16);
+    __builtin_memcpy(((void)0, &s.tag), w, 16); __builtin_memcpy(flag ? &s.tag : v, w, 16);
     __builtin_memcpy((q = &s.tag), w, 16); __builtin_memcpy(&(&s.head)->tag, w, 16);
     __builtin_memcpy(s.tags, w, 24); __builtin_memcpy(s.tags + 0, w, 24); __builtin_memcpy(0 + s.tags, w, 24);
     __builtin_memcpy(s.tags + 1, w, 16); }" ==
@@ -652,8 +652,8 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
   void f(int n) { __builtin_memcpy(&s.tags[2], &w, 8); __builtin_memcpy(&s.tags[n], &w, 8); }" ==
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
-#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
-  void f(void) { __builtin_memcpy(&s.tags[1], &w, 8); __builtin_memcpy(&s.tags[0], &w, 16); }" == some []
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tags[1], w, 8); __builtin_memcpy(&s.tags[0], w, 16); }" == some []
 -- An index under a cast that changes its value has no known offset
 -- (Claude review, round 16): every pointer the arithmetic forms is in
 -- `tags`, and the copy reaches `p`; under a cast that keeps it, it does.
@@ -801,8 +801,8 @@ def ovf : Expr := .mk (.builtin (.overflow .add) #[one, one, addrR] "__builtin_a
 def voidPtr0 : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false) voidPtr0 .rvalue pos0
 def sL : Expr := .mk (.var (.local "s")) intTy .lvalue pos0
-/-- `((void)__builtin_memcpy(&i, &s, 4), 0)`: a copy onto `i`, from a
-separate `s`; its value is discarded. -/
+/-- `(__builtin_memcpy(&i, &s, 4), 0)`: a copy onto `i`, from a separate
+`s`; its value is discarded (the comma's left operand). -/
 def mcpy : Expr :=
   .mk (.comma (.mk (.builtin .memcpy #[toVoid0 (.mk (.addrOf iL) ipTy0 .rvalue pos0), toVoid0 (.mk (.addrOf sL) ipTy0 .rvalue pos0),
       .mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0] "__builtin_memcpy" false) voidPtr0 .rvalue pos0)

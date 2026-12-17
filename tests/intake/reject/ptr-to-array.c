@@ -1,4 +1,4 @@
-/* Outside the slice (original work, Apache-2.0): a
+/* Outside the slice (original work, Apache-2.0; decision 72): a
    pointer to an array, whose decay fails to commit an ambiguous pointer
    in the semantics, as an access would (docs/C-SEMANTICS.md, Known
    imprecisions). This checks the general pointer-to-array type gate,

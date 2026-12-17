@@ -320,7 +320,7 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   decision-72 refusals*), a member access to a union of two or more
   members holding a pointer at some depth (`slice.ptr-bytes`), the
   address of a union's member or a subobject of one other than where it
-  is dereferenced directly (`*&g.c`, `(&g)->c`, `&*`; not through a
+  is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
   conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
   `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
@@ -644,10 +644,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `slice.call-order`, which refuses a call with a write not at the root
   and another access unsequenced with it that may be to the same object,
   and any call with a write not at the root in a full expression past
-  its cap of more than 64 distinct accesses or 64 such writes at a
-  merge of two summaries (the two operands of one operator, or a call's
-  arguments as they are joined in turn; counted before the sets are
-  merged, so conservatively).
+  its cap of more than 64 distinct accesses or 64 such writes at any
+  merge of two summaries (an operator's operands and its own access, or
+  a call's arguments as they are joined in turn; counted before the sets
+  are merged, so conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`

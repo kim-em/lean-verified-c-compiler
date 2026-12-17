@@ -15192,7 +15192,7 @@ MUTATIONS += [
          hunks=[("  | .mk (.member e c _) _ _ _ => compIsUnion cs c || Expr.unionPath cs e", "  | .mk (.member e c _) _ _ _ => Expr.unionPath cs e")],
          test=(STRUCTS_TESTS, "d72_union_addr")),
     dict(id="m72-union-unseq",
-         what="Slice.fullChecks: neither form of slice.union-unseq is refused (a write through a union member, or through a union member or a pointer, unsequenced with another access that may overlap it)",
+         what="Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with another union member access, or through a union member or a pointer with a union member access and a dereference; sequencing is not looked at)",
          file=SLICE,
          hunks=[("  (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then", "  (if false then")],
          test=(STRUCTS_TESTS, "d72_union_unseq")),

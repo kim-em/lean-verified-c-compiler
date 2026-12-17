@@ -514,7 +514,8 @@ def checkSlice : IO PUnit := do
       -- before the slice check, whose unprofiled tree is in the slice
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
       -- `__atomic_is_lock_free` is in the slice once elaborated). The
-      -- other profile fixtures' trees are still checked to be rejected.
+      -- other profile fixtures that reach `parse` (no `#include`) and
+      -- elaborate are still checked to be rejected.
       if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
       match parse src with
       | .error e =>

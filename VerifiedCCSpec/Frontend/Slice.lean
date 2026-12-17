@@ -153,8 +153,9 @@ docs/design/SLICES.md).
   - `slice.call-order`: a call or builtin, and a write not at the root
     with another access unsequenced with it that may be to the same
     object; also any call with a write not at the root once two
-    summaries being merged (an operator's two operands, or a call's
-    arguments joined in turn) have more than 64 distinct accesses or 64
+    summaries being merged (at every merge: an operator's operands and
+    its own access, a call's arguments joined in turn) have more than 64
+    distinct accesses or 64
     such writes between them (counted before their sets are merged, so
     conservatively).
 
@@ -2487,11 +2488,13 @@ def AccSet.meet (w : Access) (s : AccSet) : Nat :=
   s.foldl (fun n (k, m) => if mayMeet w k then n + m else n) 0
 
 /-- A write other than at the root of its full expression: its access,
-how many accesses that may meet it (`mayMeet`) it is sequenced with
-(`ordered`: itself, those of its own operands' value computations, which
-its store follows (6.5.16p3; not their side effects: in `x = (x = 1)` the
-pair is counted from the inner write), and those across a
-sequence point from it), whether it is sequenced
+how many accesses that may meet it (`mayMeet`) are not to be paired
+with it (`ordered`: itself, every access of its own operands, and those
+across a sequence point from it, or in the other arm of a conditional).
+Its store follows only its operands' value computations (6.5.16p3), so
+counting their side effects too over-counts: an unsequenced pair among
+them, as in `x = (x = 1)`, is caught from the inner write's own count
+instead. Then whether it is sequenced
 before the root's store (`beforeRoot`: it is before a sequence point, or
 `byCall`), and whether it is in a call's designator or arguments
 (`byCall`), which the semantics also orders before the read of a root
@@ -2751,7 +2754,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at a merge of two operands' or arguments' summaries, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, an operator's own access included, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 

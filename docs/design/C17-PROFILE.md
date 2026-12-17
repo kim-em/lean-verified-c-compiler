@@ -85,8 +85,9 @@ kept out by*", "*: blocking*" or "*: not yet kept out*", the last
 listed under docs/C-SEMANTICS.md's *Not yet kept out*). The section
 *The profile and its costs* lists every anchored entry (`c17-N`) of
 both directions in a table, and indexes a selection of the less-defined
-parts tagged without an anchor (the in-place sentences are the complete
-inventory): the tagged entries are in one place,
+parts tagged without an anchor (the in-place sentences are the
+inventory, as far as the decision-72 audit has tagged it; *Open for the
+inventory*, section 9): the tagged entries are in one place,
 beside the links to *Restrictions of the supported domain* and *Known
 imprecisions*. Later PRs of this task update the entries
 and rows they change, and give a new entry the next free anchor number.
