@@ -5386,7 +5386,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   where C17 leaves the choice open, so `lean-cc` refuses a designator in such an
   initialiser (*Restrictions of the supported domain*,
   `Driver/VolInit.lean`, issues #79 and #123), and the refusal stays
-  needed. *Less defined than C17 (6.7.9p19): kept out by* `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`).
+  needed (`slice.volatile-designator`, tests/intake/reject/volatile-designator.c, `vol_designators`).
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers in list order: a refinement of
   6.7.9p23, which leaves the order of the evaluations unspecified (list
@@ -8215,17 +8215,10 @@ declaration, for example) is left to the follow-up that admits `some n`. The
 runtime expression and direct-callee rules take `name = none` only
 (`Red.globalVar`; the callee resolution and the renaming of symbol
 resolution in `LinkAttrs.lean`, `directCallee`, `mapExpr`), and the
-intake refuses a reference through another name under its own rule,
-`slice.asm-shared` (`ExprNode.forbidden?`, `checkCallee`). A static
-initialiser is different: its flattened items name only the symbol
-(`DataItem.addr`), which startup resolves (`initItemBytes`), so
-`int x; extern int y __asm__("x"); int *p = &y;` has well-defined
-startup bytes; the intake refuses it on the typed initialiser kept
-beside them, which retains the reference through `y`
-(`checkStaticInit`, `slice.asm-shared`). So admitting `some n` later only adds rules (a reference
-through `n` designating the symbol's object, at the type of `n`'s
-declaration, `ExprWT.varSharedGlobal`, `varSharedFunction`); no rule for `none` has to
-change.
+intake refuses a reference through another name (`slice.asm-shared`,
+`ExprNode.forbidden?`, `checkCallee`, `checkStaticInit`). A typed static
+initialiser through another name is not resolved by the rules; lifting
+the refusal needs [#407](https://github.com/kim-em/lean-verified-c-compiler/issues/407).
 
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
 51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
@@ -9374,7 +9367,7 @@ constraint violation no meaning. <a id="c17-75"></a>*More defined than C17 (6.7.
 A parameter's outer array bound (`int f(int a[static n])`), which the
 adjustment of the parameter to a pointer type drops (6.7.6.3p7) although
 6.9.1p10 evaluates it on entry, is not among the erased contexts: it is
-kept since lean-c-frontend 9e5af26 and 205c176 (`Param.outerBound`, its
+kept (`Param.outerBound`, its
 `static` flag), so its reference to `n` is seen
 (`frontend_inline_constraints_unchecked`).
 
@@ -9824,7 +9817,7 @@ numbers here are C17's (unchanged from C11).
   supplies exactly `argc + 1` elements, so if the minimum were checked,
   `int main(int argc, char *argv[static 3])` started with one argument
   would violate it. The semantics does not check it: the frontend records
-  the minimum since lean-c-frontend 205c176 (`Param.outerBound`, with
+  the minimum (`Param.outerBound`, with
   `static`), but no rule reads it, so the semantics boots such a `main`
   as `char **argv`, more defined than C for those starts. <a id="c17-78"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that `argv` points to the `[static n]` minimum. The same holds of every function with
   a `[static n]` parameter (*Known imprecisions*).
@@ -10261,7 +10254,6 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` up to one past the end, 6.5.3.2p3, a converted constant index only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
@@ -10640,7 +10632,7 @@ int a[2] = { [1] = 2, [0] = 1 };` writes `a[1]` first), while GCC 11 at
 `-O0` can change the order, width and number of the writes (that `a` is
 one 8-byte store; `volatile int a[4] = { [0] = 1 }` is two 8-byte zero
 stores and then a 4-byte store back at offset 0), so its volatile
-accesses can differ from the semantics' in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
+accesses can differ in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
 not; a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
 declares no object, only a function (also through a `typedef` name or
@@ -11122,8 +11114,7 @@ checked for compatibility (*Type compatibility*).
   `Slice.Expr.hoistSafe`, also `slice.init-order`).
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
-  `T a[static n]` to `T *a` and records the minimum (lean-c-frontend
-  205c176, `Param.outerBound` with `static`), but no rule checks it, so a
+  `T a[static n]` to `T *a` and records the minimum (`Param.outerBound` with `static`), but no rule checks it, so a
   call whose argument points to fewer than `n` elements is defined in
   the semantics, where C makes it undefined; in particular `int
   main(int argc, char *argv[static n])` with `argc + 1 < n`, where the
@@ -11408,8 +11399,7 @@ checked for compatibility (*Type compatibility*).
   width and number of such an object's writes (one 8-byte store for
   `volatile int a[2] = {[1] = 2, [0] = 1}`; for `volatile int a[4] =
   {[0] = 1}`, two 8-byte zero stores and then a 4-byte store back at
-  offset 0), so its volatile accesses can differ from the semantics'
-  scalar writes in number, width and order.
+  offset 0).
 * A structure or union declaration with an initialiser, reached again
   by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
   an initialiser that reads the object's earlier value reads 0: `struct

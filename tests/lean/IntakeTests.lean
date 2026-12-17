@@ -1209,6 +1209,15 @@ private def has (id : String) (src : String) : Bool :=
   " int y __asm__(\"s\"); int f(void) { return y; }")
 #guard has "slice.asm-shared" ("int g(void) __asm__(\"t\"); int g(void) { return 1; } " ++
   "int h(void) __asm__(\"t\"); int f(void) { return h(); }")
+-- Static initialisers through the other name, whose typed form the
+-- rules do not resolve (#407): the startup check of a stuck invalid
+-- initialiser, a GNU alias and an undefined weak symbol. Lifting the
+-- refusal needs #407 first.
+#guard has "slice.asm-shared" ("int x[2]; " ++ "ext" ++ "ern" ++ " int y[2] __asm__(\"x\"); int *p = (y + 3) - 2;")
+#guard has "slice.asm-shared" ("int actual = 7; " ++ "ext" ++ "ern" ++ " int a __attribute__((alias(\"actual\"))); " ++
+  "ext" ++ "ern" ++ " int y __asm__(\"a\"); int *p = &y;")
+#guard has "slice.asm-shared" ("ext" ++ "ern" ++ " int w __asm__(\"slot\") __attribute__((weak)); " ++
+  "ext" ++ "ern" ++ " int y __asm__(\"slot\") __attribute__((weak)); int *p = &y;")
 -- An inline type name whose bound has a side effect, unsequenced with the
 -- other operand (`vlaBoundExpr`, undefined, C17 6.5p2;
 -- SemTestsVla `vla_bound_expr_unseq_ub`): refused, as every VLA construct.

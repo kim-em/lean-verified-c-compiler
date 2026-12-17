@@ -1103,7 +1103,8 @@ theorem cas_weak_readonly_ub :
 `__sync_val_compare_and_swap(&x, e, 7)`'s, though the frontend's
 `*expected` is a writable compound literal of its own, `e` being passed
 by value) with `*expected` read-only (block 4, an `int` 5 defined
-`const`) and holding the object's value: a strong exchange, so it succeeds (7.17.7.4p5), and its success's
+`const`) and holding the object's value: a strong exchange whose
+comparison is equal selects success (7.17.7.4p5), and its success's
 copy into `*expected` is undefined (6.7.3p6, `AtomicUBSome.casOkWBBack`;
 `casFailBack` does not apply: a strong exchange that finds the value does
 not fail). -/

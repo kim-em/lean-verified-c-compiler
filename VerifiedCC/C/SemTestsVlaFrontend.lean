@@ -446,8 +446,7 @@ def storesRowElem (e : Ast.Expr) : Bool :=
 that `p`'s declarator saved, times 4 (one read-modify-write,
 `SemTestsVolRMW.vm_ptr_add`), `(*p)[2] = 99` stores 99 to element 2
 (element size 4) of the row `*p` (`storesRowElem`), and `p - a` is a
-`vmPtrDiff` of the same element size (`SemTestsVla.vla_std_example`
-runs these steps with that size). -/
+`vmPtrDiff` of the same element size. -/
 theorem frontend_std_example : True := by
   run_tac expectOk do
     let (_, b) ← fnOf {} "f"

@@ -1455,7 +1455,7 @@ evaluated first (`kidsOf`), its positive value is stored in the bound
 of a comma is, gives the value (`Red.vlaBoundR`; `rest` is an rvalue,
 lean-c-frontend `VlaBoundExprOK`). -/
 
-/-- `sizeof` of the type, reading the bound. -/
+/-- `sizeof` of the type (its size here a constant, `sizeE`). -/
 def restE : Ast.Expr := .mk (.vlaSizeof vlaTy sizeE) ulongTy .rvalue default
 def vbN : ExprNode := .vlaBoundExpr bnd sizeV restE
 
@@ -2110,8 +2110,8 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
 
 /-- **A call waits for a VLA pointer update's deferred store** (C17
 6.5.2.4p2, 6.5.2.2p10): in `(p++, 0) + (put(&p), 0)`, before the
-comma's sequence point (the fixture leaves the commas out: `Red.commaL`
-makes the store before the comma goes on, 6.5.17p2), `p++`'s store pending is a
+comma's sequence point (the fixture leaves the commas out: the store
+fires before `Red.commaL`, 6.5.17p2), `p++`'s store pending is a
 read-modify-write in progress (`RExpr.rmwOpen`; `stP.rmw`, as
 `SemTestsVolRMW.vm_ptr_inc_defers` derives it), so `Step.call` does not
 apply though the call is ready; the store is made first, after which

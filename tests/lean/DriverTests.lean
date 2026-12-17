@@ -2182,7 +2182,7 @@ same parameter in the unit of `knrAtomic2`: with `_Atomic short`, which
 the promotions change (the incoming type is `_Atomic int` since
 lean-c-frontend 1c6036c, #143), the frontend refuses that unit, as GCC
 does with `-pedantic-errors` (GCC 11 in GNU17 mode accepts it, and
-`-Wpedantic` warns; C17 6.7.6.3p15 makes the types incompatible). -/
+`-Wpedantic` warns). -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Of the external function `f` in units `srcs`: whether its
@@ -2468,7 +2468,7 @@ theorem link_compat_c17 : True := by
     "int f(_Atomic short x) { return x; }"]) (some (false, false))
   -- With the prototype in the defining unit, the K&R definition's
   -- `_Atomic short`, which comes in as `_Atomic int` (lean-c-frontend
-  -- 1c6036c, #143), conflicts with it (C17 6.7.6.3p15): the frontend
+  -- 1c6036c, #143), conflicts with it: the frontend
   -- refuses the unit, as GCC does with `-pedantic-errors` (in GNU17 mode
   -- GCC 11 accepts it; `-Wpedantic` warns).
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
@@ -2481,7 +2481,7 @@ theorem link_compat_c17 : True := by
     "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
   -- No prototype in the defining unit: the definition's type is
   -- unprototyped, and the promotions change `_Atomic short`, so the
-  -- function types are not compatible (6.7.6.3p15), whatever the guard;
+  -- function types are not compatible, whatever the guard;
   -- nor is the incoming parameter, `_Atomic int` (its base promoted,
   -- lean-c-frontend 1c6036c, #143), the prototype's `_Atomic short`.
   run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",

@@ -435,7 +435,7 @@ structure Linked.WF (L : Linked) : Prop where
   and `int f(_Atomic short);` against it does not (the incoming `_Atomic
   int` is not compatible with `_Atomic short`). Other atomic parameters
   (`_Atomic int`, `_Atomic(int *)`) promote to themselves and are
-  compared as recorded. The frontend's profile has no atomics. -/
+  compared as recorded. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →

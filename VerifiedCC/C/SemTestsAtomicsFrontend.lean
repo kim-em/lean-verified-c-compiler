@@ -486,7 +486,7 @@ def incomingOf (src : String) : Except String (List String) :=
     | _ => .error "no function f with a body"
 
 /-- **A K&R `_Atomic _Bool` parameter's incoming type is `_Atomic int`**
-(lean-c-frontend#143: the base promoted, 6.5.2.2p6, `_Atomic` kept),
+(lean-c-frontend#143: the base promoted, `_Atomic` kept),
 which `entryVal` converts from (`SemTestsAtomics.knr_atomic_bool_bind_atomic_incoming`). -/
 theorem frontend_knr_atomic_incoming : True := by
   run_tac do
