@@ -889,14 +889,15 @@ def notElfOrArchive (f : String) : IO Bool := do
         -- (Codex round 15 on PR #155: not the whole file).
         let sig ← if off + 4 ≤ b.size then pure (b.extract off (off + 4)) else do
           let mut pos := b.size
-          let mut sig := ByteArray.empty
+          -- with the bytes of it the first block holds (Codex round 16).
+          let mut sig := if off < b.size then b.extract off b.size else ByteArray.empty
           let mut fin := false
           while !fin do
             let c ← h.read 65536
             if c.isEmpty then fin := true
             else
               if pos + c.size > off then
-                sig := sig ++ c.extract (off - min off pos) (off + 4 - min off pos)
+                sig := sig ++ c.extract (off - min off pos) (off + 4 - pos)
                 if sig.size ≥ 4 then fin := true
               pos := pos + c.size
           pure sig

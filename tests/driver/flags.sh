@@ -863,9 +863,11 @@ refused_with "-Wl,-T,inc.ld (INCLUDE frag.ld) before --version, -o frag.ld" "use
 # collect2 drops a word starting -flto, so the words after it bind
 # otherwise than gcc's plan shows: refused (Codex rounds 14 and 15 on PR
 # #155).
-refused_with "-Wl,-e,-flto,--version, replacing a file" "collect2 removes a linker word starting -flto" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
+refused_with "-Wl,-e,-flto,--version, replacing a file" "collect2 removes the linker word '-flto'" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
 cp "$tmpl/inc.ld" "$tmpl/layout.ld"
-refused_with "-Wl,-e,-flto,-e,layout.ld --time-report=layout.ld" "collect2 removes a linker word starting -flto" -nostdlib f.s -Wl,-e,-flto,-e,layout.ld --time-report=layout.ld
+for w in -flto -fno-lto -fuse-ld=bfd -debug; do
+  refused_with "-Wl,-e,$w,-e,layout.ld --time-report=layout.ld" "collect2 removes the linker word '$w'" -nostdlib f.s "-Wl,-e,$w,-e,layout.ld" --time-report=layout.ld
+done
 rm -f "$tmpl/layout.ld"
 # ld reads the next word as --flto-partition's operand.
 refused_with "-Wl,--flto-partition,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f,--flto-partition,--version -o frag.ld
@@ -917,19 +919,24 @@ else echo "SKIP: objcopy cannot write pe-x86-64"; fi
 # A BigObj COFF object and a PE file whose signature lies past the first
 # 4096 bytes are no linker scripts either (Codex round 14 on PR #155).
 if objcopy -O pe-bigobj-x86-64 "$work/coff.o" "$work/b.obj" 2>/dev/null && objcopy -O pei-x86-64 "$work/coff.o" "$work/p.exe" 2>/dev/null; then
-  python3 -I -c '
+  # Move the PE header of FILE to offset T: pemove FILE OUT T.
+  pemove='
 import struct, sys
 d = open(sys.argv[1], "rb").read(); off = struct.unpack_from("<I", d, 0x3c)[0]
-pad = 0x1100 - off; n = bytearray(d[:off]) + bytearray(pad) + bytearray(d[off:]); struct.pack_into("<I", n, 0x3c, 0x1100)
-c = 0x1104; ns = struct.unpack_from("<H", n, c + 2)[0]; pst = struct.unpack_from("<I", n, c + 8)[0]
+t = int(sys.argv[3], 0)
+pad = t - off; n = bytearray(d[:off]) + bytearray(pad) + bytearray(d[off:]); struct.pack_into("<I", n, 0x3c, t)
+c = t + 4; ns = struct.unpack_from("<H", n, c + 2)[0]; pst = struct.unpack_from("<I", n, c + 8)[0]
 if pst: struct.pack_into("<I", n, c + 8, pst + pad)
 sh = c + 20 + struct.unpack_from("<H", n, c + 16)[0]
 for i in range(ns):
     for k in (20, 24, 28):
         v = struct.unpack_from("<I", n, sh + 40 * i + k)[0]
         if v: struct.pack_into("<I", n, sh + 40 * i + k, v + pad)
-open(sys.argv[2], "wb").write(n)' "$work/p.exe" "$work/p2.exe"
-  for f in b.obj p2.exe; do
+open(sys.argv[2], "wb").write(n)'
+  python3 -I -c "$pemove" "$work/p.exe" "$work/p2.exe" 0x1100
+  # And one whose signature straddles the first 4096 bytes (Codex round 16).
+  python3 -I -c "$pemove" "$work/p.exe" "$work/p3.exe" 4094
+  for f in b.obj p2.exe p3.exe; do
     : > "$work/old.out"
     if [ -s "$work/$f" ] && (cd "$work" && "$cc" -nostdlib -Wl,-e,INPUT "$f" -o old.out 2>"$out/pe.err") && [ -s "$work/old.out" ]; then
       pass "-nostdlib $f (with a symbol INPUT) replacing a file: linked"
@@ -943,6 +950,14 @@ else echo "SKIP: objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null) \
   && pass "-Wl,-G,8 with a file 8 holding INPUT: rebuilt" || fail "-Wl,-G,8 rebuilt"
+# A separate signed size is no size to ld: -G +8 is a shared request and
+# an input +8; joined, -G+8 is a size (Codex round 16 on PR #155).
+printf 'INPUT(x.o)\n' > "$tmpl/+8"
+refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "position-independent code for shared libraries" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
+rm -f "$tmpl/+8"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
+  && pass "-Wl,-G+8 (a joined size): rebuilt" || fail "-Wl,-G+8 rebuilt"
 : > "$tmpl/old.out"; printf 'MZ = 1;\nINCLUDE frag.ld\n' > "$tmpl/mz.ld"; printf '/* f */\n' > "$tmpl/frag.ld"
 refused_with "-r of a text script beginning MZ, replacing a file" "'mz.ld' uses INCLUDE" -nostdlib -r f.s mz.ld -o old.out
 printf '{ global: f; local: *; };\n' > "$tmpl/v.map"; cp "$tmpl/v.map" "$tmpl/-T"

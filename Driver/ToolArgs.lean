@@ -315,6 +315,11 @@ def isLdNumber (s : String) : Bool :=
     !h.isEmpty && h.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
   else !t.isEmpty && t.toList.all Char.isDigit
 
+/-- A size ld reads from the word after a separate `-G`: unsigned, as
+measured (`-G +8` is a shared request and an input `+8`, `-G+8` a size;
+Codex round 16 on PR #155). -/
+def isLdSepNumber (s : String) : Bool := !(s.startsWith "-" || s.startsWith "+") && isLdNumber s
+
 /-- GNU ld's single-letter options taking an operand, the next word or
 joined (`-lm`, `-znow`, `-O1`). -/
 def ldShortOperand : List String :=
@@ -448,7 +453,7 @@ def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)
   if ldAsksShared w then some (throw w)
   else if w == "-G" then
     match rest with
-    | v :: _ => if isLdNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
+    | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
                 else some (throw w)
     | [] => some (throw w)
   else if w.startsWith "-G" && !w.startsWith "--" then
@@ -462,7 +467,7 @@ words are ld's own; a `-G` without a size is left to the table. -/
 def ldSizePre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
   if w == "-G" then
     match rest with
-    | v :: _ => if isLdNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2)) else none
+    | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2)) else none
     | [] => none
   else if w.startsWith "-G" && !w.startsWith "--" && isLdNumber (drop'' w 2) then
     some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
@@ -477,12 +482,14 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   for (w, src) in ws do
     if w.startsWith "@" then
       throw (rejectMsg src "a response file forwarded to a host tool would be read after lean-cc's checks")
-  -- gcc's collect2 removes a word starting `-flto` before it runs ld, so
-  -- the words after it bind otherwise than gcc's plan shows (Codex round
-  -- 15 on PR #155: `-Wl,-e,-flto,-e,layout.ld` reads layout.ld).
+  -- gcc's collect2 removes some words before it runs ld (as measured with
+  -- GCC 11: those starting `-flto`, `-fno-lto` or `-fuse-ld=`, and
+  -- `-debug`), so the words after one bind otherwise than gcc's plan shows
+  -- (Codex rounds 15 and 16 on PR #155: `-Wl,-e,-flto,-e,layout.ld` reads
+  -- layout.ld).
   for (w, src) in ws do
-    if w.startsWith "-flto" then
-      throw (rejectMsg src "gcc's collect2 removes a linker word starting -flto, so the words after it would reach ld otherwise than lean-cc reads them")
+    if w.startsWith "-flto" || w.startsWith "-fno-lto" || w.startsWith "-fuse-ld=" || w == "-debug" then
+      throw (rejectMsg src s!"gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them")
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as
   | .error w =>

@@ -105,10 +105,11 @@ private def msg (args : List String) : String :=
 #guard rejected ["-Wl,-Map,m,-shared", "x.o"]
 #guard rejected ["-Wl,-Bshareable", "x.o"]
 
--- GNU ld's abbreviations of --shared and -Bshareable; hexadecimal sizes for -G.
+-- GNU ld's abbreviations of --shared and -Bshareable; hexadecimal sizes for -G; a
+-- separate signed size is a shared request (Codex round 16 on PR #155).
 #guard ["-Wl,--share", "-Wl,-sh", "-Wl,--sh", "-Wl,-shar", "-Wl,-Bsh", "-Wl,--Bshareable", "-Wl,-G,8k",
-        "-Wl,-Gfoo"].all fun a => rejected [a, "x.o"]
-#guard ["-Wl,-s", "-Wl,-G,0x10", "-Wl,-G,0X1f", "-Wl,-G,010", "-Wl,-G0x10", "-Wl,-G,-1", "-Wl,-call_shared",
+        "-Wl,-Gfoo", "-Wl,-G,-1", "-Wl,-G,+8"].all fun a => rejected [a, "x.o"]
+#guard ["-Wl,-s", "-Wl,-G,0x10", "-Wl,-G,0X1f", "-Wl,-G,010", "-Wl,-G0x10", "-Wl,-G-1", "-Wl,-G+8", "-Wl,-call_shared",
         "-Wl,-Bsymbolic"].all fun a => (ok [a, "x.o"]).isSome
 -- Operand boundaries follow gcc's grouping: `-L`, `-u`, `-z` and `-T` are
 -- not among the words gcc passes in order, so `-Map`'s operand here is `-shared`.
@@ -2719,7 +2720,8 @@ def refusalCases : IO (List Bool) := do
     finally IO.FS.removeDirAll d
   return [un ["-Wl,-Y,/y"] == some true, un ["-Wl,--sysroot,/o"] == some true, un ["-Wl,-sysroot=/p"] == some true,
       un ["-Wl,-dT,/d.ld"] == some true, un ["-Wl,--default-script=/d.ld"] == some true,
-      un ["-Wl,-fuse-ld=bfd"] == some true, un ["-Wl,-u,--sysroot=/r"] == some true,
+      -- (refused before the pre-scan now: collect2 removes the word.)
+      un ["-Wl,-fuse-ld=bfd"] != some false, un ["-Wl,-u,--sysroot=/r"] == some true,
       un ["-Wl,--sysroot=/a"] == some false, un [] == some false,
       UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;",
       UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT BEFORE .data;",
