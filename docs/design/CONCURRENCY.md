@@ -12,7 +12,7 @@ Every decision is collected in section 10 with its resolution.
 memory model and its mechanisms: section 1 except item 13 of 1.2, the
 generic channel definition at the opening of 2.2, sections 3, 4 and 5,
 7.1, 7.3, part of section 8, and section 10. Part B (this PR, stacked on
-part A) adds item 13 of 1.2, items 29 and 30 and the later departures (31 to 37), the corollary sentences at the ends of items 11 and 28 and a sentence of item 15, then 2.1, the rest of 2.2 (the keys in detail
+part A) adds item 13 of 1.2, items 29 and 30 and the later departures (31 to 38), the corollary sentences at the ends of items 11 and 28 and a sentence of item 15, then 2.1, the rest of 2.2 (the keys in detail
 and the per-function contracts), 2.3 to 2.6, section 6, 7.2, the rest of
 section 8, and sections 9, 11 and 12.
 
@@ -785,9 +785,17 @@ anyway; section 5.3 and 7.2 give the argument.
    C-SEMANTICS anchor `c17-134`.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
    library call set `errno`; `free`'s read and restore of it is 2.2's).
+38. **`fgets` or `fgetws` with `n` of 1 leaves an unoriented stream
+   unoriented** (follows the pinned runtime), where 7.21.2p4 makes the
+   first byte or wide input operation orient it; more defined than C17,
+   since a later operation of the other orientation, undefined by
+   7.21.2p5, is defined here (2.6). An execution that applies an
+   operation of the other orientation to a stream such a call left
+   unoriented is outside the C17 corollary (6.2). C-SEMANTICS anchor
+   `c17-136`.
 
 Tests for this section: deferred to PR C4a, except item 13's (C4c) and
-Part B's departures (items 29 to 36), whose contract tests are C4c's and whose corollary
+Part B's departures (items 29 to 36 and 38), whose contract tests are C4c's and whose corollary
 checks are C6's.
 
 ### 1.3 Volatile is not atomic
@@ -2477,7 +2485,11 @@ gives:
   sound wherever glibc makes them, and which side of the lock each
   function's accesses fall on is not modelled. *Less defined than C17
   (7.21.2p7–8): blocking* #420 (`docs/C-SEMANTICS.md`'s less-defined
-  table).
+  table). **Orientation follows the pinned glibc**: `fgets` or `fgetws`
+  with `n` of 1 leaves an unoriented stream unoriented (1.2.38), and
+  `ungetwc(WEOF, s)` wide-orients it, where C17 fails the call and leaves
+  the stream unchanged (7.29.3.10p4), so a later byte operation C17
+  defines fails. *Less defined than C17 (7.29.3.10p4): blocking* #423.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
@@ -4956,8 +4968,13 @@ execution only under these hypotheses, each stated in 3.1:
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
   a byte copy of one before an initialisation, #414; a race on a stream
-  call's caller-object access that the stream's lock would order, #420; one that depends on a 7.21.2p8 edge from a call 2.2 lists as taking no lock, #422),
+  call's caller-object access that the stream's lock would order, #420; one that depends on a 7.21.2p8 edge from a call 2.2 lists as taking no lock, #422; a byte operation on a stream `ungetwc(WEOF, s)` wide-oriented, #423),
   where C17 may define what the model makes `wrong`;
+- no operation in it of one orientation is on a stream that `fgets` or
+  `fgetws` with `n` of 1 left unoriented after an operation of the other
+  (departure 1.2.38, 2.6; 7.21.2p4–5);
+- no atomic action in it, a foreign contract's included, is on an object
+  that is not a C17 atomic object (5.1.2.4p7, 6.5p6–7; 3.1);
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -5412,7 +5429,7 @@ base. Arrows show what each depends on.
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #422's included, 2.6's #420, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #422's included, 2.6's #420 and #423, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
@@ -5671,7 +5688,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the 7.21.2p8 edge for the stream calls the pinned glibc completes without the lock (#422, 2.2); stream-call caller-object accesses ordered by the stream's lock where glibc makes them under it (#420, 2.6), which lifts the restriction only for those: an access glibc makes before it locks (`fputs`'s string read) stays unordered, so #420's blocker needs, for that remainder, a tested refusal or the semantic fix; a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the 7.21.2p8 edge for the stream calls the pinned glibc completes without the lock (#422, 2.2); C17's unchanged stream after `ungetwc(WEOF, s)` (#423, 2.6); stream-call caller-object accesses ordered by the stream's lock where glibc makes them under it (#420, 2.6), which lifts the restriction only for those: an access glibc makes before it locks (`fputs`'s string read) stays unordered, so #420's blocker needs, for that remainder, a tested refusal or the semantic fix; a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the

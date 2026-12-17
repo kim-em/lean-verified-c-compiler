@@ -327,6 +327,9 @@ entry less defined than C17 with no tested intake refusal):
   `fwrite`, `fgets` or `fgetws` with `n` of 1, `ungetc(EOF, s)`,
   `perror` on its temporary-stream path) give no 7.21.2p8 edge
   (CONCURRENCY.md 2.2); blocking, on #422.
+- planned (milestone 10, #149): `ungetwc(WEOF, s)` wide-orients an
+  unoriented stream, following the pinned glibc, where C17 leaves it
+  unchanged (7.29.3.10p4; CONCURRENCY.md 2.6); blocking, on #423.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
