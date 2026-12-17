@@ -436,16 +436,14 @@ theorem lit_bf_zero_bounds_stuck :
     cases hbf.symm.trans bfs_a
     exact noBFInit_small _ hin
 
-/-- **A literal's zero step of a bit-field taken by `RedUB.litZeroBFUB`**
-(restriction 1 (b), issue #309; for its premises see that rule): in
-`SemTestsBitfields.memFr`, `a`'s byte holds a fragment of a pointer to a
-block with no address left. -/
+/-- **`RedUB.litZeroBFUB`'s witness**, in `SemTestsBitfields.memFr`
+(restriction 1 (b), issue #309). -/
 theorem lit_bf_zero_place_ub : RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) SemTestsBitfields.memFr :=
   .litZeroBFUB rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ SemTestsBitfields.memFr_frags
     SemTestsBitfields.memFr_no_bfwrite (slots_open slots_nil)
 
-/-- **A literal's ordinary zero step of a bit-field is not undefined**:
-in `memB [7]`, whose write exists (`lit_bf_zero_runs`). -/
+/-- **No `RedUB` of the literal in `memB [7]`** (see `RedUB.litZeroBFUB`,
+`lit_bf_zero_runs`). -/
 theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) (memB [7]) := by
   intro h
   cases h with
@@ -459,9 +457,8 @@ theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .vo
     | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
     | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed, bfAccessed]
 
-/-- **Nor a literal's zero step whose kept fragment is beyond its block**
-(`RedUB.litZeroBFUB` asks `FragsInBlock`, issue #309), in
-`SemTestsBitfields.memOob` (mutant `rf-litzerobf-inblock`). -/
+/-- **No `RedUB` of the literal in `SemTestsBitfields.memOob`** (see
+`RedUB.litZeroBFUB`; mutant `rf-litzerobf-inblock`). -/
 theorem lit_bf_zero_oob_not_ub :
     ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) SemTestsBitfields.memOob := by
   intro h

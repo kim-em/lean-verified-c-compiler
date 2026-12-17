@@ -5526,14 +5526,9 @@ was run once and killed by its named test.
 
 ## Objects that cannot be placed below the bound (issue #309)
 
-For the definitions, see `Mem.Placement` (read by `ValidAddr`,
-`PlaceWith` and `Aligned`), `Mem.KeepsBound`, `Block.Fits` and each
-rule named in the rows; what each mutation changes is in its row, and
-the tests are named there. `fits_exact` is in SemTestsPlacement.lean
-because the proofs in VerifiedCC/Proof reject the mutant before
-SemTestsVla.lean's `alloca_fits_exactly`. Requiring one past the end
-strictly below the bound is rejected by `Block.fits_of_le` in the
-memory model itself, so it has no row.
+See the rows. Requiring one past the end strictly below the bound is
+rejected by `Block.fits_of_le` in the memory model itself, so it has no
+row.
 
 | Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|

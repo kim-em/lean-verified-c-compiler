@@ -1281,10 +1281,7 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
     | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
     | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
-/-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309)
-
-In `memFr`, `a`'s byte holds a fragment of a pointer to block 2, which
-has no address left. -/
+/-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309) -/
 
 /-- A `struct S1` object whose byte 0 is a fragment of a pointer to block 2. -/
 def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0 }
@@ -1339,16 +1336,14 @@ theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
   cases hm
   exact ⟨tgtBlk, rfl, by decide⟩
 
-/-- **A zero step of a bit-field taken by `Step.initZeroBFUB`**
-(restriction 1 (b), issue #309; for its premises see that rule): in
-`memFr`, no address is left below the bound for block 2. The negative is
-`bf_zero_not_ub`. -/
+/-- **`Step.initZeroBFUB`'s witness**, in `memFr` (restriction 1 (b),
+issue #309). -/
 theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
   .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite
 
-/-- **An ordinary zero step of a bit-field is not undefined**: in
-`memB [7]`, whose write exists. -/
+/-- **The zero step of `a` in `memB [7]` is not `.wrong`** (see
+`Step.initZeroBFUB`). -/
 theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
   have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
@@ -1361,25 +1356,22 @@ theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
 
 def outerTy : QualType := .mk (.composite 2) {} none
 
-/-- `blkFr` with its fragment two bytes into block 2, beyond the end of
-that one-byte object. -/
+/-- `blkFr` with its fragment two bytes into block 2. -/
 def blkOob : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 2) 0 else .int 0 }
 
 def memOob : Mem :=
   { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- The kept byte's fragment is beyond its block's end: `FragsInBlock`
-fails. -/
+/-- No `FragsInBlock` of `memOob`'s kept byte. -/
 theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by
   intro h
   have hk : bfKept bfA 0 (Mem.bfBytes blkOob bfA 0) = [.frag (.blk 2 2) 0] := by rfl
   obtain ⟨blk, hb, hle⟩ := h (.blk 2 2) 0 (by rw [hk]; exact List.mem_singleton_self _) ⟨tgtBlk, rfl, rfl⟩
   simp [memOob] at hb; subst hb; simp [tgtBlk] at hle
 
-/-- **Negative for `Step.initZeroBFUB`'s `FragsInBlock` premise**: in
-`memOob`, the kept fragment is beyond its block (mutant
-`rf-initzerobf-inblock`). -/
+/-- **The zero step of `a` in `memOob` is not `.wrong`** (see
+`Step.initZeroBFUB`; mutant `rf-initzerobf-inblock`). -/
 theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by
   have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide

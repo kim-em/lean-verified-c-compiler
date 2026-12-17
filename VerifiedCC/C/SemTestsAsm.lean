@@ -1260,8 +1260,8 @@ theorem pmem_placed (a : Nat) : (pmem.update 0 { blkAt 0 (intBytes 0) with addr 
   · simp only [h0, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
   · simp [h0] at hb
 
-/-- `z` can be placed, so every block of `pmem` can (`Step.asmPlaceUB`
-does not apply). -/
+/-- `z` can be placed, so every block of `pmem` can (see
+`Step.asmPlaceUB`). -/
 theorem pmem_reveal : ∃ m₀, Mem.RevealMore pmem m₀ ∧ m₀.AllPlaced :=
   ⟨_, .step (.fresh rfl rfl rfl pmem_valid) .refl, pmem_placed _⟩
 

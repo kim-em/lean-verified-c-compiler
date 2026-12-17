@@ -12,8 +12,8 @@ For which placements count, see `Mem.Placement`. Tests, by site:
 
 * `ValidAddr`: `two_holes_reveal`, `env_alloc_hole_invalid`;
 * `PlaceWith`: `cmp_high_false`, `cmp_high_made`, `cmp_high_then_reveal`;
-* `Mem.KeepsBound` (in `EnvOps.alloc` and `ArgsMem`):
-  `env_alloc_keeps_bound`, `argv_keeps_bound`, `env_alloc_unbounded_ok`;
+* `Mem.KeepsBound`: `env_alloc_keeps_bound`, `argv_keeps_bound`,
+  `env_alloc_unbounded_ok`;
 * a memory with no bounded placement: `unbounded_reveal`,
   `unbounded_cmp_true`, `unbounded_misaligned`;
 * `Aligned`: `forced_aligned`;
@@ -74,9 +74,8 @@ def plTwo (b : BlockId) : Nat := if b = 0 then 9 else if b = 1 then 2 ^ 32 + 8 e
 theorem mTwo_consistent : Mem.Consistent mTwo plTwo := by unfold mTwo plTwo; mem_cases
 theorem mTwo_bounded : Mem.Bounded mTwo plTwo := by unfold mTwo plTwo; mem_cases
 
-/-- **Two holes** (issue #309): `x` is revealed only at 4, and `y` can
-still be revealed afterwards; without `Placement` in `ValidAddr`, `x`
-could take `y`'s hole. -/
+/-- **Two holes** (issue #309): `x` has a `Reveal` at 4, every `Reveal`
+of `x` is at 4, and `y` then has one (see `ValidAddr`). -/
 theorem two_holes_reveal : (∃ m', mTwo.Reveal 2 m' 4) ∧
     ∀ m' a, mTwo.Reveal 2 m' a → a = 4 ∧ ∃ m'' a', m'.Reveal 3 m'' a' := by
   refine ⟨⟨_, .fresh (blk := ublk 4 4) rfl rfl rfl ⟨by decide, by decide, by decide,
@@ -149,9 +148,8 @@ theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
       simp only [Mem.addrBound] at hb
       omega
 
-/-- **And `x` can then be revealed**: the comparison is made
-(`cmp_high_made`), its result `false` is recorded (`observe`), and `x`
-can still be revealed, at 1. -/
+/-- **After the comparison, `x` has a `Reveal` at 1** (see
+`cmp_high_made`, `Mem.observe`). -/
 theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
     ∃ m', (mCmp.observe (.blk 0 0) high false).Reveal 0 m' 1 := by
   refine ⟨cmp_high_made, ?_⟩
@@ -182,9 +180,8 @@ def envBlk : Block :=
 theorem mEnvA_blocks : mEnvA.blocks = (memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8, envBlk]).blocks := by
   funext b; rcases b with _ | _ | _ | _ | b <;> simp [mEnvA, mEnv, memOf, Mem.alloc, Mem.update, envBlk]
 
-/-- **An environment allocation at 12 is `EnvBadOps.allocBad`** (issue
-#309; see `EnvOps.alloc`'s `ValidAddr`): it would leave `x` no room below
-the bound. -/
+/-- **No `ValidAddr` at 12 for the environment's block** (issue #309;
+see `Mem.ValidAddr`). -/
 theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 12 := by
   rintro ⟨-, -, -, -, pl, hP, hpl⟩
   have hb := mEnvA_blocks
@@ -221,12 +218,11 @@ theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 
 
 /-! #### Allocations that are not the units' own keep the bound (`Mem.KeepsBound`)
 
-See `Mem.KeepsBound`, asked by `EnvOps.alloc`, `EnvBadOps.allocBad` and
-`ArgsMem`. -/
+See `Mem.KeepsBound`, `EnvOps.alloc`, `EnvBadOps.allocBad` and
+`ArgsMem.mk`. -/
 
-/-- **One hole**: revealed blocks at `[1, 8)` and `[16, 2 ^ 47)` leave one
-eight-byte hole, so two live eight-byte blocks have no bounded consistent
-placement. -/
+/-- **One hole**: with revealed blocks at `[1, 8)` and `[16, 2 ^ 47)`,
+two live eight-byte blocks have no bounded consistent placement. -/
 theorem one_hole {m : Mem} {i j : BlockId} {bi bj : Block} (h0 : m.blocks 0 = some (rblk 1 7))
     (h1 : m.blocks 1 = some (rblk 16 (2 ^ 47 - 16))) (hi : m.blocks i = some bi) (hj : m.blocks j = some bj)
     (hij : i ≠ j) (hi0 : i ≠ 0) (hi1 : i ≠ 1) (hj0 : j ≠ 0) (hj1 : j ≠ 1)
@@ -256,8 +252,8 @@ def plF (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8
 theorem mF_consistent : Mem.Consistent mF plF := by unfold mF plF; mem_cases
 theorem mF_bounded : Mem.Bounded mF plF := by unfold mF plF; mem_cases
 
-/-- The environment's allocation of eight bytes at 8 in `mF` does not keep
-the bound: it would leave `x` no room below it. -/
+/-- The environment's allocation of eight bytes at 8 in `mF` fails
+`Mem.KeepsBound`. -/
 theorem mF_alloc_not_keeps (blk : Block)
     (hb : (mF.alloc 8 1 [] (.object true) .envHeap).1.blocks mF.next = some blk) :
     ¬ mF.KeepsBound ((mF.alloc 8 1 [] (.object true) .envHeap).1.update mF.next
@@ -270,16 +266,15 @@ theorem mF_alloc_not_keeps (blk : Block)
   exact one_hole (i := 2) (j := 3) (by rfl) (by rfl) (by rfl) (by rfl) (by decide) (by decide) (by decide)
     (by decide) (by decide) rfl rfl rfl rfl (hk ⟨plF, mF_consistent, mF_bounded⟩)
 
-/-- **Eight bytes at 8 in `mF` are `EnvBadOps.allocBad`** (see
-`EnvOps.alloc`'s `KeepsBound`; issue #309): they would take `x`'s hole. -/
+/-- **Eight bytes at 8 in `mF` have no `EnvOps` and are `EnvBadOps`**
+(see `EnvOps.alloc`, `EnvBadOps.allocBad`; issue #309). -/
 theorem env_alloc_keeps_bound :
     (¬ ∃ m', Mem.EnvOps (fun _ => False) mF [.alloc 8 8] m') ∧ Mem.EnvBadOps (fun _ => False) mF [.alloc 8 8] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inr fun blk hb hv => mF_alloc_not_keeps blk hb hv.2))⟩
   cases h with
   | alloc _ _ hb _ hk _ => exact mF_alloc_not_keeps _ hb hk
 
-/-- `mF` with a second live eight-byte local (block 3): the two cannot
-both have the hole, so the memory has no bounded placement. -/
+/-- `mF` with a second live eight-byte local (block 3). -/
 def mU : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8]
 
 /-- The environment's eight-byte block, as `Mem.alloc` makes it in `mU`. -/
@@ -323,8 +318,8 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
   rcases b' with _ | _ | _ | _ | _ | b' <;> simp [memOf] at hb' hne <;> subst hb' <;>
     simp [rblk, ublk, envB8] at ha' <;> subst ha' <;> simp [rblk, envB8]
 
-/-- **No `ArgsMem` for no arguments from `mF`** (see `ArgsMem`'s
-`KeepsBound`; issue #309): `argv` would take `x`'s hole. -/
+/-- **No `ArgsMem` for no arguments from `mF`** (see `ArgsMem.mk`; issue
+#309). -/
 theorem argv_keeps_bound : ¬ ∃ m' b, ArgsMem mF [] m' b := by
   rintro ⟨m', b, ⟨hs, ⟨pl, hc⟩, hk⟩⟩
   cases hs
@@ -369,8 +364,8 @@ def plU4 (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b 
 
 theorem mU4_consistent : Mem.Consistent mU4 plU4 := by unfold mU4 plU4; mem_cases
 
-/-- **In `mU4`, an eight-byte-aligned access to `x` is not `Aligned`**
-(issue #309): `x` may be at `2 ^ 47 + 4`. -/
+/-- **In `mU4`, `x` is not `Aligned` to 8** (issue #309; see
+`Mem.Aligned`), with `x` at `2 ^ 47 + 4`. -/
 theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0) 8 := by
   intro h
   have := h plU4 ⟨mU4_consistent, fun hb => absurd hb (one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide)
@@ -388,8 +383,8 @@ def plAl (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8
 theorem mAl_consistent : Mem.Consistent mAl plAl := by unfold mAl plAl; mem_cases
 theorem mAl_bounded : Mem.Bounded mAl plAl := by unfold mAl plAl; mem_cases
 
-/-- **An eight-byte access to `x` is `Aligned`** (issue #309): every
-placement that counts puts `x` at 8. -/
+/-- **In `mAl`, `x` is `Aligned` to 8** (issue #309; see
+`Mem.Aligned`). -/
 theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
   intro pl hP
   have hbd := hP.2 ⟨plAl, mAl_consistent, mAl_bounded⟩

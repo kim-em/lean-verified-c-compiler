@@ -56,8 +56,8 @@ pinned frontend):
 * allocation: a thread's start allocates fresh instances, all born at
   its start (`allocTls_fresh`, `allocTls_twice`, `threadStart_LV`), of
   thread-local objects only (`allocTls_not_tls`), when some placement
-  can hold them (`threadStart_placed`; `threadStart_room_beyond`: above
-  the bound, as they are not revealed, issue #309) and the
+  can hold them (`threadStart_placed`; `threadStart_room_beyond`, issue #309)
+  and the
   tick is unused (`threadStart_tick_used`) and no block is at the
   allocation cursor or after (`threadStart_cursor_used`), unshared even for an
   exported object (`threadStart_exported_unshared`), holding
@@ -1564,9 +1564,8 @@ theorem mFull_start_blocks (b : Nat) (blk : Block) (h : (mFull.threadStart LV).1
       obtain ⟨hs, ha, hn⟩ := this
       exact .inr ⟨hb, hs, ha, hn⟩
 
-/-- **Room beyond the bound** (issue #309): in `mFull`, whose revealed
-block fills the space below the bound, a thread of `LV` still starts,
-its unrevealed instances above the bound (see `Mem.Consistent`). -/
+/-- **In `mFull`, a thread of `LV` starts** (issue #309; see
+`ThreadStart`, `Mem.Consistent`). -/
 theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 (mFull.threadStart LV).2.1
     (mFull.threadStart LV).2.2 := by
   obtain ⟨h1, h2, h3, h4⟩ := mFull_premises
@@ -1614,10 +1613,8 @@ def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.bas
 /-- A memory with no block, at time 1. -/
 def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- **An instance that does not fit the address space on its own**
-(`2 ^ 47` bytes; see `Block.Fits`): a thread of `LBig` does not start
-(see `ThreadStart`'s placement premise), although the memory before the
-start has a placement. -/
+/-- **A thread of `LBig` does not start, though the memory before it has
+a placement** (`2 ^ 47` bytes; see `ThreadStart`, `Block.Fits`). -/
 theorem threadStart_huge_none (m' : Mem) (t : Nat) (τ : TlsMap) : ¬ ThreadStart LBig mT0 m' t τ := by
   rintro ⟨-, -, -, -, ⟨pl, hc⟩⟩
   have hs : LBig.tlsSyms = [(0, ⟨none, "big"⟩)] := by decide

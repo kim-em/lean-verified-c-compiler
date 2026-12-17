@@ -1122,23 +1122,16 @@ its boundary assumes of the other code in the process:
   `Mem.addrBound` too.
 - **Objects that cannot all be placed below the bound** (issue #309,
   docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
-  `Env.lean`, `Args.lean`, `Step.lean`): for where blocks may lie, see
-  `Block.Fits`, `Mem.Consistent` and `Mem.Placement` (read by
-  `ValidAddr`, `PlaceWith` and `Aligned`); for when a fresh allocation's
-  placement premise holds, see `Proof.CStep.alloc_consistent`. An
-  environment allocation (`EnvOps.alloc`, `allocBad`) and the placement
-  of the program's arguments (`ArgsMem.mk`) ask `Mem.KeepsBound`. The
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad`, `ArgsMem.mk` and `Proof.CStep.alloc_consistent`. The
   trust is that this is the model's fault policy, not a C17 rule: C17
   sets no limit on the number of objects (5.2.4.1 gives minimum
   capabilities, and 6.5.2.2p11 requires recursive calls), and specifies
   no exhaustion transition; the target's exhaustion is its witnessed
-  stack-guard fault after a source prefix. The new R1b rules
-  (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #313) are
-  `Step.retOutShareUB`, `Step.asmPlaceUB`, `Step.asmS0PlaceUB`,
-  `Step.initZeroVolUB`, `Step.initZeroBFUB`, `RedUB.litZeroBFUB` and
-  `Step.envPlaceUB` (see each, and `Mem.EnvPlaceFail`); each fires only
-  when no choice succeeds. The older per-placement rules stay
-  per-placement (#375). The main theorems' statements need no change:
+  stack-guard fault after a source prefix. For the new R1b rules, see
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b) (issue #313; the legacy
+  per-placement rules, #375). The main theorems' statements need no change:
   the target's addresses are a bounded consistent placement
   (`Bridge.MemInv.placement`, `MemInv.keepsBound`), and the statement
   text of `Correctness.lean` is unchanged (its dependency fingerprints

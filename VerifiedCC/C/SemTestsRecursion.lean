@@ -12,8 +12,9 @@ import VerifiedCC.C.SemTestsCompoundCall
 example A). In C17's abstract machine it runs for ever; before issue #309
 the source semantics made it undefined once its live parameters filled
 `2 ^ 47` bytes. `recursion_diverges`: from any activation's start whose
-memory satisfies `Inv` (see its fields), the source runs for ever
-silently. `recursion_diverges_from_call` is that for one synthetic
+memory satisfies `Inv`, the source has an infinite silent execution
+(`Behaves … (.diverge [])`, one witness; that every execution diverges
+is #350). `recursion_diverges_from_call` is that for one synthetic
 activation (`mCall`), not an accepted environment call (see
 `Step.callIn`'s `CallInTarget`: `mCall`'s `f` is not revealed).
 
@@ -106,8 +107,8 @@ theorem exposeFrags_ints (m : Mem) (xs : List (BitVec 8)) : Mem.ExposeFrags m (x
   | nil => exact .nil
   | cons x xs ih => exact .other (fun _ _ h => by cases h) ih
 
-/-- A block of a memory with the invariant is aligned to its alignment in
-every placement that counts. -/
+/-- `m.Aligned (.blk b 0) blk.align` for a block of `m` (see
+`Mem.Aligned`). -/
 theorem aligned_blk {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     m.Aligned (.blk b 0) blk.align := by
   intro pl hP
@@ -121,8 +122,8 @@ def silent {s s' : State} {log : List Event} {E : EnvSpec} (h : Step LF E log s 
 theorem noRet {r : RExpr} (h : r.isBuiltin = false) {e r' e'} (hp : Plug e r r' e') : PlugRed e r r' e' := by
   unfold PlugRed; simp [h]; exact hp
 
-/-- **One call**: from the start of an activation, `return f(n + 1u);`
-enters a new activation, with a new block for its `n`, silently. -/
+/-- **One call**: from `atBody b stk m` with `Inv m b`, a silent `Plus`
+to `atBody m.next` with `Inv`. -/
 theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : List Frame} (hI : Inv m b) :
     ∃ fp m', Inv m' m.next ∧
       Plus (openLTS LF E) (atBody b stk m, log) [] (atBody m.next (waiting b fp :: stk) m', log) := by
@@ -207,8 +208,8 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
 
 /-! ### For ever -/
 
-/-- **Unbounded recursion runs for ever** (issue #309): from any
-activation's start with `Inv`, the behaviour `.diverge []`. -/
+/-- **Unbounded recursion has an infinite silent execution** (issue
+#309): `.diverge []` is witnessed from each start satisfying `Inv`. -/
 theorem recursion_diverges (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : List Frame}
     (hI : Inv m b) : Behaves (openLTS LF E) (atBody b stk m, log) (.diverge []) :=
   Behaves.diverge_of_cycle (Star.refl _) (fun c => ∃ b stk m, Inv m b ∧ c = (atBody b stk m, log))

@@ -1735,9 +1735,8 @@ theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
     (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
-/-- `({ { char big[1UL << 47]; L: s; } goto L; })`: the `goto` to the label
-inside the statement expression enters the block of `big`, which cannot
-be placed, so it is undefined (as `Step.gotoUB`). -/
+/-- `({ { char big[1UL << 47]; L: s; } goto L; })` (see
+`Step.gotoInUB`). -/
 def bigBody : List Stmt := [.block #["big"] #[.label "L" sx], .goto "L"]
 
 theorem stmt_expr_goto_inside_ub (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)

@@ -67,7 +67,7 @@ def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
   { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A revealed live block can still be revealed after its bytes are
-set (`Step.initZeroVolUB` does not apply to it). -/
+set (see `Step.initZeroVolUB`). -/
 theorem reveal_update_known {m : Mem} {b : BlockId} {bk : Block} {a off : Nat} {bs : List AByte}
     (hb : m.blocks b = some bk) (hal : bk.alive) (ha : bk.addr = some a) :
     ∃ m₁ base, (m.update b (Mem.setBytes bk off bs)).Reveal b m₁ base :=

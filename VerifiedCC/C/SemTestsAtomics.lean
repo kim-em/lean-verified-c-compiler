@@ -1908,8 +1908,7 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h6 ‹_› ‹_›
 
 /-- A synthetic statement expression of type `int` declaring `char
-big[1UL << 47]`, whose object cannot be placed
-(`SemTestsCompLit.stmt_expr_alloc_ub`). -/
+big[1UL << 47]` (see `SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
 /-- **Nor of a statement expression whose objects cannot be placed**

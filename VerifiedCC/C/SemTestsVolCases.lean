@@ -764,7 +764,7 @@ def ovpMem : Mem :=
     next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `buf` can be placed at 32, beside `x` at 16, so every block of
-`ovpMem` can be (`Step.asmPlaceUB` does not apply). -/
+`ovpMem` can be (see `Step.asmPlaceUB`). -/
 theorem ovp_reveal : ∃ m₀, Mem.RevealMore ovpMem m₀ ∧ m₀.AllPlaced := by
   have hc : Mem.Consistent ovpMem (fun b => if b = 0 then 16 else 32) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [ovpMem] at hc⟩
