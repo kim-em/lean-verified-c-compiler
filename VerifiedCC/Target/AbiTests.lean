@@ -778,13 +778,13 @@ theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_lin
 theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = false := by decide
 
 open CFrontend.Ast in
-/-- A definition without a prototype (`int f(ap) va_list ap; ...`) lists
-no parameters in its type, so a call in to it is not covered; a call out
-through such a declaration is. -/
+/-- A type without a prototype lists no parameters: a call in to such a
+definition (`int f(ap) va_list ap; ...`) is not covered, nor is a call
+out through such a declaration (`int f();`, which may pass a structure). -/
 def knrTy : FunType := .mk (.ofType (.int .int)) [] false false
 
 theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
-theorem sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] knrTy = true := by decide
+theorem not_sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
 
 open CFrontend.Ast in
 /-- A bit-field width type is no parameter type of the slice. -/
@@ -821,14 +821,13 @@ theorem sigCovered_atomic : SigCovered .inbound CFrontend.Target.x86_64_linux #[
     (.mk (.ofType (.int .int)) [.ofType (.atomic (.int .int) 4 4)] false true) = true := by decide
 
 open CFrontend.Ast in
-/-- `void cb(enum E)`: a call out may pass an enumeration; a call in to
-such a definition is not covered, as no rule binds the parameter. -/
+/-- `void cb(_Atomic enum E)`: a call out may pass an enumeration; a
+definition binding one is not covered (`not_defCovered_enum_param`). -/
 def enumParamTy : FunType := .mk (.ofType .void) [.ofType (.atomic (.enum 0) 4 4)] false true
 
 theorem sigCovered_enum_param_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es enumParamTy = true := by
   decide
-theorem not_sigCovered_enum_param_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] es enumParamTy = false := by
-  decide
+
 
 open CFrontend.Ast in
 /-- An atomic `va_list` pointer parameter is a `va_list` parameter too. -/
@@ -886,5 +885,38 @@ prototype, but the definition is K&R, so a call in is not covered. -/
 theorem not_defCovered_knr_body :
     DefCovered CFrontend.Target.x86_64_linux #[] es cbTy
       { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = false := by decide
+
+open CFrontend.Ast in
+/-- A definition binding an `_Atomic enum E` parameter is not covered. -/
+theorem not_defCovered_enum_param :
+    DefCovered CFrontend.Target.x86_64_linux #[] es enumParamTy
+      { (default : FunctionBody) with params := #[param (.atomic (.enum 0) 4 4)] } = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(enum E);` then `int cb(int x) { ... }` (`E` compatible with
+the parameter's type): the type keeps the enumeration, but the body binds
+an integer, so a call in is covered. -/
+theorem defCovered_enum_type_int_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [.ofType (.enum 0)] false true)
+      { (default : FunctionBody) with params := #[param (.int .uint)] } = true := by decide
+
+open CFrontend.Ast in
+/-- An empty-list definition `int cb() { ... }` binds nothing: covered
+when a prototype declares it (`int cb(void);`), not without one. -/
+theorem defCovered_empty_list_prototyped :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false true) default = true := by decide
+
+open CFrontend.Ast in
+theorem not_defCovered_empty_list :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = false := by
+  decide
+
+/-- An empty volatile range touches nothing. -/
+def Xe : Ctx := { addr := fun _ => none, volRanges := [(0x3001, 0x3001)] }
+
+theorem accsMatch_empty_range : AccsMatch Xe [.read 0x3000 [0, 0]] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, hr, h, -⟩
+  simp [Xe] at hr; subst hr; revert h; decide
 
 end VerifiedCC.Target.AbiTests

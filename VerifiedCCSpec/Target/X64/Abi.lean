@@ -25,7 +25,7 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
 * a call into our code is `callIn fa vs ops` at the address `fa`, with
   the arguments where the psABI puts them and the same operations;
 * a return is `extRet v ops` or `retOut v` with the result in the
-  registers the psABI returns it in (`%rax`, `%rdx`, `%xmm0`, `%xmm1`);
+  registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`);
 * `envStep`, `exit` and `abort` carry the same operations and status;
 * one instruction's data accesses are the volatile accesses `vol` it
   performs, in order, each of the same kind, address and bytes; an access

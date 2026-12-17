@@ -77,35 +77,43 @@ def isEnum : CType → Bool
   | .enum _ => true
   | _ => false
 
-/-- **The calls `AbiMatch` covers** in direction `d`. Every parameter is a
-scalar of the slice (`abiScalar`), and so is the result unless it is
-`void`. A call in is not variadic, and is to a definition whose type has
-a prototype: without one, `params` does not list the parameters it takes
-(a K&R definition's are its body's). Its parameters, atomic or not, are
-no `va_list` and no enumerated type: no rule binds an enumerated
-parameter (`EnumParams`), though its value crosses the boundary, so a
-call out may pass one. -/
+/-- The result type `r` is covered: `void`, or a scalar of the slice. -/
+def RetCovered (T : Target) (es : Array EnumInfo) (r : QualType) : Bool :=
+  match r.ty with
+  | .void => true
+  | t => abiScalar T es t
+
+/-- **The calls `AbiMatch` covers through the type `ft`** in direction
+`d`. The result is covered (`RetCovered`), and every parameter is a
+scalar of the slice (`abiScalar`). The type has a prototype: without one,
+`params` does not list what the call passes (a call out may pass a
+structure through `int f()`, C17 6.5.2.2p6) or what a definition takes
+(a K&R definition's parameters are its body's). A call in is not
+variadic and takes no `va_list`, atomic or not. For a call in this is the
+type's part only: the gate is `DefCovered`. -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
-    (match r.ty with | .void => true | t => abiScalar T es t) &&
-    ps.all (fun p => abiScalar T es p.ty &&
-      (d == .outbound || (!isVaListParam cs p.ty.nonAtomic && !isEnum p.ty.nonAtomic))) &&
-    (d == .outbound || (p && !v))
+    RetCovered T es r && p &&
+    ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
+    (d == .outbound || !v)
 
-/-- **A definition a call in covers**: its type is covered inbound
-(`SigCovered .inbound`), and so is each parameter its body binds. The
-type's parameters can be an earlier compatible declaration's (`int
-cb(int);` then `int cb(enum E e) {...}`), so the body's are checked too:
-the type the caller passes (`Param.incoming`) is a scalar of the slice,
-and neither it nor the declared type is a `va_list` or an enumerated
-type, atomic or not. A K&R definition is not covered, even after a
-prototype declares it. -/
+/-- **A definition a call in covers.** Its result is covered, its type has
+a prototype and is not variadic, the definition is not K&R, and each
+parameter its body binds is covered: the type the caller passes
+(`Param.incoming`) is a scalar of the slice, neither it nor the declared
+type is a `va_list` (atomic or not), and the declared type is no
+enumerated type, atomic or not, as no rule binds one (`EnumParams`). The
+parameters are the body's, not the type's, which can be an earlier
+compatible declaration's (`int cb(enum E);` then `int cb(int x) {...}`,
+or the other way round). An empty-list definition (`int cb() {...}`,
+C17 6.7.6.3p14) binds nothing: it is covered exactly when a prototype
+declares it (`int cb(void);`), as its type then has one. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  SigCovered .inbound T cs es ft && !body.knr &&
+  (match ft with | .mk r _ v p => RetCovered T es r && p && !v) && !body.knr &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
-    !isVaListParam cs q.incoming.ty.nonAtomic && !isEnum q.incoming.ty.nonAtomic &&
-    !isVaListParam cs q.var.type.ty.nonAtomic && !isEnum q.var.type.ty.nonAtomic)
+    !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
+    !isEnum q.var.type.ty.nonAtomic)
 
 end VerifiedCC.C
