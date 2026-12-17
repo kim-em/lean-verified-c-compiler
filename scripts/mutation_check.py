@@ -5657,9 +5657,11 @@ MUTATIONS += [
          what="ArgsMem: the array argv has no element argv[argc]",
          file=C_ARGS,
          hunks=[("      (∃ pl, Mem.Consistent (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 pl) →\n"
+                 "      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →\n"
                  "      ArgsMem m args (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1\n"
                  "        (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).2",
                  "      (∃ pl, Mem.Consistent (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1 pl) →\n"
+                 "      m.KeepsBound (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1 →\n"
                  "      ArgsMem m args (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1\n"
                  "        (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).2")],
          test=(C_TESTS_MA, "args2_mem")),
@@ -15580,7 +15582,8 @@ MUTATIONS += [
     dict(id="c1-callinshape-nonatomic",
          what="CallInShape: an atomic parameter's shape is its atomic type's (none)",
          file=C_STEP,
-         hunks=[("tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =", "tyShape L.target (L.comps u) (L.enums u) p.incoming.ty) =")],
+         hunks=[("\n    body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =",
+                 "\n    body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty) =")],
          test=(C_TESTS_ATOM, "callIn_atomic_param")),
     dict(id="c1-retshape-void",
          what="RetShape: a void call cannot return",

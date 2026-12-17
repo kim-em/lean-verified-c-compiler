@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Args
 
 /-!
 # Tests: only bounded placements count while any exists (issue #309)
@@ -75,12 +76,18 @@ def plTwo (b : BlockId) : Nat := if b = 0 then 9 else if b = 1 then 2 ^ 32 + 8 e
 theorem mTwo_consistent : Mem.Consistent mTwo plTwo := by unfold mTwo plTwo; mem_cases
 theorem mTwo_bounded : Mem.Bounded mTwo plTwo := by unfold mTwo plTwo; mem_cases
 
-/-- **Two holes** (issue #309): however `x` is revealed (`(long)&x`), it
-is revealed at 4, and `y` can still be revealed afterwards (`(long)&y`
-stays defined). Without the conservative extension (`ValidAddr` asking a
-consistent placement only) `x` could be revealed at `2 ^ 32`, leaving `y`
-only above the bound. -/
-theorem two_holes_reveal (m' : Mem) (a : Nat) (h : mTwo.Reveal 2 m' a) : ∃ m'' a', m'.Reveal 3 m'' a' := by
+/-- **Two holes** (issue #309): `x` can be revealed (`(long)&x`), and
+however it is, it is revealed at 4, and `y` can still be revealed
+afterwards (`(long)&y` stays defined). Without the conservative extension
+(`ValidAddr` asking a consistent placement only) `x` could be revealed at
+`2 ^ 32`, leaving `y` only above the bound. -/
+theorem two_holes_reveal : (∃ m', mTwo.Reveal 2 m' 4) ∧
+    ∀ m' a, mTwo.Reveal 2 m' a → a = 4 ∧ ∃ m'' a', m'.Reveal 3 m'' a' := by
+  refine ⟨⟨_, .fresh (blk := ublk 4 4) rfl rfl rfl ⟨by decide, by decide, by decide,
+    fun b' blk' a' hne hb' ha' _ => ?_, plTwo, Mem.placement_of_bounded mTwo_consistent mTwo_bounded, rfl⟩⟩,
+    fun m' a h => ?_⟩
+  · rcases b' with _ | _ | _ | _ | b' <;> simp [mTwo, memOf] at hb' hne <;> subst hb' <;>
+      simp [rblk, ublk] at ha' <;> subst ha' <;> simp [rblk, ublk]
   cases h with
   | known hb _ ha => cases hb; cases ha
   | @fresh blk _ hb _ _ hv =>
@@ -100,7 +107,7 @@ theorem two_holes_reveal (m' : Mem) (a : Nat) (h : mTwo.Reveal 2 m' a) : ∃ m''
     simp only [ublk, rblk, Mem.addrBound] at hal h1 e0 e1 a3 q3 d32 d30 d31 b3 p0 p1
     have ha : a = 4 := by subst hpl; omega
     subst ha
-    refine ⟨_, 2 ^ 32, .fresh (blk := ublk 8 8) rfl rfl rfl ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => ?_,
+    refine ⟨rfl, _, 2 ^ 32, .fresh (blk := ublk 8 8) rfl rfl rfl ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => ?_,
       plTwo, ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.update, mTwo, memOf] at hc⟩,
         fun _ => ?_⟩, rfl⟩⟩
     · rcases b' with _ | _ | _ | _ | b' <;> simp [Mem.update, mTwo, memOf] at hb' hne <;> subst hb' <;>
@@ -137,9 +144,22 @@ theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false
     simp only [Mem.addrBound] at hb
     omega
 
-/-- **And `(long)&x` is then defined**: after the comparison is recorded,
-`x` can still be revealed, at 1. -/
-theorem cmp_high_then_reveal : ∃ m', (mCmp.observe (.blk 0 0) high false).Reveal 0 m' 1 := by
+/-- **The comparison is made, and is false** (`PtrEq.unknownNe`): no
+placement that counts makes `x` alias the address. -/
+theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
+  .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
+    fun ⟨pl, hP, hd⟩ => by
+      have hb := hP.2 ⟨_, mCmp_consistent, mCmp_bounded⟩ 0 (ublk 1 1) rfl
+      simp [Mem.locOf, high, ublk] at hd hb
+      simp only [Mem.addrBound] at hb
+      omega
+
+/-- **And `(long)&x` is then defined**: the comparison is made
+(`cmp_high_made`), its result `false` is recorded (`observe`), and `x`
+can still be revealed, at 1. -/
+theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
+    ∃ m', (mCmp.observe (.blk 0 0) high false).Reveal 0 m' 1 := by
+  refine ⟨cmp_high_made, ?_⟩
   have hc : Mem.Consistent (mCmp.observe (.blk 0 0) high false) (fun _ => 1) := by
     refine ⟨mCmp_consistent.1, mCmp_consistent.2.1, fun c hc => ?_⟩
     simp only [Mem.observe, List.mem_cons] at hc
@@ -205,6 +225,133 @@ theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 
   have bd := hbd 2 _ h2
   simp only [ublk, rblk, envBlk, Mem.addrBound] at a2 d0 d1 d3 bd
   omega
+
+/-! #### Allocations that are not the units' own keep the bound (`Mem.KeepsBound`)
+
+An environment allocation and the placement of `argv` ask that a memory
+with a bounded placement keep one (`EnvOps.alloc`, `EnvBadOps.allocBad`,
+`ArgsMem`): they cannot take the only bounded room an unrevealed object
+of the units needs. -/
+
+/-- **One hole**: revealed blocks at `[1, 8)` and `[16, 2 ^ 47)` leave one
+eight-byte hole, so two live eight-byte blocks have no bounded consistent
+placement. -/
+theorem one_hole {m : Mem} {i j : BlockId} {bi bj : Block} (h0 : m.blocks 0 = some (rblk 1 7))
+    (h1 : m.blocks 1 = some (rblk 16 (2 ^ 47 - 16))) (hi : m.blocks i = some bi) (hj : m.blocks j = some bj)
+    (hij : i ≠ j) (hi0 : i ≠ 0) (hi1 : i ≠ 1) (hj0 : j ≠ 0) (hj1 : j ≠ 1)
+    (si : bi.size = 8) (sj : bj.size = 8) (di : bi.died = none) (dj : bj.died = none) :
+    ¬ ∃ pl, Mem.Consistent m pl ∧ Mem.Bounded m pl := by
+  rintro ⟨pl, hc, hb⟩
+  have p0 := (hc.1 0 _ h0).2.2.2 1 rfl
+  have p1 := (hc.1 1 _ h1).2.2.2 16 rfl
+  have di0 := hc.2.1 i 0 _ _ hi0 hi h0 trivial (by simp [Mem.lifetimesOverlap, di])
+  have di1 := hc.2.1 i 1 _ _ hi1 hi h1 trivial (by simp [Mem.lifetimesOverlap, di])
+  have dj0 := hc.2.1 j 0 _ _ hj0 hj h0 trivial (by simp [Mem.lifetimesOverlap, dj])
+  have dj1 := hc.2.1 j 1 _ _ hj1 hj h1 trivial (by simp [Mem.lifetimesOverlap, dj])
+  have dij := hc.2.1 i j _ _ hij hi hj (by simp [Mem.lifetimesOverlap, dj]) (by simp [Mem.lifetimesOverlap, di])
+  have bi' := hb i _ hi
+  have bj' := hb j _ hj
+  rw [si] at di0 di1 dij bi'
+  rw [sj] at dj0 dj1 dij bj'
+  simp only [rblk, Mem.addrBound] at di0 di1 dj0 dj1 bi' bj'
+  omega
+
+/-- The hole `[8, 16)` and a live eight-byte local `x` (block 2) that
+needs it. -/
+def mF : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8]
+
+def plF (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8
+
+theorem mF_consistent : Mem.Consistent mF plF := by unfold mF plF; mem_cases
+theorem mF_bounded : Mem.Bounded mF plF := by unfold mF plF; mem_cases
+
+/-- The environment's allocation of eight bytes at 8 in `mF` does not keep
+the bound: it would leave `x` no room below it. -/
+theorem mF_alloc_not_keeps (blk : Block)
+    (hb : (mF.alloc 8 1 [] (.object true) .envHeap).1.blocks mF.next = some blk) :
+    ¬ mF.KeepsBound ((mF.alloc 8 1 [] (.object true) .envHeap).1.update mF.next
+      { blk with addr := some 8, exposed := true, shared := true }) := by
+  intro hk
+  have hn : mF.next = 3 := rfl
+  rw [hn] at hb hk
+  simp only [Mem.alloc, Mem.update, mF, memOf, ↓reduceIte] at hb
+  cases hb
+  exact one_hole (i := 2) (j := 3) (by rfl) (by rfl) (by rfl) (by rfl) (by decide) (by decide) (by decide)
+    (by decide) (by decide) rfl rfl rfl rfl (hk ⟨plF, mF_consistent, mF_bounded⟩)
+
+/-- **An environment allocation cannot push a local above the bound**
+(`EnvOps.alloc`'s `KeepsBound`, issue #309): in `mF`, eight bytes at 8,
+outside the image's area, would take the hole `x` needs, so `x` could
+only go above the bound. It is not permitted, and it is the environment's
+violation (`EnvBadOps.allocBad`), as before #309. -/
+theorem env_alloc_keeps_bound :
+    (¬ ∃ m', Mem.EnvOps (fun _ => False) mF [.alloc 8 8] m') ∧ Mem.EnvBadOps (fun _ => False) mF [.alloc 8 8] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inr fun blk hb hv => mF_alloc_not_keeps blk hb hv.2))⟩
+  cases h with
+  | alloc _ _ hb _ hk _ => exact mF_alloc_not_keeps _ hb hk
+
+/-- `mF` with a second live eight-byte local (block 3): the two cannot
+both have the hole, so the memory has no bounded placement. -/
+def mU : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8]
+
+/-- The environment's eight-byte block, as `Mem.alloc` makes it in `mU`. -/
+def envB8 : Block :=
+  { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [] }
+
+/-- `argv` for no arguments, at `a`, as `Mem.allocArg` makes it in `mF`. -/
+def argvB (a : Nat) : Block :=
+  { size := 8, align := 8, contents := argvBytes [], alive := true, addr := some a, exposed := true,
+    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+
+/-- **Where no bounded placement is left, an environment allocation is as
+before** (`EnvOps.alloc`, issue #309): `mU` has none, so `KeepsBound`
+asks nothing, and eight bytes at 8 are permitted, with both locals above
+the bound. -/
+theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 8 8] m' := by
+  have hn : mU.next = 4 := rfl
+  let pl : BlockId → Nat := fun b =>
+    if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 2 ^ 47 else if b = 3 then 2 ^ 47 + 8 else 8
+  have hbl : ∀ b, (mU.alloc 8 1 [] (.object true) .envHeap).1.blocks b =
+      (memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8, envB8]).blocks b := by
+    intro b; rcases b with _ | _ | _ | _ | _ | b <;> simp [mU, memOf, Mem.alloc, Mem.update, envB8]
+  have hc : Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl := by
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+      simp [mU, memOf, Mem.alloc, Mem.update] at hc⟩
+    · rw [hbl] at hb
+      rcases b with _ | _ | _ | _ | _ | b <;> simp [memOf] at hb <;> subst hb <;>
+        simp [pl, rblk, ublk, envB8, Block.Fits, Mem.addrBound]
+    · rw [hbl] at hb hb'
+      rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
+        simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8, Mem.addrBound]
+  have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl ∧
+      Mem.Bounded (mU.alloc 8 1 [] (.object true) .envHeap).1 pl :=
+    one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)
+      (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl
+  refine ⟨_, .alloc (blk := envB8) (by decide) (fun _ _ h => h) (by rw [hn, hbl]; rfl)
+    ⟨Nat.mod_one _, by decide, by simp [envB8, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
+      pl, ⟨hc, fun h => absurd h hno⟩, by simp [pl, hn]⟩
+    (fun h => absurd h (one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide) (by decide) (by decide)
+      (by decide) (by decide) rfl rfl rfl rfl)) .nil⟩
+  rw [hbl] at hb'
+  rcases b' with _ | _ | _ | _ | _ | b' <;> simp [memOf] at hb' hne <;> subst hb' <;>
+    simp [rblk, ublk, envB8] at ha' <;> subst ha' <;> simp [rblk, envB8]
+
+/-- **`argv` cannot push a static above the bound** (`ArgsMem`'s
+`KeepsBound`, issue #309): with no arguments, `argv` is eight bytes
+aligned to 8, revealed below the bound, so it must take the hole the
+private object `x` of `mF` needs, which would push `x` above the bound.
+So there is no such memory, as before #309. -/
+theorem argv_keeps_bound : ¬ ∃ m' b, ArgsMem mF [] m' b := by
+  rintro ⟨m', b, ⟨hs, ⟨pl, hc⟩, hk⟩⟩
+  cases hs
+  rename_i a
+  obtain ⟨pl', hc', hb'⟩ := hk ⟨plF, mF_consistent, mF_bounded⟩
+  have h3 : (mF.allocArg 8 8 (argvBytes []) a).1.blocks 3 = some (argvB a) := by
+    simp [Mem.allocArg, Mem.update, mF, memOf, argvB]
+  exact one_hole (i := 2) (j := 3) (bi := ublk 8 8) (by simp [Mem.allocArg, Mem.update, mF, memOf])
+    (by simp [Mem.allocArg, Mem.update, mF, memOf]) (by simp [Mem.allocArg, Mem.update, mF, memOf]) h3
+    (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl ⟨pl', hc', hb'⟩
 
 /-! #### An over-aligned access that the bound forces -/
 
