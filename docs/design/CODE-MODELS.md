@@ -926,8 +926,14 @@ names another, and that PR may refine, merge or replace them.
   state alone. A resolver that runs while the library's relocation
   targets and metadata are still writable must not change a byte of our
   pieces, an already-filled slot, or the relocated metadata, before the
-  modelled start: RELRO would then protect the changed value. The
-  premise states it.
+  modelled start: RELRO would then protect the changed value. Nor may
+  it change the PLT entries, which lie outside our pieces. At the
+  modelled start, each PLT entry that a modelled call goes through must
+  hold the checked bytes, the file's `jmp *G(%rip)` that
+  `Elf.File.pltSymbols` read. `Open` reports the import call without
+  executing the stub, so an altered stub would otherwise go unseen. The
+  premise states all of this, and the post-start preservation rule then
+  keeps those bytes.
 * **Imports resolve outside our pieces.** An import's resolver (an
   IFUNC of a dependency) could also return the address of one of our
   exports without calling it. The eagerly bound PLT entry would then
@@ -994,7 +1000,17 @@ names another, and that PR may refine, merge or replace them.
   to a host function, and `x` lives on while the host calls a second
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
-  may announce them (`C.EnvOps.alloc`). Once announced, a stack buffer
+  may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
+  creates a writable source block, so in the first slice the
+  environment announces only storage its own C program may modify. A
+  caller's `const` automatic object can sit on a writable stack page,
+  which the page-permission premise does not exclude. If it were
+  announced, an export that casts away `const` and stores through the
+  pointer would make a store that C17 6.7.3p6 leaves undefined, and the
+  model would allow it. Announcing a `const`-defined object is
+  therefore the environment's contract violation. Carrying source-level
+  writability in the announcement is the later alternative, through
+  Kim's review with the D4 text. Once announced, a stack buffer
   is a shared object, and it must keep its contents between calls
   except for listed writes. Today, at the top level, `Open.bound` is
   the fixed stack top, `Open.Scribble` allows unlisted changes below
