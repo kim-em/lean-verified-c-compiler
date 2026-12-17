@@ -100,10 +100,7 @@ has two consequences:
   unmapped guard below it. The only permitted fault is
   `Open.Step.guard` (see it). The code generator grows each frame in steps of
   at most 4096 bytes, each followed by a probe (`Frame.grow`), and the
-  guard is at least that large. So, under the loader's conditions,
-  exhaustion is seen in the guard by a stack access of the generated
-  code: a probe, or another access such as a `call` pushing its return
-  address when `rsp` is already at `stackLo`.
+  guard is at least that large.
 * **Target faults are permitted after a source prefix.** `Beh.Improves`
   permits a target fault after any trace prefix the source can produce
   (its third clause). `SafeAt`'s conclusion has the same clause, and
@@ -174,9 +171,7 @@ Rejected because:
 
 * **It forbids optimisations on executions that cross the fault
   point.** A source fault justifies only a target fault at its trace or
-  a prefix, not another target behaviour; only another source witness
-  can justify one, by a compatible `.ub` or `.envBad`
-  prefix or by equality. So a
+  a prefix, not another target behaviour (see `Beh.Improves`). So a
   transformation that lets a frame hold less than the source's live
   objects (register promotion, dead-object elimination, scalar
   replacement), or a tail call that would make A loop, is blocked
@@ -186,9 +181,7 @@ Rejected because:
 * **The theorem says the wrong thing for A and B.** For a behaviour
   matched to an accepted invocation of A or B that reaches its source
   fault, it says that the compiled code faults (or faulted earlier, as
-  permitted), not that A runs for ever and B returns 0. Executions that
-  end before the call of `main`, or are released by a compatible `.ub` or
-  `.envBad` prefix, are as under any option.
+  permitted), not that A runs for ever and B returns 0.
 
 ### Rejected: (iii′), refinement against some bound
 
@@ -236,10 +229,8 @@ Notes on the definitions:
   modulus and revealed-address conjuncts together with the bound.
 * **The observations range over `Placement`**: see `ValidAddr`,
   `PlaceWith`, `Aligned` and their uses.
-* **The allocation premises still ask `∃ pl, Consistent m' pl`.** A
-  placement that counts exists exactly when a consistent one does
-  (`placement_of_consistent`). So no memory that `Consistent` admits is
-  stranded.
+* **The allocation premises still ask `∃ pl, Consistent m' pl`** (see
+  `placement_of_consistent`).
 * **Two allocations that are not the units' own keep the bound**
   (`Mem.KeepsBound`; see `EnvOps.alloc`, `EnvBadOps.allocBad` and
   `ArgsMem`). This is the same principle as `Placement`, applied to the
@@ -309,10 +300,8 @@ target placement justifies the observations that follow.
 for an object that does not fit the address space on its own (R1a): `alloca(1UL << 47)` (`alloca_huge_ub`),
 `({ char big[1UL << 47]; })` (`stmt_expr_alloc_ub`), a VLA of `1UL << 47`
 bytes (`vla_alloc_unplaceable_ub`), or a parameter or a variadic call's
-backing area that does not fit alone. Their other failures, each in the
-rules of section 1 that have them (sizes for `vlaAllocUB` and
-`allocaUB`, types and contracts, among others, for `callUB`), are as
-before.
+backing area that does not fit alone. For their other failures, see
+the constructors; they are as before.
 
 **Steps that a failed reveal would leave stuck.** Before #309 every
 live block that has not died (`died = none`) of a bounded memory could
@@ -379,9 +368,8 @@ Each reveal site was checked for an undefined fallback:
 * **Asm operands and accesses.** An operand's evaluation can itself
   reveal (an integer register input `(long)&x`), with the fallbacks
   above. After every operand is evaluated, the start of the block
-  completes the placement (`RevealMore m m₀ ∧ m₀.AllPlaced`), and the
-  block's operand marshalling and memory operations then use revealed
-  blocks only, so `Reveal.known` always applies.
+  completes the placement (`RevealMore m m₀ ∧ m₀.AllPlaced`); for what
+  follows, see `AllPlaced`, `AsmArgs` and `AsmOps`.
 * **Seven sites without a fallback**, each with a new rule (for its
   premises, see the constructor):
   * `Step.retOutShareUB`. The sharing closure starts from the value,
@@ -410,8 +398,8 @@ Each reveal site was checked for an undefined fallback:
     one fragment of a pointer to a live block (copied there by `memcpy`,
     C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
     share the closure (`ReadOK`); the block may be unrevealed. See
-    `Mem.EnvPlaceFail`, `EnvRespOK` and `envRespOps`. A response the
-    contract forbids never takes it (see `EnvViolation`). The rule's
+    `Mem.EnvPlaceFail`, `EnvRespOK` and `envRespOps`, and the rule's
+    `ContractOK` premise. The rule's
     label is the whole response `ev`, with the operations after the
     failing read too (#313 must do better, section 5). An `asm` block's
     reads need no such fallback: they come after `AllPlaced`.
@@ -462,8 +450,9 @@ not refute it). Its conclusion keeps the `envBad` release.
 
 **What stays undefined** (restriction 1, reworded):
 
-* **(R1a)** and **(R1b)**: see `SemTestsRestriction1.Class` and
-  `SemTestsRestriction1.table` (on `resource-fault-impl`); for the
+* **(R1a)** and **(R1b)**: see `SemTestsRestriction1.Class`,
+  `SemTestsRestriction1.table` and, for each entry's witness test or
+  pending entry, `witnesses` and `pending` (on `resource-fault-impl`); for the
   quantifier of each rule, see *One quantifier* (#375). Free bytes need
   not be missing: alignment, fragmentation, a recorded comparison, or the
   need to place several blocks at once (`asm`) can rule out every
@@ -520,8 +509,7 @@ not refute it). Its conclusion keeps the `envBad` release.
   now satisfies; for the initial states, see `openInit` and
   `closedInit`, and for `.wrong` at startup, `StartupOK` and
   `CStep.bootUB`.
-  `ImageMem` checks the link addresses of the revealed symbols only
-  (`blk.addr = some a`); the proof builds a bounded witness
+  For the image's memory, see `ImageMem`; the proof builds a bounded witness
   for the linked image's memory from the target layout (`StartMem`).
   `StartupOK`'s typed-initialiser test quantifies through `Placement`,
   and so behaves as before in bounded memories. docs/C-SEMANTICS.md's
@@ -582,9 +570,8 @@ There, `Aligned` ranges over every consistent placement. This is the
 model's way of checking a placement that C17 leaves unspecified: C17
 6.3.2.3p7 makes a misaligned object-pointer conversion undefined, and
 6.5.3.2p4 an invalid dereference, but neither asks for any particular
-quantification. The model keeps the declared alignments and the recorded
-comparisons, and an abstract machine with no bound forces no further
-alignment. The bound's forcing was an artefact of the bound.
+quantification. For what the model keeps, see `Mem.Consistent` and
+`Mem.Aligned`.
 
 C17 sets no limit on the number of live objects, and its translation
 limits (5.2.4.1) are minimums that do not make exhaustion undefined.
@@ -652,7 +639,7 @@ address is part of that work, not all of it.
 
 | | (i) release | (ii) matched fault | (iii) with `Placement` |
 |---|---|---|---|
-| A (unsigned), after `tr₀`, for a matched invocation | target released | target must fault (or did earlier), unless a compatible `.ub` or `.envBad` witness releases it (section 2) | target diverges, or faults after a prefix, given no compatible `.ub` or `.envBad` release and every remaining witness the divergence (#350; not stuck) |
+| A (unsigned), after `tr₀`, for a matched invocation | target released | target must fault (or did earlier), unless a compatible `.ub` or `.envBad` witness releases it (section 2) | target diverges, or faults after a prefix, given no compatible `.ub` or `.envBad` release and every remaining witness the divergence (section 2.3) |
 | B, matched | target released | target must fault (or did earlier), unless a compatible `.ub` or `.envBad` witness releases it (section 2) | target's trace has the `.retOut` of 0, or faults after a prefix, given no compatible release and every remaining witness reaching it |
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
