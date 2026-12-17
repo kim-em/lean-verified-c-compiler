@@ -96,7 +96,8 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   call in's `ra`. `load64 rsp = some ra` and the stack bounds hold (needed for
   the pending frame). The label is `.callOut pc (argState s)`. The pending
   `Ctl.ext sv ra dest` has no signature slot. It keeps the call's
-  destination `dest`, a machine fact, so the closed model's `CStep` can
+  destination `dest` (`.at pc`, a machine fact; `.noReturn` for the closed
+  model's frame after `main`, below), so the closed model's `CStep` can
   still refuse a return from `exit`. After an `atexit` callback, the wait
   state's `pc` is the callback's return address, so it is no substitute
   (Codex's ninth review of PR #230). Alignment and `df = false` move into
@@ -161,9 +162,22 @@ because `AbiMatch` uses the classifier directly.
   arity, and PR C lets arity be missing. So otherwise a function symbol in
   a foreign `.data` piece would pass, and a jump there would be a
   `callOut`, not a failed fetch (Codex's eighth review of PR #230).
+  The check also keeps its source-derived half, without arity: every
+  function our units declare and call externally must be placed in
+  foreign `.text`. `Iface.ext` shrinks to `Iface.extNames`, the names of
+  those declarations, which `ifaceOf` takes from the source. It carries no
+  signatures. A unit that declares `f` a function while the foreign side
+  defines `f` as an object in `.data` is still caught. Otherwise a jump
+  there would be a `callOut` that `AbiMatch` matches to `extCall "f"` by
+  address alone (Codex's tenth review of PR #230).
 
-The closed LTS (`CStep`) boots at `L.addr "main"`. `exitCtl` records the
-address of `exit`. On return from `main`, `CStep.mainRet` makes the C
+The closed LTS (`CStep`) boots at `L.addr "main"`. The frame `exitCtl`
+pushes for the return from `main` has an explicit no-return marker in
+place of a destination (`Ctl.ext`'s `dest` is `.noReturn` or `.at pc`).
+So an image with no `exit` symbol, such as `int main(void) { return 0; }`,
+still enters exit processing (Codex's tenth review of PR #230). An
+explicit call to `exit` has `dest = .at pc` with `pc = L.addr "exit"`,
+from which `CStep` refuses a return as now. On return from `main`, `CStep.mainRet` makes the C
 event `extCall "exit" [status]` from `%rax` without executing a call.
 So its machine label is a dedicated `X64Event.mainExit (status : BitVec 32)`,
 and `AbiMatch` has the one case
@@ -608,6 +622,17 @@ label is a `mem` event".
   indeterminate after the call (7.16p3), and its token is gone (the cursor
   is dead), so nothing C does later depends on those bytes. PR F's tests
   include a `vprintf` whose every read and write matches.
+- **The footprint must stay put while it is projected** (Codex's tenth
+  review of PR #230). `VaListAt` checks the bytes at the call, but the
+  projection hides the environment's reads of them for as long as the call
+  is pending. So `VaListAt` also requires the save and overflow areas to
+  lie wholly in our pending frames, at or above `rsp + 8` at the call.
+  Those bytes are not the environment's free stack, so `Scribble` cannot
+  change them, and while the call is pending they change only by the
+  environment's listed writes, which are compared (above). A miscompiled
+  `reg_save_area` pointing into the free stack fails `VaListAt`, even if
+  it holds the right value at the call. The 24 bytes at `p` are an exposed
+  C object, and change only by listed writes too.
 - **Restriction (new):** a `va_list` that the environment started and passed
   in (a callback or exported `myvprintf(const char *, va_list)`) has no
   cursor, so `va_arg` on it is UB in the model. Today `VaEnvArea` admits it.
