@@ -1,284 +1,213 @@
 # Running out of address space at a call (issue #309)
 
-Status: option (iii) chosen (coordinator's ruling, 2026-12-17, within its
-delegation, since no `Correctness.lean` text changes). Phase 2 (the
-TRUSTED semantics change, then the proofs) follows section 6. Follow-up
-for R1b: #313.
+Status: option (iii) chosen, refined into a conservative extension
+(`Mem.Placement`, section 2.3). These are the coordinator's rulings of
+2026-12-17. They are within its delegation, because no
+`Correctness.lean` text changes. The rejected options are kept in
+section 2 as short paragraphs, each with the reason that decided it.
+The follow-up for R1b is #313. Phase 2, the TRUSTED semantics change and
+then the proofs, is section 6.
+
+Declarations are cited by name, not line, except where a line is the
+only way to point at a proof branch. Lines are at `origin/main`
+366dc4a1c.
 
 ## 1. The problem
 
 Today an automatic object that no placement can hold is undefined
-(docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). Every
-allocation rule of the C semantics asks for a placement of the memory
-with the new block:
+(docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). Each
+relation that allocates asks for a placement of the memory with its new
+blocks, `∃ pl, Mem.Consistent m' pl`. The relations are:
 
-* `C.AllocLocals.cons` (`VerifiedCCSpec/C/Step.lean:536`), used by
-  `Step.block`, `Enter` (`goto`, `switch`) and `Step.stmtExprS`;
-* `C.BindParams.cons`, `consFlt` and `consAgg` (`Step.lean:592`), used by
-  internal calls (`CallStep`), callbacks (`Step.callIn`) and `main`'s
-  parameters (`CStep.bootParams`, `VerifiedCCSpec/C/Closed.lean`);
-* `Step.vlaAllocV`, `Step.alloca`, the variadic save area
-  (`Step.lean:1034`), `argv` (`VerifiedCCSpec/C/Args.lean:99`) and a
-  thread's start (`VerifiedCCSpec/C/Tls.lean:210`).
+* `C.AllocLocals.cons`, one block per local. `Step.block`, `Enter`
+  (`goto`, `switch`) and `Step.stmtExprS` use it. A block-scope compound
+  literal is such a local too.
+* `C.BindParams.cons`, `consFlt` and `consAgg`, one block per
+  parameter. Internal calls (`CallStep.internal`, `CallStep.internalVa`),
+  callbacks (`Step.callIn`) and `main`'s parameters (`CStep.boot`) use
+  them.
+* `CallStep.internalVa`: the register-save area and the overflow area of
+  a variadic call, checked together.
+* `Step.vlaAllocV` and `Step.alloca`.
+* `ArgsMem` (`VerifiedCCSpec/C/Args.lean`): the argument strings and
+  `argv`, checked together. These blocks are revealed at the addresses
+  the environment chose.
+* `ThreadStart` (`VerifiedCCSpec/C/Tls.lean`): a thread's instances of
+  the thread-local objects.
+* `EnvOps.alloc` (`VerifiedCCSpec/C/Env.lean`): an environment
+  allocation, through `ValidAddr` of the memory with the new block.
+* `InitMem.placed` (`VerifiedCCSpec/C/Program.lean`): the startup
+  memory's symbols, strings and environment statics.
 
-The premise is `∃ pl, Mem.Consistent (m.alloc …).1 pl`. `Mem.Consistent`
-(`VerifiedCCSpec/C/Mem.lean:365`) puts *every* block, revealed or not,
-inside `(0, addrBound]` with `addrBound = 2 ^ 47` (`Mem.lean:356`),
-disjoint from every block whose lifetime overlaps. When the premise fails
-the rule has no step, and an undefined-behaviour rule fires instead:
-`Step.blockUB` (`Step.lean:1247`), `gotoUB` (`:1465`), `switchEnterUB`
-(`:1717`), `stmtExprUB` (`:1925`), `gotoInUB` (`:1980`), `vlaAllocUB`
-(`:1522`), `allocaUB` (`:1567`), `callUB` (`:1683`, through
-`¬ ∃ CallStep`), `callInUB` (`:1867`) and `CStep.bootParamsUB`
-(`Closed.lean:109`).
+`Mem.Consistent` puts every block, revealed or not, inside
+`(0, addrBound]`, with `addrBound = 2 ^ 47`, and disjoint from every
+block whose lifetime overlaps.
 
-So the live automatic objects of a C execution may total at most about
-`2 ^ 47` bytes. The two programs of the issue are:
+When the placement fails, the outcome depends on the site:
+
+* **An undefined-behaviour transition** for an otherwise-valid
+  allocation. The rules are `Step.blockUB`, `gotoUB`, `switchEnterUB`,
+  `stmtExprUB`, `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB` (through
+  `¬ ∃ CallStep`), `callInUB` and `CStep.bootParamsUB`. Each of these
+  rules also fires for failures that have nothing to do with placement:
+  * an indeterminate or wrapped size;
+  * a call whose type does not match its definition;
+  * a false precondition in an external call's contract.
+
+  Those cases stay undefined. Only the placement component is at issue
+  here.
+* **An inadmissible start.** An `ArgsMem` that cannot be placed is not an
+  initial state (`closedInit`).
+* **An unavailable judgment.** There is no multithreaded semantics yet,
+  and the open semantics refuses a thread-start event. So a failed
+  `ThreadStart` is a relation that does not hold, not a transition.
+* **An environment violation.** An environment allocation with no valid
+  address is `EnvBadOps.allocBad`.
+
+So the live objects of an execution may total at most about `2 ^ 47`
+bytes.
+
+The issue's first example, `int f(int n) { return f(n + 1); }`, overflows
+`n` after `2 ^ 31` calls (C17 6.5p5), long before the address space is
+full. This note uses an unsigned counter instead. On x86-64 LP64, the
+target, `unsigned long` has 64 bits.
 
 ```c
-/* A: unbounded recursion */
-int f(int n) { return f(n + 1); }
-int main(void) { return f(0); }
+/* A: unbounded recursion; each activation keeps a four-byte parameter */
+unsigned f(unsigned n) { return f(n + 1u); }
+int main(void) { return (int)f(0); }
 
 /* B: deep recursion that terminates */
 unsigned long g(unsigned long n) { if (n == 0) return 0; unsigned long r = g(n - 1); return r; }
 int main(void) { return (int)g(1UL << 50); }
 ```
 
-In C17's abstract machine A runs for ever and B exits with 0. In lvcc's
-source semantics both are undefined once the live parameters and locals
-fill `2 ^ 47` bytes (about `2 ^ 45` frames for A and `2 ^ 43` for B), and
-undefined behaviour right after `main` is entered makes the theorems
-vacuous from there (`Beh.Improves`, the release clause): today they say
-nothing about A or B beyond the environment's call of `main`. Below, `tr₀`
-is the trace up to that call (in the open semantics, the event
-`callIn main …` with the operations before it).
+In C17's abstract machine, A runs for ever. B's `main` returns 0. In
+lvcc's source semantics both are undefined once their live parameters
+and locals fill `2 ^ 47` bytes: about `2 ^ 45` frames for A and `2 ^ 43`
+for B.
+
+In the open semantics, `tr₀` is the trace up to the environment's
+accepted call of `main`. That call is the event `callIn` at `main`'s
+loaded address, carrying the operations before it. Closed startup emits
+no such event, and there `tr₀` is empty. Undefined behaviour after `tr₀`
+has two consequences:
+
+* `Beh.Improves` releases every target continuation of `tr₀`, and also
+  permits a target fault at any prefix of it.
+* `SafeAt` does not apply to the program at all, because one of its
+  executions is undefined.
 
 ### 1.1 What the target does, and what the theorems already allow
 
-* The target's stack is fixed (`Link.Linked.Stack`), with an unmapped
-  guard below it. A stack access into the guard is the only permitted
-  fault (`Open.Step.guard`, state `fault`,
-  `VerifiedCCSpec/Target/X64/Open.lean:360`; docs/TARGET-SEMANTICS.md,
-  **guard**). The code generator probes each new stack extent, so
-  exhaustion is always seen in the guard (docs/TRUST.md, *The guard
-  width*).
-* `Beh.Improves` (`VerifiedCCSpec/Sem/Behaviour.lean:192`) already
-  permits a target fault after **any** trace prefix that the source can
-  produce (its third clause). `SafeAt`'s conclusion has the same clause
-  (`VerifiedCCSpec/Correctness.lean:584`).
-* `LTS.fault` (`Behaviour.lean:93`) is the target's own. The source
-  semantics have none ("Source semantics have none").
-* `BSim` (`Behaviour.lean:222`) releases the target at a source
-  `SilentBad`, which is `ub ∨ envBad`. A target fault needs nothing:
-  `BSim.progress` lists `T.fault t` as an escape, and the `fault` case of
-  `BSim.refines` (`Behaviour.lean:880`) uses only
-  `Behaves.exists_of_star`.
+* **The target's stack.** It is fixed (`Link.Linked.Stack`), with an
+  unmapped guard below it. The only permitted fault is
+  `Open.Step.guard`, a stack access into the guard. That rule also asks
+  for `GuardFault` and `StackFaultAt`, and the fetch and interception
+  premises. The code generator grows each frame in probe intervals of
+  the guard's width (`Frame.grow`), so exhaustion is always seen in the
+  guard.
+* **Source faults are permitted.** `Beh.Improves` permits a target
+  fault after any trace prefix the source can produce (its third
+  clause). `SafeAt`'s conclusion has the same clause, and also the
+  release after an `envBad` prefix. `LTS.fault` is the target's own:
+  "Source semantics have none".
+* **`BSim`.** It releases the target at a source `SilentBad`, which is
+  `ub ∨ envBad`. The fault case of `BSim.refines` first matches the
+  target's prefix (`sim.star`), and then needs no further source step.
 * **Today the target cannot outlive the source's placement.** The
   bridge's memory invariant gives every source block a target address
-  below `2 ^ 47`, disjoint from every block whose lifetime overlaps
-  (`Bridge.MemInv`, and `MemInv.consistent`, `VerifiedCC/Bridge/Rel.lean:332`:
-  the target addresses are a consistent placement). Each intermediate
-  language (`Lc`, `Cfg`, `Instr`) shares `C.Mem` and has the same
-  allocation premise (`Cfg.AllocSlots`, `Cfg.BindParams`,
-  `VerifiedCC/IR/Cfg/Sem.lean:292`; `VerifiedCC/IR/Instr/Sem.lean:193`). All
-  passes so far allocate one block for one block, of the same size. The
-  bridge still takes the source's undefined behaviour at a failed
-  allocation when the target succeeded: `SlotStep.allocSim`
-  (`VerifiedCC/Bridge/StepSlot.lean:173`), `callIn` (`Bridge/StepWait.lean:1189`
-  and `:1232`) and the call case (`Bridge/StepCall.lean:250`, `:309`). Those
-  branches are unreachable in fact, but no lemma says so.
-
-So the question is what the source should do when its placement fails.
-The tension is the one in the brief. If the source faults and the target
-must match, the proof fails as soon as the target needs less memory than
-the source. If the source fault releases the target, the guarantee after
-the fault is no better than undefined behaviour's.
+  below `2 ^ 47` (`MemInv.consistent`: the target addresses are a
+  consistent placement). Each intermediate language shares `C.Mem` and
+  has the same allocation premise, and every pass so far allocates one
+  block for one block.
+* **The bridge's source-UB branches.** The bridge takes the source's
+  undefined behaviour at a failed allocation in several branches:
+  `SlotStep.allocSim`; `callIn_case` in `Bridge/StepWait.lean`, but not
+  `callInFault_case`, whose target has already faulted; and the
+  `¬ ∃ CallStep` branch in `Bridge/StepCall.lean`. The last also covers
+  real contract failures of external calls, so it is reachable. For the
+  placement component of an otherwise-valid allocation that the target
+  made, these branches are unreachable, but no lemma says so.
 
 ## 2. The options
 
-Each option is given with its exact definitions, what the theorems then
-say of A and B, the proofs it breaks, whether it changes the statement
-text of `VerifiedCCSpec/Correctness.lean`, and how it meets decision 72,
-`Safe` and milestone 8. Section 3 compares them, and section 4
-recommends one.
+### Rejected: (i), a source resource fault that releases the target
 
-The file counts are from `grep` over the tree at `origin/main` 4636a175a,
-with tests and the spike left out unless stated. As a measure of what a
-new terminal state costs, `C.State.trapped` and its counterparts in the
-intermediate languages appear in 40 non-test files.
+This option adds a source state `exhausted`, splits every allocation's
+UB rule into a fault rule and a UB rule, and adds `bs = .fault tr` to
+the release clause of `Beh.Improves`.
 
-### 2.1 Option (i): a source resource fault that releases the target
+Rejected because:
 
-**Definitions.**
+* **The relation does not compose.** Take `bs = .term [e]`,
+  `bm = .fault []` and `bt = .term []`. The early-fault clause gives
+  `bm.Improves bs`, and the release clause gives `bt.Improves bm`, but no
+  clause gives `bt.Improves bs`. So `Beh.Improves.trans` fails, and with
+  it the pass-by-pass proof: one pass's permitted early fault becomes the
+  next pass's release.
+* **It gains little even if repaired.** It releases the target after
+  the fault, as undefined behaviour does.
+* **It changes the statement text of `SafeAt`.**
 
-* A new source state `C.State.exhausted`, with counterparts
-  `Lc.State.exhausted`, `Cfg.State.exhausted` and the `Instr` one.
-* `C.openLTS.fault c := c.1 = .exhausted` (and so for `closedLTS`,
-  `openLTSA` and `closedLTSA`). The `LTS.fault` docstring loses "Source
-  semantics have none".
-* The allocation relations are parametrised by the bound:
-  `Mem.ConsistentIn (B : Option Nat)`, where `none` drops the
-  `pl b + blk.size ≤ B` conjunct, and `Mem.Consistent := ConsistentIn (some addrBound)`.
-  `AllocLocals`, `BindParams`, `Enter` and `CallStep` take `B` and pass
-  it to their placement premise. Every UB rule of section 1 splits in two:
-  ```
-  | blockFault : (¬ ∃ a' m' bs, AllocLocals L (some addrBound) a m xs a' m' bs) →
-                 (∃ a' m' bs, AllocLocals L none a m xs a' m' bs) →
-                 Step (.stmt (.block xs body) k a stk m) none .exhausted
-  | blockUB    : (sizes as now) → (¬ ∃ a' m' bs, AllocLocals L none a m xs a' m' bs) →
-                 Step (.stmt (.block xs body) k a stk m) none .wrong
-  ```
-  The same split applies to `gotoUB`, `switchEnterUB`, `stmtExprUB`,
-  `gotoInUB`, `callUB`, `callInUB`, `bootParamsUB`, `vlaAllocUB`,
-  `allocaUB` and the variadic, `argv` and thread-start premises, and to
-  the intermediate languages' `scopeUB`, `allocUB`, `callUB`/`callWrong`
-  and `callInUB`. `callUB` keeps the undefined calls (wrong type,
-  indeterminate argument, contract) by asking `¬ ∃ CallStep none`.
-* In `Behaviour.lean`, a source fault releases the target as `ub` and
-  `envBad` do:
-  ```
-  def Beh.Improves (bt bs : Beh ε) : Prop :=
-    bt = bs ∨ (∃ tr, (bs = .ub tr ∨ bs = .envBad tr ∨ bs = .fault tr) ∧ bt.HasPrefix tr) ∨
-    (∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
-  def SilentBad (S : LTS σ ε) (s : σ) : Prop :=
-    ∃ s', Star S s [] s' ∧ (S.ub s' ∨ S.envBad s' ∨ S.fault s')
-  ```
-  and `BadAfter` likewise. `Safe` is unchanged (`∀ tr, ¬ Behaves S s (.ub tr)`),
-  so an exhausting program can be safe.
+### Rejected: (ii), a source resource fault that the target must match
 
-**The theorems for A and B.** In both, the source's only behaviour that
-extends `tr₀` is `fault tr₀`. `Refines` then permits every target behaviour, so the
-refinement theorem says nothing more than today. `SafeAt` would have to
-gain the release (below), and then it says nothing either. The only gain
-is that A and B count as safe.
+This option adds the same state and split, with no change to
+`Behaviour.lean`. A source `fault tr` is an outcome, which the target
+matches or precedes by an earlier fault.
 
-**Proofs broken.** The new state is about 40 to 47 non-test files, as
-`trapped` was. Parametrising the four relations touches the 55 non-test
-files that use `AllocLocals`, `BindParams`, `Enter`, `CallStep` or
-`AllocSlots` (81 with tests). The rule split touches every proof that
-names one of the UB rules: 8 files for `blockUB`, 9 for `gotoUB` and
-`switchEnterUB`, 31 for `callUB`, 15 for `callInUB`, and 4 each for
-`stmtExprUB`, `gotoInUB`, `vlaAllocUB` and `allocaUB`. Most of those are
-the mechanical transfer between passes (`Proof/Lower`, `Proof/Linearise`,
-`Proof/Ssa`). The source progress proof (`Proof/Progress/Step.lean`,
-`Jumps.lean`, `Pres.lean`, `Expr.lean`) gains a third case at each
-allocation. `Behaviour.lean`: `BadAfter.of_silentBad`, `BadAfter.improves`,
-`Beh.Improves.trans` and the `BSim.refines` cases change, roughly 10
-lemmas. The bridge's escapes keep working, because the source's failure
-still releases. Rough size: 60 to 80 files, 2 to 4 kLoC of churn, mostly
-mechanical.
+Rejected because:
 
-**Correctness.lean.** It changes. `SafeAt`'s conclusion
-(`Correctness.lean:584`) must add `∨ ∃ tr, bs = .fault tr ∧ bt.HasPrefix tr`,
-since a safe source can now fault and the target is then released. The
-module documentation's reading of `Sem.Beh.Improves` (`:73`–`:77`) changes
-too. This waits for Kim.
+* **It forbids optimisations.** No target execution may continue past
+  a source fault. That rules out tail calls, which would make A loop,
+  and every transformation that lets a frame hold less than the source's
+  live objects: register promotion, dead-object elimination and scalar
+  replacement. docs/C-SEMANTICS.md, *Lazy addresses*, promises those
+  transformations.
+* **The theorem says the wrong thing for A and B.** It says that their
+  compiled code faults, not that A runs for ever and B returns 0.
 
-**Decision 72.** It only makes us more defined: undefined behaviour
-becomes a resource fault. A resource fault is not an outcome C17
-excludes, because C17 1p2 leaves out "the size or complexity of a program
-and its data that will exceed the capacity of any specific
-data-processing system". The entry would cite 1p2.
+### Rejected: (iii′), refinement against some bound
 
-**`Safe`.** A and B become safe. But `SafeAt`'s conclusion is then no
-better than today's for them.
+The source semantics takes the bound as a parameter, and the statement
+asks for a source run at some `B ≥ 2 ^ 47`.
 
-**Milestone 8.** It constrains nothing. The target is released at the
-source's fault.
+Rejected because:
 
-### 2.2 Option (ii): a source resource fault that the target must match
+* **It does not reject what it is meant to.** With the existing
+  allocation UB at every finite `B`, the source witness `.ub tr₀` already
+  improves a diverging target. So it only works if exhaustion at `B` is
+  also a matched fault, as in (ii).
+* **It changes the statement text of `RefinesAt`, `NoStuckStatement`
+  and `SafeAt`.** `B` would have to be quantified, together with the
+  image start's `StartupOK`.
 
-**Definitions.** These are as (i): the state `exhausted`,
-`openLTS.fault`, the bound parameter and the rule split. The difference
-is that `Behaviour.lean` does **not** change: no change to `Improves`,
-`SilentBad`, `BadAfter`, `BSim` or `Safe`. A source `fault tr` is an
-outcome like `term tr`. A target matches it by `bt = bs`, or faults
-earlier by the existing third clause of `Improves`.
+### Rejected: (iv), the source may fault at any allocation
 
-**The theorems for A and B.** The source's only behaviour that extends
-`tr₀` is `fault tr₀`. The target must fault, after `tr₀` or a prefix of
-it. Neither program makes an event inside `main`
-before it faults. The theorem says: "the
-compiled program faults". Neither "runs for ever" (A) nor "exits 0" (B)
-is permitted. For a downstream semantics without a bound, lvcc's source
-behaviour is that semantics' behaviour cut at a resource fault. Its user
-must relate the two, which is exactly the relation the target already
-has to the source.
+This option is a premise-free fault rule at allocations.
 
-**Proofs broken.** The cost is everything in (i) except `Behaviour.lean`.
-In addition, the bridge must show that the target cannot get past a
-failed source placement:
+Rejected because:
 
-* `SlotStep.allocSim` (`Bridge/StepSlot.lean:173`): if the target has
-  reached `.alloc ss` in a frame that fits, the slots' target addresses
-  extend `MemInv` and give a placement of the new memory, so the source's
-  `allocUB`/`allocFault` branch is impossible.
-* `callIn_case` and its sibling (`Bridge/StepWait.lean:1189`, `:1232`): if
-  the target's frame fits (`hlo : FL.stackLo + fl.size ≤ sp'`), the
-  source binds. This is the converse of `bind_sim`
-  (`Bridge/CallLemmas.lean:534`), which today takes the source's
-  `BindParams` as a hypothesis.
-* The internal call (`Bridge/StepCall.lean:250`, `hfit`): the same.
+* **It removes no undefined behaviour.** The failed placement still
+  fires the UB rule.
+* **Where it adds a fault, it adds nothing useful.** At a site that was
+  stuck, it gives `NoStuckStatement` a new witness. At a callback, it
+  would emit an event that was not admissible.
 
-These are four lemmas of a few hundred lines in all. The intermediate
-passes map `fault` to `fault`, which is the same mechanical transfer as
-for UB. Rough size: 55 to 75 files, 2.5 to 4.5 kLoC, of which about 0.5
-kLoC is real proof in the bridge.
+### 2.3 Option (iii): no bound on where an unrevealed block is placed
 
-**Correctness.lean.** No statement text changes. `RefinesAt`,
-`NoStuckStatement` and `SafeAt` already read the source's `fault` through
-`Behaves` and `bt = bs`. Their documentation should say that the source
-can fault too (`:73`–`:77`, `:562`–`:564`). That is docstring text, not
-statement text.
+The bound exists so that a revealed address is a real address of the
+target (`Mem.addrBound`'s docstring). An address that is never revealed
+is never printed, never passed to the environment and never converted to
+an integer. So nothing requires it to be below `2 ^ 47`. But it does
+constrain the placement evidence that comparisons and alignment checks
+use, and that is why option (iii) needs the conservative extension below.
 
-**Decision 72.** The same as (i).
+**Definitions** (`VerifiedCCSpec/C/Mem.lean`):
 
-**`Safe`.** A and B are safe. `SafeAt` says that the target faults.
-
-**Milestone 8.** This is where (ii) costs. The proof needs every target
-to use at least as much memory as the source at each step, and several
-milestone-8 passes break that:
-
-* **Tail calls**: A compiled with tail calls loops for ever, but the
-  source faults. That cannot be proved, so tail calls are forbidden.
-* **Promotion of stack slots to registers, scalar replacement of
-  aggregates, dead-store and dead-object elimination**: the target frame
-  is smaller than the source's footprint, so the target outlives the
-  source. B with `r` promoted to a register, and a dead `char buf[4000]`
-  dropped from each frame, can terminate where the source faults. These
-  passes stay possible only if the frame keeps reserving the bytes of
-  every removed object. That costs stack and nothing else, since the
-  reserved bytes are never touched. But the bridge would have to map
-  "ghost" blocks to them.
-* **Inlining** is fine. The callee's objects live in the caller's frame,
-  which is no smaller.
-
-The entry would need "*forbids* tail calls, and any shrinking of a frame
-below the source footprint of its activation". docs/C-SEMANTICS.md
-already says the opposite of the second part (*Lazy addresses*: "An
-address that is never observed never constrains the layout, which is
-what lets the compiler keep objects in registers, merge slots, or remove
-allocations").
-
-### 2.3 Option (iii): no bound on where an unrevealed block may be placed
-
-The brief's option (iii) lets a source run with more room match a target
-that carries on past the source's exhaustion. The bound exists for one
-reason: a revealed address must be a real address of the target
-(`Mem.addrBound`'s docstring: "the only memory a loaded image maps"). An
-address that is never revealed is never observed, so nothing requires it
-to be below `2 ^ 47`, or to be a 64-bit number at all. Option (iii)
-therefore keeps the bound only where an address is observed.
-
-**Definitions.** `Mem.Consistent` changes, and two UB rules are added
-(below, *Steps that a failed reveal would leave stuck*):
-
-```
-/-- `blk` fits the address space: on its own, at the least nonzero multiple
-of its (positive) alignment, the whole block, one past its end included,
-lies below the bound; and if its address is revealed, it lies below the
-bound there. -/
+```lean
+/-- `blk` fits the address space on its own, and below the bound where
+it is revealed. -/
 def Block.Fits (blk : Block) : Prop :=
   0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
@@ -286,296 +215,359 @@ def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
   (disjointness, unchanged) ∧ (recorded comparisons, unchanged)
+
+/-- Every block below the bound: the placements before #309. -/
+def Bounded (m : Mem) (pl : BlockId → Nat) : Prop :=
+  ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ addrBound
+
+/-- While any bounded placement exists, only bounded placements count. -/
+def Placement (m : Mem) (pl : BlockId → Nat) : Prop :=
+  Consistent m pl ∧ ((∃ pl', Consistent m pl' ∧ Bounded m pl') → Bounded m pl)
 ```
 
-`Block.Fits` does not mention the placement, and is decidable, so the
-tests' `decide` proofs of placements still work. Its first two conjuncts
-say exactly that some nonzero multiple `a` of the alignment has
-`a + size ≤ addrBound`: the least such `a` is the alignment.
+Notes on the definitions:
 
-* An **unrevealed** block may be placed at any nonzero multiple of its
-  alignment in `ℕ`, provided it fits the address space on its own.
-* A **revealed** block stays below the bound. `Mem.ValidAddr`
-  (`Mem.lean:377`) is unchanged: it still asks `a + blk.size ≤ addrBound`
-  of every address it reveals, and disjointness from every revealed block
-  whose lifetime overlaps. So `(long)&x` stays defined
-  (`long_ptrToInt_defined`), and every address the units or the
-  environment see is in the canonical lower half.
+* **Deciding `Block.Fits`.** It has a `Decidable` instance, built by
+  `unfold` and `infer_instance`. Membership in an `Option` is decidable,
+  so the tests' `decide` proofs of placements still go through.
+  `Block.fits_of_le` and `Block.placed_of_le` turn the old numeric bound
+  into the new conjuncts. The first two conjuncts say exactly that some
+  nonzero multiple of the alignment has the whole block below the bound,
+  and the least such multiple is the alignment.
+* **`Consistent` with `Bounded` is the old `Consistent`.** The old
+  definition is `Consistent ∧ Bounded`, since `Bounded` gives `Fits`.
+* **The observations range over `Placement`.** A reveal
+  (`ValidAddr`'s `∃ pl, Placement m pl ∧ pl b = a`), a comparison
+  (`PlaceWith`, and so `MayAlias` and `PtrEq`) and an alignment check
+  (`Aligned`'s `∀ pl, Placement m pl → …`) all do. Through `ValidAddr`,
+  so do `RevealMore` and therefore `RedUB.placed`, `volUB`, `atomicUB`,
+  `atomicVolUB`, `volRMWUB`, `exprAggUB`, the asm rules,
+  `EnvOps.alloc`/`allocBad` and `StartupOK`.
+* **The allocation premises still ask `∃ pl, Consistent m' pl`.** A
+  placement that counts exists exactly when a consistent one does
+  (`placement_of_consistent`). So no memory that `Consistent` admits is
+  stranded.
 
-No new state, no change to `Behaviour.lean` and no change to
-`Correctness.lean`. The allocation premises stay as they are. They now
-hold whenever the memory has a placement and the new block fits alone:
-put it above every existing block. Phase 2 proves this as a lemma,
-`Mem.alloc_consistent`. The UB rules of section 1 stay too, but they now
-fire only for a single object that does not fit the address space on its
-own, such as `alloca(2 ^ 47)` (`alloca_huge_ub`),
-`({ char big[2 ^ 47]; })` (`stmt_expr_alloc_ub`) or a VLA of `2 ^ 47`
-bytes (`vla_alloc_unplaceable_ub`). These tests keep their meaning,
-because `Block.Fits` asks `align + size ≤ 2 ^ 47`.
+What this means:
 
-**Steps that a failed reveal would leave stuck.** Today a live block can
-always be revealed: a consistent placement puts it below the bound,
-disjoint from every revealed block (`Proof.CStep.reveal_exists`). Under
-(iii) that is false, since its placement may be above the bound. Most
-reveals sit in a step that has an undefined fallback for "no step"
-(`exprUB` and `RedUB.placed` for conversions, `callUB` for `ToAbi` and
-the sharing closure of an external call, `volUB`, `atomicUB`,
-`initVolUB`). Two do not:
+* **Bounded memories behave exactly as before.** In a memory with a
+  bounded placement, the placements that count are the bounded ones, so
+  every observation means what it meant before #309. Every memory the
+  semantics reached before #309 had a bounded placement.
+* **The rest is new, not lost.** A memory with no bounded placement is
+  reached only by an allocation that used to be undefined: the live
+  blocks no longer fit together. Only there may a placement put
+  unrevealed blocks above the bound. So the change never makes an
+  execution less defined. It defines executions that used to be
+  undefined.
+* **An unrevealed block** may be placed at any nonzero multiple of its
+  alignment, provided that:
+  * it fits on its own (`Block.Fits`);
+  * it is disjoint from the blocks whose lifetimes overlap it;
+  * the recorded comparisons still hold;
+  * while a bounded placement exists, it is below the bound.
+* **A revealed block stays below the bound**, the whole block, so
+  `base + size ≤ 2 ^ 47`. A pointer one past its end may equal `2 ^ 47`.
+  A raw `.addr` pointer carries any 64-bit address, as before.
+* **`(long)&x` keeps the bound.** When it succeeds, its value is below
+  `2 ^ 47` (`ptrToInt_below_bound`). It can fail only for want of an
+  address (R1b below).
 
-* `Step.retOut` takes the sharing closure of the value returned to the
-  environment (`ExposeClosure`). New rule `Step.retOutShareUB`: the value
-  converts (`ToAbiRet`) and has an ABI type (`noAbiTy … = false`, as
-  `retOutUB` asks), but no closure exists. Then the state is `.wrong`.
-* `Step.asmEnter`, `asmS0` and their UB rules all need every live block
-  revealed first (`Mem.RevealMore m m₀`, `m₀.AllPlaced`), since the
-  assembly may read any address. With more than `2 ^ 47` bytes of live
-  objects no such `m₀` exists. New rules `Step.asmPlaceUB` (every operand
-  evaluated) and `Step.asmS0PlaceUB` (no operands): the state is `.wrong`
-  when `¬ ∃ m₀, RevealMore m m₀ ∧ m₀.AllPlaced`.
+**Placement survives growth.**
+`Proof.CStep.alloc_consistent` (`VerifiedCC/Proof/CStep/Mem.lean`)
+states: in a memory with a consistent placement, with no block at or
+beyond `next`, whose recorded comparisons do not mention `next`, the
+allocation of a block that fits alone has a consistent placement. That
+placement is the old one, with the new block above every existing block.
+With `placement_of_consistent`, the grown memory then has a placement
+that counts:
 
-Both fire only in R1b's states. Before this change those states were
-unreachable, because the allocation that led to them was already
-undefined. So the new rules make nothing less defined than today. The
-source progress proof (`C.progress_units`) needs the first: its `retOut`
-case took `exposeClosure_exists`, which no longer holds. The intake has no
-`asm`, so the second only keeps the semantics from being stuck outside
-the slice.
+* a bounded one, if the blocks still fit together, and the recorded
+  comparisons hold in it;
+* else any consistent one.
 
-**The theorems for A and B.** For A the source diverges: its behaviour
-is `diverge tr₀`. Every frame's `n` is placeable, because nothing is
-revealed. The target diverges, or, as on any real stack, faults after a
-prefix of the source's trace (`Improves`, third clause). For B the
-source terminates as C17 says, with `main` returning 0. The target
-terminates the same way, or faults after a prefix. This is what the
-issue asks for: "the compiled program runs for ever, or faults from
-resource exhaustion, exactly when the C program runs for ever". It is
-also what `SafeAt` gives, since A and B are now safe: every target
-behaviour is the source's, or a fault after a prefix of it.
+The hypothesis about comparisons is a freshness fact. A comparison names
+only blocks that exist when it is made. The reachable states keep it,
+but no invariant states it yet. The lemma is used only by the witness
+tests, whose memories have no comparisons. The proofs that build a
+source allocation step get the placement from the target's, as now.
 
-**What stays undefined.** Two cases, both narrower than restriction 1
-today, and both left as restriction 1 in its new wording:
+**The allocation UB rules** keep their premises. Their placement
+component now fails only for an object that does not fit the address
+space on its own (R1a): `alloca(1UL << 47)` (`alloca_huge_ub`),
+`({ char big[1UL << 47]; })` (`stmt_expr_alloc_ub`), or a VLA of `1UL << 47`
+bytes (`vla_alloc_unplaceable_ub`). Their other failures (sizes, types,
+contracts) are as before.
+
+**Steps that a failed reveal would leave stuck.** Before #309 every
+live block of a bounded memory could be revealed: take its position in a
+bounded placement. That is still so in a memory with a bounded
+placement. With none, a reveal can fail. Each reveal site was checked
+for an undefined fallback:
+
+* **Sites that already have one.** Conversions have `exprUB` and
+  `RedUB.placed`. An external call's `ToAbi` and sharing closure have
+  `callUB`. A return's `ToAbiRet` has `retOutUB`. Volatile and atomic
+  accesses have `volUB`, `volRMWUB`, `atomicUB` and `atomicVolUB`. A
+  volatile initialisation has `initVolUB`. Aggregate nodes have
+  `exprAggUB`.
+* **Asm operands and accesses.** These happen after `AllPlaced`, where
+  every live block is revealed already, so `Reveal.known` always
+  applies.
+* **Four sites without a fallback**, each with a new rule whose other
+  premises are those of the rule it complements:
+  * `Step.retOutShareUB`. `retOut` converts (`ToAbiRet`), frees
+    `k.scopes`, and then shares the value's closure (`ExposeClosure`).
+    The new rule fires when some conversion `m₁ r` exists and the
+    closure of `(m₁.freeAll k.scopes)` does not. It keeps `retOut`'s
+    non-internal-stack premise, and `retOutUB`'s `noAbiTy … = false`.
+    Its quantifier is per conversion. In a memory with a bounded
+    placement every closure exists, so this matters only where the old
+    semantics was already undefined.
+  * `Step.asmPlaceUB` (every operand evaluated) and
+    `Step.asmS0PlaceUB` (no operands). `asmEnter`, `asmUB`, `asmVolUB`,
+    `asmS0` and `asmS0UB` all evaluate the contract in a completed
+    placement, `RevealMore m m₀ ∧ m₀.AllPlaced`, whatever the block's
+    memory permission. The new rules fire when no such `m₀` exists. Then
+    `AsmItemsOK` and output disjointness are never reached, and nothing
+    is decided about them.
+  * `Step.initZeroVolUB`. The zero initialisation of a volatile scalar
+    subobject (`volatile int a[2] = {};` is split element by element)
+    reveals the array. The new rule has `initZeroVol`'s premises, keeps
+    the exclusions of complex and `nullptr_t` subobjects, and fires when
+    no reveal exists.
+
+**The theorems for A and B**, in the open semantics, for the accepted
+call of `main`:
+
+* **A.** The source has an infinite silent execution after `tr₀`, and
+  none of its executions is undefined. Every frame's `n` is placeable,
+  because nothing is revealed, and the counter is unsigned. So the
+  refinement theorem gives every target behaviour as `diverge tr₀`, or a
+  fault after a prefix of `tr₀`.
+* **B.** The source returns 0 to the environment (`retOut`). The target
+  does too, or faults after a prefix.
+
+These guarantees are one-way. Refinement constrains every target
+behaviour by some source behaviour. It does not promise that a
+particular source divergence is realised. Whatever the environment does
+after `retOut` is its own.
+
+In the closed semantics, B's `main` returning is the call `exit(0)`
+(`mainRet`), subject to that contract.
+
+`SafeAt` applies to A and B, given an environment under which their
+executions are defined. Its conclusion keeps the `envBad` release.
+
+**What stays undefined** (restriction 1, reworded):
 
 * **(R1a)** A single object that does not fit the address space on its
-  own (`¬ Block.Fits`), such as a variable length array or an `alloca` of
-  `2 ^ 47` bytes or more. No loaded image can hold it. GCC's code would
-  fault on it too, but this stays undefined, as today.
-* **(R1b)** A **reveal** for which no address is left: the revealed live
-  objects, with the new one, cannot be placed below `2 ^ 47`. An example
-  is a recursion of depth `2 ^ 43` in which every frame passes the
-  address of a 16-byte local to `printf("%p")`. `Reveal` then has no step,
-  so the conversion, the external call or the return to the environment
-  is undefined (`exprUB`, `callUB`, `retOutShareUB`). It also covers an
-  `asm` statement reached while the live objects do not fit the address
-  space together (`asmPlaceUB`, `asmS0PlaceUB`), since such a statement
-  needs every live block placed. The target never reaches this along a matched execution:
-  every revealed object is in the target's memory, and the bridge reveals
-  at target addresses (`Bridge/Rel.lean`, "The source can reveal a live
-  block at its target address"). So refinement is not weakened in fact.
-  But `Safe` quantifies over all source executions, including those
-  whose reveals fragment the space. Section 5 gives the follow-up that
-  would make R1b a matched fault in the manner of (ii). That is sound
-  here, because the target cannot outlive revealed objects.
+  own, `¬ Block.Fits`, that is `align + size > 2 ^ 47`. Because of the
+  alignment, an object somewhat smaller than `2 ^ 47` bytes can fail.
+  This happens at any of its entry points (block, jump, statement
+  expression, VLA, `alloca`).
+* **(R1b)** A reveal for which no address is left. This happens only in
+  a memory whose blocks no longer fit below the bound together, which
+  the old semantics never reached. The step that needs the reveal is
+  undefined: a conversion, an external call, `retOutShareUB`, the asm
+  rules or `initZeroVolUB`. An example is a recursion of depth `2 ^ 43`
+  in which every frame prints `(void *)&local` of a 16-byte local with
+  `printf("%p")`, each call returning, before it descends.
 
-**Proofs broken.** The proofs that read the bound out of `Consistent`:
+  The target never reaches R1b along a matched execution. Every revealed
+  object is in the target's memory, and the bridge reveals at target
+  addresses. #313 would make R1b a matched fault in the style of (ii).
+  That is sound for reveals, because the target cannot outlive revealed
+  objects.
 
-* `block_size_le` (`Proof/Lower/CombinedPtr.lean:62`), which gives
-  `blk.size ≤ addrBound`. It follows from `Block.Fits`. Its callers
-  (`ptrAdd_none_big`, `InitZero.lean:340`, `:433`, `ExprStepOf.lean:145`,
-  `ExprInit.lean:76`) are unchanged.
-* The positional destructuring of the first conjunct, as in
-  `(hc.1 b blk hb).2.2.1` and `obtain ⟨h1, h2, h3, -⟩ := hc.1 …`:
-  `Proof/CStep/Mem.lean` (`consistent_of`, `Shape.minv` and the reveal
-  lemmas, about 12 sites), `Proof/CStep/Placed.lean` (3),
-  `Proof/CStep/Alloc.lean`, `Proof/Ssa/Consistent.lean` and
-  `Proof/Ssa/Construct.lean`. The `.2.2.2` projections keep their shape.
-  The `.2.2.1` ones become projections of `Block.Fits`. `consistent_of`
-  gains a hypothesis that each revealed address of the new memory is below
-  the bound.
-* `Proof.CStep.reveal_exists`, `share_exists` and `exposeClosure_exists`
-  no longer hold, and are removed. Their one user, the progress proof's
-  `retOut` case (`Proof/Progress/Step.lean`), takes `retOutShareUB` when
-  no closure exists. The bridge has its own versions, over `MemInv`, which
-  reveal at target addresses and are unchanged.
-* The exhaustive case analyses of `C.Step` gain the three new rules
-  (`Proof/Progress/Pres.lean`, `Jumps.lean`, `Proof/Lower/TInvStep.lean`,
-  and the tests that rule out `.wrong`).
-* The constructions of `Consistent`: `MemInv.consistent`
-  (`Bridge/Rel.lean:332`, from `hI.placed`, which gives
-  `a + size ≤ addrBound` and so both new facts), the startup's
-  `InitMem.placed` (`Main/StartMem.lean:471`, `Main/StartBlocks.lean`),
-  and 16 test files that build a placement (`SemTests*.lean`, such as
-  `consistent_one`, `smallAt_consistent` and `grid_bound`).
-* Two tests witnessed cumulative exhaustion, and now say the opposite:
-  `params_unplaceable_ub` (`argv` fills the space, so `main`'s parameters
-  could not be placed) becomes `params_place_beyond` (they are placed
-  above the bound), and `threadStart_no_room` becomes
-  `threadStart_room_beyond`. Their mutants (`ma-boot-params-ub-fires`,
-  `m4t-start-placed`, docs/design/MUTATIONS.md) need new witnesses: a
-  `main` parameter cannot fail to fit alone, so the first becomes
-  equivalent and is removed; the second needs a thread-local object of
-  `2 ^ 47` bytes.
-* New: `Mem.alloc_consistent` (an allocation of a block that fits alone,
-  in a memory with a placement and no block or constraint at or beyond
-  `next`, has a placement). It is used only by the witness tests in
-  section 6. No proof needs it, because the proofs that build a source
-  allocation step get its placement from the target's, as now.
+**Proofs broken** (as implemented on `resource-fault-impl`):
 
-The 36 files that mention `addrBound` (16 of them tests) bound the
-change. Rough size: 20 to 30 files, 200 to 500 lines, nearly all
-mechanical. The bridge's escape branches stay as they are: they are
-still unreachable, and still type-check.
+* **Projections out of `Consistent`'s first conjunct.**
+  * `consistent_of` gains the hypothesis that each revealed address of
+    the new memory is below the bound. Its callers are `Shape.pres`,
+    `reveal_pres`, `observe_pres`, `free_pres` and the environment's
+    allocation.
+  * `PlaceEq.consistent`, `MemInv.consistent` (`Block.fits_of_le`) and
+    `block_size_le` are updated.
+* **Lemmas that no longer hold.** `Proof.CStep.reveal_exists`,
+  `share_exists` and `exposeClosure_exists` are removed.
+  * Their user, `SInvAt.progress`'s `retOut` case
+    (`Proof/Progress/Step.lean`), now takes `retOutShareUB`.
+  * `Proof/Lower/Progress.ret_progress` proved the C return stuck when
+    conversion succeeds and sharing fails. It now gives the source's
+    undefined behaviour. Lc and Cfg keep their own stuck return, matched
+    by that source UB.
+* **Exhaustive case analyses of `C.Step`.** These gain the four rules:
+  `Proof/Progress/Pres.lean`, `Jumps.lean`, `Proof/Lower/TInvStep.lean`
+  and about a dozen tests.
+* **`Placement` in the three observations.**
+  * Constructions take `placement_of_bounded`. The bridge's target
+    placement is bounded.
+  * Uses take `.1`.
+* **The startup's `InitMem.placed`** (`Main/StartMem.lean`).
 
-**Correctness.lean.** No change at all. `VerifiedCCSpec/C/Mem.lean` is
-trusted (docs/C-SEMANTICS.md), so the PR is a `TRUSTED:` semantics PR.
-But nothing the review hold covers ("only Correctness.lean statement-text
-changes wait for Kim") is touched.
+  Startup keeps `∃ pl, Consistent`. An abstract startup memory of
+  individually fitting private statics that do not fit together is now
+  admitted. Before, there was no initial state: the program had no
+  behaviours, and now it has defined ones. A loaded image's statics are
+  at target addresses (`ImageStart`), so they are bounded.
+  `StartupOK`'s typed-initialiser test quantifies through `Placement`,
+  and so behaves as before in bounded memories.
+* **Witnesses of cumulative exhaustion, flipped.**
+  * `params_unplaceable_ub` becomes `params_place_beyond`, in
+    `SemTestsDeep`.
+  * `threadStart_no_room` becomes `threadStart_room_beyond`.
+* **Mutant witnesses.** `m4t-start-placed` is retargeted to
+  `threadStart_huge_none`, a thread-local object that does not fit
+  alone. `ma-boot-params-ub-fires` is retargeted to `params_unfit_ub`:
+  `main`'s `argc` declared with alignment 0, which `ArgvParams` does not
+  check and no block fits (`Block.Fits` asks `0 < align`), so binding
+  fails and `bootParamsUB` fires. This is R1a, its stated domain.
 
-**Decision 72.** Undefined behaviour becomes defined, which moves us
-toward C17, whose abstract machine has no bound either. Adding
-placements could make us *less* defined only through a rule that is
-undefined when *some* placement is bad. Every such rule was checked:
+The bridge's escape branches stay. The placement-only cases in them are
+unreachable, and they still type-check.
 
-* `Mem.Aligned` (`Mem.lean:544`, `∀ pl, Consistent m pl → …`) is what an
-  access asks. For a block pointer `locOf pl (.blk b off) = pl b + off`,
-  and `pl b % blk.align = 0` in every placement, the new ones included. So
-  for `al ∣ blk.align` the answer is `al ∣ off` in both semantics. Only for
-  `al > blk.align` could the bounded semantics, in a memory filled almost
-  to `2 ^ 47` bytes, force every placement of `b` to a multiple of `al`,
-  and so define an over-aligned access that the new semantics leaves
-  undefined. C17 defines that access only in the executions where the
-  implementation happened to align `b` (6.3.2.3p7). Its abstract machine
-  is not full, so it does not force them all. So this is not less
-  defined than C17: the bound's forcing was an artefact of the bound.
-  `.addr` pointers do not depend on the placement.
-* `RedUB.placed` and `Step.atomicUB` quantify over `Mem.RevealMore`,
-  whose reveals still go through `ValidAddr` with the bound. They are
-  unchanged.
-* `PtrEq.unknownNe` needs `¬ MayAlias`, and `unknownMay` needs `PlaceWith`.
-  More placements make `MayAlias` true more often, so the set of
-  outcomes grows. The comparison is never undefined.
-* `ValidAddr`'s `∃ pl, Consistent m pl ∧ pl b = a` is easier to satisfy,
-  so more reveal addresses become possible, all of them below the bound.
+**Correctness.lean.** It does not change.
+`VerifiedCCSpec/C/Mem.lean` and `Step.lean` are trusted, so the PR is a
+`TRUSTED:` semantics PR. It gets a docs/TRUST.md entry.
 
-The C-SEMANTICS entry needs no "*More defined than C17*" sentence:
-nothing C17 leaves undefined is defined. Restriction 1 narrows to R1a
-and R1b.
+**Decision 72.** By the conservative extension, every execution through
+memories with a bounded placement is exactly as defined as before:
 
-**`Safe`.** A and B are safe, and so is every program whose only
-undefined behaviour was exhaustion at an allocation.
-`SafeAt`'s conclusion, unchanged, then says what the issue asks.
+* the two-hole reveal;
+* a comparison with a raw pointer above the bound;
+* an environment allocation into a hole that an unrevealed local needs;
+* an over-aligned access whose alignment the bound forced.
 
-**Milestone 8.** It constrains nothing. Promotion to registers, dead
-objects, scalar replacement and tail calls all need the target to hold
-fewer unrevealed objects than the source. Under (iii) the source never
-needs the target to account for an unrevealed block, which is the
-*Lazy addresses* principle carried through. (Those passes will still
-need the bridge's `MemInv` to allow source blocks without a target
-address. That is their own work, independent of this choice, and (iii)
-is what makes it consistent with the source's placement.)
+Tests pin these cases (section 6). Executions that go on through a
+memory with no bounded placement were undefined before, so they are
+more defined now.
 
-### 2.4 Option (iii′): refinement against some bound
+There, `Aligned` ranges over every consistent placement. That is the
+C17 reading, since 6.3.2.3p7 defines an access only where the address
+is aligned, and an abstract machine with no bound forces no alignment.
+The bound's forcing was an artefact of the bound, not a C17 guarantee.
 
-This is the other reading of the brief's (iii). The C semantics takes the
-bound as a parameter, `C.openLTS (B : Nat)`, and the statement asks for a
-source run at some bound `B ≥ 2 ^ 47`:
+C17 sets no limit on the number of live objects (5.2.4.1 is a minimum).
+Nothing that C17 leaves undefined is defined.
 
-```
-∀ bt, Behaves T t bt → ∃ B, 2 ^ 47 ≤ B ∧ ∃ bs, Behaves (C.openLTS B (srcOf T units) E) c₀ bs ∧ bt.Improves bs
-```
+**`Safe`.** A and B are safe under an environment that keeps them
+defined. So is any program whose only undefined behaviour was a
+placement failure at an allocation of objects that each fit alone,
+unless it later needs a reveal for which no address is left (R1b).
 
-For A, an infinite target execution (tail calls, or an unbounded stack)
-exhausts every finite `B`, so it is matched by none. A bound beyond
-`2 ^ 64` is no 64-bit address, so `B` cannot grow past the representation
-for revealed blocks. The working version of this option is (iii), with
-the bound applied to revealed blocks only. It also changes `RefinesAt`,
-`NoStuckStatement` and `SafeAt` (which `B` does `Safe` quantify over?),
-and so waits for Kim. Rejected in favour of (iii).
+**Milestone 8.** (iii) removes one obstacle. The source no longer
+requires the target to give a frame room for the cumulative unrevealed
+objects of the source, so register promotion, dead-object elimination,
+scalar replacement and tail calls can let the target hold fewer objects
+than the source. Other obligations remain:
 
-### 2.5 Option (iv): the source may fault at any allocation
+* **Recorded comparisons.** A pass that drops or merges a block must
+  preserve them. `observe` can record adjacency of unrevealed blocks.
+* **Later reveals and sharing closures.** These must still find their
+  objects.
+* **R1a still applies to an oversized dead object.**
 
-A rule `allocFault`, with no premise, lets the source fault at any
-allocation. Alone it removes no undefined behaviour, because the failed
-placement still fires the UB rule as well. Combined with (ii)'s split,
-the source's extra faults add nothing, since `Improves` already lets the
-target fault after any source prefix. Not pursued.
+These passes also need the bridge's `MemInv` to admit source blocks
+without a target address. That is their own work.
 
 ## 3. Comparison
 
-| | (i) release | (ii) matched fault | (iii) unbounded unrevealed |
+| | (i) release | (ii) matched fault | (iii) with `Placement` |
 |---|---|---|---|
-| A (unbounded recursion) | target unconstrained | target faults | target diverges or faults |
-| B (deep, terminating) | target unconstrained | target faults | target exits 0 or faults |
-| new source state and rule split | yes | yes | no (two UB rules for a failed reveal) |
-| `Behaviour.lean` | changes (`Improves`, `SilentBad`, `BadAfter`) | unchanged | unchanged |
-| `Correctness.lean` statement text | changes (`SafeAt`) | unchanged (docstrings only) | unchanged |
-| proof churn | 60–80 files | 55–75 files, plus 4 bridge lemmas | 20–30 files |
-| decision 72 | more defined; cite C17 1p2 | more defined; cite C17 1p2 | more defined; closer to C17 |
-| `Safe` of A and B | yes, but `SafeAt` gives nothing | yes; `SafeAt`: the target faults | yes; `SafeAt`: the C17 behaviour or a fault |
-| milestone 8 | unconstrained | forbids tail calls and frames below the source footprint | unconstrained |
-| left undefined | none at allocations | none at allocations | R1a (object > address space), R1b (reveal with no address left) |
+| A (unsigned), after `tr₀` | target released | target must fault | target diverges, or faults after a prefix |
+| B, after `tr₀` | target released | target must fault | target returns 0 (`retOut`), or faults after a prefix |
+| new source state | yes | yes | no; four UB rules for a failed reveal |
+| `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
+| `Correctness.lean` statement text | changes (`SafeAt`) | unchanged | unchanged |
+| decision 72 | more defined | more defined | conservative: unchanged in bounded memories, more defined beyond |
+| milestone 8 | composition unresolved | no target continuation past a source fault | removes the cumulative-allocation obstacle; comparison, reveal and lifetime obligations remain |
+| left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
 
-## 4. Recommendation
+## 4. Decision
 
-**Option (iii)**, with the bound applied only to revealed blocks.
+Option (iii), as a conservative extension:
 
-* It is the only option under which the theorems say what the issue asks
-  ("runs for ever, or faults from resource exhaustion, exactly when the C
-  program runs for ever"), for A and for B.
-* It changes one trusted definition, and neither `Behaviour.lean` nor
-  `Correctness.lean`, so it needs no statement-text review.
-* It is the cheapest in proofs.
-* It does not constrain milestone 8, and it removes an inconsistency with
-  the *Lazy addresses* principle that docs/C-SEMANTICS.md already states.
-
-(ii) is the fallback if a reviewer objects to placements beyond the
-address space. It is sound today, and its guarantee is weaker but honest.
-But it forbids tail calls and frame shrinking in milestone 8.
-
-(i) is not recommended: it is the cheapest change in `Behaviour.lean`,
-but it gives a downstream user nothing that undefined behaviour does not.
+* **It is the only option whose theorems say what C17 says of A and B.**
+* **It needs no statement-text review.** It changes trusted definitions
+  in `Mem.lean` and four UB rules in `Step.lean`, and neither
+  `Behaviour.lean` nor `Correctness.lean`.
+* **It is never less defined than before (decision 72).**
+* **It follows the *Lazy addresses* principle.** An address that is
+  never observed does not constrain the layout.
 
 ## 5. Follow-ups (not in the phase-2 PR)
 
-* **R1b as a matched fault.** Split `Reveal.fresh`'s failure as (ii)
-  splits allocation: a state `exhausted` when no address below the bound
-  is valid but one would be without it. The target cannot outlive it,
-  because revealed objects are in its memory, so the bridge needs only
-  the converse lemma at reveals. It adds the source state that (iii)
-  otherwise avoids, so it is deferred until a program needs it.
-* **R1a.** An object larger than the address space could be a fault too,
-  with the same split at its one allocation. Deferred, for the same
-  reason.
+* **R1b as a matched fault (#313).** This needs four things:
+  * a counterfactual reveal with no bound, defined explicitly;
+  * fault transitions at the consuming steps (conversion, call, return,
+    asm, volatile zero initialisation), keeping their events and the
+    other, non-resource failures;
+  * the bridge's converse lemma at reveals;
+  * a statement of what milestone-8 passes owe when they fold an
+    address computation without revealing it.
+* **R1a.** An object that does not fit alone could fault too, at each
+  of its entry points. This is deferred until a program needs it.
+* **The freshness invariant.** Recorded comparisons name only blocks
+  below `next`. It is needed only if a proof, not a test, uses
+  `alloc_consistent`.
 
 ## 6. Phase 2 for option (iii)
 
-Semantics first, in one `TRUSTED:` PR, followed by the proofs in the
-same PR or the next:
+Semantics first, in one `TRUSTED:` commit, then the proofs:
 
-1. `VerifiedCCSpec/C/Mem.lean`: `Block.Fits`, the new `Consistent`, and
-   the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
-2. `VerifiedCCSpec/C/Step.lean`: the UB rules `retOutShareUB`,
-   `asmPlaceUB` and `asmS0PlaceUB`, and the docstrings of `AllocLocals`,
-   `blockUB`, `gotoUB`, `switchEnterUB`, `stmtExprUB`, `gotoInUB`,
-   `vlaAllocV`, `vlaAllocUB`, `allocaUB`, `callUB` and `callInUB` say that
-   placement fails only for an object that does not fit alone.
-   `Closed.lean` (`bootParamsUB`), `Args.lean` and `Tls.lean` likewise.
-3. docs/C-SEMANTICS.md: *Lazy addresses, exposure, placements*
-   (`:314`–`:333`), *Restrictions of the supported domain* 1 (`:10022`)
-   rewritten as R1a and R1b, and the references at `:3688`, `:3895`,
-   `:4017`, `:4619` and `:6834`. docs/TRUST.md, if it repeats restriction 1.
+1. `VerifiedCCSpec/C/Mem.lean`:
+   * `Block.Fits`, the new `Consistent`, `Bounded`, `Placement`,
+     `placement_of_bounded` and `placement_of_consistent`;
+   * `Placement` in `ValidAddr`, `PlaceWith` and `Aligned`;
+   * the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
+2. `VerifiedCCSpec/C/Step.lean`:
+   * the rules `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB` and
+     `initZeroVolUB`;
+   * the docstrings of `AllocLocals`, `vlaAllocUB` and `allocaUB`: only
+     the placement component changes;
+   * `Closed.lean` (`bootParamsUB`) and `Tls.lean` likewise.
+3. docs/C-SEMANTICS.md:
+   * *Lazy addresses, exposure, placements*: the extension, and the
+     `Aligned` note;
+   * *Restrictions* 1 as R1a and R1b;
+   * the references to the placement UB rules.
+
+   docs/TRUST.md gets an entry for the trusted change.
 4. The proofs of section 2.3.
-5. Witness tests (a new `VerifiedCC/C/SemTestsDeep.lean`):
-   * `Mem.alloc_consistent`, and a memory whose unrevealed live blocks
-     total `2 ^ 48` bytes that still has a placement, and an
-     `AllocLocals` step from it;
-   * program A: `Behaves.diverge_of_cycle` on the open semantics, with
-     the invariant "at `f`'s call, with any number of live parameter
-     blocks";
-   * the two kept UB tests, `alloca_huge_ub` and
-     `stmt_expr_ub_rmw_blocked`, unchanged;
-   * R1b's witness: a memory whose revealed blocks fill the bound has no
-     `Reveal.fresh` of one more block (`reveal_full_none`);
-   * `long_ptrToInt_defined`, unchanged, and a revealed block's address
-     plus its size stays below the bound (`reveal_below_bound`);
-   * the flipped `params_place_beyond` and `threadStart_room_beyond`.
-6. Build the modules touched and their dependents only.
+5. Witness tests (`VerifiedCC/C/SemTestsDeep.lean`, with `SemTestsTls`):
+   * **Any depth.** `Proof.CStep.alloc_consistent`; `deep_places` and
+     `deep_recursion_places` (`2 ^ 50` live four-byte objects have a
+     placement); `params_place_beyond`.
+   * **A diverges.** Program A, on the open semantics: an infinite
+     silent execution after `main`'s call (`Behaves.diverge_of_cycle`),
+     with an invariant that keeps the counter, the bindings and freshness.
+   * **Revealed addresses keep the bound.** `reveal_below_bound` and
+     `ptrToInt_below_bound`, the bound with `≤` and the whole block, plus
+     `long_ptrToInt_defined`.
+   * **R1b.** `reveal_full_none`: the memory has a placement, and no
+     reveal of its unrevealed block exists.
+   * **The conservative extension, one test per case, each with a mutant
+     that drops `Placement`'s implication at that site**, in
+     `SemTestsPlacement`, which imports only the memory model so that no
+     proof rejects a mutant first:
+     * two holes: after any reveal of `x`, `y` can still be revealed
+       (`two_holes_reveal`; mutant `rf-validaddr-placement`);
+     * a comparison of `&x` with `2 ^ 47 + 1` is false, and `x` can then
+       be revealed (`cmp_high_false`, `cmp_high_then_reveal`;
+       `rf-placewith-placement`);
+     * an environment allocation cannot take the hole that an
+       unrevealed local needs (`env_alloc_hole_invalid`;
+       `rf-validaddr-placement-env`);
+     * an access every bounded placement aligns is aligned
+       (`forced_aligned`; `rf-aligned-placement`).
+   * **The new UB rule.** `init_zero_vol_full_ub`: `initZeroVolUB` fires
+     beside a revealed block filling the space (mutant
+     `rf-initzerovol-ub`).
+   * **Startup.** `params_unfit_ub` (mutant `ma-boot-params-ub-fires`).
+   * **The kept UB witnesses.** `alloca_huge_ub`, `stmt_expr_alloc_ub`
+     and `vla_alloc_unplaceable_ub` stay. `stmt_expr_ub_rmw_blocked`
+     stays as a sequencing check.
+   * **Thread start.** `threadStart_room_beyond` and
+     `threadStart_huge_none`.
+6. Build only the modules touched and their dependents.
