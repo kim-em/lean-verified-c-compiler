@@ -95,15 +95,20 @@ covers every call to `sym` reached from a matching startup
 (`ImageStart`) through a prefix with no contract violation by the
 environment, where the call's entry state is related to the source
 call's by the boundary relation (`Abi.EvMatch`, decision 50). For such a
-call, under the environment-progress premise, the image's invocation,
-through its own return or process end and including its nested
-callbacks, has a trace that the boundary relation matches with a source
-invocation's trace meeting the specification's trace predicates (the
-allocator observations #236's first exit requires on normal returns, so
-a `reuses` claim transfers, and the trace-dependent process ends), and
-it does one of four things:
+call, under the environment-progress premise, the image does one of
+four things:
 - returns as specified;
 - ends the process as the specification permits;
+
+and in these two complete outcomes the invocation's trace, through its
+own return or process end and including its nested callbacks, is
+matched by the boundary relation with a source invocation's trace
+meeting the specification's trace predicates (the allocator
+observations #236's first exit requires on normal returns, so a
+`reuses` claim transfers, and the trace-dependent process ends);
+- or, with only a prefix guarantee (the target trace up to the event is
+  matched by a source prefix that has no undefined behaviour, as
+  `SafeAt` states):
 - ends in a witnessed stack-exhaustion fault (*Finite stack*). A
   stack-bound certificate discharges it only together with an entry
   headroom premise: a foreign caller may enter at any ABI-aligned stack
@@ -111,7 +116,8 @@ it does one of four things:
   premise bounds the headroom at entry and accounts for foreign stack
   use before any nested callback;
 - meets a contract violation by the environment during the call
-  (`envBad`), which ends the guarantee, not necessarily the execution.
+  (`envBad`), which ends the guarantee, not necessarily the execution:
+  nothing is promised about the trace after it.
 
 The memory at `retOut` is part of the matched events, from lifting
 restriction 10 (#36) with the boundary relation's memory snapshots
@@ -147,9 +153,13 @@ has two parts:
   whose `AsmContract` admits callbacks through `asmRespOK`. The premise
   is that every contract that permits a callback into a proved symbol
   requires that proof's precondition, and that none permits a callback
-  into an unproved one. Until milestone 9's inline-assembly lowering
-  has its boundary cases, `toImage` rejects bound units with such
-  blocks (a hypothesis that the units have none).
+  into an unproved one. Until both milestone 9's inline-assembly
+  lowering has its boundary cases and #237 extends `AsmContract.allowed`
+  with the shared state (today it sees the trace, operands and proposed
+  event, not the memory after the callback's operations, so it cannot
+  enforce a precondition on those bytes), `toImage` rejects bound units
+  with such blocks (a hypothesis that the units have none); the scalar
+  exit does not wait for either.
 
 Machine-stack headroom is a separate condition (above).
 
@@ -291,7 +301,10 @@ pre-intake AST is missing, never falling back to source elaboration or
 a frontend resolver, since pruned helpers cannot be recovered from the
 post-intake unit), and records
 the intake inputs (`intakeInputs`, kind `"system-files"` for the CLI;
-kind `"pinned-record"` here, with the manifest, the system-root names
+kind `"pinned-record"` here, with the manifest, the system-root names,
+the lookup-path-to-identity observations the classification maps
+locations through (so replay prunes the same helpers without the
+original checkout, symbolic links included)
 and the canonical identities of files read under system roots; kind
 `"origins"` once lcf#200's origins land), the effective configuration
 and the unit tag. A frozen record carries the manifest digest and the
@@ -304,12 +317,17 @@ the tag also includes a replayable namespace unique among the linked
 inputs (the package name with its manifest's digest; the record's
 `config.unitTag` is structured as namespace, root and path, with the
 CLI's namespace and root null); duplicates are a link error naming
-both.
+both. The namespace is only as distinct as its inputs: two packages
+with the same name, the same canonical manifest and the same relative
+source path get the same tag even with different C units, and such a
+link is refused; a link of two units needs distinct package names or
+manifest digests.
 
 Exit: the API on a scalar fixture and on an aliased system include
 (`<./h.h>`) whose unused helper is pruned, a link test of two separately
-compiled units with the same package name, root name and relative path,
-and a test that the classification of a replayed unit equals the
+compiled units with the same root name and relative path in packages
+with distinct manifest digests (accepted), the same with identical
+package names and manifests (refused, naming both), and a test that the classification of a replayed unit equals the
 original's. A unit including the pinned `lean.h` is not an exit
 criterion here: on the pinned toolchain `lean.h` includes `<math.h>`,
 which the bundled sysroot lacks, so it needs #236's pinned header tree
@@ -358,10 +376,25 @@ today (`docs/TRUST.md`: `compileUnit` does not reduce in the kernel, so
 enters a theorem: `toImage` is conditional on `LinkedFrom`, and the
 consumer's guarantee states that the run of the checker is trusted.
 
+**Theorem options and driver settings.** The identity compares
+`Compile.Opts` (the unit tag and semantic profile), which is what the
+theorem takes and what `compileProgram` uses. The other recorded driver
+settings (the optimisation level among them, which does not change what
+`compileProgram` does today) are provenance: replay checks that they
+are the accepted configuration (section 5) and match the record, not
+part of the identity.
+
+**Load bias.** `ImageCheck.checkFile_nil` gives the model at link
+addresses. For a PIE loaded at a nonzero bias, the handoff supplies the
+rebased link premise that `Open.LinkLoaded` and the footprint premise
+use, under `BiasOk`, through `PieTransfer.checkFile_nil_at`; for a
+fixed-address executable the link addresses are the run-time ones.
+
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical
 bytes (an unused user declaration added), a replayed list with an extra
-or missing unit or a different order, a changed setting or tag, a
+or missing unit or a different order, a changed theorem option (the
+unit tag or the semantic profile, the whole of `Compile.Opts`), a
 digest collision simulated by a substituted record, and a duplicate
 tag.
 
