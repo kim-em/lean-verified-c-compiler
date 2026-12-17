@@ -121,9 +121,12 @@ rather than the first.
   other than `O0` runs the same passes. `Opts.TagOk` does not mention the
   level.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
-  only.** The optional selection rules (SSA.md, PR 6c, and the rules
-  here) are optional optimisations, so at `O0` the tiler gets an empty
-  list of optional rules. Changes to emission (direct branches, operands
+  only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
+  #292, and the rules here) are optional optimisations, so at `O0` the
+  tiler gets an empty list of optional rules. Since #292 the pipeline
+  uses `Rules.opt` at every level, the driver's default `-O0` included,
+  so this changes the code `-O0` emits: PR 1 measures that change on its
+  own, as its own row, and not as part of M1's benefit. Changes to emission (direct branches, operands
   in place) are not optional: they change the one emission that every
   level uses, as the milestone-7 emission with registers did. Because
   `O0` is the driver's default, every test that is meant to exercise the
@@ -475,8 +478,8 @@ to the checker.
 A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
-**The relations.** Most passes need one of three relations, which PR 1,
-PR 3 and PR 6 provide once:
+**The relations.** Most passes need one of four relations, which PR 1,
+PR 3, PR 6 and PR 11 provide once:
 
 * **Equal states up to temporaries** (`Opt.TEq`): equal memories,
   environment state and logs; activations equal except for temporaries
@@ -487,7 +490,17 @@ PR 3 and PR 6 provide once:
   the current point that holds of the source's temporaries (an equality
   `x = y`, a constant `x = c`, an available expression). The validator's
   post-fixpoint check maintains it. This is the relation for SCCP,
-  available copies, value numbering and LICM.
+  available copies and value numbering.
+* **Hoisted values** (`Opt.HoistSim`, PR 11, for LICM): `FactSim`, with
+  the temporaries that agree at a paired point defined per point. A
+  hoisted temporary `t := e` is defined in the target's preheader, but
+  in the source only where its original definition runs, which may be
+  after an observable call in the loop body. So from the preheader until
+  the source's original definition executes, `t` is excluded from the
+  temporaries that must agree, and is related instead by the fact "the
+  target's `t` equals `e` evaluated on the source's temporaries", which
+  holds because `e`'s operands are defined outside the loop and not
+  redefined in it. After the source's definition, `t` agrees as usual.
 * **Memory equal except unobservable contents** (`Opt.MEq`, PR 6): equal
   block structure and addresses, and equal contents everywhere except the
   bytes of promoted slots' current instances, and **equal everywhere**
@@ -677,8 +690,8 @@ measurement. The text below uses the unlettered name for the group.
    behaviour.
 2. **B1, B3 next, in parallel.** They have the best ratio of benefit to
    proof cost in the repertoire: 12 % and 9 %. B1 is one optional rule
-   with its `RuleSound` proof, on the optional-rule framework of SSA.md's
-   PR 6c, which is still open (question 2). B3 is a lockstep `Cfg`
+   with its `RuleSound` proof, added to `Rules.opt` (SSA.md's PR 6c,
+   merged as #292). B3 is a lockstep `Cfg`
    substitution through M1's framework and one more case of the proved
    terminator lowering.
 3. **B2** is the largest single measured item, but needs a trusted change
@@ -1142,9 +1155,15 @@ the performance, code-size and compile-time targets are met (PLAN.md,
 milestone 8), but `compare.py --targets` only reports the code-size
 ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
 a soft target. The verdict's builds must also satisfy the zero-fallback
-rule: `bench/run.py` checks only the binaries' output, so the protocol
-run compiles every workload with `--time-report` and fails unless every
-unit's report is complete and every fallback count zero. So milestone
+rule. `bench/run.py` checks only the binaries' output and does not
+collect reports, and adding `--time-report` to the benchmark's compiler
+flags would make `compare.py --targets` refuse a verdict (the new
+compiler's flags must equal GCC's). So the exit work adds a
+harness-managed check, outside the recorded flag list: after the timed
+builds, the harness rebuilds every workload with the same flags plus
+`--time-report`, requires each object to be byte-identical to the timed
+build's (F8, so the reports describe the measured binaries), and fails
+unless every unit's report is complete and every fallback count zero. So milestone
 8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
 the same protocol results. The exit report also gives `.text`, the
@@ -1319,10 +1338,13 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    test that distinguishes levels, the audit equations, the outcome
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
-   into 1a (framework, with an empty pass list and no code change) and
-   1b (M1) if the first grows past review size.
-2. **Identity conversions (B1)**, an optional rule after SSA.md's PR 6c
-   (question 2), its own PR (2a).
+   into 1a (framework, with an empty pass list) and 1b (M1) if the first
+   grows past review size. 1a changes no `-O1` code, but it does change
+   `-O0` code, by turning `Rules.opt` off there (F3); that change has its
+   own measured row. The base line of `docs/OPTIMISATIONS.md` predates
+   #292, so PR 1 re-measures it on its own base commit before M1's row.
+2. **Identity conversions (B1)**, an optional rule added to `Rules.opt`,
+   its own PR (2a).
    **Compare-and-branch (B3)**, its own PR (2b), after 1, with the
    present `cmov` lowering; its `cmp; jcc` form comes with 4. The 9 %
    estimate was measured with direct branches, so B3's full benefit is
@@ -1336,7 +1358,7 @@ and `Proof/Emit/*` or `Proof/Select/*`.
 6. **Dead code elimination (M4b)**, after 1, then **forward
    substitution (M4a)**, each its own PR.
 7. **SCCP (M5)**, after 3.
-8. **Strength reduction (B4)**, after SSA.md's PR 6c: multiplication by
+8. **Strength reduction (B4)**, optional rules in `Rules.opt`: multiplication by
    powers of two (B4a), then 32-bit division and remainder by constants
    (B4b), then 64-bit ones with the high-half multiply (B4c), each its
    own PR.
@@ -1373,14 +1395,6 @@ its pass to the pass list.
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
    **Recommended: (a).** Milestones already overlap (4 is open while 7 is
    done), and the passes' value is measurable on the micro suite now.
-2. **B1 against SSA.md's PR 6c.** B1 is an optional selection rule, and
-   PR 6c, the optional rules, is still open. Options: (a) B1 is offered
-   to PR 6c's rule list, and this series measures it; (b) it lands as its
-   own PR after PR 6c merges; (c) it lands now, before PR 6c, on the rule
-   framework of PR 6a. **Recommended:
-   (b)**, to avoid two agents editing the rule list at once; (a) if PR 6c
-   has not yet fixed its list.
-
 ## 10. Left out, deliberately
 
 * Removing unused slots and splitting aggregate slots above the bridge

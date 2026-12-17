@@ -29,7 +29,7 @@ Nothing below is protocol-grade yet.
 
 ## The base line
 
-origin/main `892236cc0` (after milestone 7's PR 7c; SSA.md's PR 6c, the optional selection rules, is still open),
+origin/main `892236cc0` (after milestone 7's PR 7c, before SSA.md's PR 6c, #292, added the optional selection rules; PR 1 re-measures this base line on its own base commit),
 `lean-cc -O1` against `gcc -O1` (GCC 11.5.0). The host is the shared
 development host (AMD EPYC 9R14, 192 CPUs, load average 45–95,
 unpinned), so this is **not protocol-grade**. The programs are those PR 1
