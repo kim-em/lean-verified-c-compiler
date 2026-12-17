@@ -1733,9 +1733,16 @@ settled details:
   quantify over the matches that have the pattern's holes and metadata
   in order (`Pat.Binds`), which every match does.
 * `Select.correct_with` is `Select.correct` for any list of sound
-  optional rules (every `Rule` carries its proofs), and `correct` is its
-  instance at the pipeline's rules: `[]` until PR 6c, `Rules.opt` since
-  (below). (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`.) The simulation's relations take `opt`.
+  optional rules (every `Rule` carries its proofs). Until milestone 8's
+  PR 1a, `correct` was the pipeline's instance: `[]` until PR 6c,
+  `Rules.opt` from PR 6c (below). Since PR 1a the pipeline selects each
+  unit with its own options' rules (`selectFor o` = `selectWith (rulesFor
+  o)`: `[]` at `-O0`, `Rules.opt` otherwise), and its theorem is
+  `Select.correct_units O`, with `correct_with` and `correct` its
+  constant-rule corollaries. The activation relations (`ARel`, `Bnd`)
+  take the rules `opt` of the activation's own function; the state
+  relation (`R`, `RS`) takes the unit-indexed assignment `O`, each frame
+  carrying its function's rules.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
@@ -1787,8 +1794,11 @@ settled details:
   and `compound-seq-builtin.c`, with the same instructions otherwise).
 
 **As implemented** (PR 6c; `Backend/X64/Rules/Opt.lean`,
-`Proof/Select/OptSound.lean`). The pipeline's `select` is `selectWith
-Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`.) The
+`Proof/Select/OptSound.lean`). In PR 6c the pipeline's `select` was
+`selectWith Rules.opt` at every level, and `Select.correct` its
+theorem, `correct_with Rules.opt`. Since milestone 8's PR 1a the
+pipeline runs `selectFor o`, `Rules.opt` at every level but `-O0` and
+`[]` at `-O0`, with `Select.correct_units`. The
 optional rules, in list order:
 
 * `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`
@@ -1903,7 +1913,9 @@ same theorem.
 
 ### 8.1 The chain
 
-With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
+With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`
+(since milestone 8's PR 1a, `ms = selUnits (rulesOf os) gs'`, each unit
+with its own options' rules),
 `ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
 `place`:
 
@@ -1911,7 +1923,7 @@ With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
 Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (any valid assignment, place: PR 3)
 Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
 Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
-Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct, over rules        (PR 6)
+Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct_units (PR 6; PR 1a)
 Cfg.flatLTS gs' FL          ⊑  Cfg.lts gs' E          Bridge.correct, on gs'
 Cfg.lts gs' E               ⊑  Cfg.lts gs E           Ssa.correct                       (PR 5)
 Cfg.lts gs E                ⊑  Lc.lts lcs E           Linearise.correct
@@ -1970,7 +1982,7 @@ def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError
   checkLowered p lc
   let g := ssa (linearise lc)
   checkLinearised g
-  B.emit o (B.select g)          -- x64.emit = emit o (destruct (alloc m)) place
+  B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as

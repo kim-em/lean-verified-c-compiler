@@ -3308,6 +3308,12 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"optLevel\":\"O4\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The published encoding (docs/LVCC-COMPILE.md, *The proof identity*):
+-- exactly this string, the level as `optLevel` in `opts`.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"D\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"optLevel\":\"O1\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption ==
+  some "{\"unit\":\"D\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"optLevel\":\"O1\"}}"
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).
 #guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
 #guard Driver.Sha256.word ByteArray.empty 0 == 0

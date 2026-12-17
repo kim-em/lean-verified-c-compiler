@@ -522,11 +522,19 @@ the target of its simulation).
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
   instructions left in the current tile.
-* **Statement.** `Select.correct` *(proved, `Proof/Select/Correct.lean`)*:
+* **Statement.** `Select.correct_units O` *(proved, `Proof/Select/Correct.lean`)*:
   for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
   `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
-  `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
-  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`., over `selUnits O gs`.) And `Select.slots`:
+  `stackMapped`), `Refines (Mx.lts (selUnits O gs) FL) (Mx.init FL f₀)
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`, where `selUnits O gs` selects
+  unit `u` with the optional rules `O u`. Since milestone 8's PR 1a the
+  pipeline selects each unit with its own options' rules (`selectFor o` =
+  `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise), so the
+  chain uses `O u = rulesFor` of unit `u`'s options. Its specialisations:
+  `correct_per` (pairs of options and units), `correct_pairs` (pairs of
+  rule lists and units), and, for one list `opt` for every unit,
+  `correct_with opt` over `gs.map (selectWith opt)` and `Select.correct`
+  (`opt = Rules.opt`, `gs.map select`). And `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
   (decided by `ShapeExtra.check`, which the pipeline runs) adds to
   `Cfg.Ok`: distinct block parameters, declared slot references, distinct
@@ -814,7 +822,9 @@ the same PR (`docs/design/HYGIENE.md`).
 ### How they compose
 
 With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `ms = select <$> gs` (since milestone 8's PR 1a, unit `u` selected with its own options' rules: `selUnits (rulesOf …) gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
+(the middle end, `Compile.middle`), `ms = selUnits (rulesOf os) gs`
+(each unit `u` selected with the rules of its own options, `rulesFor` of
+`os[u]`, `os = units.map (·.1)`; before milestone 8's PR 1a, `select <$> gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
 of `hc`; `compileWith` unfolds to them, the back end's `emit` allocating
 and destructing first), `FL = Emit.layout L objs st` and
@@ -824,7 +834,7 @@ and destructing first), `FL = Emit.layout L objs st` and
 Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (E)
 Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, then
                                                             Alloc.correct    (milestone 7)
-Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct   (D)
+Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct_units (D)
 Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
                                                             InitRel and m₀ from Bridge.init
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)

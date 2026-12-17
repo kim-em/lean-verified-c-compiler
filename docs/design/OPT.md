@@ -517,7 +517,7 @@ PR 1 makes it accept every level the driver accepts, **per source unit**
 (today it parses one option set and reuses it for every `--c-unit`), so
 that a recordless image assembled from `-O0` and `-O1` outputs can be
 checked. PR 1 fixes the syntax, and tests a two-source image whose
-units were compiled at different levels.
+units were compiled at different levels. (Done in PR 1a, 2026-12-17: a level before a `--c-unit` applies to it and the ones after, up to the next, `--check-image=IMAGE [-O<level>] --c-unit=FILE.c ...`.)
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change, and PR 1 links `Opts.optLevel` and `OptLevel` from the
 semantic documentation next to its `Opts.profile` reference
@@ -717,8 +717,8 @@ needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 end and selection take, `refs` carries emission's body-dependent facts,
 and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
-`mOf`, which selects with `Rules.opt`) for the objects emitted with each
-unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
+`mOf`, which selected with `Rules.opt` before PR 1a and since selects
+with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
 input falls back to that input, and `ShapeExtra` is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
@@ -750,9 +750,12 @@ candidates (section 3) each choose their stage when taken up.
 
 ### 3.1 Where the time goes now
 
-The six programs of the micro suite (section 4.1) compile with `lean-cc`
-today and give the same output under `gcc -O0`, `gcc -O1` and `lean-cc
--O1`. Measured on commit `892236cc0`, on the shared development host
+Six programs of the micro suite's kinds (section 4.1) compiled with
+`lean-cc` and gave the same output under `gcc -O0`, `gcc -O1` and
+`lean-cc -O1`. These are historical: those sources were not kept, and the
+checked-in `bench/micro/` programs (PR 1a) are new ones of the same names
+and kinds, whose base line is in docs/OPTIMISATIONS.md, *The base line*.
+Measured on commit `892236cc0`, on the shared development host
 (AMD EPYC 9R14, as the pinned machine, GCC 11.5.0, load average 45–95 on
 192 CPUs, unpinned; median of five runs after a warm-up; **not
 protocol-grade**):

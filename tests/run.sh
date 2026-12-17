@@ -927,11 +927,15 @@ for l in O O2 O3 Os Og; do "$cc" -$l -S "$lv/a.c" -o "$lv/a-$l.s" && lvl_s "$lv/
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
-if "$cc" -O0 "$lv/mac.c" -o "$lv/mac0" && "$cc" -Os "$lv/mac.c" -o "$lv/macs" && "$cc" -O2 "$lv/mac.c" -o "$lv/mac2"; then
-  timeout 60 "$lv/mac0"; r0=$?; timeout 60 "$lv/macs"; rs=$?; timeout 60 "$lv/mac2"; r2=$?
-  [ $r0 = $rs ] && [ $r0 = $r2 ] && pass "level: __OPTIMIZE__, __OPTIMIZE_SIZE__ and __NO_INLINE__ do not depend on the level (status $r0 at -O0, -Os and -O2)" \
-    || fail "level: the level macros differ (-O0 $r0, -Os $rs, -O2 $r2)"
-else fail "level: the macro fixture does not compile"; fi
+#     The frontend's defaults: __NO_INLINE__ defined, __OPTIMIZE__ and
+#     __OPTIMIZE_SIZE__ not (status 4), at every level; -D still overrides.
+mac_ok=1
+for l in O0 O1 O2 O3 Os Og; do
+  if "$cc" -$l "$lv/mac.c" -o "$lv/mac-$l"; then timeout 60 "$lv/mac-$l"; r=$?; [ $r = 4 ] || { mac_ok=0; fail "level: the level macros at -$l give status $r, not 4"; }
+  else mac_ok=0; fail "level: the macro fixture does not compile at -$l"; fi
+done
+"$cc" -O2 -D__OPTIMIZE__ "$lv/mac.c" -o "$lv/mac-d" && { timeout 60 "$lv/mac-d"; r=$?; [ $r = 5 ]; } || { mac_ok=0; fail "level: -D__OPTIMIZE__ does not override the default"; }
+[ $mac_ok = 1 ] && pass "level: __OPTIMIZE__ and __OPTIMIZE_SIZE__ undefined and __NO_INLINE__ defined at every level (-O0 … -Og), and -D overrides"
 lv_link() {  # NAME OUT ARGS...: the link of ARGS is checked (the check runs) and its program exits 0
   local name=$1 o=$2; shift 2
   if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
@@ -959,14 +963,20 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   Recordless images (the unit notes removed): the explicit levels alone.
-  for app in app01 app10; do objcopy --remove-section=.note.vcc.unit "$lv/$app" "$lv/$app-n" || fail "level: objcopy of $app"; done
-  if readelf -SW "$lv/app01-n" | grep -q "vcc\.unit"; then fail "level: the notes were not removed"; fi
+  for app in app01 app10; do
+    if objcopy --remove-section=.note.vcc.unit "$lv/$app" "$lv/$app-n" && readelf -SW "$lv/$app-n" > "$lv/$app-n.sec" \
+       && grep -q "\.text" "$lv/$app-n.sec" && ! grep -q "vcc\.unit" "$lv/$app-n.sec"; then :
+    else fail "level: the unit notes of $app are not removed (or its sections not read)"; fi
+  done
   check_lv "a recordless image of a at -O0 and b at -O1 checks with -O0 a.c -O1 b.c" ok "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
   check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   check_lv "b at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
-  check_lv "-O selects -O1 for a --c-unit" ok "$lv/app10-n" -O --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  check_lv "no level before the first --c-unit is -O0" ok "$lv/app01-n" --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  for l in O O1 O2 O3 Os Og; do
+    check_lv "-$l before a --c-unit compiled at -O1 checks it" ok "$lv/app10-n" -$l --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  done
   "$cc" --check-image="$lv/app01" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }

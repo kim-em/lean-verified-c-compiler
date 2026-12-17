@@ -208,6 +208,25 @@ if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O
    && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
   pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
+# Every spelling records its own level (the writer's, and the note's, which
+# the check compares): -O is O1, the last level given wins.
+lvok=1
+for sp in "-O0:O0" "-O:O1" "-O1:O1" "-O2:O2" "-O3:O3" "-Os:Os" "-Og:Og" "-O1 -O0:O0" "-O0 -O3:O3"; do
+  flags=${sp%:*}; want=${sp##*:}
+  # shellcheck disable=SC2086
+  if "$cc" $flags -c lvf.c -o lvsp.o -fvcc-ast-record=lvsp.rec > r.log 2>&1 \
+     && py 'import json, sys; assert json.load(open("lvsp.rec"))["config"]["codegen"]["optLevel"] == sys.argv[1]' "$want" \
+     && "$cc" --check-ast-record=lvsp.rec lvsp.o > k.log 2>&1; then :
+  else lvok=0; fail "record: '$flags' does not record $want ($(tail -1 r.log k.log))"; fi
+done
+[ $lvok = 1 ] && pass "record: each level spelling (-O0, -O, -O1 … -Og, the last given) records its level, and the record checks"
+# The level-independent unit: the untouched record checks, and its O0 and
+# O1 assembly agree, so only the level in the JSON differs below.
+if "$cc" --check-ast-record=lvf.rec lvf.o > k.log 2>&1 && has "matches lvf.o" < k.log \
+   && "$cc" -O0 -c lvf.c -o lvf0.o -fvcc-ast-record=lvf0rec.rec > r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvf.rec")); b = json.load(open("lvf0rec.rec")); assert a["object"]["asmSha256"] == b["object"]["asmSha256"]'; then
+  pass "check: the level-independent unit's -O1 record checks, and its -O0 and -O1 assembly agree"
+else fail "check: level-independent control ($(tail -2 r.log k.log))"; fi
 for u in lvs lvf; do py '
 import json, sys
 r = json.load(open(sys.argv[1] + ".rec")); r["config"]["codegen"]["optLevel"] = "O0"

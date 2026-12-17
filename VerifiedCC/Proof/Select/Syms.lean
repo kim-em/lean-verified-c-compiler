@@ -10,12 +10,13 @@ import VerifiedCC.IR.Cfg.Flat
 
 Selection keeps each unit's globals and declarations and each function's
 name, so the `Mx` semantics of `selUnits O gs` (unit `u` selected with
-its own optional rules `O u`; `gs.map (selectWith opt)` when every unit
-has the same rules) finds the same functions
-(`findDef_select`, `findByAddr_select`), the same function symbol at an
-address (`symAt_select`), and the same read-only bytes
-(`readOnly_select`) and the same writable bytes (`writable_select`) as
-the flat semantics of `gs`.
+its own optional rules `O u`) finds the same functions
+(`findDef_selUnits`, `findByAddr_selUnits`), the same function symbol at
+an address (`symAt_selUnits`), and the same read-only bytes
+(`readOnly_selUnits`) and the same writable bytes (`writable_selUnits`)
+as the flat semantics of `gs`. The `*_select` lemmas (`findDef_select`
+and the others) are their corollaries for `gs.map (selectWith opt)`, one
+list of rules for every unit (`selUnits_const`).
 
 Owner: lane D.
 -/

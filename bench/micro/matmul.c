@@ -11,14 +11,15 @@ void print_ulong(unsigned long v) {
   putchar('\n');
 }
 
-/* Int arrays (one-dimensional, indexed by hand) and a triple loop. */
+/* Int arrays (one-dimensional, indexed by hand) and a triple loop. b's
+   rows differ (i / N), so a lost row index changes the checksum. */
 #define N 200
 int a[N * N];
 int b[N * N];
 int c[N * N];
 
 int main(void) {
-  for (int i = 0; i < N * N; i = i + 1) { a[i] = i % 7 - 3; b[i] = i % 5 - 2; }
+  for (int i = 0; i < N * N; i = i + 1) { a[i] = i % 7 - 3; b[i] = (i % 5 + i / N) % 9 - 4; }
   for (int i = 0; i < N; i = i + 1)
     for (int j = 0; j < N; j = j + 1) {
       int s = 0;
