@@ -22,7 +22,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 
 namespace SliceCheck
@@ -142,7 +142,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
         QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
       ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩⟩ := h
   refine ⟨?_, ?_, ?_⟩
   · simp only [checkFunType, rej_append, isEmpty_append] at hft
     obtain ⟨⟨⟨-, hv⟩, -⟩, -⟩ := hft
@@ -211,6 +211,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
        simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
+  | void => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :

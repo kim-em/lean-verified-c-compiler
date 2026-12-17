@@ -31,7 +31,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit
 
-open CFrontend CFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 
 /-! ### `Names` gives the checker's name conditions -/
@@ -394,6 +394,7 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isE
              simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
+        | void => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 

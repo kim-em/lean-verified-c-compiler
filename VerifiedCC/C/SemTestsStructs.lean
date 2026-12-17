@@ -41,7 +41,7 @@ with an incomplete structure at entry 1 and
 
 namespace VerifiedCC.C.SemTestsStructs
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 
 def charTy : QualType := .mk (.int .char) {} none

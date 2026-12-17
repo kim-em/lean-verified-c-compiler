@@ -59,7 +59,7 @@ the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).
 
 The source predicates of the totality premise (`Accepted`) are the
-frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice`
+frontend's `WellTyped` (`LeanCFrontend.Check.WellTyped`), `InSlice`
 (row 1), `Bounds` (row 2) and `Names` (row 2a): `Main.TotalWTStatement`,
 proved (`Main.compile_total_wt`; docs/TRUST.md, *Totality against the
 frontend's `WellTyped`*), from `Main.TotalIntakeStatement`, the form for
@@ -93,3 +93,73 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 1; an internal error is reported as a bug of lean-cc, also with exit
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
+
+**Newly refused: the dependencies of an unused inline body under another
+`__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
+frontend keeps such a body as a shared-name entry
+(`sharedFunctions`), and pruning keeps it with the symbol's entry, so
+the unit stays well typed; main's frontend discarded it. These of its
+dependencies are then kept and refused when outside the slice, although
+no expression uses the other name: a string literal in it
+(`slice.string`; IntakeTests `sharedStrSrc`, `prune_shared_names`), a
+system-header `static` function it alone calls (that function's own
+refusal, `slice.type` for a `double` one), and a system-header
+`static` object it alone reads (`slice.type` for a `double` one).
+These refusals are new: main admitted the three. Lifting them means
+pruning a shared-name body no call can reach, with its dependencies,
+while keeping the unit well typed (#368).
+
+## Refusals kept for agreement with GCC
+
+* **Designated initialisers out of layout order** (`slice.init-order`,
+  `Slice.checkInitOrder`). Since lean-c-frontend 63fa194
+  (lean-c-frontend#166) a local's initialisation steps come in
+  initialiser-list order (C17 6.7.9p19), and the semantics writes in step
+  order. The pinned GCC 11's order at `-O0` can differ
+  (`tests/intake/reject/init-order.c`: GCC's `a[0]` is 9, list order's
+  1; `init-order-struct.c`: GCC calls `h` before `g`). C17 orders the
+  initialisations by the list (6.7.9p19) and leaves the evaluations of
+  the initialiser expressions indeterminately sequenced with each other
+  (6.7.9p23). Where the choice
+  is open the pinned GCC is authoritative (decision 43,
+  `docs/TOOLCHAIN.md`), so the intake
+  refuses, by a conservative test, not a check of an observable
+  difference, a list where some value may read or modify memory
+  (`Slice.Expr.initPure`), and either the stores are out of layout order
+  (`layoutDescentAt?`) or such a value names the object and there is a
+  zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
+  is refused though `n` is an ordinary local independent of `p`, and no
+  observation changes.
+  Lifting the refusal means the semantics adopting the pinned GCC's order for
+  these initialisers, and the intake rule then going.
+* **An initialiser that names the object it initialises, in a store
+  after the first elaborated step** (`slice.init-order`,
+  `Slice.checkHoisted`; the first step may be an implicit zero, so
+  `int a[2] = { [1] = a[0] };` hoists its only explicit initialiser, and
+  a GNU range's one written value gives several stores). The frontend
+  evaluates such a value into a temporary before every store of the
+  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11's order
+  among the stores can differ (`tests/intake/reject/init-hoisted.c`:
+  GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
+  GCC reads `a[0]` after its store, the frontend's order before it). The
+  hoisting also puts the value before the initialisers before it: in
+  `struct S { int x; int *p; } s = {first(), &s.x + 32};` the
+  out-of-bounds addition comes before `first()`, which GCC calls first
+  (if it traps, GCC's execution is defined). So the intake refuses such a
+  value unless it is an address whose evaluation cannot be undefined
+  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
+  index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
+  up to one past the end (6.5.3.2p3); a converted index only when the
+  constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
+  keep (6.3.1.3p1),
+  so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
+  and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
+  This refuses programs main admitted before the frontend hoisted
+  (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
+  after the store of 1, and the trap example). Lifting it needs the frontend to keep the value
+  in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
+  semantics to give GCC's order (#368).
+  A C local named `__initv` that shadows another, which the frontend
+  renames `__initv.N`, the temporaries' form, is refused with it
+  (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
+  not pass for a temporary's; the identifier is reserved (C17 7.1.3).

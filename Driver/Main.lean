@@ -8,7 +8,7 @@ import Driver.Frontend
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
-import VerifiedCC
+import Driver.AstRecord
 
 /-!
 # `lean-cc`, the compiler driver
@@ -86,21 +86,30 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
-    IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) (macroMaps : List String := []) :
+    IO Intake := do
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSliceFull fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
   | .error e => die e
 
 /-- A C unit compiled in this invocation, or recompiled from the record
 of an object being linked (docs/DRIVER.md, *Checking separate links*):
 its source, its program, the compiled unit and its record's descriptor
-(`UnitRecord.Record.encode`), for the linked-image check after the link. -/
+(`UnitRecord.Record.encode`), for the linked-image check after the link;
+of a unit compiled here, also its intake and printed assembly, for its
+AST record (`-fvcc-ast-record=`). -/
 structure Compiled where
   path : String
-  prog : CFrontend.Ast.Program
+  prog : LeanCFrontend.Ast.Program
   obj : Backend.X64.Obj
   record : String
+  intake : Option Intake := none
+  asm : String := ""
+  /-- The profile it was compiled under (`Codegen.profile`). -/
+  profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
+  /-- The effective PIE level it was compiled at (`Options.pieLevel`, or
+  its unit record's); its code model is `CUnit.codeModelOf` of it. -/
+  pie : Nat
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -112,7 +121,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -122,14 +131,18 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+    let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+    let p := ik.unit
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile o.pieLevel p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
-      units.modify (·.push { path := i.path, prog := p, obj, record := r })
+      -- The intake and the assembly are kept only for an AST record.
+      let rec_ := o.astRecord.isSome
+      units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
+                             asm := if rec_ then asm else "", profile := settings.profile, pie := o.pieLevel })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -147,7 +160,7 @@ def checkDepEnv : IO Unit := do
 
 /-- Issue #19: a file-name map the frontend's preprocessor does not
 apply, which C input refuses (`cPreflight`, and before the code-model
-probes). -/
+probe). -/
 def macroMapRefusal? (o : Options) : Option String :=
   (macroPrefixMaps o.codegen.prefixMaps).head?.map fun m =>
     s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
@@ -156,7 +169,7 @@ def macroMapRefusal? (o : Options) : Option String :=
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
 (`frontendOptions`), and C from standard input. -/
-def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit := do
+def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Unit := do
   let cs := o.inputs.filter (·.lang == .c)
   if cs.isEmpty then return
   if let .error e := fo then die e
@@ -173,36 +186,220 @@ def fileStamp (path : String) : IO (Option String) := do
   let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i:%s:%y", "--", path] }
   return if out.exitCode == 0 then some out.stdout else none
 
-/-- The files the replay of the record `r` reads (`CUnit.compileRecorded`):
-the source and the headers its preprocessing reads, as the frontend's own
-preprocessing command lists them (`CUnit.replayDeps`, with the record's
-options validated first), read from the driver's directory, each one a
-file there is; or why they cannot be had (the record's options are not ones the frontend takes, its
-preprocessing fails), when the replay cannot run either. -/
-def recordedReads (r : UnitRecord.Record) : IO (Except String (List String)) := do
-  match ← CUnit.replayDeps mkTempDir r with
-  | .error e => return .error e
-  | .ok deps =>
-    let fs := (CUnit.underCwd r.cwd r.path :: (makePrereqs deps).map (CUnit.underCwd r.cwd)).eraseDups
-    -- Each must be a file there is (PR 61's fourth review): a name the
-    -- dependency output spells otherwise is not one the alias checks
-    -- could compare.
-    for f in fs do
-      unless ← System.FilePath.pathExists f do
-        return .error s!"its preprocessing reads '{f}', which is no file the driver can find (a name the dependency output cannot spell), so it cannot be checked not to be a write of this build; not supported"
-    return .ok fs
+/-- Why `-fvcc-ast-record=FILE` cannot be given with the options `o`, if
+it cannot: it records one unit compiled to an object, so it needs `-c`
+of exactly one C file with `-o` naming the object, and it refuses the
+options that would make the invocation write other outputs or none
+(`-###`, `-fsyntax-only`, dependency files, the preprocessor-output
+options `-H`, `-P`, `-C`, `-CC`, `-d…`, `-save-temps`, the time report,
+queries). docs/LVCC-COMPILE.md, *The invocation*. -/
+def astRecordRefusal? (o : Options) : Option String := do
+  let f ← o.astRecord
+  let no (why : String) : Option String := some s!"lean-cc: -fvcc-ast-record={f}: {why}"
+  if f.isEmpty || f == "-" then no "the record needs a file name" else
+  if o.mode != .compile then no "only with -c (the record names an object)" else
+  match o.inputs.toList with
+  | [i] =>
+    if i.lang != .c || i.path == "-" then no s!"{i.path}: the input must be a C file" else
+    if o.output.isNone || o.output == some "-" || o.output == some "" then no "the object must be named with -o" else
+    if o.dryRun then no "not supported with -### (nothing is compiled)" else
+    if o.syntaxOnly then no "not supported with -fsyntax-only" else
+    if !o.queries.isEmpty then no "not supported with an informational query" else
+    if o.depsOnly || !o.depArgs.isEmpty then no "not supported with dependency output (-M…)" else
+    if !o.cppOutArgs.isEmpty then no s!"not supported with preprocessor output options ({" ".intercalate o.cppOutArgs.toList})" else
+    if o.saveTemps.isSome then no "not supported with -save-temps" else
+    if o.timeReport.isSome then no "not supported with --time-report" else none
+  | _ => no "only with exactly one input, a C file"
+
+/-- The real path `p` would have once its missing directories are made:
+its components resolved left to right, each existing prefix by its real
+path (so symbolic links are followed), `..` as the parent of what is
+resolved so far, and empty and `.` components dropped. Two spellings of
+a directory not yet made (`a/missing/../b`, `a/b/`) compare equal. -/
+def resolveProspective (p : String) : IO String := do
+  let real (q : String) : IO (Option String) := do
+    try pure (some (← IO.FS.realPath (System.FilePath.mk q)).toString) catch _ => pure none
+  let start ← if p.startsWith "/" then pure "/" else pure ((← real ".").getD ".")
+  let mut cur := start
+  for c in p.splitOn "/" do
+    if c == "" || c == "." then continue
+    if c == ".." then
+      cur := ((System.FilePath.mk cur).parent.map (·.toString)).getD "/"
+      if cur.isEmpty then cur := "/"
+    else
+      let next := (System.FilePath.mk cur / c).toString
+      cur := (← real next).getD next
+  return cur
+
+/-- The file `p` names, by its directory's real path (resolved in this
+process, so that `/proc/self/…` is this process's) and its last
+component, if it can name a regular file to be written now: not ending
+with `/`, `.` or `..`, its directory existing (no output is written into
+a directory that does not exist: the assembler and the record's
+publication both need it), and not an existing entry of another type
+(a directory, a symbolic link or a device, which `astRecordDestRefusal?`
+refuses with its own diagnostic). For comparing the record and the
+object (#378's seventh to ninth reviews). -/
+def writableFile (p : String) : IO (Option String) := do
+  let fp := System.FilePath.mk p
+  let some base := fp.fileName | return none
+  if p.endsWith "/" || base == "." || base == ".." then return none
+  -- Absent (`ENOENT`) or a regular file; any other answer (a name too
+  -- long, say) is no name to compare (#378's tenth review).
+  match ← fp.symlinkMetadata.toBaseIO with
+  | .ok m => if m.type != .file then return none
+  | .error (.noFileOrDirectory ..) => pure ()
+  | .error _ => return none
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  match ← (IO.FS.realPath (System.FilePath.mk dir)).toBaseIO with
+  | .ok r => if (← r.isDir) then return some (r / base).toString else return none
+  | .error _ => return none
+
+/-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
+object, or the record) cannot be written, if it cannot: it must be absent
+or a regular file, not a symbolic link or a device (`-o /dev/null` would
+leave a record of no object); and an existing record destination must
+begin with the record prefix (`{"format":"vcc-ast-record"`, `AstRecord.formatName`), so that a
+record replaces only a file with the record prefix (a truncated record
+with it too). An earlier record the
+frontend read (an `#embed` of it) passes this test; `writeAstRecord`'s
+check of `Intake.reads` keeps it. -/
+def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
+  -- Not in the directory the frontend's preprocessor probe manages its
+  -- own headers in (`LeanCFrontend.Headers.directory`: under `$XDG_CACHE_HOME`,
+  -- or `$HOME/.cache`, `cfrontend/`), made before the compile if absent: a
+  -- header it writes there could replace a record, and a record there
+  -- could replace one of its headers.
+  if isRecord then if let .ok hd ← LeanCFrontend.Headers.directory then
+    let parent := ((System.FilePath.mk f).parent.map (·.toString)).getD ""
+    let parent := if parent.isEmpty then "." else parent
+    if (← resolveProspective parent) == (← resolveProspective hd.toString) then
+        return some s!"lean-cc: -fvcc-ast-record={f}: the file is in the directory the frontend writes its own headers into ({hd}); a record is not written there"
+  let some md ← (try some <$> (System.FilePath.mk f).symlinkMetadata catch _ => pure none) | return none
+  if md.type != .file then
+    return some s!"lean-cc: -fvcc-ast-record: '{f}' exists and is not a regular file (a symbolic link, a directory or a device); the object and the record must be regular files"
+  if isRecord then
+    -- Exactly the prefix's bytes, compared as bytes.
+    let pre := ("{\"format\":\"" ++ AstRecord.formatName ++ "\"").toUTF8
+    let h ← IO.FS.withFile f .read fun h => h.read pre.size.toUSize
+    unless h == pre do
+      return some s!"lean-cc: -fvcc-ast-record={f}: the file exists and is not an AST record; it is not replaced"
+  return none
+
+/-- Publish the record `text` at `f` (`writeAstRecord`), as
+`Staging.publish` publishes a checked image: in `f`'s directory (by its
+real path) a private directory is made under a fresh name (`mkdir -m
+0700`), the record written to a new file in it
+(`.writeNew`) through that one handle and flushed (an error writing or
+flushing refuses), synchronised (`sync FILE`, which must succeed) and
+read back exactly, the destination checked again
+(`astRecordDestRefusal?`), and the file renamed over `f`; then the
+directory is removed. The record is a new file, as GNU ld's output is: its mode is
+that of a file created there (the umask, or the directory's default
+access control list), whatever an existing `f`'s. On a failure what was
+made is removed and the compile fails. (No check of the directory for
+other users, as for a checked link's output: docs/DRIVER.md, *The threat
+model*.) -/
+def publishAstRecord (f text : String) : IO Unit := do
+  let fp := System.FilePath.mk f
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  let dir ← match ← (IO.FS.realPath dir).toBaseIO with
+    | .ok r => pure r.toString
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: the directory {dir} cannot be resolved: {e}"
+  let some base := fp.fileName | die s!"lean-cc: -fvcc-ast-record={f}: the name names no file"
+  let dest := (System.FilePath.mk dir / base).toString
+  let mut made : Option String := none
+  for _ in [0:64] do
+    let pd := (System.FilePath.mk dir / (← freshName)).toString
+    let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
+    if r.exitCode != 0 then
+      if (← entryInfo pd).isSome then continue
+      die s!"lean-cc: -fvcc-ast-record={f}: cannot create a private directory in {dir}: {r.stderr.trimAscii}"
+    made := some pd
+    break
+  let some pd := made | die s!"lean-cc: -fvcc-ast-record={f}: no fresh name for a private directory in {dir}"
+  let tmp := (System.FilePath.mk pd / "record").toString
+  let res : Except String Unit ← try
+      match ← (IO.FS.withFile tmp .writeNew fun h => do h.putStr text; h.flush).toBaseIO with
+      | .error e => pure (.error s!"the record cannot be written: {e}")
+      | .ok _ =>
+        -- The handle is closed, and its close status is not seen: so the
+        -- rename requires a successful synchronisation (`sync FILE`,
+        -- coreutils fsync) and an exact read-back. This narrows, without
+        -- closing in general, the case of a write error reported only at
+        -- close.
+        let s ← IO.Process.output { cmd := "sync", args := #["--", tmp] }
+        let back ← try some <$> IO.FS.readFile tmp catch _ => pure none
+        if s.exitCode != 0 then pure (.error s!"the record cannot be written: {s.stderr.trimAscii}")
+        else if back != some text then pure (.error "the record cannot be written: it reads back otherwise")
+        else
+        match ← astRecordDestRefusal? dest true with
+        | some e => pure (.error e)
+        | none =>
+          match ← (IO.FS.rename tmp dest).toBaseIO with
+          | .ok _ => pure (.ok ())
+          | .error e => pure (.error s!"{tmp} to {f}: {e}")
+    catch e => pure (.error (toString e))
+  if res matches .error _ then try IO.FS.removeFile tmp catch _ => pure ()
+  try IO.FS.removeDir pd catch _ => pure ()
+  if let .error msg := res then
+    die (if msg.startsWith "lean-cc:" then msg else s!"lean-cc: -fvcc-ast-record={f}: {msg}")
+
+/-- Write the AST record (`AstRecord.encode`) of the one unit `us` holds,
+compiled to the object `o.output`, to `f`; fail if it cannot be. -/
+def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit := do
+  let #[u] := us | die s!"lean-cc: -fvcc-ast-record={f}: the invocation compiled {us.size} units, not one"
+  let some ik := u.intake | die s!"lean-cc: -fvcc-ast-record={f}: the unit has no intake"
+  let some out := o.output | die s!"lean-cc: -fvcc-ast-record={f}: no object"
+  -- Checked again now, before reading the object and writing the record.
+  for (d, isRec) in [(out, false), (f, true)] do
+    if let some e ← astRecordDestRefusal? d isRec then die e
+  let doc ← match LeanCFrontend.Ast.JsonCodec.encodeChecked ik.unit with
+    | .ok d => pure d
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: the unit cannot be encoded: {e}"
+  let note ← match UnitRecord.decode u.record with
+    | .ok n => pure n
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  -- No file the frontend's preprocessor read (an `#embed` of an earlier
+  -- record, say) is replaced; with the host preprocessor, which does not
+  -- report its reads, an existing record is not replaced at all.
+  if ← System.FilePath.pathExists f then
+    match ik.reads with
+    | none => die s!"lean-cc: -fvcc-ast-record={f}: the file exists, and the files the host preprocessor read are not known; it is not replaced"
+    | some rs =>
+      -- Resolved in this process, so that a name such as `/dev/stdin`
+      -- means this process's file, not the `stat` child's.
+      -- A read with no real path (a pipe on standard input) is no file the
+      -- record could replace.
+      let rs ← rs.filterMapM fun (r : String) => do
+        try pure (some (← IO.FS.realPath (System.FilePath.mk r)).toString) catch _ => pure none
+      if ← isOneOf f rs then
+        die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor read its contents: an #include, #embed or __has_embed of it); it is not replaced"
+  -- The object, read once: its one unit record must be this compile's
+  -- (another build may have written `out` since), and the digests are of
+  -- these bytes.
+  let bytes ← IO.FS.readBinFile out
+  unless (UnitRecord.notesOfElf bytes).toOption == some [u.record] do
+    die s!"lean-cc: -fvcc-ast-record={f}: the object {out} is not the one this compile wrote (it changed during the build); no record is written"
+  let exe ← AstRecord.executableSha256
+  let src : AstRecord.Source := {
+    version := versionString, executableSha256 := exe, intake := ik,
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie },
+    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
+    object := bytes, asm := u.asm, note }
+  let text ← match AstRecord.encode src with
+    | .ok text => pure text
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  publishAstRecord f text
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
   if !o.queries.isEmpty then
     for q in o.queries do answerQuery versionBanner versionString o q
     return
-  -- A refusal here comes before any read is known: no time report then
-  -- (Codex round 13 on PR #155: `-o` naming the input, the report a header).
-  let known := (← ref.get).readsKnown
-  ref.modify fun t => { t with readsKnown := false }
   checkOutputNotInput o
-  ref.modify fun t => { t with readsKnown := known }
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- The frontend's options are needed only for C inputs; a mapping error
@@ -210,9 +407,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
-    -- A refusal below comes before the check's reads are known: no time
-    -- report then (`Timing.readsKnown`; Codex round 10 on PR #155).
-    ref.modify fun t => { t with readsKnown := false }
     -- As in compilation, and as GCC: standard input needs `-x`.
     if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
@@ -239,11 +433,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Issue #19: refused before the dry run too.
     if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
       die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
-    -- The files the check reads (a header too) are not known without a
-    -- second preprocessing pass, so a time report could be written over
-    -- one (Codex rounds 11 and 12 on PR #155).
-    if o.timeReport.isSome then
-      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
@@ -265,12 +454,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link of them is static from the start
   -- (`freestandingLink`), which decides the libraries `-l` finds.
   let finalLink := o.mode == .link && !isPartialLink o
-  -- The files the pre-scan read are reads of the build from here on, so
-  -- a time report naming one is not written though the link is refused
-  -- next (Codex round 6 on PR 61: then `-pie` under
-  -- `-fvcc-require-image-check`; now `-static`), and none is written if the scan itself
-  -- fails (`recordScan`; Codex round 1 on PR #128).
-  let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
+  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o)
     else pure {}
   let scanned := pre.found
   if o.dryRun && uncheckedFinalLink o then
@@ -283,7 +467,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
       if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
   else if let some e := linkRefusal o (!scanned.isEmpty) then die e
-  let scannedRecs := scanned.map (·.record)
+  let scannedRecs := scanned
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C
   -- library flags and no linked-image check (`isPartialLink`).
@@ -298,9 +482,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- The map of a checked link, which says which inputs ld included (PR
   -- 61's first review): always one in a private directory, given last
   -- (ld writes the last `-Map` only), and copied to the user's map file
-  -- only after every check has passed, so that the user's map cannot
-  -- replace a file the check reads before the check knows it (PR 61's
-  -- third review: a header of an archive member). A map on standard
+  -- only after every check has passed (PR 61's third review). A map on standard
   -- output replaces the file (GNU ld), so it cannot be read.
   let ld := ldArgs o.items
   let userMap := (ld.filterMap fun a => match a with
@@ -319,36 +501,25 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- What compiling C is known to refuse, refused before the startup
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
-  -- Before the alias checks, so a refusal here writes no time report
-  -- (`Timing.readsKnown`; Codex round 9 on PR #155: `--time-report=x.c`
-  -- over the source refused for a prefix map).
-  if free then
-    let known := (← ref.get).readsKnown
-    ref.modify fun t => { t with readsKnown := false }
-    cPreflight o fo
-    ref.modify fun t => { t with readsKnown := known }
-  let mapDir ← if readsMap then some <$> mkTempDir else pure none
+  if free then cPreflight o fo
+  -- ld (2.40 and later) reads a `%` in a map's name as the output's
+  -- name, so the private map's directory has none: in `/tmp` if
+  -- `TMPDIR`'s path has one (#378's seventeenth review).
+  let mapDir ← if readsMap then do
+      let d ← mkTempDir
+      if d.contains '%' then
+        IO.FS.removeDir d
+        some <$> mkTempDir (tmpdir := some "/tmp")
+      else pure (some d)
+    else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
-  -- Where the user's map goes (ld writes a map given a directory into
-  -- it, named after the output): a write of the build, checked as the
-  -- others are (`build`'s `deferred`).
-  let userMapDest ← match userMap, mapFile with
-    | some um, some _ =>
-      if um.endsWith "/" || (← System.FilePath.isDir um) then
-        pure (some (System.FilePath.mk um / (((System.FilePath.mk (o.output.getD "a.out")).fileName.getD "a.out") ++ ".map")).toString)
-      else pure (some um)
-    | _, _ => pure none
-  -- Archive members' headers are known only after the link: an output of
-  -- the build that exists already and is written before then (a
-  -- dependency file, -save-temps' files) cannot be checked against them
-  -- before it is written, so it is refused when the link may include
-  -- such members (PR 61's third review). The user's map is deferred, and
-  -- the time report is written last, against everything found read.
-  let memberRecords := exe && unchecked.isNone && scanned.any (·.member)
-  let auxWrites (ws : List String) : IO Unit := do
-    if memberRecords then
-      for w in ws do
-        die s!"lean-cc: '{w}' exists already and this build writes it before its link, which may include archive members of lean-cc units whose headers are known only after it runs, so it cannot be checked not to be one of them; not supported (remove '{w}' first, or link without those archive members' records)"
+  -- Where the driver copies the private map to, for a link whose map it
+  -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
+  -- reads the map (`readsMap`), and it refuses a map named by a
+  -- directory (`checkStagedLink`); a link whose map the driver does not
+  -- read passes `-Map` to ld, which writes it itself (#378's sixth to
+  -- eleventh reviews).
+  let userMapDest := if mapFile.isSome then userMap else none
   -- A link that is not staged writes its output in place: its records are
   -- read only if this link produced it (PR 61's first review: a linker
   -- query such as `-Wl,--version` writes nothing, and an existing output
@@ -374,54 +545,19 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     let o := match mapDir with
       | some d => { o with items := o.items ++ #[.arg "-Xlinker", .arg ("-Map=" ++ d ++ "/link.map")] }
       | none => o
-    -- The sources and headers the check recompiles from the records are
-    -- read by this build: no write may be one of them (PR 61's first
-    -- review). Before the link, those of the objects it names, which it
-    -- always includes: their records' options validated (`recordedReads`;
-    -- a record whose options the frontend does not take refuses the
-    -- link), and of archive members, which it may not include, the
-    -- recorded sources only, with nothing run for them (their headers are
-    -- checked after the link, for the members it included; PR 61's
-    -- second review). A link outside the check's scope replays nothing.
-    -- And every file the pre-scan read as an input (a library `-l`
-    -- found, a thin archive's member; PR 61's fifth review), compared by
-    -- file identity as the others are (`refuseOverwrites`).
-    let replayReads : IO (List String) := do
-      if unchecked.isSome then return pre.files
-      let mut fs : List String := pre.files
-      for f in scanned.eraseDups do
-        match UnitRecord.decode f.record with
-        | .error e => if !f.member then die s!"lean-cc: {e}"
-        | .ok d =>
-          -- Each file found read is kept at once (PR 61's fourth review),
-          -- though a later probe fails (the time report is not written
-          -- then either, `Timing.readsKnown`).
-          if f.member then
-            fs := fs ++ [CUnit.underCwd d.cwd d.path]
-            ref.modify fun t => { t with reads := t.reads.push (CUnit.underCwd d.cwd d.path) }
-          else match ← recordedReads d with
-            | .ok rs =>
-              fs := fs ++ rs
-              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-            | .error e => die s!"lean-cc: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
-      return fs
     -- The executable is linked to a staging path and published only after
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
       (stage := staged)
-      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
-      -- The members' headers are found only after the link: until then
-      -- the reads are not all known (PR 61's fifth review).
-      (readsAfterLink := memberRecords)
       -- Every check passed: the user's map is copied out, before the
       -- output is published (PR 61's fourth review: a map that cannot be
       -- written leaves an existing output as it was).
       (beforePublish := do
         if let (some dest, some mf) := (userMapDest, mapFile) then
           IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
-      (postLink := fun path out checkReads => do
+      (postLink := fun path out => do
         -- A linker query (`-Wl,--version`) writes no output.
         let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
           (← if staged || discard then pure none else fileStamp path)
@@ -483,22 +619,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if ← System.FilePath.isDir l then continue
           if ← UnitRecord.sharedWithRecords l then
             die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile"
-        -- The sources and headers of the archive members the link included
-        -- are read by the replay: no write of the build may be one of
-        -- them (before the link, only their sources were known).
-        ref.modify fun t => { t with readsKnown := false }
-        let mut memberReads : List String := []
-        for r in extra.eraseDups do
-          unless scanned.any fun f => f.record == r && !f.member do
-            match UnitRecord.decode r with
-            | .error e => die s!"lean-cc: {out}: {e}"
-            | .ok d =>
-              match ← recordedReads d with
-              | .ok rs =>
-                memberReads := memberReads ++ rs
-                ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-              | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
-        checkReads memberReads
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
@@ -515,7 +635,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r }
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
@@ -567,6 +687,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         IO.eprintln (uncheckedNote (o.output.getD "a.out") why)
       else if uncheckedFinalLink o && scanned.isEmpty then
         IO.eprintln (uncheckedFinalNote (o.output.getD "a.out"))
+    -- The AST record, after the object it names (`astRecordRefusal?`
+    -- admitted only `-c` of one C file to a named object).
+    if let some f := o.astRecord then
+      writeAstRecord o f (← units.get)
   finally
     if let some d := startDir then IO.FS.removeDirAll d
     if let some d := mapDir then IO.FS.removeDirAll d
@@ -576,10 +700,31 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf isOneOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
+    if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      if let some e := astRecordRefusal? o then IO.eprintln e; return 1
+      if let some f := o.astRecord then
+        -- The executable's digest is read through /proc/self (Linux): without
+        -- it, refused before the compile, not after the object is written.
+        unless ← System.FilePath.pathExists "/proc/self/exe" do
+          IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+          return 1
+        -- The record and the object named alike (`writableFile`: the real
+        -- path of each one's directory, and its name): refused before anything is written, as GCC refuses an
+        -- output named as an input. Other aliases (a hard link) are not
+        -- followed (docs/DRIVER.md, *Inputs*).
+        let out := o.output.getD ""
+        let same := match ← writableFile f, ← writableFile out with
+          | some a, some b => a == b
+          | _, _ => false
+        if same then
+          IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: the record and the object (-o) name one file"; return 1
+        for (d, isRec) in [(o.output.getD "", false), (f, true)] do
+          if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1
       -- The host gcc's compile default, which lean-cc follows, read only
       -- when the invocation uses it (`Options.needsPieLevel`): for C the
       -- frontend compiles or checks without a code-model flag (#187's
@@ -589,30 +734,23 @@ def main (args : List String) : IO UInt32 := do
       -- (`hostLink`; #187's sixth review). Read in the build's `try`, so
       -- that its failure is reported in the time report too (#187's
       -- eighth review).
-      if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
-      -- The time report is written after the build, whatever its outcome:
-      -- at the output, it would change the output after a failed check
-      -- (PR 21's sixth review), so it is refused before anything runs.
-      if let some f := o.timeReport then
-        if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
-          IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
-          return 1
       try
+        -- In the build's `try`, so that a host gcc that cannot give its
+        -- version still gets the time report (#378's fourth review).
+        if o.verbose || o.dryRun then verboseBanner versionString
         -- A pure linker query with C input links no image, so it is
-        -- refused before the probes run (docs/DRIVER.md; #187's
-        -- twenty-second review); the files the build reads are not known
-        -- then, so no time report is written.
+        -- refused before the PIE probe runs (docs/DRIVER.md; #187's
+        -- twenty-second review).
         if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
             !isPartialLink o && linkerQuery o then
-          if let some e := linkRefusal o true then
-            ref.modify fun t => { t with readsKnown := false }
-            die e
+          if let some e := linkRefusal o true then die e
         -- What C input refuses (an option the frontend cannot take, a
-        -- macro prefix map) is refused before the probes, which run gcc
-        -- and need a scratch directory: the build would refuse it anyway
-        -- (an unwritable TMPDIR is then no failure of its own,
-        -- `tests/driver/flags.sh`). No reads are known then.
+        -- macro prefix map) is refused before the PIE probe, which runs
+        -- gcc: the build would refuse it anyway, so the frontend's
+        -- diagnostic is the one given, and neither the PIE probe nor any
+        -- build step runs for it (`-v`'s banner, which asks gcc for its
+        -- version, comes before).
         -- A planning refusal first, as in `build`, whose planning
         -- refusals come before its preflight (`-c -o one.o a.c b.c`; a
         -- forwarded dependency output, `compileSteps`). `-fsyntax-only`
@@ -625,44 +763,17 @@ def main (args : List String) : IO UInt32 := do
           let refusal := planErr <|> (match frontendOptions o with
             | .error r => some r
             | .ok _ => macroMapRefusal? o)
-          if let some r := refusal then
-            ref.modify fun t => { t with readsKnown := false }
-            die r
+          if let some r := refusal then die r
         let o ← if o.queries.isEmpty && o.needsPieLevel then
-            try
-              let (n, rs) ← pieLevelOf o
-              -- The headers the probes read are reads of the build
-              -- (#187's nineteenth review).
-              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-              pure { o with hostPieLevel := n, probeReads := rs.toArray }
-            catch e =>
-              -- The build's reads are not known yet (its inputs'
-              -- headers were not scanned), so the time report, which
-              -- could land on one of them, is not written (#187's ninth
-              -- and tenth reviews; `Timing.readsKnown`).
-              ref.modify fun t => { t with readsKnown := false }
-              if let some f := o.timeReport then
-                unless o.dryRun do
-                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read or was refused, so the files the build reads are not known"
-              throw e
+            pure { o with hostPieLevel := (← pieLevelOf o) }
           else pure o
         driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then
-          -- Not over a file the build was found to read (PR 61's third
-          -- review: the check refused the build for it, or would have),
-          -- nor where it aliases the output as `build` resolved it
-          -- (`timeReportAllowed`; PR #74's first review).
           unless o.dryRun do
-            if (← ref.get).readsKnown then
-              unless ← isOneOf f (← ref.get).reads.toList do
-                if ← timeReportAllowed f (← ref.get) then
-                  -- Checked again on the file opened (issue #82).
-                  let t ← ref.get
-                  if let some why ← writeTiming f args t (forbidden := t.output.toList ++ t.reads.toList) then
-                    IO.eprintln s!"lean-cc: {f}: the time report is not written: {why}"
-                else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
+            try writeTiming f args (← ref.get)
+            catch e => IO.eprintln s!"lean-cc: {f}: the time report is not written: {e}"
       return 0
   catch e =>
     IO.eprintln (toString e)

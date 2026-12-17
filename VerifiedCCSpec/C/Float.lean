@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 import X86Float.C.Basic
 import X86Float.C.Permitted
 
@@ -44,13 +44,13 @@ NaNs and infinities, which 6.3.1.4p1 does not define): `fltToInt` is
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Formats -/
 
 /-- The format of the floating type `k` on the target: `none` for a
-format the dialect has no values of (`long double`'s, which the frontend
-rejects as a value). -/
+format the dialect has no values of (`long double`'s on the default
+target, x87 extended, or binary128 on AArch64). -/
 def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
   match T.floatFormat k with
   | .binary32 => some .f32

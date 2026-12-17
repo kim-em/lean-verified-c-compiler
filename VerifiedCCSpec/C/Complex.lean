@@ -37,7 +37,7 @@ operation's result chosen among its permitted ones.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Formats -/
 

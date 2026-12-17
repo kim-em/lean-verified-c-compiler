@@ -22,7 +22,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 
 /-! ### `Except` lists -/
@@ -221,7 +221,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     obtain ⟨hlow, -⟩ := stmt_inv _ _ _ _ _ hrun
     have hs := lowS_seek (swJ_label (L := labs b.body) rfl hxl) hlow rfl
     revert hs hc'
-    cases C.seek (.label x) b.body <;> cases Lc.seek (.label l) body <;> simp [SeekR]
+    cases C.seek (.label x) b.body <;> cases Lc.seek (.label l) body <;> simp [SeekRAt]
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
     binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1

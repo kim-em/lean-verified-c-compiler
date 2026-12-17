@@ -102,6 +102,7 @@ import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
+import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame
@@ -272,6 +273,7 @@ import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.StepAtTests
+import VerifiedCC.Proof.Lower.ExprStepAtTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -396,6 +398,7 @@ import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields

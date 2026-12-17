@@ -149,8 +149,10 @@ structure Image where
   stackLo : Nat
   top : Nat
   /-- Read-only data, `[lo, hi)` for each `(lo, hi)` (milestone 3: the
-  linked image's `.rodata`, `Link.Linked.toImage`): its mapped bytes may
-  be read and never written. A single unit has none (the default). -/
+  linked image's `.rodata` hull, and, since D5 of
+  docs/design/CODE-MODELS.md, the `PT_GNU_RELRO` ranges the link keeps,
+  `Link.Linked.toImage`): `perms` admits reads of its mapped bytes and
+  refuses writes. A single unit has none (the default). -/
   readOnly : List (Nat × Nat) := []
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
@@ -186,7 +188,7 @@ def Image.SpanWritable (I : Image) (span : Std.Rco Kraken.AddressBound) : Prop :
 Execute permission is `Image.canExec`. A read of a span is permitted
 exactly when every byte of the span is mapped in `m`; a write exactly when
 every byte is mapped and none is read-only (`Image.readOnly`, the linked
-image's `.rodata`; milestone 3). The code is not mapped (`Loaded.code`,
+image's `.rodata` hull and kept `PT_GNU_RELRO` ranges; milestone 3, D5). The code is not mapped (`Loaded.code`,
 and no step maps a byte), so every read or write of a byte of the code is
 refused, as is every access touching the guard or any other unmapped byte,
 and every write touching read-only data. A step's permissions are those of

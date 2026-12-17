@@ -36,8 +36,8 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
   statement whose code has all run, followed by a statement starting
   with a call): C hands the same target state off to the statements
   (`Handoff`);
-* `codeOK`: the first statement of the code the match runs has a step
-  in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
+* `codeOK`: the first statement of the code the match runs, if any, is
+  `StOK` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
 lower, satisfy the first slice's facts (`Progress.UnitsAt`, `DefsOKAt`,
@@ -50,7 +50,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-- **The objects of the units' definitions have positive sizes** (a fact
@@ -257,9 +257,10 @@ structure ExprFacts where
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
-  /-- The first statement of the code an expression match runs has a
-  step in `Lc` (`CodeOK`: an `exit` leaves an enclosing construct, a
-  `scope`'s slots are declared), for the target's progress. -/
+  /-- The first statement of the code an expression match runs, if
+  any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
+  `scope`'s slots are declared), for the target's progress
+  (`rel_progress`). -/
   codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the

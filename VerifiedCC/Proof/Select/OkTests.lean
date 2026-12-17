@@ -90,9 +90,9 @@ theorem mx_flt_decl_refused :
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit L L) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit D L) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit L D) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit D D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isNone
 
 end VerifiedCC.Proof.Select.OkTests

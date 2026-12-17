@@ -9,7 +9,7 @@ regression tests must catch. `scripts/mutation-check.sh` does this.
 The mutations change trusted code only (`trusted` in
 `scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
 semantics, the intake's checks, the x86-64 model, linking and the open
-loader assumption), the pinned frontend it includes (`CFrontend`), and the
+loader assumption), the pinned frontend it includes (`LeanCFrontend`), and the
 linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
 `LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
 specification*). For that code the regression tests are the only check
@@ -1910,7 +1910,7 @@ assignment clause.
 |---|---|---|---|---|
 | `m4a-bool-in` | Frontend/Slice | intKindOk: `_Bool` out of the slice (since lane A2, which made `_Bool` an intake type) | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
 | `m4a-int128-in` | Frontend/Slice | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
-| `m4a-ptrconv-ints` | Frontend/Slice | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
+| `m4a-ptrconv-ints` | Frontend/Slice | checkConv: pointerToPointer between integer types (anchored on `ptrToPtrConv` since void *) | tests/lean/IntsTests `int_conversions` | not measured |
 | `m4a-data-16` | Frontend/Slice | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
 | `m4a-const-range` | Frontend/Typed | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
 | `m4a-arith-kind` | Frontend/Typed | arithOk: any arithmetic kind | tests/lean/IntsTests `arith_kind` | the Lower proofs (not measured) |
@@ -1948,15 +1948,15 @@ breaks `Linearise.correct`.
 
 A `switch` on a missing value, the blocks `switchV` enters, the
 frontend's conversion of `case` values and its duplicate check (mutated
-in the scratch copy's CFrontend package, which the check does not
+in the scratch copy's LeanCFrontend package, which the check does not
 change).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
 | `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |
-| `m4-fe-case-noconv` | CFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
-| `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
+| `m4-fe-case-noconv` | LeanCFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
+| `m4-fe-case-nodup` | LeanCFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
 
 ## Issue 55 (`switch` from its statement, placed jumps)
 
@@ -2495,7 +2495,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
 | `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
 | `m4v-param-read-vol` | C/Step | paramRead: the bound value is read through a volatile lvalue (an extra read event) | C/SemTestsVolatile `vol_param_entry` | not measured |
-| `m4v-fe-discard` | CFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
+| `m4v-fe-discard` | LeanCFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
 | `m4v-ptr-expose-init` | C/Step | Step.initVol: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_init_private` | not measured |
 | `m4v-ptr-expose-load` | C/Step | VolStep.load: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_load_private` | not measured |
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
@@ -3000,7 +3000,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
-## The CFrontend repin (lean-c-frontend's current AST)
+## The CFrontend repin, before 521a0a90 (lean-c-frontend's AST then)
 
 The repin binds the frontend's new fields in every rule and refuses its
 new nodes at intake. The new premises of the semantics, and the intake's
@@ -4051,7 +4051,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
 | `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
 | `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
-| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a vlaSizeof, vmPtrAdd or vmPtrDiff node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
 | `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
 | `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
@@ -4087,17 +4087,13 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
-| `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
-| `vla-atomic-vmsized` | Frontend/Slice | ExprNode.vmAtomicPtrAdd: a fixed-stride atomic pointer addition with a variably modified pointee is refused as slice.vla | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
-| `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
 | `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-early-sizeof-src` | C/EvalOrder | nodeEarlyOk: an unevaluated vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
-| `vla-rmw-call-builtin` | Frontend/Slice | ExprNode.isCall: a builtin (sequenced as a call) does not count as a call | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
-| `vla-rmw-effect-refused` | Frontend/Slice | Slice: the frontend's `p = p + e` for a VLA pointer is not refused when `e` may have a side effect | tests/lean/IntakeTests `vm_rmw_effect_rejected` | not measured |
+| `vla-early-stride-held` | C/Expr | RExpr.earlyOk: a VLA compound assignment's element-size source is not checked while a read is held | VerifiedCC/C/SemTestsVla `vm_compound_held_early_stride` | not measured |
 | `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
 | `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
@@ -4133,6 +4129,29 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
+| `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
+| `vla-boundexpr-val-fp` | C/Expr | Red.vlaBoundR: the node's value drops the size's accesses | VerifiedCC/C/SemTestsVla `vla_bound_expr_value` | not measured |
+| `vla-compound-stride` | C/Expr | Red.vmCompoundStride: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
+| `vla-incdec-stride` | C/Expr | Red.vmIncDecStride: the lvalue is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
+| `vla-vm-ptr-compound-value` | C/Expr | Red.vmPtrCompound: the value of p += n is the pointer read, not the one stored | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add` | not measured |
+| `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
+| `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
+| `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
+| `s1-range-hoisted` | Frontend/Slice | Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values | tests/lean/IntakeTests `range_hoisted_accepted` | not measured |
+| `vla-vm-ptr-compound-nc` | C/Expr | Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add_conflict` | not measured |
+| `vla-accessed-vm-compound` | C/Expr | accessed: a completed += on a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_vol_obj_ub` | not measured |
+| `vla-accessed-vm-held` | C/Expr | accessed: a completed += on a pointer to a VLA with its read held accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_held_vol_obj_ub` | not measured |
+| `vla-accessed-vm-incdec` | C/Expr | accessed: a completed ++ of a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_incdec_vol_obj_ub` | not measured |
+| `vla-compoundlhs-vm` | C/EvalOrder | compoundLhs: += on a pointer to a VLA has no early read | VerifiedCC/C/SemTestsVolRMW `vm_rmw_early_read` | not measured |
+| `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
+| `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
+| `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
 
 ## Milestone 6, PR 2 (PIEs)
 
@@ -4870,6 +4889,95 @@ their named tests.
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
 
+### The lean-c-frontend 521a0a90 repin
+
+The frontend now gives an initialiser's steps in list order
+(lean-c-frontend#166), where the pinned GCC uses layout order in these
+examples (decision 43), so `Slice.checkInitOrder` sorts the stores into layout order
+(`layoutStores`, by `pathLayoutLE`) before looking for a descent. On a
+list with no hoisted value it refuses exactly what it refused before. It
+no longer keeps `init-hoisted.c` refused on its own: `Slice.checkHoisted`
+does (below). `s1-init-order-no-sort`,
+`s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
+`init_order_list_steps`, and `s1-init-order` and
+`s1-init-order-adjacent` (hunks unchanged) were run again
+(`s1-init-order-pure` got a new hunk in round 2, below). The frontend
+evaluates a value that names the object, in a store after the first
+elaborated step (which may be an implicit zero), into a
+temporary before the object's stores (`hoistSelfReads`), so
+`Slice.checkHoisted` refuses such a value unless it is an address whose
+evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
+were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
+in round 6, killed by `hoisted_unsafe_rejected`. Round 7: `&a[k]` is
+accepted up to one past the end, as `a + k` is (6.5.3.2p3), and a
+converted index only when the constant is in 0..127, which the conversions
+`constIdx?` follows (not one to `_Bool`) keep (6.3.1.3p1;
+`(unsigned int)(signed char)255` is refused): `s1-hoisted-idx-conv` and
+`s1-hoisted-addr-one-past` were added, killed by
+`hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
+type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
+was added. Codex round 2: `layoutStores` is a natural merge sort
+(`storeRuns`, `mergeStores`), so `s1-init-order-no-sort` got a new hunk
+and `s1-store-runs` and `s1-merge-stable` were added; the read of a
+hoisted temporary counts as the value it stands for (`Expr.initPure`):
+`s1-init-pure-hoisted`, `s1-hoisted-read-volatile`, and a new hunk for
+`s1-init-order-pure`; `prune` keeps the other `__asm__` names of a
+symbol with their entry: `s1-prune-shared-globals`, `-strs` and
+`-refs`; the compare-exchange with write-back has rules
+(`AtomicStep.casOkWB`, `casFail` for either): `atom-casokwb-nowb` and
+`atom-casfail-nowb` were added, and `atom-kids-cas`,
+`atom-casok-expected` and `atom-casok-expected-val` got new hunks. A reference
+through another name of a symbol `__asm__` labels share
+(`VarRef.global _ (some n)`) is refused under `slice.asm-shared`
+(`s1-asm-shared-forbidden`, `s1-asm-shared-node`,
+`s1-asm-shared-callee`), and the frontend's three new VLA nodes under
+`slice.vla` (`s1-vla-bound-expr`, `s1-vla-ptr-rmw`). The atomic nodes
+gained `buffer` (and a compare-exchange `writeBack`), and the rules of
+the C semantics match the forms with `buffer` false (the compare-exchange
+rules cover either `writeBack`, `casOk` without it and `casOkWB` with it): `atom-nodein-vol-load`,
+`atom-volredex`, `atom-volredex-store`, `atom-vol-load-addr`,
+`atom-vol-store-read`, `atom-volstore-mem` and `atom-kids-cas` got
+hunks with the `false` fields; `la-null-arr-type` and
+`la-null-fun-decay` got hunks naming the entry's own name
+(`.global s none`). Run once with `LAKE_ARTIFACT_CACHE=false -j 4`: all
+killed in their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-init-order-no-sort` | Frontend/Slice | Slice.layoutStores: the stores are kept in list order, not sorted into layout order | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-head` | Frontend/Slice | Slice.pathLayoutLE: an earlier first step does not put a path first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-store-runs` | Frontend/Slice | Slice.storeRuns: a store out of layout order continues the run | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-merge-stable` | Frontend/Slice | Slice.mergeStores: of two stores of one place, the later run's comes first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-init-pure-hoisted` | Frontend/Slice | Slice.Expr.initPure: the read of a hoisted temporary counts as a read | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-hoisted-read-volatile` | Frontend/Slice | Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_provenance` | |
+| `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: the premise that `*expected` cannot be written back is reversed (the rule then applies when the write-back can be made, not when it cannot) | C/SemTestsAtomics `cas_writeback_readonly_ub`, which proves `AtomicUBSome.casOkWBBack` of a read-only `*expected` directly | |
+| `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
+| `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
+| `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
+| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-temp-only` | Frontend/Slice | Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary (Codex round 9) | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `vlab-ptrcast` | C/Expr | ptrCast: a pointer conversion under a VLA type name's bound (`vlaBoundExpr`) is not seen | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-lvthrough` | C/Expr | lvThrough: an address under the bound is not followed | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-addrtarget` | C/Expr | addrTarget: the designator of an address under the bound is lost | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-addrobj` | C/Expr | addrObjP: a copy through the bound designates nothing (Codex round 14) | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-ptrobj` | C/Expr | ptrObj: the object a pointer under the bound designates is lost | C/SemTestsCharMember `vla_bound_ptrObj` | |
+
 ## Bit-level footprints
 
 A bit-field access's footprint is its own bits (`bfTouch`, `bfFoot`), a
@@ -5156,6 +5264,85 @@ on them.
 | `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
 | `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |
 
+## `void *` in the intake (milestone 4, decision 46)
+
+`void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the
+conversions between pointer types of the slice pass the type check
+(`Slice.ptrToPtrConv`; the guards below restrict their forms), and arithmetic on `void *` is refused
+(`Slice.checkNoVoidArith`; docs/design/SLICES.md, *`void *`*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vp-void-out` | Frontend/Slice | CType.slice?: `void *` is no slice type | tests/lean/VoidPtrTests `voidptr_types` | tests/intake/accept/voidptr.c (not measured) |
+| `vp-void-qual` | Frontend/Slice | CType.slice?: a pointer to `volatile void` is `void *` | tests/lean/VoidPtrTests `voidptr_qualified` | not measured |
+| `vp-void-const` | Frontend/Slice | CType.slice?: a pointer to `const void` is no slice type | tests/lean/VoidPtrTests `voidptr_qualified` | tests/intake/accept-libc/memcpy.c (not measured) |
+| `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only pointer types of equal pointee slice types (qualifiers erased) | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
+| `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
+| `vp-condarms-off` | Frontend/Slice | checkCondArms: the mixed-arm rejection (`slice.expr`) removed; a mixed conditional cast is then refused only where `tcIn` holds and `goodPun` fails (`slice.pun`), or by `slice.conv` (a round trip such as `((union u *)(k ? (void *)p : (void *)&g))->c` is admitted) | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
+| `vp-condarms-all` | Frontend/Slice | mixed: any two starts count as mixed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-onearm` | Frontend/Slice | startsCls: only a conditional's first arm is a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-nested` | Frontend/Slice | mixedConv: an unconverted conditional's second arm is not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-addrderef` | Frontend/Slice | mixedConv: `&*q` not looked through in array mode (element and member-base mode still follow it, through `mixedLv`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-arrmode` | Frontend/Slice | mixedConv: an index other than the literal 0 (`q[i]`) keeps `C.elemRepr` (`q[0]` keeps it anyway) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-deep` | Frontend/Slice | mixedConv: a conversion's starts are not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is judged only when an arm converts (`*(unsigned char *)(void *)((k ? g.b : &g.c) + (k ? 1 : 0))` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged even when neither arm converts (`*(k ? &g.c : q)` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-memberaddr` | Frontend/Slice | mixedStarts: a member's address not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-memberdecay` | Frontend/Slice | mixedStarts: a member array's decay not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-lvmember` | Frontend/Slice | mixedLv: a member access not followed to its structure or union | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: skipped for member accesses (neither the member base's mixed arms by `C.ptrCast` nor its `slice.pun`; `*q` is still checked) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-startsaddrderef` | Frontend/Slice | startsCls: a chain stops at `&*q` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-off` | Frontend/Slice | checkBackCast: a conversion to a stricter alignment from a pointer other than `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-void` | Frontend/Slice | checkBackCast: a conversion from `void *` to a stricter alignment refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-equal` | Frontend/Slice | checkBackCast: a conversion from a pointer other than `void *` to an equal alignment refused (`(int *)p` of an `unsigned *p`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
+| `vp-starttc-identity` | Frontend/Slice | startsTC: every start changes the type | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-starttc-chain` | Frontend/Slice | startsTC: a chain not followed past a conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-off` | Frontend/Slice | checkCondArms: the `slice.pun` check removed (the mixed-arm rejection stays, so a mixed conditional cast is still refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-member` | Frontend/Slice | goodPun: a member access through a type-changing conversion of a direct base recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-index` | Frontend/Slice | goodPun: an index on a recognised chain not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-tcin-void` | Frontend/Slice | tcIn: a conversion to `void *` is judged by `startsTC` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-tcin-arith` | Frontend/Slice | tcIn: pointer arithmetic not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin-null` | Frontend/Slice | convIn: a `void *` null pointer constant converted to another pointer type does not count | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-startsaddzero` | Frontend/Slice | startsCls: a chain stops at `q + 0` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-mixedaddzero` | Frontend/Slice | mixedStarts: `q + 0` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrrepr-assign` | C/Expr | arrRepr: an assignment not followed to its right operand (`(q = g.b)[1]` flagged) | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrrepr-chain` | C/Expr | arrRepr: a pointer conversion judged against its own operand, so `((unsigned char *)(void *)g.b)[1]` is flagged | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-keep` | C/Expr | ptrConvQualOnly: a chain is not followed past a pointer conversion | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-comma` | C/Expr | ptrConvQualOnly: a chain stops at a comma expression | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-assign` | C/Expr | ptrConvQualOnly: a chain stops at an assignment | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemrepr-assign` | C/Expr | elemRepr: an assignment is not looked through | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-cond` | C/Expr | ptrConvQualOnly: a chain stops at a conditional | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-cond-one` | C/Expr | ptrConvQualOnly: one arm of a conditional suffices | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-addrderef` | C/Expr | ptrConvQualOnly: a chain stops at `&*q` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-ptrcastbase-addrderef` | C/Expr | ptrCastBase: `&*q'` judged by `ptrCast q'`, not followed to its starts | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemreprbase-addrderef` | C/Expr | elemReprBase: the same, by `elemRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrreprbase-addrderef` | C/Expr | arrReprBase: the same, by `arrRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-addzero` | C/Expr | ptrConvQualOnly: a chain stops at `q + 0` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-ptrcastbase-addzero` | C/Expr | ptrCastBase: `q' + 0` judged by `ptrCast q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemreprbase-addzero` | C/Expr | elemReprBase: `q' + 0` judged by `elemRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrreprbase-addzero` | C/Expr | arrReprBase: `q' + 0` judged by `arrRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-base-cond` | C/Expr | elemReprBase: a conditional's arms are not followed to their starts | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+
+The `cm-*` mutations of the `pointerToPointer` arms of `ptrCast`,
+`elemRepr` and `arrRepr` (`cm-ptrcast-conv`, `cm-elemrepr-qualconv`,
+`cm-elemrepr-anyconv`, `cm-arrrepr-qualconv`, `cm-arrrepr-anyconv`) are
+anchored on the arms as they now read, with `ptrConvQualOnly` and the
+`...Base` helpers (Codex round 2 on #221); `cm-elemrepr-default` on
+`elemRepr`'s own fallback, not `elemReprBase`'s (Codex round 7).
+
 ## The ABI relation (decision 50, PR B)
 
 The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
@@ -5248,6 +5435,172 @@ test.
 | `m50-defcov-knr-atomic` | C/AbiDomain | DefCovered: a K&R parameter recorded with an atomic passed type is covered | Target/AbiTests `not_defCovered_knr_atomic` | not measured |
 | `m50-defcov-knr-promo` | C/AbiDomain | DefCovered: every K&R parameter recorded with an atomic passed type is refused | Target/AbiTests `defCovered_knr_atomic_int` | not measured |
 | `m50-defcov-valist-atomic` | C/AbiDomain | DefCovered: an atomic va_list parameter is not a va_list parameter | Target/AbiTests `not_defCovered_atomic_vaList_body` | not measured |
+
+## Foreign thread-local storage (issue #290, item 2)
+
+The reader's rules for another object's `PT_TLS` (`Elf.File.tlsErrors`),
+the `.tbss` it leaves out of the loader's view and of the address
+lookups, the thread-local symbols it leaves out (`File.definedSymbols`),
+and the check's refusal of an anchor in a thread-local section
+(`ImageCheck.place`). Killed by `Target/ElfTests.lean` (`tls_*`, `dso_handle_size`) and
+`Target/ImageTests.lean` (`place_tls`); tests/link-image.sh links gcc's
+`tests/link-image/tls.c` with addr-data's units, as a PIE and not, and
+checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
+`elf-tbss-image` and `elf-tbss-nobits` make the check refuse what it
+should accept (a `.tbss` sharing addresses with the next section, as
+`ld` lays it out); so does `elf-tls-empty-meets`, for an empty
+initialization image at an address inside an ordinary `.data`. By
+review of the PR: the first added `elf-tls-empty-meets` to
+`elf-tls-sec-align`; the second `elf-tls-zero`, `elf-tls-sec-pow2` and
+`elf-tbss-dso`; the third `elf-tls-meta-empty` and `elf-tls-sym-section`
+(and `elf-tls-vaddr-align`, which the fourth replaced by
+`elf-tls-offset`); the fourth `elf-sec-align-parse`; the fifth and sixth
+`elf-tls-interp`, `elf-tls-sec-offset` and `elf-tls-sym-reserved`; the
+eighth `elf-tls-sym-abs` and `elf-tls-sym-object`; the ninth
+`elf-tls-dynsym-object` and `elf-tls-readaddr`; the tenth the rows from
+`elf-tls-sec-type` to `elf-tls-dynsym-section`, and `elf-tbss-dso`'s
+hunk became the thread-local sections'; the eleventh split
+`elf-tls-file-tables` (now the section-header table's) into
+`elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`;
+the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
+`elf-tls-mapped-once` to `elf-tls-align-zero`; the thirteenth `elf-tls-bound`,
+`elf-tls-bound-value`, `elf-tls-bound-view` and `elf-tls-dynsym-tls-scan`; the fifteenth
+`elf-tls-bound-start-value`; the seventeenth `elf-tls-tdata-start` and
+`elf-tls-tdata-start-value`; the eighteenth `elf-tls-array-bound`,
+`elf-tls-array-bound-value` and `elf-tls-sym-empty`; the nineteenth
+`elf-tls-bound-dyn` and `elf-tls-bound-dynview`; the twentieth
+`elf-tls-bound-dynscan`; the twenty-first `elf-tls-end-marker`,
+`elf-tls-end-marker-value`, `elf-tls-dropped-bounds` and
+`elf-tls-dropped-bounds-value`; the twenty-third
+`elf-tls-sym-meets-empty`; the twenty-fourth `elf-tls-empty-unmapped`; the twenty-sixth dropped
+`elf-tls-bound-value` with the exact `__stop_S` case it mutated (the
+prefix case at the section's end covers it; `elf-tls-dropped-bounds-value`). `m6-nobits-empty` and
+`m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
+exclusion in their hunks. "Elsewhere" is "not measured" where the run
+had no `--full` build. Several named tests
+assert the located diagnostic of a case another rule would also refuse
+(`tls_filesz`, cases of `tls_align`, `tls_mapped`, `tls_inside` and
+`tls_meets`): there the mutant is killed because the diagnostic
+changes, a test of the rules' precedence.
+
+| ID | File | Bug | Killed by | Elsewhere |
+|---|---|---|---|---|
+| `elf-tls-two` | Elf | File.tlsErrors: a second PT_TLS is accepted | ElfTests `tls_two` | tests/link-image.sh (not measured) |
+| `elf-tls-filesz` | Elf | File.tlsErrors: PT_TLS may have p_filesz above p_memsz | ElfTests `tls_filesz` | tests/link-image.sh (not measured) |
+| `elf-tls-align-pow2` | Elf | File.tlsErrors: PT_TLS's p_align need not be a power of two | ElfTests `tls_align` | tests/link-image.sh (not measured) |
+| `elf-tls-mapped` | Elf | File.tlsErrors: the TLS initialization image need not be the file's bytes a readable loadable segment maps there | ElfTests `tls_mapped` | tests/link-image.sh (not measured) |
+| `elf-tls-inside` | Elf | File.tlsErrors: a thread-local section with contents may lie outside the initialization image | ElfTests `tls_inside` | tests/link-image.sh (not measured) |
+| `elf-tbss-inside` | Elf | File.tlsErrors: a thread-local SHT_NOBITS section may lie outside PT_TLS's zero-filled tail | ElfTests `tls_inside` | not measured |
+| `elf-tls-nosegment` | Elf | File.tlsErrors: a thread-local section is accepted without a PT_TLS | ElfTests `tls_inside` | not measured |
+| `elf-tls-meets` | Elf | File.tlsErrors: a section that is not thread-local may meet the TLS initialization image | ElfTests `tls_meets` | tests/link-image.sh (not measured) |
+| `elf-tbss-overlap` | Elf | File.sectionOverlapErrors: a .tbss counts as taking its addresses, so the section ld places there overlaps it | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tbss-image` | Elf | File.rawSections: a .tbss is a section of the loader's view | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tls-symbols` | Elf | File.definedSymbols: a thread-local symbol's value (a TLS offset) is taken as an address | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a .tbss can be the writable section a dynamic relocation's field lies in | ElfTests `tls_tbss_relocs` | not measured |
+| `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
+| `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | not measured |
+| `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | not measured |
+| `elf-tls-align-max` | Elf | File.tlsErrors: PT_TLS's p_align may exceed 2 ^ 47 | ElfTests `tls_align` | not measured |
+| `elf-tls-size-max` | Elf | File.tlsErrors: PT_TLS's p_memsz is unbounded | ElfTests `tls_align` | not measured |
+| `elf-tls-meta` | Elf | File.tlsErrors: the TLS initialization image may meet the loader's metadata | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | not measured |
+| `elf-tls-zero` | Elf | File.tlsErrors: a nonempty TLS initialization image may be at address 0 | ElfTests `tls_align` | not measured |
+| `elf-tls-sec-pow2` | Elf | File.tlsErrors: a thread-local section's sh_addralign need not be a power of two | ElfTests `tls_align` | not measured |
+| `elf-tbss-dso` | Elf | dsoHandleSize: a thread-local section's range (.tbss's, .tdata's) gives __dso_handle its 8 bytes | ElfTests `dso_handle_size` | not measured |
+| `elf-tls-offset` | Elf | File.tlsErrors: PT_TLS's p_offset need not be congruent to p_vaddr modulo p_align | ElfTests `tls_align` | not measured |
+| `elf-tls-meta-empty` | Elf | File.tlsErrors: an empty range of the loader's metadata meets the initialization image | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-section` | Elf | File.tlsErrors: a defined thread-local symbol may be in a section that is not thread-local | ElfTests `tls_inside` | not measured |
+| `elf-sec-align-parse` | Elf | parseSectionRaw: sh_addralign is not read (every section's alignment is 1) | ElfTests `tls_align` | not measured |
+| `elf-tls-interp` | Elf | File.tlsErrors: PT_INTERP's range misses the interpreter's name (the p_filesz bytes the loader reads; the program-header rule still refuses the overlap, at PT_INTERP's header: a test of the diagnostic's precedence) | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-offset` | Elf | File.tlsErrors: a .tdata may be at another file offset than PT_TLS maps to its address | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-reserved` | Elf | File.tlsErrors: a symbol's reserved section index is looked up as a position | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-abs` | Elf | File.tlsErrors: a thread-local symbol at SHN_ABS (GNU ld's absolute alias) is refused | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-object` | Elf | File.tlsErrors: an ordinary symbol may be defined in a thread-local section | ElfTests `tls_inside` | not measured |
+| `elf-tls-dynsym-object` | Elf | File.tlsErrors: an ordinary dynamic symbol may be defined in a thread-local section | ElfTests `tls_inside` | not measured |
+| `elf-tls-readaddr` | Elf | File.readAddr: a field may be read from the TLS initialization image | ElfTests `tls_inside` | not measured |
+| `elf-tls-sec-type` | Elf | parse: a thread-local section may be a table (not SHT_PROGBITS or SHT_NOBITS) | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-exec` | Elf | File.tlsErrors: a thread-local section may be executable | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-meet` | Elf | File.tlsErrors: two thread-local sections may share bytes of the TLS block | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-meet-adjacent` | Elf | File.tlsErrors: adjacent thread-local sections are taken to meet | ElfTests `tls_sections` | not measured |
+| `elf-tls-file-tables` | Elf | File.tlsErrors: the initialization image's file bytes may be the section-header table | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-ehdr` | Elf | File.tlsErrors: the initialization image's file bytes may be the ELF header | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-phdrs` | Elf | File.tlsErrors: the initialization image's file bytes may be the program-header table | ElfTests `tls_meets` | not measured |
+| `elf-tls-exec` | Elf | File.tlsErrors: the initialization image may be in an executable loadable segment | ElfTests `tls_mapped` | not measured |
+| `elf-tls-file-section` | Elf | File.tlsErrors: another section's contents may be the initialization image's file bytes | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-segment` | Elf | File.tlsErrors: a program header's bytes (a note) may meet the initialization image by file offset | ElfTests `tls_meets` | not measured |
+| `elf-tls-addr-segment` | Elf | File.tlsErrors: a program header's bytes (PT_GNU_PROPERTY) may meet the initialization image by address | ElfTests `tls_meets` | not measured |
+| `elf-tls-relro-exempt` | Elf | File.tlsErrors: PT_GNU_RELRO over the initialization image is refused | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-value` | Elf | File.tlsErrors: a symbol the view keeps may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-value-end` | Elf | File.tlsErrors: a size-0 symbol just past the initialization image is taken to label it | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-value` | Elf | File.tlsErrors: a dynamic definition may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-section` | Elf | File.tlsErrors: a dynamic section symbol may be in a thread-local section | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-mapped-once` | Elf | File.tlsErrors: a second loadable segment may map the initialization image's file bytes at another address | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-null` | Elf | File.tlsErrors: an allocated SHT_NULL entry's contents may be the initialization image's file bytes | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-meet-empty` | Elf | File.tlsErrors: an empty thread-local section inside another is taken to meet it | ElfTests `tls_sections` | not measured |
+| `elf-tls-meets-empty` | Elf | File.tlsErrors: an empty allocated section inside the initialization image is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-empty` | Elf | File.tlsErrors: an empty file range inside the initialization image's file range is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-addr-segment-empty` | Elf | File.tlsErrors: a program header with no bytes inside the initialization image is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-value-size` | Elf | File.tlsErrors: a size-0 symbol at the initialization image's first byte labels none of it | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-align-zero` | Elf | File.tlsErrors: PT_TLS's p_align may be 0 (the gABI's none, which the profile refuses) | ElfTests `tls_align` | not measured |
+| `elf-tls-bound` | Elf | File.tlsErrors: GNU ld's __start_S/__stop_S bounds of a thread-local section are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-start-value` | Elf | File.tlsBound: a __start_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-tdata-start` | Elf | File.tlsBound: GNU ld's __tdata_start marker is not a bound, so it is refused as an ordinary symbol | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere counts as the marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-array-bound` | Elf | File.tlsBound: GNU ld's empty-array bounds with a thread-local section's index are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-array-bound-value` | Elf | File.tlsBound: an empty-array bound anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-empty` | Elf | File.tlsErrors: a size-0 thread-local symbol outside a thread-local section is refused | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-dyn` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-bound-dynview` | Elf | File.dynDefSymbols: GNU ld's thread-local markers are symbols of the view | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-dynscan` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are taken as labels of the initialization image | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-end-marker` | Elf | File.tlsBound: a size-0 symbol at its own section's end, where the initialization image starts, labels the image | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-end-marker-value` | Elf | File.tlsBound: a size-0 symbol at the image's start counts as a marker whether or not its own section ends there | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dropped-bounds` | Elf | File.tlsBound: the bounds of a dropped empty section, under a thread-local section's index at its end, are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dropped-bounds-value` | Elf | File.tlsBound: a __start_/__stop_ symbol anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-meets-empty` | Elf | File.tlsErrors: a symbol across an empty initialization image's address labels it | ElfTests `tls_ok` | not measured |
+| `elf-tls-empty-unmapped` | Elf | File.tlsErrors: an empty initialization image must be mapped from the file too | ElfTests `tls_ok` | not measured |
+| `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
+| `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured |
+
+## RELRO ranges in the model (docs/design/CODE-MODELS.md, D5)
+
+`Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
+meet no other component's piece and no object our units may modify
+(`Linked.relroKept`), and `Linked.toImage` adds the kept ones to `Image.readOnly`;
+the image check refuses a file the helpers classify as dynamically
+loaded (`relroRanges`' predicate: a `PT_INTERP`, or ELF type `ET_DYN`)
+with more than one `PT_GNU_RELRO` header, counting a header
+whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
+`ET_EXEC` with two has no count problem, ElfTests `relro_multiple`, and
+passes the full check, tests/link-image.sh's `get-relro2`), and
+`ImageCheck.relroRanges` computes a shared object's RELRO ranges without
+a `PT_INTERP` (a constructed-input test of that predicate, ElfTests `relro_shared_object`: the checker's reader,
+`Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
+`link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
+`m4vb-link-foreign` moved with these definitions. The killing test of
+`img-relro-static`, `img-relro-dynamic` and `r5-relro-round` is now
+ImageTests `model_relro`:
+ImageTests, which ElfTests imports, is built first and fails first.
+
+| id | file | mutation | killing test | result |
+|---|---|---|---|---|
+| `d5-relro-ro` | Target/X64/Link | toImage: the kept RELRO ranges are not read-only | LinkTests `relro_kept` | not measured |
+| `d5-relro-none` | Target/X64/Link | link: no RELRO range is kept | LinkTests `relro_kept` | not measured |
+| `d5-relro-pieces` | Target/X64/Link | relroCandidates: a range may meet another component's piece | LinkTests `relro_over_our_data_dropped` | not measured |
+| `d5-relro-writable` | Target/X64/Link | relroKept: a range may meet an object our units may modify | LinkTests `relro_over_writable_dropped` | not measured |
+| `d5-relro-empty` | Target/X64/Link | relroCandidates: an empty range is kept | LinkTests `relro_empty_dropped` | not measured |
+| `d5-relro-count` | ImageCheck | relroCountProblems: several PT_GNU_RELRO headers pass | ElfTests `relro_multiple` | not measured |
+| `d5-relro-count-map` | ImageCheck | relroMapProblems: the header count is not checked | ElfTests `relro_multiple` | not measured |
+| `d5-relro-shared` | ImageCheck | relroRanges: a shared object without PT_INTERP has no RELRO | ElfTests `relro_shared_object` | not measured |
+| `d5-relro-label` | Target/X64/Link | relroCandidates: a label-only piece of another component drops a range around it | LinkTests `relro_label_piece_kept` | not measured |
+| `d5-relro-reversed` | Target/X64/Link | relroCandidates: a reversed range is kept | LinkTests `relro_reversed_dropped` | not measured |
+| `d5-relro-closed` | Target/X64/Link | relroCandidates: a piece meets a range at its endpoints | LinkTests `relro_piece_endpoints_kept` | not measured |
+| `d5-relro-empty-writable` | Target/X64/Link | relroKept: a zero-length writable extent drops a range with its address strictly inside | LinkTests `relro_empty_writable_kept` | not measured |
+| `d5-relro-foreign` | Target/X64/Link | relroCandidates: only our components' pieces drop a range | LinkTests `relro_other_foreign_dropped` | not measured |
+| `d5-relro-foreign-writable` | Target/X64/Link | writableExtents: a foreign component's writable entries drop ranges too | LinkTests `relro_foreign_writable_kept` | not measured |
+| `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |
+| `d5-model-nonempty` | ImageCheck | modelWith: the foreign component carries the file's empty RELRO ranges too | ImageTests `model_relro` | not measured |
+| `d5-model-dropped` | ImageCheck | modelWith: a RELRO range the link dropped is not refused | ImageTests `model_relro` | not measured |
 
 ## The ABI relation's C side (decision 50, PR C1)
 
@@ -5522,3 +5875,23 @@ was run once and killed by its named test.
 | `m4vc1-early-volobj-held` | C/Expr | RedUB.earlyVolObj: the early read is judged where its bytes cannot be held (an indeterminate pointer), an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_indet_ptr_not_ub` | not measured |
 | `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+
+## Issue #359: qualification conversions (C17 6.3.2.3p2)
+
+`c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
+`Conv.ptrToPtr`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c359-qual-conv-checked` | C/Value | Conv.ptrToPtr: a conversion that only adds qualifiers is checked for alignment, so a misaligned foreign int * does not convert to const int * | C/SemTestsR4 `qual_conv_misaligned_ok` | not measured |
+| `c359-qual-conv-any-type` | C/Value | addsQuals: any pointee type counts, so (int *)((char *)&x + 1) is not checked for alignment | C/SemTestsR1 `ptr_conv_misaligned_ub` | not measured |
+| `c359-qual-conv-drop` | C/Value | addsQuals: qualifiers may be removed, so a misaligned foreign const int * converts to int * | C/SemTestsR4 `qual_conv_drop_ub` | not measured |
+| `c359-qual-conv-align` | C/Value | addsQuals: another GNU alignment counts, so a misaligned int * converts to a pointer to an aligned(16) typedef | C/SemTestsR4 `qual_conv_align_ub` | not measured |
+
+## Issue #406: comparisons of pointers that differ in qualifiers
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
+| `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
+| `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |

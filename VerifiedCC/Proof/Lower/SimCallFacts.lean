@@ -26,7 +26,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.C.Mem
 
 theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = some (vs, fps) → ∀ k ∈ kids, k.done.isSome
@@ -211,7 +211,8 @@ theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   have := slice_ctype h
   rw [hq] at this
-  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   have := slice_ctype hσ
   rw [hf] at this

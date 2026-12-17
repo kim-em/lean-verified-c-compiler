@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.C.Profile
+import VerifiedAsm.Program.Basic
 
 /-!
 # Compilation errors and options
@@ -46,6 +47,12 @@ structure Opts where
   source semantics of the unit is the one of this profile
   (`Main.srcOf`). -/
   profile : C.Profile
+  /-- The code model the unit is compiled for (the asm library's
+  `CodeModel`: `.nonPic`, `.pie` or `.pic`; docs/design/CODE-MODELS.md).
+  What the model changes in the code is the emitter's: for this
+  compiler's x86-64 emitter, see `Backend.X64.hasAlias` and
+  `Backend.X64.callLabel`. -/
+  codeModel : VerifiedAsm.CodeModel
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Expr
-import CFrontend.Ast.Expr
+import LeanCFrontend.Ast.Expr
 
 /-!
 # The byte swap and bit counts as `IR.Expr` trees
@@ -31,7 +31,7 @@ may replace them (the asm library has `bswap`, `lzcnt`/`bsr` and
 
 namespace VerifiedCC.Compile.BitOps
 
-open VerifiedCC.IR CFrontend.Ast
+open VerifiedCC.IR LeanCFrontend.Ast
 
 /-- An `unsigned long` expression. -/
 abbrev U64 := Expr (.int .b64 false)

@@ -278,7 +278,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           bench/fetch.sh c-testsuite
-          fe=(); [ -d .lake/packages/CFrontend/tests ] && fe=(--frontend)
+          fe=(); [ -d .lake/packages/LeanCFrontend/tests ] && fe=(--frontend)
           python3 -I tests/difftest/difftest.py corpus --c-testsuite "${fe[@]}" -j 4 --slice "${DT_SLICE:-auto}" --out tests/out/nightly/difftest-corpus
       - name: ABI interop (seeds 0-1999, all four combinations and the delivery path)
         if: ${{ !cancelled() }}

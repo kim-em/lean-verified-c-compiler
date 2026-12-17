@@ -9,22 +9,31 @@ import VerifiedCC.Proof.Lower.CombinedPtr
 /-!
 # The parts of the expression-step theorem proved apart
 
-`exprMatch_step_of (h : StepParts)` (lane A11) proves `ExprFacts.step`
-for `exprMatch`. It finds the node of the expression that the target's
-next statement belongs to and rebuilds the match around it. What it takes
-as hypotheses, the fields of `StepParts`, are proved separately (lane
-A12):
+`exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
+(hEnter : MidEnterAt fl)` (lane A11) proves the expression-step theorem
+for `exprMatchAt fl` (at `false`, `ExprFacts.step` for `exprMatch`, with
+the `false` setting). It finds the node of the expression that the
+target's next statement belongs to and rebuilds the match around it.
+Its three proof components are proved separately (its other premises
+are the setting, the matched state, the invariant, and a target step
+from a statement `S` with `NotCall S`): the fields of
+`StepPartsAt` (lane A12, `stepPartsAt`), and the seams `MidStepAt` and
+`MidEnterAt` (lane A21, `midStep_holds`, `midEnter_holds`; all three
+together in `exprMatch_step_all`). The fields of `StepPartsAt` are:
 
 * the full-expression steps, once the expression's lowered code has run
-  (`done`: `FullM`'s first case with no code left for the operand
-  match), a decided loop condition (`dec`, `FullM`'s second case) and a
-  condition whose truth value is ready (`ready`, its third case). Each
-  is matched (`Reach`) or hands off to the statements (`Handoff`);
+  (`done`: `FullMAt`'s first case with no code left for the operand
+  match), a decided loop condition (`dec`, `FullMAt`'s second case) and
+  a condition whose truth value is ready (`ready`, its third case). Each
+  is matched (`ReachAt`) or hands off to the statements (`HandoffAt`);
 * the own code of the nodes of `&&`, `||` and `?:` once their first
-  operand's code has run (`CondHead`: the pointer truth value of
-  `CondR` and the lowered `ite`), and the offset conversion and negation
-  of pointer arithmetic (`PtrConvHead`). One step of that code gives an
-  `Adv`; a statement with no step makes C go wrong (`HeadSteps`);
+  operand's code has run (`CondHeadAt`: the pointer truth value of
+  `CondRAt` and the lowered `ite`), and the offset conversion and
+  negation of pointer arithmetic (`PtrConvHeadAt`), with the
+  `__builtin_*_overflow` and `__builtin_memcpy` heads (`ovf`, `copy`).
+  One step of that
+  code gives an `AdvAt`; a statement with no step makes C go wrong
+  (`HeadStepsAt`);
 * the forms with no lowered step of loads, `-`/`~`, comparisons,
   integer to pointer conversions and assignments: C goes wrong
   (`Wrongs`).
@@ -42,7 +51,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-! ### One statement of an operand's lowered code -/
@@ -84,10 +93,11 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   pos : ObjPos m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
-step of the first statement gives an `Adv`, and a first statement with
-no step makes C go wrong. The node has a rule everywhere (`GR`) and is
-typed (`TR`). With `floats` (`fl`), typed and matched at the flag
-(`TRAt`, `AdvAt`). -/
+step of the first statement gives an `AdvAt`, and a first statement
+with no step makes C go wrong. The expression and its subexpressions
+are in the modelled domain (`GR`; a rule may still have no result, as
+`&&` with an indeterminate floating first operand) and the node is
+typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -104,7 +114,7 @@ variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (fl : Bool)
 
 /-- **`&&`, `||`, `?:` at their own code**: the first operand's code has
 run (in `MRAt.logAnd`, `MRAt.logOr`, `MRAt.condVoid`, `MRAt.condVal`: the
-truth value's `CondR` code, then the `ite`), or the node is ready for
+truth value's `CondRAt` code, then the `ite`), or the node is ready for
 its `ite` (`MRAt.logAndReady`, …). -/
 inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MRAt X G ρ m fl ka n [] (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
@@ -257,8 +267,8 @@ abbrev CopyHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := CopyHea
 def NoStutter (S : St) (K : Lc.Cont) : Prop :=
   ¬ ((∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k'))
 
-/-- The parts of a matched expression state (`MS.expr` with
-`exprMatch`) other than the expression match itself, with the memories
+/-- The parts of a matched expression state (`MSAt.expr` with
+`exprMatchAt`) other than the expression match itself, with the memories
 equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
 structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
@@ -295,21 +305,20 @@ abbrev StepOut := StepOutAt false
 
 /-- **The parts of the expression-step theorem proved apart** (lane A12),
 with the expression's own parts (`done`, `dec`, `ready`) at the flag
-`fl`. At `true` these are statements only: their proofs at `true` are
-floats PR 3b-2h4's (`FLOATS.md`). -/
+`fl`. They hold at either flag (`stepPartsAt`). -/
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
-  value (`FullR`). -/
+  value (`FullRAt`). -/
   done : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
-  /-- A decided loop condition (`DecR`). -/
+  /-- A decided loop condition (`DecRAt`). -/
   dec : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
-  /-- A condition whose truth value is ready (`FullM`'s third case). -/
+  /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
   ready : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
@@ -371,10 +380,9 @@ abbrev StepParts := StepPartsAt false
 /-! ### The mid-stage of a combined redex -/
 
 /-- **The step of a combined redex between its lowered load and store**
-(`MidM`, lane A21): the parts of a matched expression state
-(`MS.expr`) but for `MemEq`, the expression match being `MidM`. At the
-flag `fl` (`MidMAt`); at `true` a statement only, proved in floats PR
-3b-2h4 (`StepPartsAt`). -/
+(`MidMAt`, lane A21): the parts of a matched expression state
+(`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
+the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →

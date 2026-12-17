@@ -37,7 +37,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-! ### Typing facts of runtime expressions -/
@@ -82,6 +82,12 @@ theorem not_srcT_vm {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n =
     ¬ SrcTAt Y fl (.mk n ty c l) := by
   cases n <;> simp [C.vmKids] at hk <;> cases fl <;>
     simp [SrcTAt, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
+
+/-- No `vlaBoundExpr` is typed for the slice (`SrcTAt`; the intake refuses
+it, `slice.vla`). -/
+theorem not_srcT_vlaBound {fl : Bool} {Y : Typed.Ctx} {x s r ty c l} :
+    ¬ SrcTAt Y fl (.mk (.vlaBoundExpr x s r) ty c l) := by
+  cases fl <;> simp [SrcTAt, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
 
 /-- No embedder builtin is typed (`__builtin_alloca` is outside the slice,
 `Red.allocaUnfold`). -/
@@ -406,6 +412,7 @@ theorem cu_ptrPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv 
       cases hc with
       | ptrToPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
+    | convQualImplicit => exact ⟨rfl, _, _, rfl, hv⟩
     | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ (.src y) m r) :

@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Tests of the lowering (`Compile/Lower.lean`)
@@ -29,7 +29,7 @@ Owner: lane A.
 
 namespace VerifiedCC.IR.Lc.LowerTests
 
-open CFrontend VerifiedCC.IR VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile
 
 /-- Parse and elaborate a C source without preprocessing. -/
 def parse (src : String) : Except String Ast.Program :=
@@ -398,7 +398,9 @@ interface with the environment; a used one does. -/
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
 #guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
+-- (The second value names `a`, so the frontend evaluates it before the
+-- stores, since lean-c-frontend 63fa194: `slice.init-order` too.)
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
@@ -746,6 +748,9 @@ are rejected. -/
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- A `void *` source is converted to `const void *`, and accepted.
+#guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
+  (·.startsWith "copy") = ["copy 1"]
 -- Its value (of type `void *`) is admitted only where it is discarded: as
 -- a statement, the third clause of a `for`, the operand of a cast to
 -- `void`, or the left operand of a comma. A use of it is rejected.
@@ -755,12 +760,14 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
   ["slice.expr"]
-#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
-  ["slice.conv", "slice.expr"]
--- A comma of type `void *` (its right operand is the copy) is outside the
--- slice's types.
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" = ["slice.expr"]
+-- A comma whose right operand is the copy, its value compared here.
 #guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
-  ["slice.type", "slice.type"]
+  ["slice.expr"]
+-- Also when the comma's own value is discarded (C17 6.8.3p2): the rule is on the copy's
+-- immediate position (`Slice.checkExpr` passes `discarded` to a comma's
+-- left operand only).
+#guard rejections "void f(char *p, char *q) { (0, __builtin_memcpy(p, q, 4)); }" = ["slice.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",

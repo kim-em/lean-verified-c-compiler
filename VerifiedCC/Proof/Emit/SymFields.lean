@@ -60,7 +60,7 @@ theorem labelRun_piece {L : Link.Linked} (hwf : L.wfErrors = []) {l : Kraken.Lab
 
 /-- A defined global's label is among its unit's. -/
 theorem global_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {g : Lc.Global}
-    (hg : g ∈ u.globals) {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    (hg : g ∈ u.globals) {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     symLabel o g.name ∈ obj.labels := by
   obtain ⟨s, hs, -, -, pre, post, pad, hd, -⟩ := section_of_global o u al hg hi
   unfold Obj.labels
@@ -129,7 +129,7 @@ theorem dirLabels_noLabel : ∀ {A : List Link.SDir}, (∀ d ∈ A, NoLabel d) �
 
 /-- The labels of the lowered items of defined globals are theirs. -/
 theorem dirLabels_globals (o : Opts) (u : Mx.Unit) (bss : Bool) :
-    ∀ (xs : List (Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind)) (pos : Nat),
+    ∀ (xs : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind)) (pos : Nat),
       dirLabels (EItem.lower pos (xs.flatMap fun x => emitGlobal o u x.1 x.2.1 bss)).2 =
         xs.map fun x => symLabel o x.1.name
   | [], pos => by simp [EItem.lower, dirLabels]
@@ -178,7 +178,7 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y y' : Lc.Global} (hy : y ∈ un.globals) (hy' : y' ∈ un.globals)
-    {items items' : Array CFrontend.Ast.DataItem} (hi : y.init = some items) (hi' : y'.init = some items')
+    {items items' : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hi' : y'.init = some items')
     (heq : symLabel (optsOf os u) y.name = symLabel (optsOf os u) y'.name) : y = y' := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨s, hs, hk, -, pre, post, pad, hd, -⟩ := section_of_global (optsOf os u) un al hy hi
@@ -201,7 +201,7 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     (wf_labels_nodup hwf).sublist (sublist_flatMap_of_mem (f := Link.Piece.labels) hmem)
   have hkt : o.sections[j].kind ≠ .text := by rw [hk]; exact globalKind_ne_text y items
   have hsub := data_labels (optsOf os u) un al hsE hkt
-  have hm : ∀ {z : Lc.Global} {its : Array CFrontend.Ast.DataItem}, z ∈ un.globals → z.init = some its →
+  have hm : ∀ {z : Lc.Global} {its : Array LeanCFrontend.Ast.DataItem}, z ∈ un.globals → z.init = some its →
       globalKind z its = o.sections[j].kind →
       (z, its, globalKind z its) ∈ (un.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
         (·.2.2 == o.sections[j].kind) := by
@@ -270,7 +270,7 @@ the units declare (`F.objs`, with the declarations' size `n`); (4) a
 foreign function the units declare (`F.ext`), of size `1`. -/
 def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface) (s : C.Sym) (n a : Nat) :
     Prop :=
-  (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array CFrontend.Ast.DataItem) (p : Link.Piece),
+  (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (p : Link.Piece),
       ms[u]? = some un ∧ y ∈ un.globals ∧ y.init = some items ∧ s = Cfg.symOfRef u y.name ∧ n = y.size ∧
       LabelRunIn L (symLabel (optsOf os u) y.name) n p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) y.name) = some a) ∨
@@ -320,7 +320,7 @@ theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
     ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
   obtain ⟨p, a, hrun, hpf, hpk, ha, -⟩ := global_runIn he hl hb hbs hL hwf hu hy hi
   refine ⟨a, ?_, .inl ⟨u, un, y, items, p, hu, hy, hi, hs, rfl, hrun, hpf, hpk, ha⟩⟩

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Placement attributes the frontend drops
@@ -72,7 +72,7 @@ domain*): `[slice.placement-attribute]`.
 
 namespace Driver.PlacementAttr
 
-open CFrontend CFrontend.Syntax
+open LeanCFrontend LeanCFrontend.Syntax
 
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/

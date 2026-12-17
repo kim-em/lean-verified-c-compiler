@@ -1,7 +1,7 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304) and 3 implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -61,10 +61,12 @@ relocations that rules it out.) The model then maps it writable,
 which is less protection than GCC's RELRO gives but sound. The C
 semantics makes a store to a `const` object undefined, and the units
 never make one. Lowering keeps it read-only (`Lc.Global.readOnly`), so
-`Component.writable` still leaves it out. Modelling RELRO as read-only
-after relocation (a fifth section kind) is deferred. It would also move
-the RELRO check, which today keeps our pieces out of RELRO
-(`ImageCheck.dynamicProblems`).
+`Component.writable` still leaves it out. The model adds the checked
+file's foreign RELRO pages to `Image.readOnly` (`Linked.relro`, D5, PIC
+PR 2);
+what stays deferred is emitting our own objects into `.data.rel.ro`
+(a fifth section kind), which would also move the RELRO check, which
+keeps our pieces out of RELRO (`ImageCheck.dynamicProblems`).
 
 One case links differently in the non-PIE link too: a read-only object
 whose address word is the only reference to a shared library's object.
@@ -190,7 +192,9 @@ has two cases:
 
 ## 3. The link model: placement at the load address
 
-**The trusted link model needs no change.** `Link.link` places the
+**The trusted link model needed no change for the PIE slice** (PRs 1–3 of
+section 8; D5, PIC PR 2, later added `PT_GNU_RELRO` ranges to it, which
+move with the pieces). `Link.link` places the
 components at the bases it is given. The statements
 (`VerifiedCCSpec/Correctness.lean`) quantify over every placement
 `bases`, and `Main.LinkedFrom` asks only that each base be a multiple of
@@ -200,7 +204,8 @@ addresses**: the link-time base of each piece plus `β`. Everything the
 target semantics reads is then at the address the machine uses:
 
 * `Linked.exe`'s labels and Kraken's `rip`-relative operands;
-* `Linked.toImage`'s code range and read-only range;
+* `Linked.toImage`'s code range and read-only ranges (the `.rodata`
+  hull and, since D5, the kept `PT_GNU_RELRO` ranges);
 * `InitMem`'s resolved data words, `S + A` with `S` at its run-time
   address, which is what the loader's `RELATIVE` relocations write;
 * `Open.image`'s foreign code and visible ranges, and `Open.footprint`;
@@ -208,7 +213,11 @@ target semantics reads is then at the address the machine uses:
 
 A non-PIE is the case `β = 0` with its fixed link addresses.
 
-**So the statements do not change.** `Main.RefinesStatement`,
+**So the statement text is unchanged.** (Their text did not change for
+the PIE slice, nor for D5; D5 changed trusted definitions they reach,
+`Link.Component`, `Link.Linked` and `Linked.toImage`, so their
+dependency fingerprints, tests/statement-deps, changed with it.)
+`Main.RefinesStatement`,
 `NoStuckStatement` and `SafeStatement` and their premises
 `Open.LinkLoaded` and `Main.ImageStart` keep their text. What changes is
 how a produced image discharges them. For a PIE, the premises are
@@ -328,12 +337,11 @@ of these hold:
   (it would cross the `2 ^ 47` user space), but with five-level paging
   it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
-  no symbol. Its field is 8 bytes, under the same rules as the others:
-  inside one writable non-executable section, not in the loader's
-  metadata, and overlapping no other field. A bias relocation's field
-  (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
-  must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
-  ours or foreign: the reader's view at bias 0 writes its link-time
+  no symbol. Its field is 8 bytes, under the same rules as the others
+  (see `File.dynRelocErrors`). A bias relocation's field (a `RELATIVE`
+  one, or a symbolic one that resolves to the PIE itself) must also
+  hold file bytes, not lie in a nonempty `SHT_NOBITS` section of the
+  view, ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
   `@nobits` section has none of. The restriction follows the check's
   classification (`isBiasRelocIn`), which is conservative, not where
@@ -351,7 +359,10 @@ of these hold:
   `PT_GNU_RELRO` and the `.dynamic` placement.
 
 Everything else is refused with a reader error naming it. That covers
-`R_X86_64_IRELATIVE`, TLS, lazy binding and text relocations. The
+`R_X86_64_IRELATIVE`, thread-local dynamic symbols and TLS dynamic
+relocations (another object's `PT_TLS` is accepted: *Foreign
+thread-local storage* in `Target/Elf.lean`), lazy binding and text
+relocations. The
 retained relocations (`--emit-relocs`) are not required, in a PIE as in
 a non-PIE: the check compares the image's bytes with the model, and uses
 the retained relocations it finds only to refuse unsupported static
@@ -444,8 +455,15 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
 * the encodings of our instructions are unchanged (rule 1), and the code
   bytes are unchanged, since no dynamic relocation meets code;
 * the boundary's addresses, `Fetch` at the exports, the entry point, the
-  segments' page ranges, the code and read-only ranges and `0 < base`
-  all shift by `β`. `Open.objsFit` does not depend on addresses;
+  segments' page ranges, the code range, the `.rodata` hull (its ends,
+  when there are `.rodata` pieces; with none it is `(0, 0)` and covers
+  no byte at any `β`) and `0 < base` all shift by `β`, and no writable
+  or executable segment meets the shifted `.rodata` hull
+  (`AtBias.segRo`). The `PT_GNU_RELRO` ranges (D5) shift with the
+  link itself: `AtBias.link` is the link of the rebased components,
+  whose kept ranges are the link-time ones moved by `β`
+  (`PieTransfer.Rebase.relroKept_rebase`); that the loader protects them at
+  `β` is the trusted loader fact of `docs/TRUST.md`. `Open.objsFit` does not depend on addresses;
   `Open.declsFit` holds by rule 3;
 * the read-back by the decoder and by `objdump` is checked at the link
   addresses only, where `objdump` lists the file (its rows are indexed by
@@ -531,23 +549,26 @@ Then:
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
-  pass gets no code-model flag but the user's, so it has the same
-  default, `Driver.hostBaseline`). The default is read with the target
-  baseline alone. A `specs` file that selects the code model by another
-  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
-  `-o`, `-v`, the alias scan's `-M`) is an unsupported toolchain setup: two more
-  probes with the invocation's options, as the host preprocessing step
-  and as the alias scan get them, must give the same level, or the
-  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
-  #187's twelfth review, after rounds five to eleven had passed each
-  such option to the probe in turn). Both are given the user's `-D` and
-  `-U` of the PIE macros too, and must define the four macros exactly as
-  a reference run of gcc's preprocessor prints the frontend's (the level
-  with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
-  preprocessed translation unit the code is the same (section 1), though
-  a source that branches on these macros compiles the branch its level
-  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  pass gets no code-model flag but the user's, so it starts from the
+  same predefined PIE macros, `Driver.hostBaseline` (how a unit then
+  uses them can differ with the other predefined macros, docs/DRIVER.md),
+  unless a `specs` file or a header gcc
+  alone includes changes the value or the definedness of one of the
+  macros, the restriction below). The default is read with the target
+  baseline alone, in one probe that reads no header (`-nostdinc`), the
+  four macros' replacements compared exactly (`1` in all four, `2` in
+  all four, or none). A `specs` file that selects the code
+  model by another option of the invocation, or a header gcc's
+  preprocessor alone includes (its implicit `stdc-predef.h`) that
+  defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
+  setup that the probe does not detect (docs/DRIVER.md, *Known
+  restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
+  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
+  and the level the unit record holds: for the same preprocessed
+  translation unit the code is the same (section 1), though
+  a source that branches on these macros compiles the branch the
+  macros' values select (its level's, unless an override such as
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
@@ -635,17 +656,38 @@ Each implementation PR links with GCC's toolchain and runs the result:
 PIC shared libraries (`-fpic`, `-shared`) are section 10, with their own
 PR series.
 
-**Required follow-up, before or in the PIC slice: `PT_GNU_RELRO` in the
-model** (the coordinator, on #169's eighteenth to twentieth reviews).
-`Linked` carries the image's nonempty `PT_GNU_RELRO` ranges, which the
-check fills, and `Linked.toImage`'s `readOnly` includes them besides
-the `.rodata` hull, so that the model refuses an environment allocation
-there (`Open.Ops.alloc`) as the process would. Until then, that the
-environment never announces those pages is a premise in docs/TRUST.md
-(*External contracts*): the foreign storage there outside the
-footprint (the GOT, `.dynamic`, a foreign unit's local
-`.data.rel.ro.local` objects) is not otherwise kept out of an
-announcement.
+**`PT_GNU_RELRO` in the model** (the coordinator, on #169's eighteenth
+to twentieth reviews; done in PR 2 of the PIC series, D5). The image check
+gives the foreign component its nonempty candidates
+(`Component.relro`, from `ImageCheck.relroRanges`), and `Link.link` keeps
+each nonempty range that meets no other component's piece and no object our
+units may modify (`Linked.relroKept`, into `Linked.relro`).
+`Linked.toImage`'s `readOnly` includes the kept ranges besides the
+`.rodata` hull, so that the model refuses there an environment's
+announcement of writable storage (`EnvOp.alloc`, a positive span,
+`Open.Ops.alloc`), which the process's protection would contradict; a
+foreign function may still return a pointer into those pages, to a
+const object, which is no such announcement (docs/TRUST.md). In a
+checked executable the caller can test such a pointer against null and
+compare it for equality (C17 6.5.9p6); reading the object needs a
+source block for it, which a foreign unit's local object does not
+have (docs/C-SEMANTICS.md, *Restrictions*,
+8); and an object symbol of the model's symbol table (`L.symbols`,
+global and weak ones) whose recorded extent meets the range is refused
+even when our units only read it (`dynamicProblems`, settled on this
+PR; its full rule, with the `__dso_handle` exception and the size-0
+cases, is in docs/TRUST.md, *The dynamic loader*). The link drops
+rather than refuses: Theorem 1 proves that the
+link succeeds for every foreign set `ForeignFor` allows, given the
+premises on our units and their placement (`Placed`). The full
+linked-image check (`--unit`, `--c-unit`, a standalone `--check-image`
+replaying the file's unit records, the driver's; `--loader-only` builds
+no model) refuses every image whose model dropped a range (`ImageCheck.modelWith`,
+`Problem.relroDropped`), so a checked image drops none (docs/TRUST.md, *What the open target
+semantics assumes of the environment*). `ImageCheck.dynamicProblems` can refuse such
+images too, but reads the objects' extents from the file's symbols,
+which in `--unit` (no `Open.objsFit`) may be shorter than our units'
+declarations.
 
 ## 9. Decisions
 
@@ -655,11 +697,17 @@ open:
 1. **The driver's code model is the host gcc's default** (decided on
    PR 3, refining the first decision, "PIE by default, as GCC does").
    This host's gcc does not default to PIE, and a fixed PIE default
-   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
-   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
-   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
-   kind, and both kinds are checked. Freestanding links stay static and
-   non-PIE (section 6).
+   broke plain `gcc -c` objects there. A hosted link is the kind gcc
+   links by default (a PIE on a PIE-default host; the driver adds no
+   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`
+   for a final hosted executable link when the driver compiles C in it or finds unit records among its
+   inputs (a link of foreign objects alone gets neither flag; its `-o`
+is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects the kind
+   it names, and both kinds are checked, for a hosted link within the
+   check's scope: `-static` overrides `-pie` and stays outside the
+   check, as does an effective `-z lazy` (section 6). A freestanding executable link of the driver's
+   units is static and non-PIE (section 6); a foreign-only one keeps
+   GCC's kind.
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
@@ -677,12 +725,16 @@ open:
    slice PLT-only (no GOT access in our code, D2 and D3), and GOT
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
-   model (section 1). A stray write through a cast is then not trapped
-   at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
-   it. To revisit when `const` enters the intake: emit `.data.rel.ro`
-   and model `PT_GNU_RELRO` as writable while the loader relocates and
-   read-only afterwards. That adds a trusted loader fact (the `mprotect`
-   after relocation) and a section kind to the link model.
+   model (section 1). A machine store our code emitted into such an
+   object (a write through a cast, undefined under C17 6.7.3p6) is to a
+   page that is writable at startup in the checked layout, where the
+   same store into GCC's `.data.rel.ro` would fault once the loader has
+   protected its `PT_GNU_RELRO` pages (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
+   section kind to the link model, stays deferred (`const` pointer
+   initialisers are in the intake already, section 1). The trusted loader fact
+   (the `mprotect` after relocation) and the checked file's
+   `PT_GNU_RELRO` pages in `Image.readOnly` are in already (`Linked.relro`,
+   D5, PIC PR 2); our own objects are not yet emitted there.
 
 ## 10. PIC shared libraries
 
@@ -920,8 +972,10 @@ names another, and that PR may refine, merge or replace them.
   fill one of our import slots, even when the library itself has no
   IFUNC symbol. A resolver that called one of our exports then would
   run before the modelled start, against relocations not yet complete.
-  The guarantee therefore assumes, as a premise in docs/TRUST.md
-  (*External contracts*), that the environment makes no call into our
+  The guarantee therefore assumes, as a premise the shared-object
+  slice (PR 4) is to state in docs/TRUST.md, beside the executable's
+  premises in *What the open target semantics assumes of the
+  environment*, that the environment makes no call into our
   units until `ld.so` has relocated the library and applied its
   `PT_GNU_RELRO` protection. The initialiser rule above covers only the
   phase after that. Early environment code must also leave the checked
@@ -1422,21 +1476,50 @@ exception or keeps the old interception rule alive.
   before any code. The draft says that the library's own calls to
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
-* **D5. `PT_GNU_RELRO` in the model comes first** (section 8's required
-  follow-up): a library's GOT and `.dynamic` lie in it. `Linked` carries
-  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. The
-  ranges are offsets in the image that move with the load bias, as the
-  pieces do. `ld.so` protects a shared object's `PT_GNU_RELRO` pages
-  too, so the protection check (`ImageCheck.relroRanges`, which today
-  reads the ranges only with `PT_INTERP`) applies to the shared-object
-  case, which has no `PT_INTERP`. `relroRanges` collects every
-  `PT_GNU_RELRO` header, but glibc 2.34 keeps one address and size, and
+* **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
+  PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
+  now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
+  it, with GNU ld's default script; for a lazy link the lazily bound
+  slots, which the loader writes later, stay writable; and `-z norelro` gives a
+  library without one. PR 2 checks what a range covers (it meets none of
+  our pieces, no code, and no extent of an object symbol of `L.symbols`
+  under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
+  symbol by its address in the range, a mentioned one, of unknown
+  extent, whenever it starts below the range's end, and a PIE's
+  unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
+  dynamic loader*; and every page is mapped); the header is optional:
+  the shared-object check (PR 4) is to require the
+  protection its rules ask for, the `JUMP_SLOT` slots a modelled call
+  uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
+  protected or initially read-only pages (section 10, *The PR
+  series*). `Linked.relro` holds the kept, nonempty candidate
+  ranges, and `readOnly` includes them. A
+  range that meets another component's piece or an object our units may
+  modify is dropped by the link (`Linked.relroKept`; the coordinator's
+  ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
+  and refused by the image check. The
+  candidates are the page-rounded ranges of the headers
+  (`ImageCheck.relroRanges`, empty ones included: none for a supported static
+  `ET_EXEC`; a static PIE, `ET_DYN` without `PT_INTERP`, would count as
+  dynamically loaded for the helper, but the reader refuses it before
+  any model is built), as
+  link-time virtual-address intervals (`p_vaddr`), which a PIE's rebase moves by `β` at both ends, as it moves
+  the pieces (`Linked.rebase`). `ld.so` protects a shared object's `PT_GNU_RELRO` pages
+  too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
+  which read them only with `PT_INTERP` before PR 2) also reads them
+  for an `ET_DYN` file, which a shared object is, with no `PT_INTERP`;
+  the executable reader does not yet pass it one (below). glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header
-  takes effect. The check therefore refuses more than one
-  `PT_GNU_RELRO` header in every dynamically loaded image, executable
-  or shared object, rather than mark pages read-only that the loader
-  leaves writable. It is a trusted PR.
+  takes effect. Both executable entry points therefore refuse a
+  dynamically loaded executable with more than one `PT_GNU_RELRO`
+  header, rather than mark pages read-only that the loader leaves
+  writable (`ImageCheck.relroCountProblems`, which classifies a
+  constructed shared-object input the same way). It is a trusted PR.
+  The shared-object case is exercised by the helpers alone until PR 4:
+  both image-check entry points read the file with
+  `Elf.File.toRawImage`, which still refuses every `ET_DYN` file
+  without a `PT_INTERP`.
 
 ### Constraints
 
@@ -1471,12 +1554,12 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1), and the code model's call lowering theorem
-   over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
-   only for a non-weak definition. Verified emission then depends on
-   the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
-   today) does not hold. PR 3 adds it to `Opts`
+3. **TRUSTED**: the compiler: when `Compile.Opts.codeModel = .pic`
+   only, a local alias for every emitted non-weak function definition
+   with external linkage, with its emission proofs (D1); and, for every
+   code model, the import call's lowering theorem over `SimCall`'s
+   proof (*What GCC emits*, above; `importCall_lowering`). Verified emission then depends on
+   the unit's code model, which PR 3 adds to `Opts`
    (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
    dependency fingerprints and goldens but leaves the text of
    `VerifiedCCSpec/Correctness.lean` unchanged. So PR 3 waits for Kim
@@ -1494,6 +1577,29 @@ Each PR is reported before it starts.
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
+   Status: implemented. `Opts.codeModel` is the asm library's
+   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
+   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
+   function's zero-based position in `Mx.Unit.funcs`, the unit's function
+   definitions, internal ones included; an earlier declaration can set
+   where a definition comes in that order, as in `srcFwd` of
+   `Compile/CodeModelTests.lean`) just before an external
+   function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
+   its own external functions to it. The compiler emits no weak
+   definition. The call lowering theorem is `importCall_lowering`
+   (`Proof/Emit/SimCall.lean`; see it for its premises): an import
+   call is `call f.name`, and its step is one `Open.Step` to
+   `Image.addr f.name`, with the return address pushed.
+   `ev_call_direct` uses its effect (`importCall_wp`), and takes the
+   push fault apart (`ev_call_pushFault`). In a checked ELF image that
+   gives the import a PLT symbol (`Elf.File.pltSymbols`, today for
+   dynamically linked executables; PR 4 adds shared objects) that address
+   is the PLT entry; for a foreign function linked into the image it is
+   the function's own. The tests
+   (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
+   and the placed targets of the calls in model links (PIC with PIC, with
+   non-PIC, and with a foreign `imp`).
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols
@@ -1699,7 +1805,22 @@ Each PR is reported before it starts.
    public `f` names the foreign body while a local alias still calls
    ours. The image check refuses that link: the symbol's address does
    not match our checked definition. A fixture covers that override
-   case, and another links a `-fPIC -c` unit into a PIE and checks it. Tests compile a unit
+   case, and another links a `-fPIC -c` unit into a PIE and checks it.
+   For each driver call site that compiles a unit (`compileToAsm`,
+   `compileCSrc`, `compileRecorded`, `AstRecord.checkWith`), a test at a
+   PIC level observes the code model reaching that compile (PR 3's tests
+   observe only the level, since `nonPic` and `pie` emit the same code):
+   for `compileToAsm` and `compileCSrc`, the assembly carries the
+   aliases; for the replays (`compileRecorded`, `checkWith`), the
+   fixture is an alias-bearing compile, checked so on its own, and the
+   test asserts the replay's assembly-hash comparison (the record's
+   stale-unit gate in `--check-image`, the asm digest in the record
+   check), which a replay under another model fails even where the
+   linked bytes agree (`call g` and `call .Lv…_a` can link alike). For
+   `checkWith`, that needs the AST record to name the PIC kind too: its
+   `config.codegen` gets the code-model kind beside the level, the proof
+   identity and the writer take `pic` from it, and the checker replays
+   under it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

@@ -30,7 +30,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 section
@@ -494,6 +494,13 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
   | @vmStride n _ _ _ _ _ _ _ hk =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     cases n <;> simp [C.vmStride] at hk <;> exact absurd hs (not_srcT_vm rfl)
+  | vmCompoundStride | vmIncDecStride | vmCompoundStrideHeld | vmCompoundDrop | vmCompoundHeld =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact absurd hs (not_srcT_vm rfl)
+  | vlaBoundL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact absurd hs not_srcT_vlaBound
+  | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
   | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
@@ -560,7 +567,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
       rcases hx with rfl | rfl
       · exact .loc
       · exact .val)
-  | convEnumFlt => exact .val
+  | convEnumFlt | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- A redex step of a typed redex never leaves an unevaluated

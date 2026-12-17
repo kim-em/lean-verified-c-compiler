@@ -2,23 +2,23 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # GNU `case` ranges
 
-The pinned lean-c-frontend tests a GNU `case lo ... hi` range for
+lean-c-frontend before 9a423d8 tested a GNU `case lo ... hi` range for
 emptiness on its endpoints as written, before converting them to the
-promoted type of the controlling expression (C17 6.8.4.2p5), and drops a
-range it finds empty. A range that is empty as written but not after the
-conversion is then lost: in a `switch` on an `unsigned int`,
+promoted type of the controlling expression (C17 6.8.4.2p5), and dropped
+a range it found empty. A range that is empty as written but not after
+the conversion was then lost: in a `switch` on an `unsigned int`,
 `case 4294967296UL ... 1:` is `0 ... 1` after the conversion, but the
-elaborated program has no label for it, so a `switch` on 0 runs its
-`default` (PR #69, Codex round 1; kim-em/lean-c-frontend#92). Neither the
-intake nor the frontend's checker sees a label that is not there.
+elaborated program had no label for it (PR #69, Codex round 1;
+kim-em/lean-c-frontend#92). The pinned frontend converts first (9a423d8,
+which fixes #92).
 
-Until the frontend converts first, `lean-cc` refuses every GNU `case`
-range (`caseRanges`): a `case` token followed, before the `:` that ends
+`lean-cc` still refuses every GNU `case` range (`caseRanges`), now as a
+restriction only, which issue #72 tracks lifting: a `case` token followed, before the `:` that ends
 its label, by a `...` token outside parentheses, brackets and braces. A
 `?` of a conditional expression in the label pairs with a later `:`, which
 does not end it. A `...` elsewhere (a variadic prototype, a range
@@ -26,13 +26,13 @@ designator) follows no `case` at that depth before its `:`, so it is not
 refused here. The scan covers the whole preprocessed unit, system headers
 included (a `case` label in a header is in a function body that is
 compiled with the unit). This is a restriction, not a semantic rule
-(docs/C-SEMANTICS.md, *Restrictions of the supported domain*), to be
-lifted when the frontend is fixed.
+(docs/C-SEMANTICS.md, *Restrictions of the supported domain*), kept
+until issue #72 lifts it.
 -/
 
 namespace Driver.CaseRange
 
-open CFrontend CFrontend.Syntax
+open LeanCFrontend LeanCFrontend.Syntax
 
 /-- The label whose tokens start `ts` (those after its `case`) is a
 range: a `...` at depth 0 before the `:` that ends it. `d` is the nesting
