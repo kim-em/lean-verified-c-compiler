@@ -851,7 +851,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
   simp only [Option.map_some, Option.some.injEq] at hpl
   rw [hpl]
   have hqk : q.kind = .data ∨ q.kind = .bss := hk
-  -- Every read-only piece ends before `q`.
+  -- Every `.rodata` piece ends before `q`.
   unfold Link.Linked.hull
   split
   · exact Nat.zero_le _

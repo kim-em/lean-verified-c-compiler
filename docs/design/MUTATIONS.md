@@ -5261,7 +5261,7 @@ whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
 `ET_EXEC` with two has no count problem, ElfTests `relro_multiple`, and
 passes the full check, tests/link-image.sh's `get-relro2`), and
 `ImageCheck.relroRanges` computes a shared object's RELRO ranges without
-a `PT_INTERP` (a constructed-input test of that predicate, `d5-relro-shared`: the checker's reader,
+a `PT_INTERP` (a constructed-input test of that predicate, ElfTests `relro_shared_object`: the checker's reader,
 `Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
 `link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
 `m4vb-link-foreign` moved with these definitions. The killing test of

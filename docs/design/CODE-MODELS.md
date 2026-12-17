@@ -457,8 +457,7 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
   when there are `.rodata` pieces; with none it is `(0, 0)` and covers
   no byte at any `β`) and `0 < base` all shift by `β`, and no writable
   or executable segment meets the shifted `.rodata` hull
-  (`AtBias.segRo`; it says nothing of the `PT_GNU_RELRO` ranges, which
-  a writable `PT_LOAD` usually holds). Those ranges (D5) shift with the
+  (`AtBias.segRo`). The `PT_GNU_RELRO` ranges (D5) shift with the
   link itself: `AtBias.link` is the link of the rebased components,
   whose kept ranges are the link-time ones moved by `β`
   (`PieTransfer.Rebase.relroKept_rebase`); that the loader protects them at
@@ -665,9 +664,9 @@ announcement of writable storage (`EnvOp.alloc`, a positive span,
 foreign function may still return a pointer into those pages, to a
 const object, which is no such announcement (docs/TRUST.md). In a
 checked executable the caller can test such a pointer against null and
-compare it for equality (C17 6.5.9p6); other operations on it need a
-source block for the object, which a foreign unit's local object does
-not have (docs/C-SEMANTICS.md, *Restrictions*,
+compare it for equality (C17 6.5.9p6); a dereference needs a source
+block for the object, which a foreign unit's local object does not
+have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
 global and weak ones) whose recorded extent meets the range is refused
 even when our units only read it (`dynamicProblems`, settled on this

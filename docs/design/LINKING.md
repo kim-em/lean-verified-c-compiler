@@ -208,8 +208,8 @@ gives them) with the model:
   image whose `.text` hull is large), each section inside the model's hull of its
   kind (`RawSection.kind`, with the write and execute flags the reader
   derives from the `PT_LOAD` that maps them), so every executable byte
-  is in the model's code range and every byte of a read-only section in
-  the `.rodata` hull. These are checks of classification, containment,
+  is in the model's code range and every byte of a nonwritable,
+  non-executable section in the `.rodata` hull. These are checks of classification, containment,
   overlap and the code range, not an equality of permissions (an
   executable section is readable on the machine, while the model keeps
   code out of data memory). This
@@ -481,7 +481,7 @@ is checked:
 | PLAN.md condition | Where |
 |---|---|
 | instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
-| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (a `.rodata` section is read-only and in the `.rodata` hull, no writable code, no data in the code range; the protection after relocation is the RELRO checks', below), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
+| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (a nonwritable, non-executable section is in the `.rodata` hull, no writable code, no data in the code range; the protection after relocation is the RELRO checks', below), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
 | symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
 | entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
 | an image Linux loads, within the checker's supported rules (for a dynamically loaded file, one `PT_GNU_RELRO` header at most) | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and no page executable (`relroMeetsExec`: in a full check through `dynamicProblems`, which also refuses a `.text` piece there; in `--loader-only` through `relroExecProblems`), and `Problem.relroDropped` in the model (no range the link left out) |

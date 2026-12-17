@@ -1652,8 +1652,7 @@ executables*) passes the linked-image check when the reader
     symbol's size. The refusal is kept as a
     conservative rule, apart from the separate concern about an object
     our units mention whose symbol records `st_size = 0`, so that its
-    extent is unknown (an array declared without a size, or an assembly
-    definition without `.size`): `dynamicProblems` refuses a range when
+    extent is unknown (an assembly definition without `.size`): `dynamicProblems` refuses a range when
     such an object starts below the range's end, wherever it starts) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute

@@ -131,7 +131,7 @@ structure CompiledUnit where
   their sizes (`Component.writable`, as `Obj.writable`): the link refuses
   one that overlaps the `.rodata` hull (`LinkError.readOnlyObject`), and
   drops a `PT_GNU_RELRO` range one meets (`Linked.relroKept`), which
-  `modelWith` then refuses (`Problem.relroDropped`). -/
+  `modelWith` records as `Problem.relroDropped`. -/
   writable : List (Label × Nat) := []
 
 /-- A declared foreign function: its name and its number of integer
@@ -269,8 +269,8 @@ inductive Problem where
   /-- In a PIE: the piece at `base` ends past every loadable segment's
   pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
   | beyondLoads (base : Nat)
-  /-- A file whose RELRO the dynamic loader processes has `n` (more than one)
-  `PT_GNU_RELRO` headers, of which glibc applies only the last
+  /-- `relroRanges` returns `n` (more than one) `PT_GNU_RELRO`
+  headers, of which glibc applies only the last
   (`relroCountProblems`). -/
   | relroMultiple (n : Nat)
   /-- A nonempty range `[lo, hi)` a `PT_GNU_RELRO` header of the file
@@ -497,8 +497,8 @@ empty ones (and the mapping check finds an empty range covered). The
 dynamic loader processes the RELRO of the main executable, which the
 kernel maps with its `PT_INTERP`, and of each shared object, which it
 maps itself (an `ET_DYN` file, usually without a `PT_INTERP`;
-docs/design/CODE-MODELS.md, D5). The helper's predicate is exactly
-that: a `PT_INTERP` header, or ELF type `ET_DYN`. A file with neither
+docs/design/CODE-MODELS.md, D5). The helper's predicate is a
+`PT_INTERP` header, or ELF type `ET_DYN`. A file with neither
 gives no range; for a supported static executable (an `ET_EXEC` the
 reader accepts with no dynamic metadata) the trusted premise on static
 startup is that it applies no `PT_GNU_RELRO` (PR 21's fourth review,
@@ -559,9 +559,9 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
-  -- Every nonempty range the loader protects is in the model: one the
-  -- link dropped (`Linked.relroKept`) is refused here, whatever the
-  -- foreign symbols' recorded sizes (`--unit` checks no `Open.objsFit`).
+  -- Each nonempty candidate the link dropped (`Linked.relroKept`) is
+  -- recorded as `relroDropped`, whatever the foreign symbols' recorded
+  -- sizes (`--unit` checks no `Open.objsFit`).
   | .ok L => pure (missing ++ (fc.relro.filter (!L.relro.contains ·)).map (fun (lo, hi) => .relroDropped lo hi), L)
   | .error es => throw (missing ++ es.map .link)
 
@@ -672,7 +672,7 @@ def segmentProblems (f : Elf.File) (L : Linked) : List Problem :=
   f.loads.filterMap fun g =>
     if (g.exec && !g.write) || g.pages.2 ≤ lo || hi ≤ g.pages.1 then none else some (.segmentInCode g.index)
 
-/-- **The loader's mappings in the read-only data range**: no loadable
+/-- **The loader's mappings in the `.rodata` hull**: no loadable
 segment that is writable or executable meets the range the model maps
 read-only as `.rodata` (`Linked.hull .rodata`, the first of the image's
 `readOnly` ranges when there are `.rodata` pieces), at page
@@ -967,8 +967,8 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
-/-- **At most one `PT_GNU_RELRO` header** in a file whose RELRO the
-dynamic loader processes (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
+/-- **At most one `PT_GNU_RELRO` header** among those `relroRanges`
+returns (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
 size, overwriting them as it walks the program headers (`dl-load.c` for a
 shared object, `rtld.c` for the main executable), so only the last header
 takes effect. With several, the model could mark read-only pages the

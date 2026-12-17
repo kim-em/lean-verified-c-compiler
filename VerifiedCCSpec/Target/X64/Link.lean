@@ -248,7 +248,7 @@ inductive LinkError where
   /-- The piece at `base` overlaps the previous one, or is out of section
   order (`.text`, `.rodata`, `.data`, `.bss`). -/
   | layout (base : Nat)
-  /-- The image does not end in the canonical lower half (at most
+  /-- A piece does not end in the canonical lower half (at most
   `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/
   | tooHigh
   /-- The environment's return label is not a label of a foreign `.text`
@@ -584,8 +584,8 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): the pieces are in address order and do not overlap, the output
-sections come in the order `.text`, `.rodata`, `.data`, `.bss`, the image
-ends in the canonical lower half (at most `2 ^ 47`), no label is defined
+sections come in the order `.text`, `.rodata`, `.data`, `.bss`, each
+piece ends in the canonical lower half (at most `2 ^ 47`), no label is defined
 twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no
 instruction, so control enters foreign code only at an intercepted label,
