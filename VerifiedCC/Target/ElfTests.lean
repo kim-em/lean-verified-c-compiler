@@ -708,10 +708,11 @@ symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
 objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
     (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
-    (L : Link.Linked := LinkTests.fixtureL) : List ImageCheck.Problem :=
+    (L : Link.Linked := LinkTests.fixtureL) (type : Nat := 2) : List ImageCheck.Problem :=
   let f := ImageTests.relocFile 1
   ImageCheck.dynamicProblems
     { f with
+      header := { f.header with type }
       dynsyms := dynSyms.take 1 ++ [dsym]
       dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
       sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
@@ -1819,11 +1820,13 @@ theorem dso_handle_size : True := by
   trivial
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
-`.data.rel.ro`) passes; over any other object of size 0, which a
+`.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
+`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
 foreign function could return as writable storage (#169's eighteenth
 review), or one of size 8, it is refused. -/
 theorem relro_empty_object : True := by
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8)) [.relro 0x405000 0x406000]
   trivial

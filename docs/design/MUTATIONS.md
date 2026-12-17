@@ -3541,10 +3541,11 @@ seventeenth review moved `m6-bias-nobits` and `m6-nobits-empty` to the
 `m6-relro-dso-name` and moved `m6-relro-objects` to the exemption of
 `__dso_handle` alone, and its nineteenth added `m6-dso-size` (the model
 gives `__dso_handle` its 8 bytes) and `m6-bloom-wrap`, and its
-twenty-first `m6-bss-page`. The
+twenty-first `m6-bss-page`, and its twenty-second `m6-relro-dso-pie`
+(the exemption is a PIE's alone). The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
-All 55, and those four, were run once locally: 59 KILLED.
+All 56, and those four, were run once locally: 60 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3603,6 +3604,7 @@ All 55, and those four, were run once locally: 59 KILLED.
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
 | `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
 
 ## Milestone 4, structures and unions as values (the ABI step)
 

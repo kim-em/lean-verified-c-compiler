@@ -6609,6 +6609,11 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[('d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)', 'd.size == 8 && !used.contains d.name)')],
          test=(ELFTESTS, "relro_empty_object")),
+    dict(id="m6-relro-dso-pie",
+         what="dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too",
+         file=IMGCHECK,
+         hunks=[('f.isPie && d.name == "__dso_handle"', 'd.name == "__dso_handle"')],
+         test=(ELFTESTS, "relro_empty_object")),
 ]
 
 

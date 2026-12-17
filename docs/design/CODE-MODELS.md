@@ -331,11 +331,14 @@ of these hold:
   must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
   ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
-  `@nobits` section has none of. A symbolic relocation that is not a
-  bias relocation (one to another object's definition) into zero-filled
-  storage stays allowed; one that resolves to the PIE itself is a bias
-  relocation and is refused there (#169's nineteenth and twentieth
-  reviews). `DT_RELACOUNT` occurs at
+  `@nobits` section has none of. The restriction follows the check's
+  classification (`isBiasRelocIn`), which is conservative, not where
+  the loader finally binds the symbol: a symbolic relocation the check
+  does not classify as a bias relocation may write zero-filled storage
+  even when glibc binds it to the PIE itself (a weak copied object,
+  which `selfObjectIn` leaves out, `LD_DYNAMIC_WEAK` unset); one the
+  check classifies as a bias relocation is refused there (#169's
+  nineteenth, twentieth and twenty-second reviews). `DT_RELACOUNT` occurs at
   most once (glibc keeps the last one, the reader's `tag` the first),
   and is at most the number of leading `RELATIVE` entries of `DT_RELA`.
   `DT_RELR` and `DT_TEXTREL` stay refused;
