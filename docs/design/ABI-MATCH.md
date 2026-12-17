@@ -202,9 +202,16 @@ in `ourText` during a pending call. The open theorem accounts for a bad one
 through the source's `envBad`, but the closed C model (`C.CStep`) has no
 `.envWrong` transitions. So the closed refinement, a derived theorem in
 `Main/Compose` and not statement text, keeps the open theorem's exception.
-A closed target behaviour is improved by a closed source behaviour, or the
-open source goes `envBad` after a matched prefix: the environment (libc,
-for a closed program) broke its contract. That is no weaker than today,
+A closed target behaviour is improved by a closed source behaviour, or
+there is a witness of a violation. The witness is a closed source
+execution whose trace is matched by a prefix of the target's, followed by
+one open environment step from its last state that goes `envBad`: the
+environment (libc, for a closed program) broke its contract. The witness
+is anchored to a *closed* source prefix, so it covers a bad callback
+during implicit exit processing too. There the target has already made
+`mainExit`, matched only by the closed model's `extCall "exit"`, and the
+open source would have made `retOut` (Codex's nineteenth review of PR
+#230). That is no weaker than today,
 whose closed target excluded such moves by the entry list's guards.
 
 **Aliases of `exit`.** For a closed image, `extInj` also covers `exit`:
@@ -649,6 +656,15 @@ review).
   that our writes into a pending footprint are forbidden accesses
   (`C.Event.forbidden`, §4, which keeps the prefix before them), never
   makes a defined source operation unmatchable.
+- **The environment never sees an unlent `va_list`.** A live cursor's
+  object is not shared with the environment unless it is passed to the
+  pending call (lent, above). The C side's `EnvBadOps` makes any
+  environment read or write of a `va_list` object's bytes, outside a
+  call that received it, a violation (`readBad`/`writeBad`), whatever the
+  bytes. This covers an exported global `va_list` read by a foreign
+  function that was not given it. So the machine's real ABI bytes, which
+  differ from the token, are matched by that violation and never need
+  projecting (Codex's nineteenth review of PR #230).
 - **Restriction: the representation is opaque.** Reading a `va_list`
   object's bytes through anything but the `va_list` lvalue is UB in the
   model. C17 7.16 gives the representation no meaning, and on the machine
