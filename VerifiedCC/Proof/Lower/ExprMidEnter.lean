@@ -8,20 +8,39 @@ import VerifiedCC.Proof.Lower.ExprMid
 /-!
 # A combined redex's lowered load
 
-`midEnter : MidEnter`. At a head that is a combined redex
+`midEnter_holds fl : MidEnterAt fl`, at either flag. At a head that is a combined redex
 (`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`), the
 target's step is the head's lowered load. C catches up on the operands
 (`CUL`, `CU`); the operands' values are those the lowered code has. The
 lowered load, in the lowered memory, is one in C's (`InstrStep.memEq`)
 and is C's load of the redex (`compound_load`, `load_inv`): the stage
-begins (`MidH`, with `CompStage.s₁`, `ptrCompound_start`,
-`ptrIncDec_start`), and the match is `MidM`, C not having stepped. With
+begins (`MidHAt`, with `CompStage.s₁`, `ptrCompound_start`,
+`ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
+operands (`RStar`) but has not yet taken the combined redex itself. At
+a lowered store that succeeds, `midStep` takes it when the redex's
+premises hold and the whole expression before that step has no
+conflicting accesses, and otherwise establishes that C silently goes
+wrong (an unsettled write in the operand's footprint, or a conflict
+already in the enclosing expression; C17 6.5p2); a conflict the redex's
+own step creates is found by a later C step. A lowered store with no
+step (as through a pointer to a `const` object, 6.7.3p6) makes C's
+redex undefined too (`instrUB`). With
 the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
 former's conversion kinds (`fcomp_kinds`). Or
-C's redex is undefined: an operand value of the wrong kind, conflicting
-accesses (`compound_load`, `ptrCompound_conflict`), or no load at all.
+C's redex is undefined, for example by conflicting
+accesses (`compound_load`, `ptrCompound_conflict`), an unscaled index
+failing `OffFits` (the index and its negation in
+signed 64-bit range, in `enter_ptrCompound`: `p += 0x8000000000000000ULL`;
+with the modelled address bound and a positive element size, no valid
+addition has such an index, C17 6.5.6p8), or no load at all. An index
+that passes `OffFits` but whose scaled displacement leaves the modelled
+block's permitted range (its bytes and one past them, as
+`p += 0x4000000000000000ULL` on an `int *`) fails, after successful
+entry, at the later `ptrAdd`. That range is the whole block (`Mem.PtrAdd.blk`,
+`docs/C-SEMANTICS.md`), so `p += 3` from `s.a` in
+`struct S { int a[2], b[2]; } s;`, undefined in C17, stays in range.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -466,10 +485,10 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
 
 end
 
-/-- **`MidEnter`**: a combined head's load leads to the mid-stage
-`MidM`, C not having stepped (or caught up on the operands), or C
-silently goes wrong. -/
-theorem midEnter_holds : MidEnter := by
+/-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
+mid-stage `MidMAt`, C having caught up on the operands (its steps before
+the redex) but not taken the combined redex, or C silently goes wrong. -/
+theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   intro ps us hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
@@ -495,12 +514,13 @@ theorem midEnter_holds : MidEnter := by
   | callUB hc' => rw [hic] at hc'; cases hc'
 
 /-- **The expression-step theorem** for the expression match, with every
-part proved (`stepParts`, `midStep_holds`, `midEnter_holds`). -/
-theorem exprMatch_step_all {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
+either flag. -/
+theorem exprMatch_step_all {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step midStep_holds midEnter_holds hS hms hinv hnc hst
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
+  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hst
 
 end VerifiedCC.Proof.Lower

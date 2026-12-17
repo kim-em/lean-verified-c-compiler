@@ -308,6 +308,15 @@ theorem accessOf_styT {T : Target} {q : QualType} {t : Sty} {al : Nat} (hs : sty
     | ptr => exact absurd rfl hp
     | flt f => exact absurd ⟨f, rfl⟩ hf
 
+/-- A floating lvalue's access, with the flag: its format's chunk. -/
+theorem flt_access {T : Target} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
+    (hq : q.ty = .float fk) (hs : styOf? T q.ty fl = some t) (hal : C.alignOf T q.ty = some al) :
+    C.accessOf T q = some (Cfg.chunkOf t, al) := by
+  have hs' : styOf? T q.ty true = some t := by cases fl <;> simp_all [styOf?]
+  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
+  rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
+  obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
+
 /-! ### Floating compound assignment -/
 
 section FCompound

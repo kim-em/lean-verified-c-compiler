@@ -225,7 +225,7 @@ theorem goto_run (hS : Setting ps us) {EM : EMatch} {log i S K a' stk' m' lb k a
       exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu
     have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
     exact reach_step (.gotoS hseek hkp hall heC)
-      (.stmt hA₂ (by rw [(PathR.ctx hp₁).1, hE₁, hbd]) (by rw [(PathR.ctx hp₁).2.1, hV₁, hbd]; try rfl)
+      (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)
         (.run ht hk₂ rfl hm₂) (Nat.le_refl _) hstk hd₂)
   | gotoUB hs' hkp'' hall _ hno =>
     rw [hls] at hs'; cases hs'
