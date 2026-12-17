@@ -1471,7 +1471,7 @@ Each PR is reported before it starts.
    calls are already bound to the unit's own non-weak definitions, and
    in an executable such a definition is not preempted either (PR 3), so
    the aliases bind as the link would. By default GNU ld makes a strong
-   duplicate elsewhere a link error. The driver passes
+   duplicate elsewhere a link error. The driver accepts the user's
    `--allow-multiple-definition` (`Driver/ToolArgs.lean`), and with it
    and the foreign definition first, GNU ld 2.41 links a PIE whose
    public `f` names the foreign body while a local alias still calls
