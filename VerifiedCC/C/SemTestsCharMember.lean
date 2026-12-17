@@ -661,10 +661,11 @@ theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolat
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
 /-- A whole read of `g` (4 bytes) against a store to a 3-bit field at
-the start: the read's byte 0 holds the field's bits, so they conflict
-(`Touch.BitsMeet`). -/
-theorem agg_bits_wide_field_conflict : Conflict (aggTouches false 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
-  unfold Conflict Touch.Same Touch.BitSame Touch.BitsMeet; decide
+the start: the read's one-bit entries are within the field's bits, so
+they conflict through `Touch.repr` (`aggBits`), not only by equal
+ranges. -/
+theorem agg_bits_wide_field_conflict : Conflict (aggBits 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
+  unfold Conflict Touch.Same; decide
 
 /-- Volatile updates of a byte member, `gv.c += 1` with a settled store to
 a wider member in the right operand (`gv.c += (gv.i = 2, 1)`) and
@@ -897,17 +898,16 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
 
 /-! ### Bit-fields
 
-A bit-field's footprint is its bits (`bfTouch`, `bfFoot`), a member
-access, compared by bit only with a character view of a byte
-(`Touch.BitsMeet`), so a bit-field does not conflict with an overlapping
-member of a union, bit-field or not: distinct declared members are
-distinct objects (`SemTestsBitFoot` has more cases). -/
+A bit-field's footprint is its own bits, a member access (`bfTouch`,
+`bfFoot`), so a bit-field does not conflict with an overlapping member
+of a union, bit-field or not: distinct declared members are distinct
+objects (`SemTestsBitFoot` has more cases). -/
 
 open VerifiedCC.C.SemTestsBitfields (bfA) in
 /-- `union { unsigned a:3; unsigned e:1; unsigned i; } g;`:
 `(g.a = 1) + g.e`, a one-bit field inside the wider one, and
-`((g.i = 2) != 0) + g.a`, a wider store over the byte holding `g.a`'s
-bits, are defined: distinct members (C17 6.5p2). -/
+`((g.i = 2) != 0) + g.a`, a wider store over `g.a`'s byte, are defined:
+distinct members (C17 6.5p2). -/
 theorem bf_union_overlap_members_defined :
     ¬ Conflict (bfFoot bfA true 0 0)
       (bfFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, «signed» := false } false 0 0) ∧
@@ -916,12 +916,10 @@ theorem bf_union_overlap_members_defined :
 
 /-- A compound literal's initialisation of a 32-bit field (`bfInitFoot`)
 does not conflict with a read of an overlapping union member at the same
-place, another object, and does with a character view of its byte. -/
-theorem bf_init_wide_conflict :
+place, another object. -/
+theorem bf_init_wide_defined :
     ¬ Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
-      [⟨false, 0, 0, 4, false, false, false⟩] ∧
-    Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
-      [⟨false, 0, 3, 1, false, false, true⟩] := by
+      [⟨false, 0, 0, 4, false, false, false⟩] := by
   decide
 
 end VerifiedCC.C.SemTestsCharMember

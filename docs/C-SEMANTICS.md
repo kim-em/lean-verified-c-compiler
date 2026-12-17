@@ -1034,7 +1034,7 @@ so no compiler theorem covers them yet.
 | storing a structure or union value (assignment, initialisation, a parameter): its padding bytes take unspecified values, so an indeterminate one is stored as some byte | 6.2.6.1p6 | `PadStore`, `PadAt` |
 | assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`isWritable`) |
 | assignment from an object that overlaps the left one, not exactly: undefined, also through `?:` and the comma (`u.a = (0, u.b)`); `s = s` is defined; not when the value passes through a non-lvalue with an array part, which refers to an object of temporary lifetime | 6.5.16.1p3, 6.2.4p8 | `AggSrcOverlap` (the right operand's footprint ends with the read its value comes from), `TmpFp`, `tmpMark` (a value through a temporary ends with a mark, so no read is found: `cond_tmp_branch`, `cond_lvalue_branch`) |
-| a whole access touches every byte (one access of size 1 per byte), so it overlaps every member: an unsequenced access to a member conflicts with it if one of the two writes (two reads, as in `f(s, s.x)`, do not); its bytes meet a bit-field member's bits (`Touch.BitsMeet`), so a whole read conflicts with an unsequenced store to a bit-field member (`g(s, s.b = 1)`) | 6.5p2 | `aggTouches`, `Touch.BitsMeet`, `NoConflict`, `WriteClash` |
+| a whole access touches every byte (one access of size 1 per byte), so it overlaps every member: an unsequenced access to a member conflicts with it if one of the two writes (two reads, as in `f(s, s.x)`, do not); a whole read also reads every bit, as bit-field accesses number them, and a whole write writes every bit, so it conflicts with an unsequenced access to a bit-field member if one of the two writes (`g(s, s.b = 1)`, `(s = t) + s.a`; a bit-field access has no byte entries) | 6.5p2 | `aggTouches`, `aggBits`, `aggBitWrites`, `NoConflict`, `WriteClash` |
 | GNU's cast of a structure or union to its own type (`(struct S)s`): the value, unchanged, from an object of temporary lifetime when the type has an array part (`TmpFp`, so `u.a = (struct S)u.b` is no inexact overlap); of the missing value of a call: undefined | 6.5.4p2 (constraint, GNU extension), 6.2.4p8, 6.9.1p12 | `Red.castAgg` |
 | a member of a value that is no lvalue (`f().x`): the member's bytes in the value, read as its type, for a member of scalar type with an access (volatile or not, with no event) or of structure or union type, volatile parts or not (a bit-field is a `.bitField` node, with no rule); a `.member` of the missing value of a call, whatever the member: undefined | 6.5.2.3p3, 6.9.1p12 | `Red.memberVal`, `Red.memberValAgg`, `AggNodeIn` |
 | initialisation of an object by a value of its type (`struct s l = g;`, `struct s l = f();`): the value is evaluated first, the object not zeroed before (`e` may read the value a jump back to before the declaration left, 6.2.4p6) | 6.7.9p13 | `Step.initS` (`wholeInit`), `Step.initAggV`, `Mem.InitAgg` |
@@ -1342,13 +1342,17 @@ value, already converted to the field's declared type by the frontend
 bits replace the field's bits in the bytes that hold them, every other
 bit kept (`bfMerge`): the read-modify-write of those bytes, as one step.
 *Compiler obligation:* the compiled code must not interleave a
-bit-field's read-modify-write with a store to another bit-field of the
-bytes it reads and writes: between its load of the bytes and its store of
-them there is no other store to them. The semantics, whose store is one
-step, gives only the results of the orders in which one store follows
-the other (*Unsequenced accesses* below). An ordinary store to one of
-those bytes, unsequenced with the field's store, is undefined
-(*Unsequenced accesses*), so it needs no obligation.
+bit-field's read-modify-write with a store to another member over the
+bytes it reads and writes (another bit-field of those bytes, or an
+overlapping member of a union): between its load of the bytes and its
+store of them there is no other store to them. The semantics, whose store
+is one step, gives only the results of the orders in which one store
+follows the other (*Unsequenced accesses* below): `(u.a = 1) + (u.c =
+0x80)` from a zero byte leaves `0x80` or `0x81`, not the `0x01` of a
+stale write-back. The same holds for a character store to one of those
+bytes unsequenced with the field's store (`(s.a = 1) + (*(unsigned char
+*)&s = 2)`), which the semantics defines too (*Known imprecisions*,
+*Character accesses to a bit-field's bytes*).
 *Model choice:* only the bytes of which the store keeps some bits are
 read (`bfKept`, byte by byte): a byte the field fills is overwritten
 unread, so a pointer fragment in it is not exposed
@@ -1460,62 +1464,61 @@ wants it undefined, 6.5.16.1p3). The memory location (3.14, a maximal
 run of adjacent bit-fields) concerns data races between threads
 (5.1.2.4p4), not unsequenced evaluation; the semantics has no notion of
 it until the concurrency model needs one for races (M10). Footprints are
-compared at the granularity of bits where a bit-field is involved
-(*bit-level footprints*). A bit-field access's footprint (`bfFoot`) is
-its own bits (`bfTouch`: a member access whose offset and size number
-bits, in a range of offsets above every byte offset, `bfTouchBase`; bit
-`n` of the object is at `bfTouchBase + n`), and `Touch.Same` relates it
-to:
+compared at the granularity of bits where a bit-field is involved. A
+bit-field access's footprint (`bfFoot`) is its own bits (`bfTouch`: a
+member access whose offset and size number bits, in a range of offsets
+above every byte offset, `bfTouchBase`; bit `n` of the object is at
+`bfTouchBase + n`), and `Touch.Same` relates it to:
 * an access to the same bit-field (the same first bit and width): `s.a
-  = s.a++` is undefined (`bf_assign_same_incdec`, `bf_assign_clash_ub`);
-* a character view of a byte that holds any bit of the field
-  (`Touch.BitsMeet`: a one-byte access through an lvalue that may be the
-  representation of another object, `Touch.repr`; bit `j` of the object
-  is in byte `j / 8`). That is a character access through a pointer
-  (`(s.a = 1) + *(unsigned char *)&s`, `(s.a = 1) + (*(unsigned char
-  *)&s = 2)`, `s.a = (*(unsigned char *)&s = 2)` and `*(unsigned char
-  *)&s = s.a++` are undefined), or a byte of a whole access to the
-  structure or union (`g(s, s.b = 1)`, *Structures and unions*).
+  = s.a++` is undefined (`bf_assign_same_incdec`, `bf_assign_clash_ub`,
+  `bf_same_field_conflict`);
+* a whole access to a structure or union holding it, which reads
+  (`aggBits`) or writes (`aggBitWrites`) every bit of the object, one
+  touch per bit (a one-bit touch inside the field's range): `g(s, s.b =
+  1)` and `(s = t) + s.a` are undefined (`agg_bf_conflict`,
+  `load_agg_bitfield_conflict`, `load_agg_bf_clash_ub`, *Structures and
+  unions*). So is `f(u.s, u.a = 1)` with `struct { unsigned char c; } s`
+  a member of the union, as a whole access to a structure overlapping an
+  ordinary member is (`aggTouches` are representation accesses).
 
-A byte access through a declared member is to that member (*Byte
-accesses through a member*), so an overlapping member of a union, of any
-width, bit-field or not, does not conflict with a bit-field:
-`((u.i = 2) != 0) + u.a`, `(u.a = 1) + u.c` and `(u.a = 1) + (u.b = 2)`
-for `union { unsigned a:3; unsigned b:5; unsigned i; unsigned char c; }`
-are defined (`union_member_bf_defined`, `bf_union_overlap_defined`), and
-so is `u.c = u.a++` (`union_member_store_defined`); their result follows
-the semantics' order of the accesses (*Known imprecisions*, *Overlapping
-members of a union*). As for ordinary members, two members of a union
-with the same first bit and width are compared as one (*Known
-imprecisions*, *Union members of the same size at the same offset*).
-Only a one-byte view meets a bit-field: a wider access through a pointer
-is an access of its own type (6.5p7 is not checked).
+It is related to nothing else:
+* another bit-field of a structure, even in the same byte or memory
+  location, or after a zero-width bit-field (`bf_conflicts`,
+  `bf_distinct_fields_defined`): `s.a = s.b++` is defined
+  (`bf_assign_other_incdec`), and so are `(s.a = 1) + (s.b = 2)` and
+  `s.a + (s.b = 1)`;
+* an overlapping member of a union, of any width, bit-field or not:
+  `((u.i = 2) != 0) + u.a`, `(u.a = 1) + u.c` and `(u.a = 1) + (u.b =
+  2)` for `union { unsigned a:3; unsigned b:5; unsigned i; unsigned char
+  c; }` are defined (`union_member_bf_defined`,
+  `bf_union_overlap_defined`, `union_member_bf_steps` through the
+  reduction rules), and so is `u.c = 1 + u.a++`
+  (`union_member_store_defined`; `u.c = u.a++` also reads the value from
+  an overlapping member, which 6.5.16.1p3 restricts separately, *Known
+  imprecisions*); their result follows the semantics' order of the
+  accesses (*Known imprecisions*, *Overlapping members of a union*);
+* a model choice, more defined than C: a character access to a byte
+  holding it, in either direction. The semantics cannot tell a character
+  view of the object's representation (`*(unsigned char *)&s`) from an
+  access to a declared character member through a pointer (`unsigned
+  char *q = &u.c; (u.a = 1) + *q`, which C17 defines;
+  `union_member_ptr_defined`), so it takes the defined side for both:
+  `(s.a = 1) + *(unsigned char *)&s`, `(s.a = 1) + (*(unsigned char *)&s
+  = 2)`, `s.a = (*(unsigned char *)&s = 2)`, `*(unsigned char *)&s =
+  s.a++` and `((unsigned char *)&s)[s.a++ - 1]` are defined
+  (`bit_char_defined`, `bf_byte_store_defined`, `load_byte_bf_defined`;
+  *Known imprecisions*, *Character accesses to a bit-field's bytes*).
 
-Nor is it related to an access to another bit-field of a structure, even
-in the same byte or memory location (`bf_conflicts`, `bf_distinct_fields_defined`, `bf_bits_meet`; the
-bit-level tests are in `VerifiedCC/C/SemTestsBitFoot.lean`): `s.a =
-s.b++` is defined
-(`bf_assign_other_incdec`), and so are `(s.a = 1) + (s.b = 2)` and
-`s.a + (s.b = 1)`; nor to a byte access to a byte that holds none of its
-bits (`(s.a = 1) + ((unsigned char *)&s)[1]` with `a` in byte 0 only,
-`bf_byte_other_defined`). Fields separated by a zero-width bit-field,
-or in different storage units, are no different: what counts is
-whether it is the same field. A
-load, too, asks that its designator's footprint have no write clashing
-with the field (`BFClash`): `s[s[0].a++].a` with `s[0].a` zero is
-undefined (`bf_load_clash`). A store's clash check (`WriteClash`) is
-symmetric between character views and bits: a bit-field store with a
-pending character store among its operands is undefined (`BFClash`), and so is
-an ordinary store with a pending bit-field store among its operands
-(`*(unsigned char *)&s = s.a++`, `bf_byte_store_clash_ub`; settled by a
-comma, `*(unsigned char *)&s = (s.a++, 7)`, it is defined,
-`bf_byte_store_comma_ok`). Two unsequenced stores to two bit-fields of
-one byte compose in either order (`bf_merge_keeps`), because each is
-one step that reads and writes the bytes at once. *Compiler
-obligation:* the compiled code must not interleave two such
-read-modify-writes (load both units, then store both), which would lose
-one of the stores; the semantics, which has no state between the read
-and the write, does not allow it.
+The bit-level tests are in `VerifiedCC/C/SemTestsBitFoot.lean`. A load,
+too, asks that its designator's footprint have no write clashing with
+the field (`BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined
+(`bf_load_clash`). Two unsequenced stores to two bit-fields of one byte
+compose in either order (`bf_merge_keeps`), because each is one step
+that reads and writes the bytes at once. *Compiler obligation:* the
+compiled code must not interleave two such read-modify-writes (load
+both units, then store both), which would lose one of the stores; the
+semantics, which has no state between the read and the write, does not
+allow it.
 
 **Initialisation.** A static object's bit-fields are in the frontend's
 flattened initialiser, byte by byte, the bits of unnamed bit-fields and
@@ -2078,9 +2081,11 @@ a bit-field load makes it for each touch of its footprint (`Red.bfLoad`,
 `BFClash`, which is the same check whether stated with the store's
 footprint or the load's: `bfClash_read`; `bf_load_clash`, *Bit-fields*).
 A pending bit-field write is in a footprint as its bits (`bfFoot`), which
-an ordinary character read of a byte holding one of them meets
-(`Touch.BitsMeet`), so `((unsigned char *)&s)[s.a++ - 1]` with `s.a` one
-is undefined (`load_byte_bf_clash_ub`, *Bit-fields*). A
+an ordinary character read of a byte holding one of them does not meet,
+so `((unsigned char *)&s)[s.a++ - 1]` with `s.a` one is defined
+(`load_byte_bf_defined`): a model choice, more defined than C
+(*Bit-fields*; *Known imprecisions*, *Character accesses to a
+bit-field's bytes*). A
 load with no step for this reason is undefined as any other
 (`Step.exprUB`, `RedUB.nullptrAccess`, `Step.volUB`). Tests are in
 `VerifiedCC/C/SemTestsLoadClash.lean`, with the frontend's shapes
@@ -2596,18 +2601,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits;
-  `bfInitFoot`), settled as `Red.litStore`'s write is. Its footprint
-  meets a character read of any byte holding one of its bits, whether
-  the field fills the byte or shares it (6.5p2, `Touch.BitsMeet`;
-  `lit_bf_full_byte_conflict`). Such a read can be unsequenced with the
-  initialisation only on a re-evaluation of the literal, through a
-  pointer to the earlier instance. `Red.litStartAgg` evaluates a literal
-  again when every byte of the earlier instance is indeterminate (a
-  `memcpy` from an indeterminate source can make them so while the
-  pointer is live), or when its steps are one step over the whole object
-  (`oneStep`). With a field that shares a byte, only the first case
-  reaches the conflict; with a field that fills its bytes, the second
-  does too (`lit_bf_reeval_alias_ub`). So
+  `bfInitFoot`), settled as `Red.litStore`'s write is. A character read
+  of a byte holding the field, unsequenced with a literal evaluated
+  again (through a pointer to the earlier instance), does not conflict
+  with them, the model choice for character accesses
+  (`lit_bf_full_byte_char_defined`, `lit_bf_mixed_bytes`; *Known
+  imprecisions*, *Character accesses to a bit-field's bytes*); a read of
+  the field does (`lit_bf_reeval_alias_ub`). So
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
   field through a pointer to an earlier instance conflicts
   (`lit_bf_settled`). An indeterminate value, which the frontend gives
@@ -5981,8 +5981,8 @@ checked for compatibility (*Type compatibility*).
   byte member reached through a pointer*); that follow-up is queued.
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
-  members of a union do not conflict, bit-fields included (`(u.a = 1) +
-  (u.b = 2)`, `(u.a = 1) + u.c`, `u.c = u.a++`; *Bit-fields*,
+  scalar members of a union do not conflict, bit-fields included (`(u.a
+  = 1) + (u.b = 2)`, `(u.a = 1) + u.c`, `u.c = 1 + u.a++`; *Bit-fields*,
   `union_member_bf_defined`, `bf_union_overlap_defined`). C17 leaves the
   order of their accesses unspecified; the semantics fixes some of it (a
   postfix store is committed at once, `Red.incDec`, `Red.bfIncDec`; a
@@ -6384,6 +6384,27 @@ checked for compatibility (*Type compatibility*).
   bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
   defined, the stored value being the one read; more defined than C.
   The compiled code, which reads before it stores, gives that value.
+* **Character accesses to a bit-field's bytes.** A character access to a
+  byte holding a bit-field does not conflict with an unsequenced access
+  to the field, in either direction (*Bit-fields*, *Unsequenced
+  accesses*): `(s.a = 1) + *(unsigned char *)&s`, `(s.a = 1) +
+  (*(unsigned char *)&s = 2)`, `s.a = (*(unsigned char *)&s = 2)`,
+  `*(unsigned char *)&s = s.a++` and `((unsigned char *)&s)[s.a++ - 1]`
+  are defined (`bit_char_defined`, `bf_byte_store_defined`,
+  `load_byte_bf_defined`), as is a compound literal's field
+  initialisation against a character read of its byte
+  (`lit_bf_full_byte_char_defined`). When the character lvalue is the
+  representation of the structure, C17 makes these undefined (6.5p2), so
+  this is more defined than C, in the safe direction. The semantics
+  cannot tell such a view from an access to a declared character member
+  through a pointer (`unsigned char *q = &u.c; (u.a = 1) + *q`, which
+  C17 defines, `union_member_ptr_defined`), and takes the defined side
+  for both rather than add a spurious undefined behaviour. The result is
+  that of the semantics' order of the two accesses. *Compiler
+  obligation:* the compiled code must not reorder a bit-field's
+  read-modify-write past a character access to the same byte, nor
+  interleave the two (*Bit-fields*, *Storing*). This is revisited when
+  pointer values carry the designated subobject (decision 52).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as

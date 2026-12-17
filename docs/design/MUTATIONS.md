@@ -3477,37 +3477,6 @@ The compiler's proofs were not run against the mutants.
 | `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
 | `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |
 
-## Bit-level footprints
-
-Unsequenced accesses involving a bit-field are compared by bit
-(docs/C-SEMANTICS.md, *Bit-fields*, *Unsequenced accesses*:
-`Touch.BitSame`, `Touch.BitsMeet`, `bfFoot`, `bfInitFoot`). The byte
-entries of `bfFoot` and `bfInitFoot` and the whole read's bits (`aggBits`)
-are gone, and with them the mutants `bf-foot-bytes`, `bf-foot-write`,
-`bf-clash-bytes`, `cl-bf-full-bytes`, `m4sv-aggbits`,
-`m4sv-assignagg-bits`, `cm-aggbits-repr`, `cm-bfinitfoot-repr` and
-`cm-bffoot-repr`; `cm-bftouch-repr` becomes `bfp-touch-repr`, now that a
-bit-field's touch is a member access.
-`c-r4-char-alias`, `c-r4-char-alias-span`, `cm-same-repr`,
-`m4sv-loadagg-clash`, `m4sv-assignagg-clash` and `bf-touch-unit` were
-re-anchored. Each
-mutant below was run once (`scripts/mutation_check.py`, with the
-re-anchored ones) and killed by the named test (of `VerifiedCC/C/SemTestsBitFoot.lean`, or,
-where the mutant already breaks a test it imports, of
-`VerifiedCC/C/SemTestsBitfields.lean`).
-
-| Mutation | File | Change | Killed by | Also rejected by |
-|---|---|---|---|---|
-| `bfp-meet-fwd` | C/Expr | Touch.BitSame: a byte access in the first position does not meet a bit-field's bits | C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
-| `bfp-meet-bwd` | C/Expr | Touch.BitSame: a byte access in the second position does not meet a bit-field's bits, so `*(unsigned char *)&s = s.a++` is defined | C/SemTestsBitfields `bf_conflicts` | not measured |
-| `bfp-meet-repr` | C/Expr | Touch.BitsMeet: a byte access through a declared member meets an overlapping bit-field of a union | C/SemTestsBitFoot `union_member_bf_defined` | not measured |
-| `bfp-meet-size` | C/Expr | Touch.BitsMeet: a wider access through a pointer meets a bit-field whose bits its bytes hold | C/SemTestsBitFoot `bf_byte_other_defined` | not measured |
-| `bfp-touch-repr` | C/Expr | bfTouch: a bit-field's bits are a representation access, so a one-bit union field conflicts with an overlapping wider one | C/SemTestsCharMember `bf_union_overlap_members_defined` | not measured |
-| `bfp-meet-hi` | C/Expr | Touch.BitsMeet: the first bit after a byte is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
-| `bfp-meet-lo` | C/Expr | Touch.BitsMeet: a field ending at a byte's first bit is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
-| `bfp-foot-write` | C/Expr | bfFoot: a bit-field store's footprint is a read | C/SemTestsBitfields `bf_conflicts` | not measured |
-| `bfp-initfoot-write` | C/Expr | bfInitFoot: a literal's bit-field initialisation is a read | C/SemTestsBitFoot `lit_bf_shared_byte_conflict` | not measured |
-
 ## Bit-fields in the C semantics
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Bit-fields*
@@ -3610,10 +3579,12 @@ still refuses them. The named tests are in
 | `m4sv-loadagg-bounds` | C/Mem | LoadAgg: only one byte in the object | C/SemTestsStructAbi `load_agg_oob_ub` | not measured |
 | `m4sv-aggtouches-size` | C/Expr | aggTouches: touches of size 0 | C/SemTestsStructAbi `load_agg_touches` | not measured |
 | `m4sv-loadagg-clash` | C/Expr | Red.loadAgg: a pending store in the designator does not clash | C/SemTestsStructAbi `load_agg_clash` | not measured |
+| `m4sv-aggbits` | C/Expr | aggBits: a whole read reads no bits | C/SemTestsStructAbi `load_agg_bitfield_conflict` | not measured |
 | `m4sv-assignagg-overlap` | C/Expr | Red.assignAgg: inexact overlap defined | C/SemTestsStructAbi `assign_agg_overlap_ub` | not measured |
 | `m4sv-overlap-exact` | C/Expr | AggSrcOverlap: exact overlap undefined | C/SemTestsStructAbi `assign_agg_exact_ok` | not measured |
 | `m4sv-assignagg-noconflict` | C/Expr | Red.assignAgg: conflicting operands | C/SemTestsStructAbi `assign_agg_conflict_ub` | not measured |
 | `m4sv-assignagg-clash` | C/Expr | Red.assignAgg: the store may clash with an operand's store | C/SemTestsStructAbi `assign_agg_clash_ub` | not measured |
+| `m4sv-assignagg-bits` | C/Expr | Red.assignAgg: the clash check omits the store's bits | C/SemTestsStructAbi `assign_agg_bf_clash_ub` | not measured |
 | `m4sv-storeagg-writable` | C/Mem | StoreAgg: read-only objects writable | C/SemTestsStructAbi `assign_agg_readonly_ub` | not measured |
 | `m4sv-memberval-offset` | C/Expr | Red.memberVal: the member from the value's first bytes | C/SemTestsStructAbi `member_val_reads` | not measured |
 | `m4sv-memberval-vol` | C/Expr | Red.memberVal: a volatile member of a value is not selected | C/SemTestsStructAbi `member_val_volatile` | not measured |
@@ -3742,6 +3713,7 @@ a member*).
 | `cm-qualonly-composite` | C/Expr | qualOnlyPtrConv: a qualifier-only conversion of a union pointer changes the type, so ((const union u *)&g)->c is flagged | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
 | `cm-ptrcast-decay` | C/Expr | ptrCast: a decayed member array is not looked through, so ((struct t *)&x)->a[0].c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-aggtouches-repr` | C/Expr | aggTouches: a whole structure or union access's bytes are member accesses, so a copy does not meet a wider member | C/SemTestsStructAbi `load_agg_touches` | not measured |
+| `cm-aggbits-repr` | C/Expr | aggBits: a whole read's bits are not marked, so it does not meet a bit-field write | C/SemTestsCharMember `agg_bits_wide_field_conflict` | not measured |
 | `cm-incdec-clash-member` | C/Expr | Red.incDec: the store checked against the designator's side effects is a representation access whatever its lvalue | C/SemTestsCharMember `incdec_member_pending_wide_ok` | not measured |
 | `cm-incdec-clash-repr` | C/Expr | Red.incDec: the store checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `incdec_repr_pending_wide_ub` | not measured |
 | `cm-ptrcast-assign` | C/Expr | ptrCast: an assignment's value is not looked through, so (p = (union u *)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
@@ -3755,6 +3727,7 @@ a member*).
 | `cm-volrmw-compound-read-flagged` | C/VolRMW | VolRMW.compound: the implicit read is checked as a representation access whatever the lvalue | C/SemTestsVolRMW `vol_add_events` | not measured |
 | `cm-volrmw-incdec-clash-member` | C/VolRMW | VolRMW.incDec: the store is checked as a representation access whatever the lvalue | C/SemTestsCharMember `vol_member_update_pending_wide_ok` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
+| `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are a representation access, so a one-bit field inside an overlapping one of a union conflicts | C/SemTestsCharMember `bf_union_overlap_members_defined` | not measured |
 
 ## Floats PR 3b-1 (the floats slice's flag on the intake)
 
@@ -3824,3 +3797,23 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## Bit-level footprints
+
+A bit-field access's footprint is its own bits (`bfTouch`, `bfFoot`), a
+member access, and a whole access to a structure or union reads or
+writes every bit (`aggBits`, `aggBitWrites`). The mutants of the old
+byte entries (`bf-foot-bytes`, `bf-foot-write`, `bf-clash-bytes`,
+`cl-bf-full-bytes`, `cm-bfinitfoot-repr`, `cm-bffoot-repr`) are gone
+with them; `cm-bftouch-repr` is inverted and `bf-touch-unit`
+re-anchored. Each mutant below, with those two, was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `bfp-touch-bytes` | C/Expr | bfTouch: the field's bits are numbered as bytes, so a character access to its byte conflicts | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bfp-foot-read` | C/Expr | bfFoot: a store's footprint is a read, so two unsequenced stores to the field do not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bfp-initfoot-read` | C/Expr | bfInitFoot: a literal's bit-field initialisation is a read, so a read of the field through an earlier instance does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_settled` | not measured |
+| `bfp-aggbitwrites-read` | C/Expr | aggBitWrites: a whole write's bits are reads, so it does not conflict with a read of a bit-field member | VerifiedCC/C/SemTestsBitFoot `agg_bf_conflict` | not measured |
+| `bfp-assignagg-nobits` | C/Expr | Red.assignAgg: the footprint has no bit writes, so a whole store does not conflict with a bit-field read | VerifiedCC/C/SemTestsStructAbi `assign_agg_stores` | not measured |

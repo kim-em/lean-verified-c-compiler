@@ -390,7 +390,7 @@ false`), since `WriteClash` looks only at the pending writes in `fp` and
 where `t` is. -/
 theorem bfClash_read (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) :
     BFClash fp bf b o ↔ ∃ t ∈ bfFoot bf false b o, WriteClash fp t := by
-  simp [BFClash, bfFoot, bfTouch, WriteClash, Touch.Same, Touch.BitSame, Touch.BitsMeet]
+  simp [BFClash, bfFoot, bfTouch, WriteClash, Touch.Same]
 
 /-! ### Defined -/
 
@@ -402,7 +402,7 @@ theorem load_other_elem_ok :
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
-    (by simp [WriteClash, Touch.Same, Touch.BitSame, Touch.BitsMeet, bfTouchBase, incA0])⟩
+    (by simp [WriteClash, Touch.Same, incA0])⟩
 
 /-- **`a[i++]` is defined**: the increment is to `i` (block 1), the load
 of `a[0]` (block 0). -/

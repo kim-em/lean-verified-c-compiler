@@ -1091,9 +1091,8 @@ theorem bf_write_mixed_no_expose (m' : Mem) (h : Mem.BFWrite fragMem₁ bf12 0 0
 A bit-field is a scalar object of its own: its footprint is its bits
 (`bfTouch`, `bfFoot`). Two accesses to the same bit-field conflict;
 accesses to two bit-fields, even of one byte or one memory location
-(3.14), do not; a byte access to a byte holding a bit of a bit-field (a
-character read or store) conflicts with an access to it if one of the two
-is a write (`Touch.BitsMeet`; more in `SemTestsBitFoot`). -/
+(3.14), do not; nor, a model choice, does a character access to a byte
+holding a bit-field (more in `SemTestsBitFoot`). -/
 
 /-- A character store to byte `j` of block 0, and a character read,
 through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
@@ -1102,19 +1101,18 @@ def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
-neighbour `d`. **A character store to the byte of `a` conflicts with a
-read or a store of `a`** (`(s.a = 1) + (*(unsigned char *)&s = 2)`),
-and one to the byte of `c` with a store of `c`, but not one to another
-byte; **a character read of the byte conflicts with a store of `a`**
-(`Touch.BitsMeet`: it reads `a`'s representation; more cases in
-`SemTestsBitFoot`). -/
+neighbour `d`. **Nor does a character access to the byte of `a`**, a
+store or a read, with a read or a store of `a` (`(s.a = 1) +
+(*(unsigned char *)&s = 2)`, `(s.a = 1) + *(unsigned char *)&s`): a
+model choice, more defined than C (docs/C-SEMANTICS.md, *Known
+imprecisions*, *Character accesses to a bit-field's bytes*). -/
 theorem bf_conflicts :
     Conflict (bfFoot bfA true 0 0) (bfFoot bfA false 0 0) ∧
       ¬ Conflict (bfFoot bfA true 0 0) (bfFoot bfB true 0 0) ∧
       ¬ Conflict (bfFoot bfC true 0 0) (bfFoot bfD true 0 0) ∧
-      Conflict (bfFoot bfA true 0 0) [charW 0] ∧ Conflict (bfFoot bfA false 0 0) [charW 0] ∧
-      Conflict (bfFoot bfC true 0 0) [charW 1] ∧ ¬ Conflict (bfFoot bfC true 0 0) [charW 2] ∧
-      Conflict (bfFoot bfA true 0 0) [charR 0] := by
+      ¬ Conflict (bfFoot bfA true 0 0) [charW 0] ∧ ¬ Conflict (bfFoot bfA false 0 0) [charW 0] ∧
+      ¬ Conflict (bfFoot bfC true 0 0) [charW 1] ∧ ¬ Conflict (bfFoot bfC true 0 0) [charW 2] ∧
+      ¬ Conflict (bfFoot bfA true 0 0) [charR 0] := by
   decide
 
 /-- **`s.a = s.b++` is defined**: the increment's side effect is on `b`,
@@ -1124,10 +1122,11 @@ theorem bf_assign_other_incdec :
     ¬ BFClash (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0) bfA 0 0 := by decide
 
 /-- **`s.a = s.a++` is undefined**: the store clashes with the pending
-increment of the same bit-field; **so does `s.a = (*(unsigned char *)&s
-= 2)`**, a pending character store to its byte. -/
+increment of the same bit-field; **`s.a = (*(unsigned char *)&s = 2)`
+is defined**, a pending character store to its byte (the model choice of
+`bf_conflicts`). -/
 theorem bf_assign_same_incdec :
-    BFClash (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0) bfA 0 0 ∧ BFClash [charW 0] bfA 0 0 ∧
+    BFClash (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0) bfA 0 0 ∧ ¬ BFClash [charW 0] bfA 0 0 ∧
       ¬ BFClash [charW 1] bfA 0 0 := by decide
 
 /-- **The store of `s.a = s.a++` is undefined** (`Red.bfAssign` asks no

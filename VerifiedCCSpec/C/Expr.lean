@@ -195,44 +195,6 @@ returns (C17 6.5.2.2p10): settled, and settled by that call. -/
 def Footprint.settleCall (fp : Footprint) : Footprint :=
   fp.map fun t => { t with settled := true, byCall := true }
 
-/- Bit-level footprints (docs/C-SEMANTICS.md, *Bit-fields*, *Unsequenced
-accesses*): where bit-field accesses lie, and how a byte access meets one. -/
-/-- Where the footprints of bit-field accesses lie (`bfTouch`): above
-every byte offset of every object (objects are below `2 ^ 47` bytes,
-`Mem.addrBound`), so that a bit-field's footprint entry, which numbers
-bits, is never taken for an ordinary access's bytes (`Touch.Same`
-compares the two kinds by `Touch.BitsMeet`). -/
-def bfTouchBase : Nat := 2 ^ 64
-
-/-- The byte access `x`, through an lvalue that may access the
-representation of another object (`Touch.repr`: a character view
-through a pointer, `*(unsigned char *)&s`, or a byte of a whole access
-to a structure or union, `aggTouches`), is to a byte (its offset and
-size number bytes, below `bfTouchBase`) that holds a bit of the
-bit-field access `y` (its offset and size number bits, from
-`bfTouchBase`: bit `n` of the object at `bfTouchBase + n`; bit `j` lies
-in byte `j / 8`). It then accesses that field's representation (C17
-6.5p2: a store to the byte modifies the field; a read of the byte reads
-it). A byte access through a declared member (`u.c` of a union) is to
-that member, another object than an overlapping bit-field (6.2.5p20),
-as for ordinary members (`Touch.Same`). -/
-def Touch.BitsMeet (x y : Touch) : Prop :=
-  x.size = 1 ∧ x.repr ∧ x.off + x.size ≤ bfTouchBase ∧ bfTouchBase ≤ y.off ∧
-    y.off < bfTouchBase + 8 * (x.off + x.size) ∧ bfTouchBase + 8 * x.off < y.off + y.size
-
-instance (x y : Touch) : Decidable (x.BitsMeet y) := by unfold Touch.BitsMeet; infer_instance
-
-/-- A character view of a byte and a bit-field access whose bits the byte
-holds, in either order (`Touch.BitsMeet`), in one object (`Touch.Same`
-compares the blocks). Two bit-field accesses are compared as other
-touches are, by first bit and width (`Touch.Same`'s first clause): only
-the same field conflicts with itself; distinct members, also overlapping
-ones of a union, do not. -/
-def Touch.BitSame (x y : Touch) : Prop :=
-  x.BitsMeet y ∨ y.BitsMeet x
-
-instance (x y : Touch) : Decidable (x.BitSame y) := by unfold Touch.BitSame; infer_instance
-
 /-- Two accesses are to the same scalar object (C11 6.5p2): the same
 bytes of the same object, accessed with the same size, or one of them a
 byte access (through a character type, 6.5p7, or `_Bool`) that may be to
@@ -242,18 +204,11 @@ representation of `x` twice, unsequenced. A byte access through a
 declared member is to that member, another object than an overlapping
 member of a union (6.2.5p20): `((u.i = 2) != 0) + u.c` is defined.
 Accesses to different bytes, and to distinct elements of an array, which
-do not overlap, are to different objects. A bit-field access (`bfTouch`,
-numbering bits) is to the same object as an access to the same field,
-and as a character view of a byte that holds one of its bits
-(`Touch.BitsMeet`, `Touch.BitSame`); not as an access to another member,
-even one sharing its byte or overlapping it in a union, each declared
-member being an object of its own (C17 6.5p2: the same scalar object,
-not the same memory location, 3.14, nor overlapping storage). -/
+do not overlap, are to different objects. -/
 def Touch.Same (x y : Touch) : Prop :=
   x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
     (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
-    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
-    x.BitSame y)
+    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside
@@ -516,35 +471,39 @@ def BFAt (cs : Array Composite) (m : Mem) (c : CompositeId) (i : Nat) (p : Ptr) 
   ∃ mb sz k, memberOf cs c i = some mb ∧ mb.bitField = some bf ∧ mb.type.ty = .int k ∧
     compSize cs c = some sz ∧ m.Resolve (m.norm p) sz 1 b o
 
+/-- Where the footprints of bit-field accesses lie (`bfTouch`): above
+every byte offset of every object (objects are below `2 ^ 47` bytes,
+`Mem.addrBound`), so that a bit-field's footprint entry never overlaps
+an ordinary access's. -/
+def bfTouchBase : Nat := 2 ^ 64
+
 /-- A bit-field access (`write` or a read) to the field `bf` of the
 structure or union at offset `o` of block `b`, as a footprint entry
 (C17 6.5p2): the field's own bits, numbered from `bfTouchBase` (bit `n`
-of the object at `bfTouchBase + n`), as `width` positions. The bit-field
-is its own scalar object, so it conflicts (`Touch.Same`) with an access
-to the same bit-field and with a character view of a byte that holds one
-of its bits (`Touch.BitsMeet`: `*(unsigned char *)&s`, or a whole access
-to the structure or union), and not with an access to another member: a
-bit-field sharing its byte or memory location (3.14 concerns data races
-between threads, 5.1.2.4p4, not unsequenced evaluation), or an
-overlapping member of a union, bit-field or not. Each store is one
-read-modify-write step of its bits, so two of them compose in either
-order (docs/C-SEMANTICS.md, *Bit-fields*). The touch is a member access
-(`Touch.repr` false): its positions are the field's own. -/
+of the object at `bfTouchBase + n`), as `width` positions, a member
+access (`Touch.repr` false). The bit-field is its own scalar object, so
+it conflicts (`Touch.Same`) with an access to the same bit-field (the
+same range) and with a whole access to a structure or union holding it
+(`aggBits`, `aggBitWrites`: one bit inside its range), and with nothing
+else: not with an access to another member, a bit-field sharing its
+byte or memory location (3.14 concerns data races between threads,
+5.1.2.4p4, not unsequenced evaluation) or an overlapping member of a
+union, bit-field or not (distinct declared members are distinct
+objects); and, a model choice, not with a character access to a byte
+holding it, which the semantics cannot tell from an access to a
+declared character member through a pointer (docs/C-SEMANTICS.md,
+*Bit-fields*, *Known imprecisions*). Each store is one read-modify-write
+step of its bits, so two of them compose in either order. -/
 def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
   ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false⟩
 
-/-- The footprint of a bit-field access: its own bits (`bfTouch`). A
-character view of a byte holding one of them meets it by bit
-(`Touch.BitsMeet`), so it needs no byte entries. -/
+/-- The footprint of a bit-field access: its own bits (`bfTouch`). -/
 def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
   [bfTouch bf write b o]
 
 /-- A store to the field `bf` clashes with an unsettled side effect among
-its operands' (`WriteClash`): on the same bit-field, or through a
-character view of a byte holding one of its bits (C17 6.5.16p3, 6.5p2). The
-converse, an ordinary store with an unsettled bit-field write among its
-operands' (`*(unsigned char *)&s = s.a++`), is `WriteClash` of that
-store, through `Touch.BitsMeet`. -/
+its operands' (`WriteClash`) on the same bit-field, or by a whole store
+to a structure or union holding it (C17 6.5.16p3, 6.5p2). -/
 def BFClash (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Prop :=
   ∃ t ∈ bfFoot bf true b o, WriteClash fp t
 
@@ -566,6 +525,25 @@ members). The bytes are accessed as a representation (`Touch.repr`), so
 that each meets a wider member. -/
 def aggTouches (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
   (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true }
+
+/-- The bits of a whole read of the `n` bytes at offset `off` of object
+`b`, numbered as bit-field accesses number them (`bfTouch`): one read per
+bit, so that the read conflicts (`Touch.Same`: one bit inside the
+field's range) with a write to any bit-field member it overlaps (C17
+6.5p2: `g(s, s.b = 1)`). A bit-field access's footprint has no byte
+entries (`bfFoot`), so the byte reads (`aggTouches`) alone miss it. A
+whole write's clash check (`WriteClash`, with an unsettled bit-field
+store among its operands) takes them too. The entries are marked
+`Touch.repr`, for the one-bit clause of `Touch.Same`. -/
+def aggBits (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
+
+/-- The bits of a whole write of the `n` bytes at offset `off` of object
+`b` (`Red.assignAgg`), as `aggBits` numbers them: one write per bit, so
+that the store conflicts with an unsequenced access to any bit-field
+member it overlaps (C17 6.5p2: `(s = t) + s.a`). -/
+def aggBitWrites (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
 
 /-- The object a structure or union value of `N` bytes was read from, if
 its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
@@ -625,9 +603,7 @@ def TmpFp (cs : Array Composite) (t : CType) (g : Footprint) : Prop :=
 
 /-- The footprint of the initialisation of the bit-field `bf` of a
 compound literal (`Red.litStoreBF` to `Red.litZeroBF`): a store's
-(`bfFoot`), settled. An unsequenced character read of a byte holding one
-of its bits, through a pointer to an earlier instance of the literal,
-conflicts with it (`Touch.BitsMeet`, C17 6.5p2). -/
+(`bfFoot`), settled. -/
 def bfInitFoot (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Footprint :=
   (bfFoot bf true b o).settle
 
@@ -1287,8 +1263,7 @@ format has no rule). -/
   6.7.2.1p10): the field's value (`Mem.BFRead`), of its declared type;
   indeterminate if one of its bytes is. Undefined if the composite is no
   live object (`BFAt`), or if the designator's evaluation left an
-  unsettled write to the field or, through a character view, to a byte
-  holding it (`BFClash`:
+  unsettled write to the field (`BFClash`:
   `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
   6.5p2, 6.5.2.4p2). -/
   | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
@@ -1306,8 +1281,7 @@ format has no rule). -/
   conversion is `bfAssignIndet`. Undefined if the object is not writable
   (6.7.3p6), a floating value converted to the field does not fit its
   width (`bfFromFloat`, 6.3.1.4p1), or an operand has an unsettled write
-  to the field or, through a character view, to a byte holding it (6.5p2,
-  6.5.16p3; `BFClash`: a
+  to the field (6.5p2, 6.5.16p3; `BFClash`: a
   pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
   is not). -/
   | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →
@@ -1513,34 +1487,36 @@ format has no rule). -/
   value is the object's bytes (`Mem.LoadAgg`), indeterminate ones
   included (6.2.6.1p6). Undefined if the access is: a dead object, out of
   bounds, misaligned for the type, empty provenance. An object with a
-  volatile part (`VolIn`) is left out. The footprint reads its bytes
-  (`aggTouches`), last, where `aggSrc` finds them; they meet a bit-field
-  access by bit (`Touch.BitsMeet`: `g(s, s.b = 1)`). Undefined too if the designator's evaluation has a side effect on
+  volatile part (`VolIn`) is left out. The footprint reads its bits
+  (`aggBits`), then its bytes (`aggTouches`), last, where `aggSrc` finds
+  them. Undefined too if the designator's evaluation has a side effect on
   the object that is not settled (`WriteClash`, C17 6.5p2, as for
   `Red.load`: `s[s[0].x++]`). -/
   | loadAgg {e cst fe ty p fp m c n al b off m' bs} : e.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) e.ty → e.ty.ty = .composite c →
       objSize X.L.target (X.L.comps X.act.unit) e.ty.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
-      (∀ t ∈ aggTouches false b off n, ¬ WriteClash fp t) →
+      (∀ t ∈ aggBits b off n ++ aggTouches false b off n, ¬ WriteClash fp t) →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
-        (.val (.agg bs) (fp ++ aggTouches false b off n)) m'
+        (.val (.agg bs) (fp ++ aggBits b off n ++ aggTouches false b off n)) m'
   /-- Simple assignment of a structure or union (C11 6.5.16.1p2): store
   the right operand's bytes, its padding bytes taking unspecified values
   (`PadStore`, 6.2.6.1p6; `Mem.StoreAgg`); the value is the stored
   value. Undefined as for a scalar assignment (the store, unsequenced
-  side effects on any member, a bit-field's by bit, `Touch.BitsMeet`:
+  side effects on any member, a bit-field's by its bits, `aggBits`:
   `a[a[0].b++] = t`), and if the value is read from an object
-  that overlaps the left one inexactly (`AggSrcOverlap`, 6.5.16.1p3). -/
+  that overlaps the left one inexactly (`AggSrcOverlap`, 6.5.16.1p3).
+  The footprint writes the object's bits (`aggBitWrites`), then its bytes
+  (`aggTouches`), last. -/
   | assignAgg {l r ty p bs bs' f₁ f₂ m c n al b off m'} : l.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) l.ty → l.ty.ty = .composite c →
       objSize X.L.target (X.L.comps X.act.unit) l.ty.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) l.ty.ty = some al → NoConflict [f₁, f₂] →
       PadStore X.L.target (X.L.comps X.act.unit) l.ty.ty bs bs' →
-      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggTouches true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
+      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBits b off n ++ aggTouches true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
       ¬ AggSrcOverlap f₂ b off n →
       Red X (.op (.assign l r) ty [.loc p f₁, .val (.agg bs) f₂]) m
-        (.val (.agg bs') (f₁ ++ f₂ ++ aggTouches true b off n)) m'
+        (.val (.agg bs') (f₁ ++ f₂ ++ aggBitWrites b off n ++ aggTouches true b off n)) m'
   /-- A member of a structure or union value that is not an lvalue (C11
   6.5.2.3p3: `f().x`), of scalar type: its bytes in the value, read as
   the member's type (`Mem.Decode`, as `Mem.Load` reads them). A volatile
