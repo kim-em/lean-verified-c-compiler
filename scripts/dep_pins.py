@@ -406,6 +406,20 @@ def vcs_problems(name, d):
     return []
 
 
+def gitdir_problems(name, d):
+    """The checkout's own repository: not a linked worktree, or a .git file
+    pointing elsewhere, whose objects and refs are another checkout's."""
+    own = os.path.realpath(os.path.join(d, ".git"))
+    for what in ("--git-dir", "--git-common-dir"):
+        rc, path = git(d, "rev-parse", what)
+        if rc != 0 or os.path.realpath(os.path.join(d, path)) != own or not os.path.isdir(own):
+            return [f"{name}: the checkout's repository is not its own .git directory ({what} is {path!r})"]
+    rc, objs = git(d, "rev-parse", "--git-path", "objects")
+    if rc != 0 or os.path.realpath(os.path.join(d, objs)) != os.path.join(own, "objects"):
+        return [f"{name}: the checkout's objects are not in its own .git directory"]
+    return []
+
+
 def alternates_problems(name, d):
     """Objects borrowed from another repository: Lake would find the pin
     there and fetch nothing from origin."""
@@ -421,7 +435,7 @@ def cached_problems(name, d, url):
     """Before the build, an existing checkout (a restored cache): Lake
     fetches into it with its own git configuration."""
     return rewrite_problems(name, d, url) + promisor_problems(name, d) + replace_problems(name, d) + vcs_problems(name, d) \
-        + alternates_problems(name, d)
+        + alternates_problems(name, d) + gitdir_problems(name, d)
 
 
 def check_checkout(name, d, rev, url, at_pin=True):
@@ -465,13 +479,25 @@ def check_checkout(name, d, rev, url, at_pin=True):
     if rc != 0 or ignores:
         problems.append(f"{name}: the checkout has an untracked .gitignore"
                         + (f" ({ignores[0].decode(errors='replace')!r})" if ignores else " (or git ls-files failed)"))
-    # Ignored Lean files outside .lake (Lake's build output): Lake's
+    # A configuration that points Lake's sources (srcDir) into .lake:
+    # files there are ignored, not pinned. (Its top-level .lean and .toml
+    # files, where a configuration is.)
+    for path, (mode, _) in sorted((tree_entries(d) or {}).items()):
+        if b"/" not in path and lean_ext(os.fsdecode(path)) in (".lean", ".toml"):
+            try:
+                with open(os.path.join(os.fsencode(d), path), "rb") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            if re.search(rb'srcDir\s*:?=\s*"[./]*\.lake', text):
+                problems.append(f"{name}: {os.fsdecode(path)!r} sets a srcDir under .lake, where files are not pinned")
+    # Ignored Lean files outside .lake/build (Lake's build output): Lake's
     # module globs do not read .gitignore, so it could compile them.
     rc, out = git(d, "ls-files", "--others", "--ignored", "-z", "--exclude-per-directory=.gitignore",
                   "--", ":(glob)**/*.lean", raw=True)
     lean = []
     for x in out.split(b"\0"):
-        if not x or x.startswith(b".lake/"):
+        if not x or x.startswith(b".lake/build/"):
             continue
         if x.endswith(b"/"):
             # An ignored nested repository, listed as a directory: what Lean
@@ -490,7 +516,9 @@ def check_checkout(name, d, rev, url, at_pin=True):
     link = None
     for top, dirs, files in os.walk(d):
         if top == d:
-            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+            dirs[:] = [x for x in dirs if x != ".git"]
+        elif top == os.path.join(d, ".lake"):
+            dirs[:] = [x for x in dirs if x != "build"]
         link = next((os.path.join(top, x) for x in dirs + files if os.path.islink(os.path.join(top, x))), None)
         if link:
             break
@@ -1460,13 +1488,13 @@ def selftest_cases():
         g("add", "-f", "Src/M.lean", ".gitignore")
         g("commit", "-qm", "Src")
         withsrc = git(pkg, "rev-parse", "HEAD")[1]
-        os.makedirs(os.path.join(pkg, ".lake", "copy"))
-        with open(os.path.join(pkg, ".lake", "copy", "M.lean"), "w") as fh:
+        os.makedirs(os.path.join(pkg, ".lake", "build", "copy"))
+        with open(os.path.join(pkg, ".lake", "build", "copy", "M.lean"), "w") as fh:
             fh.write("def m := 1\n")
-        with open(os.path.join(pkg, ".lake", "copy", "Extra.lean"), "w") as fh:
+        with open(os.path.join(pkg, ".lake", "build", "copy", "Extra.lean"), "w") as fh:
             fh.write("def e := 1\n")
         subprocess.run(["rm", "-rf", os.path.join(pkg, "Src")], check=True)
-        os.symlink(".lake/copy", os.path.join(pkg, "Src"))
+        os.symlink(".lake/build/copy", os.path.join(pkg, "Src"))
         write(withsrc)
         expect("a tracked directory replaced by a link fails", root, "has local changes")
         os.remove(os.path.join(pkg, "Src"))
@@ -1493,6 +1521,27 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's alternates" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(alt)
+        # A linked worktree of another checkout in the package's place.
+        os.rename(pkg, pkg + ".main")
+        subprocess.run(["git", "-C", pkg + ".main", "worktree", "add", "-q", "--detach", pkg, new], check=True, env=env,
+                       capture_output=True)
+        expect("a linked worktree in the package's place fails", root, "is not its own .git directory")
+        got = check(root, checkouts=False)
+        ok = any("is not its own .git directory" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached linked worktree" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        subprocess.run(["git", "-C", pkg + ".main", "worktree", "remove", "--force", pkg], check=True, env=env)
+        subprocess.run(["git", "-C", pkg + ".main", "worktree", "prune"], check=True, env=env)
+        os.rename(pkg + ".main", pkg)
+        expect("the checkout passes once the worktree is gone", root, None)
+        with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
+            fh.write('srcDir = ".lake/generated"\n')
+        g("commit", "-qam", "srcDir under .lake")
+        sd = git(pkg, "rev-parse", "HEAD")[1]
+        write(sd)
+        expect("a configuration with a srcDir under .lake fails", root, "sets a srcDir under .lake")
+        g("reset", "-q", "--hard", new)
+        write(new)
         g("tag", "-a", "-m", "t", "annot2", pinned)
         write(git(pkg, "rev-parse", "annot2")[1])
         got = check(root, checkouts=False)
@@ -1571,10 +1620,15 @@ def selftest_cases():
             fh.write("def t := 1\n")
         expect("an ignored nested repository with a Lean file fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/tool/T.lean')")
         subprocess.run(["rm", "-rf", tool], check=True)
-        os.makedirs(os.path.join(pkg, ".lake", "out"))
-        with open(os.path.join(pkg, ".lake", "out", "Out.lean"), "w") as fh:
+        os.makedirs(os.path.join(pkg, ".lake", "build", "out"))
+        with open(os.path.join(pkg, ".lake", "build", "out", "Out.lean"), "w") as fh:
             fh.write("-- build output\n")
-        expect("an ignored Lean file under .lake passes", root, None)
+        expect("an ignored Lean file under .lake/build passes", root, None)
+        os.makedirs(os.path.join(pkg, ".lake", "generated"))
+        with open(os.path.join(pkg, ".lake", "generated", "Gen.lean"), "w") as fh:
+            fh.write("def gen := 1\n")
+        expect("an ignored Lean file elsewhere under .lake fails (a srcDir could name it)", root, "first: '.lake/generated/Gen.lean'")
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "generated")], check=True)
         os.makedirs(os.path.join(root, "extra"))
         with open(os.path.join(root, "extra", "Extra.lean"), "w") as fh:
             fh.write("def extra := 1\n")
@@ -1585,10 +1639,10 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's link in an ignored directory" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(os.path.join(pkg, "Deep", "__pycache__", "more"))
-        os.symlink(os.path.join(root, "extra"), os.path.join(pkg, ".lake", "out", "more"))
-        expect("a link under .lake passes", root, None)
+        os.symlink(os.path.join(root, "extra"), os.path.join(pkg, ".lake", "build", "out", "more"))
+        expect("a link under .lake/build passes", root, None)
         subprocess.run(["rm", "-rf", os.path.join(root, "extra")], check=True)
-        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "out")], check=True)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "build", "out")], check=True)
         g("reset", "-q", "--hard", new)
         subprocess.run(["rm", "-rf", os.path.join(pkg, "Deep")], check=True)
         write(new)
@@ -1770,7 +1824,7 @@ def selftest_cases():
             fails += not ok
         finally:
             del os.environ["GIT_INDEX_FILE"]
-        os.makedirs(os.path.join(pkg, ".lake", "build"))
+        os.makedirs(os.path.join(pkg, ".lake", "build"), exist_ok=True)
         with open(os.path.join(pkg, ".lake", "build", "x.olean"), "w") as f:
             f.write("x")
         expect("ignored build outputs in the checkout pass", root, None)
