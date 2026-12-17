@@ -743,7 +743,7 @@ elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y 
 elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
 else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
 # An option the frontend refuses is refused before the code-model
-# probes: no gcc runs (a logging gcc first on PATH), and with an
+# probe: no gcc runs (a logging gcc first on PATH), and with an
 # unwritable TMPDIR the frontend's refusal is still the diagnostic.
 mkdir -p "$work/loggcc"
 # shellcheck disable=SC2016
@@ -754,7 +754,7 @@ if ! logcc -c pm.c -o ok.o 2>"$out/pmi.err" || [ ! -s "$work/loggcc/calls" ]; th
 else
   rm -f "$work/loggcc/calls"
   if logcc -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem: accepted"
-  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-isystem: refused before the code-model probes, with no gcc run"
+  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-isystem: refused before the PIE probe, with no gcc run"
   else fail "-isystem: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
   rm -f "$work/loggcc/calls"; cp "$work/pm.c" "$work/pm2.c"
   if logcc -c -isystem . pm.c pm2.c -o one.o 2>"$out/pmi.err"; then fail "-c -isystem with two sources and -o: accepted"
@@ -764,12 +764,12 @@ else
     rm -f "$work/loggcc/calls"
     # shellcheck disable=SC2086
     if logcc -c -MD $f pm.c -o fs.o 2>"$out/pmi.err"; then fail "-c -MD $f: accepted"
-    elif grep -q "a dependency-output option given through" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-c -MD $f: refused before the code-model probes, with no gcc run"
+    elif grep -q "a dependency-output option given through" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-c -MD $f: refused before the PIE probe, with no gcc run"
     else fail "-c -MD $f: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
   done
   rm -f "$work/loggcc/calls"
   if logcc -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmi.err"; then fail "-nostdlib -fmacro-prefix-map: accepted"
-  elif grep -q "'-fmacro-prefix-map=/x=/y' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-nostdlib -fmacro-prefix-map: refused before the code-model probes, with no gcc run"
+  elif grep -q "'-fmacro-prefix-map=/x=/y' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-nostdlib -fmacro-prefix-map: refused before the PIE probe, with no gcc run"
   else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
   rm -f "$work/loggcc/calls"
   if logcc -isystem . -fmacro-prefix-map=/x=/y -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem -fmacro-prefix-map: accepted"
@@ -901,6 +901,7 @@ for w in --version -r; do
 done
 refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
+refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-shared -o f
 # At an operand position the word is the operand, not an abbreviation:
 # -Wl,-entry,-entr links, as with gcc.
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -936,6 +937,28 @@ for src in du.c "main.S du2.c"; do
   else fail "-MD $src -o .d, a link that fails: .d replaced ($(head -1 "$work/.d"))"; fi
 done
 rm -f "$tmpl/du.c" "$tmpl/du2.c"
+# An assembly link to a name ending .d, with and without -MD: linked,
+# runnable (no dependency option given gcc unless one was asked for;
+# #378's fourth review).
+for md in "" -MD; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" $md solo.S -o app.d 2>"$out/sd.err") && file -b "$work/app.d" | has '^ELF' && "$work/app.d"; then
+    pass "solo.S ${md:+$md }-o app.d: linked, runs"
+  else fail "solo.S ${md:+$md }-o app.d: $(head -1 "$out/sd.err")"; fi
+done
+# The dependency file of compiled C is published only once its object
+# is assembled: an assembly that fails after the compilation (its -o in
+# a directory that does not exist) leaves no t.d, and an earlier one as
+# it was.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>"$out/ba.err"); then fail "-c -MD with a failing assembly: accepted"
+elif grep -q 'nodir/t.o' "$out/ba.err" && [ ! -e "$work/t.d" ]; then
+  echo seeded > "$work/t.d"
+  (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>/dev/null)
+  [ "$(cat "$work/t.d")" = seeded ] && pass "-c -MD with an assembly that fails publishes no .d, an earlier one kept" \
+    || fail "-c -MD with a failing assembly replaced t.d"
+else fail "-c -MD with a failing assembly: $(head -1 "$out/ba.err"); $(ls "$work" | tr '\n' ' ')"; fi
 rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
 printf '\t.include "inc.s"\n' > "$tmpl/incl.s"; cp "$tmpl/f.s" "$tmpl/inc.s"

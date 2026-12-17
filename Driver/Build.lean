@@ -351,12 +351,12 @@ published), as the link replaces it, so that a link or check that fails
 leaves an earlier output as it was (#378's third review). A link that
 succeeds ends as GCC's, with the executable. -/
 def depNamesLinkOutput (o : Options) (i : Input) : Bool :=
-  o.mode == .link && !userDepOpt o "-MF" &&
+  o.mode == .link && hasDepFile o && !userDepOpt o "-MF" &&
     o.output.any fun out => normPath (depFileDefault o i) == normPath out
 
 /-- The refusal of a dependency-output option `w` forwarded to the
 preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
-before the code-model probes). -/
+before the PIE probe). -/
 def forwardedDepMsg (w : String) : String :=
   rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)"
 
@@ -493,8 +493,10 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
           linkArgs := linkArgs.push (base ++ ".o")
         else
           linkArgs := linkArgs.push i.path
-    -- Without `-o`, gcc's own default (`a.out`) applies, and the link line
-    -- is the one gcc itself would run (Meson's `-Wl,--version` probe).
+    -- Without `-o` or `linkOut`, the line is gcc's own: `build` passes
+    -- the explicit default (`defaultLinkOut`, `-o a.out`) as `linkOut`
+    -- for every link but a pure linker query (Meson's `-Wl,--version`
+    -- probe), and the staging path for a staged one.
     p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
   return p
 

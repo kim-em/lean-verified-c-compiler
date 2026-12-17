@@ -146,7 +146,7 @@ def checkDepEnv : IO Unit := do
 
 /-- Issue #19: a file-name map the frontend's preprocessor does not
 apply, which C input refuses (`cPreflight`, and before the code-model
-probes). -/
+probe). -/
 def macroMapRefusal? (o : Options) : Option String :=
   (macroPrefixMaps o.codegen.prefixMaps).head?.map fun m =>
     s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
@@ -479,11 +479,13 @@ def main (args : List String) : IO UInt32 := do
       -- (`hostLink`; #187's sixth review). Read in the build's `try`, so
       -- that its failure is reported in the time report too (#187's
       -- eighth review).
-      if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       try
+        -- In the build's `try`, so that a host gcc that cannot give its
+        -- version still gets the time report (#378's fourth review).
+        if o.verbose || o.dryRun then verboseBanner versionString
         -- A pure linker query with C input links no image, so it is
-        -- refused before the probes run (docs/DRIVER.md; #187's
+        -- refused before the PIE probe runs (docs/DRIVER.md; #187's
         -- twenty-second review).
         if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
             !isPartialLink o && linkerQuery o then

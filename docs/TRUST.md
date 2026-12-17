@@ -1800,7 +1800,7 @@ into a private (owner-only) directory made in the output's directory,
 and renamed from there onto it, by the output directory's real path;
 docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
-it was). The post-link gate also checks that the compiled C units link
+it was, when the outputs the user asks for have distinct names). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that

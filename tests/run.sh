@@ -551,6 +551,19 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out/fakepie/pt/fail.o" ] \
    && [ "$rc2" -eq 0 ] && [ -s "$out/fakepie/pt/ok.o" ] && has 'the time report is not written' < "$out/fakepie/err2" && [ ! -e "$out/fakepie/none" ]; then
   pass "time report: written after a failed build (exit 1 kept); one that cannot be written is a diagnostic, the build's success kept"
 else fail "time report: exit $rc and $rc2: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
+#     -fsyntax-only with a time report: a check that passes appends one
+#     record with its frontend pass; one that fails keeps exit 1 and
+#     appends one too.
+printf 'int x = ;\n' > "$out/fakepie/sbad.c"; rm -f "$out/fakepie/so.json" "$out/fakepie/sb.json"
+"$cc" -fsyntax-only "$out/fakepie/s.c" --time-report="$out/fakepie/so.json" 2>"$out/fakepie/err"; rc=$?
+"$cc" -fsyntax-only "$out/fakepie/sbad.c" --time-report="$out/fakepie/sb.json" 2>"$out/fakepie/err2"; rc2=$?
+if [ "$rc" -eq 0 ] && [ "$rc2" -eq 1 ] \
+   && python3 -I -c 'import json,sys
+for f in sys.argv[1:]:
+    ls = open(f).read().splitlines(); assert len(ls) == 1
+    assert any(p["pass"].startswith("frontend+slice:") for p in json.loads(ls[0])["passes"])' "$out/fakepie/so.json" "$out/fakepie/sb.json" 2>/dev/null; then
+  pass "time report: -fsyntax-only appends one record with its frontend pass, whether the check passes (exit 0) or fails (exit 1)"
+else fail "time report: -fsyntax-only: exit $rc and $rc2: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A flag lean-cc accepts as having no effect that the host gcc may
 #     not know (-mno-ibt, unknown to GCC 11) does not fail an invocation
 #     with no host preprocessing step through the probe (#187's seventh
@@ -606,7 +619,8 @@ else fail "code model: the probe's arguments: $(head -1 "$out/fakepie/args.log")
 mkdir -p "$out/fakepie/predefx" && printf '#define PROBE_READ_PREDEF 1\n' > "$out/fakepie/predefx/stdc-predef.h"
 # shellcheck disable=SC2046
 if CPATH="$out/fakepie/predefx" gcc -E -dM -x c /dev/null | has PROBE_READ_PREDEF \
-   && ! CPATH="$out/fakepie/predefx" gcc $(cat "$out/fakepie/args.log") | has PROBE_READ_PREDEF; then
+   && CPATH="$out/fakepie/predefx" gcc $(cat "$out/fakepie/args.log") > "$out/fakepie/pdump" && grep -q '__x86_64__' "$out/fakepie/pdump" \
+   && ! has PROBE_READ_PREDEF < "$out/fakepie/pdump"; then
   pass "code model: the probe reads no stdc-predef.h from CPATH (gcc's own dump reads it)"
 else fail "code model: the probe and an implicit header on CPATH"; fi
 #     -CC under -save-temps keeps the source's comments in the saved .i;
@@ -840,6 +854,14 @@ elif "$cc" "$sl/a.o" "$sl/b.o" -o "$sl/app-stale" 2>"$out/stage.err"; then fail 
 elif grep -q "recompiles to other assembly.*rebuild the object" "$out/stage.err" && [ ! -e "$sl/app-stale" ]; then
   pass "separate link: a source changed after its compile refuses the link (rebuild the object), and nothing is published"
 else fail "separate link: stale source: $(head -3 "$out/stage.err")"; fi
+#     The user's map is copied only once the check has passed: a stale
+#     unit's refusal, after ld wrote the private map, leaves a seeded
+#     user map as it was.
+echo 'seeded map' > "$sl/user-stale.map"
+if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/user-stale.map" -o "$sl/app-stale" 2>"$out/stage.err"; then fail "separate link: a stale unit with a map must fail"
+elif grep -q "recompiles to other assembly" "$out/stage.err" && [ "$(cat "$sl/user-stale.map")" = 'seeded map' ] && [ ! -e "$sl/app-stale" ]; then
+  pass "separate link: a check that fails leaves the user's map as it was (copied only after the check)"
+else fail "separate link: the map and a failed check: $(head -3 "$out/stage.err"); $(head -1 "$sl/user-stale.map")"; fi
 cp "$sl/b.c.orig" "$sl/src/b.c"
 #     A unit the pre-scan cannot see (an object a linker script brings
 #     in) fails the link, rather than going unchecked.
@@ -873,9 +895,14 @@ printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
 #     A relative TMPDIR: the replay's private directory is absolute, so it
 #     is found from the recorded directory too (#378's second review), for
 #     a link and for --check-image from records; nothing is left in it.
-rm -rf "$sl/rel"; mkdir -p "$sl/rel/tmp"
-if (cd "$sl/rel" && TMPDIR=tmp "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
-   && (cd "$sl/rel" && TMPDIR=tmp "$cc" --check-image=app 2>>"$out/stage.err") && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
+#     A gcc first on PATH lists the caller's tmp while the replay runs it:
+#     the replay's private directory is there.
+rm -rf "$sl/rel"; mkdir -p "$sl/rel/tmp" "$sl/rel/lsgcc"
+printf '#!/bin/sh\nls -A "%s" >> "%s"\nexec %s "$@"\n' "$sl/rel/tmp" "$sl/rel/lsgcc/log" "$(command -v gcc)" > "$sl/rel/lsgcc/gcc"; chmod +x "$sl/rel/lsgcc/gcc"
+if (cd "$sl/rel" && TMPDIR=tmp PATH="$sl/rel/lsgcc:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
+   && has '^lean-cc\.' < "$sl/rel/lsgcc/log" && : > "$sl/rel/lsgcc/log" \
+   && (cd "$sl/rel" && TMPDIR=tmp PATH="$sl/rel/lsgcc:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") \
+   && has '^lean-cc\.' < "$sl/rel/lsgcc/log" && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
   check_run "separate link: a relative TMPDIR: the link and --check-image replay the records, nothing left in it" "$sl/rel/app"
 else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -A "$sl/rel/tmp")"; fi
 #     One source compiled twice (one tag): refused, its anchors would be

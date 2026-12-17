@@ -105,8 +105,9 @@ overwriting `a.s`), over a header an input includes, or over a file ld
 reads is not refused, and for that the driver does not follow which
 files a linker script makes ld read or write (an input a script brings
 in is still subject to the record checks after the link, *Checking
-separate links*: a unit the pre-scan did not see, or a shared library
-with records, refuses the link). When `DEPENDENCIES_OUTPUT` or
+separate links*: a unit the pre-scan did not see, whose note reaches the
+output, refuses the link, and a shared library with records refuses a
+checked link, whose private map the driver reads). When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -397,7 +398,7 @@ build runs, instead of noting it (under the compile default, after the
 code-model probe, `gcc -E -dM`, which writes no output of the build: so
 without a host gcc the probe's failure is reported instead; #187's seventeenth and
 eighteenth reviews). That order applies once the invocation passes the
-checks that precede the probes: what C input refuses (an option
+checks that precede the PIE probe: what C input refuses (an option
 lean-c-frontend cannot take, such as `-Werror`, a macro prefix map, or
 a dependency-output option forwarded with `-Wp,` or `-Xpreprocessor`)
 is refused before them, and so is a refusal of the build's planning,
@@ -455,7 +456,8 @@ write the file named there).
 The checked link is written to a staging path in a private directory,
 checked there, and only then published at the output; when the link or
 the check fails, nothing is published (an existing output is left as it
-was), so no rejected image is ever at the output.
+was, unless the user named another output of the build, a time report
+say, at the same path), so no rejected image is ever at the output.
 
 *Staging* (PR #43's third review). The staging is a directory
 `.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
@@ -509,7 +511,8 @@ is), and the one removal outside them is that of an unstaged link's own
 output found to hold a unit the pre-scan did not see (*Checking separate
 links*); a build refused before the staging stages and publishes
 nothing, and one refused after it (a check or replay that fails)
-publishes nothing, its staged image removed (the refusal comes before
+publishes nothing, its staged image removed (another output the user
+names at the output's path, a time report say, is written as asked) (the refusal comes before
 the staging, not before every write: a freestanding link has already
 assembled its startup object, and a requested time report is still
 written). **Limit** (issue #324): the driver does not defend against

@@ -54,9 +54,10 @@ structure Spec where
   setting one destination, the last one given wins (`-Map=x.map -Map=y.map`
   writes only `y.map`). Empty: no destination recorded. In the
   assembler's and linker's tables, which `tests/driver/ToolTables.lean`
-  exports, every option that writes a file has one (the exporter reads a
-  writer by a nonempty slot); the preprocessor's and gcc's tables do not
-  record them. -/
+  exports, every option whose operand names a file it writes has one (the
+  exporter reads such a writer by a nonempty slot; a flag that writes a
+  file of its own, such as `--force-exe-suffix`, is tested apart); the
+  preprocessor's and gcc's tables do not record them. -/
   slot : String := ""
   deriving Repr, Inhabited
 
@@ -474,6 +475,13 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as
   | .error w =>
+    -- A word refused right after a one-dash abbreviation is that
+    -- option's operand to ld (`-Wl,-entr,-shared`: the entry `-shared`),
+    -- so the abbreviation is the reason given (#378's fourth review).
+    let prev := ((ws.map (·.1)).zip ((ws.map (·.1)).drop 1)).find? (·.2 == w) |>.map (·.1)
+    if let some p := prev then
+      if ldAbbreviates p then
+        throw (rejectMsg (srcOf p) s!"ld reads '{p}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
 

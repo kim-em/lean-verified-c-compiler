@@ -383,7 +383,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
       | .ok o => pure o
       | .error e => return ← fail e
     -- What the frontend refuses (a newline in a `-D` operand), before
-    -- the code-model probes, which run gcc (#278's first review), as the
+    -- the PIE probe, which runs gcc (#278's first review), as the
     -- driver does (`Driver.main`).
     if let .error e := Driver.frontendOptions o then return ← fail e
     let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }

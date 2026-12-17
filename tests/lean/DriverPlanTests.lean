@@ -167,8 +167,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard (planErr ["-c", "-Wp,-MD,g.d", "x.c"]).startsWith "lean-cc: '-MD' is not supported"
 #guard (planErr ["-S", "-Wp,-MMD,g.d", "x.c"]).startsWith "lean-cc: '-MMD' is not supported"
 #guard planErr ["-c", "-MD", "-Wp,-MT,t", "x.c"] == ""
--- ... but not for assembly, which the host gcc handles (and the overwrite
--- check reads gcc's own plan).
+-- ... but not for assembly, which the host gcc preprocesses itself.
 #guard planErr ["-c", "-Wp,-MD,g.d", "x.S"] == ""
 -- -save-temps keeps the preprocessed source, as gcc does.
 #guard (hostArgs "preprocess" ["-c", "-save-temps", "-MD", "x.c"]).map (·.map (has · ["-o", "x.i"])) == some #[true]
@@ -359,6 +358,8 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard copies ["-MD", "x.c", "-o", "app.d"] == some #[]
 #guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ => has a ["-MF", "/dev/null"] | _ => false) == some true
 #guard (copies ["-MD", "x.c", "-o", "app"]).map (·.map (·.2)) == some #["app.d"]
+-- Without -MD there is no dependency option to give: none for `.S`.
+#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ => a.contains "-MF" | _ => false) == some false
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
