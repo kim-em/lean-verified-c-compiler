@@ -23,11 +23,13 @@ the lowering (`LowerTests.lean`) do not reach:
   (C17 6.5.2.4p2, 6.5.3.1p2);
 - `x && y` of floating operands: the branch tests `ftruth x` (`CondRAt.flt`)
   and the result is `ftruth y` (`TruthRAt.flt`), an `int` (C17 6.5.13);
-- a `double` constant, which the lowering gives no code, is caught up
-  on: C evaluates it to the lowered constant's bit pattern, as a binary64
-  value (`fconst_cu`; C17 6.4.4.2p5);
+- a `float` and a `double` constant, which the lowering gives no code,
+  are caught up on: C evaluates each to the lowered constant's bit
+  pattern, of its format (`fconst_cu`; C17 6.4.4.2p5);
 - `-x` of a floating operand whose code has run is a head whose own code
-  is the `fneg`, and it matches as the node (`OwnAt.toMR`).
+  is the `fneg`, and it matches as the node (`OwnAt.toMR`);
+- `-x` of a floating object `x` whose load has not run decomposes at the
+  load, with the `fneg` after it (`dec_fneg`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -130,11 +132,22 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {a b ty ka n ca f 
       (some ⟨.cint, .temp ⟨n₁⟩⟩) n₃ :=
   .logAnd ha .flt hb .flt
 
-/-- A `double` constant: C evaluates it to its bit pattern, the value of
-the lowered `fconst`, a binary64 value of the lowered type. -/
+/-- An unqualified `float`. -/
+def fltQ : QualType := .mk (.float .float) {} none
+
+/-- A `double` constant, `1.0`: C evaluates it to its bit pattern, the
+value of the lowered `fconst`, a binary64 value of the lowered type. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     (hT : L.target = Target.x86_64_linux) :
-    CU L a G ρ (.src dblE) m (some ⟨.flt .f64, .fconst (f := .f64) 0⟩) :=
+    CU L a G ρ (.src (.mk (.floatConst (.binary64 0x3FF0000000000000)) dblQ default default)) m
+      (some ⟨.flt .f64, .fconst (f := .f64) 0x3FF0000000000000⟩) :=
+  fconst_cu hT rfl (by decide) rfl
+
+/-- A `float` constant, `1.0f`: the same, a binary32 value. -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    (hT : L.target = Target.x86_64_linux) :
+    CU L a G ρ (.src (.mk (.floatConst (.binary32 0x3F800000)) fltQ default default)) m
+      (some ⟨.flt .f32, .fconst (f := .f32) 0x3F800000⟩) :=
   fconst_cu hT rfl (by decide) rfl
 
 /-- `-x` of a floating operand whose code has run: the head's own code is
@@ -144,5 +157,20 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n
     MRAt X G ρ m true (.op (.unary .neg ak e) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]
       (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   OwnAt.toMR (.fneg h hk)
+
+/-- `-x` of a floating object `x` whose designator is evaluated but whose
+load has not run: the decomposition's head is the load, and the `fneg`
+follows it. -/
+example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {ak e ty x xty kl n p n₁ f al cf fe}
+    (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
+    (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
+    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]))
+    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]])) :
+    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]) n
+      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al)] ++
+        [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
+      (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
+  dec_fneg (MRAt.load hl hs hal) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal) hg' ht') hg ht
 
 end VerifiedCC.Proof.Lower.MatchTests

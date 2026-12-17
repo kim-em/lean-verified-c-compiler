@@ -23,9 +23,10 @@ All of it is indexed by the flag of the lowering (`OwnAt`, `OwnLAt`,
 `DecompAt`, `MCtxAt`; `Own`, `Decomp`, … are the instances without it),
 and `MRAt.decomp` holds at either flag. With the floats slice's, the
 floating nodes' own instructions are heads too (`OwnAt.fltConv`, `fneg`,
-`farith`, `fcmp`, and the load of `fcompound` and `fincDec`), and the
-truth value of a floating condition is the `CondRAt.flt` code of the
-heads of `!`, `(_Bool)`, `&&`, `||` and `?:`.
+`farith`, `fcmp`, and the load of `fcompound` and `fincDec`). A floating
+condition of `!`, `(_Bool)`, `&&`, `||` or `?:` adds no statement of its
+own: `CondRAt.flt` gives the expression `ftruth x`, which the head's
+`set` or `ite` evaluates directly.
 
 Owner: lane A (`Lower.correct`).
 -/

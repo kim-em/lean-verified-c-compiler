@@ -19,8 +19,12 @@ match `MRAt … fl k n [] r n'`, C reaches by redex steps, with its memory
 unchanged, a value related to the lowered result (`CU`), or reaches an
 undefined redex (`Wrongs`). This holds at either flag: with the floats
 slice's (`fl = true`), a floating constant is code-free too, and C
-evaluates it to its bit pattern (`fconst_cu`, `Red.floatConst`); the
-other floating nodes have code of their own.
+evaluates it to its bit pattern (`fconst_cu`, `Red.floatConst`). The
+floating nodes with an instruction of their own (the conversions, `-`,
+the arithmetic operators, the comparisons, compound assignment and
+`++`/`--`) always have code. A comma of a floating type has none when
+neither operand has any, as without the flag, and C catches up on it
+through its operands.
 
 The facts this uses: the lowered activation's slots and symbols are the
 C activation's objects (`AtomR`), C's expression has a rule everywhere
