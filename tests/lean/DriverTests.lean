@@ -158,6 +158,15 @@ private def feOk (args : List String) : Bool :=
 #guard feOk ["-D__has_builtinX=1", "-DFOO(x)=x", "-UBAR", "x.c"]
 #guard macroName "F(x)=1" == "F" && macroName "G=2" == "G" && macroName "H" == "H"
 
+-- The C99 dialects stay refused with C input, though the pinned frontend
+-- parses them (#147): the semantics is referenced to C17 (decision 70 open).
+#guard !feOk ["-std=c99", "x.c"] && !feOk ["-std=gnu99", "x.c"] && !feOk ["-std=iso9899:1999", "x.c"]
+#guard ["c11", "c17", "c18", "c23", "gnu11", "gnu17", "gnu23", "iso9899:2011", "iso9899:2017"].all
+  fun d => feOk [s!"-std={d}", "x.c"]
+#guard (match ok ["-std=c99", "x.c"] with
+  | some o => match frontendOptions o with | .error e => e == c99Msg "c99" | .ok _ => false
+  | none => false)
+
 /-! PR 21's first review: the compiled unit given to the linked-image check
 (`CUnit.unitOfObj`) carries each section's alignment, which the check
 asks of its placement (`ImageCheck.placements`). -/

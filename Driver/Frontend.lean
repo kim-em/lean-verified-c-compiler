@@ -185,11 +185,19 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The refusal of a C99 dialect (`-std=c99`, `c9x`, `iso9899:1999`,
+`iso9899:199x`, `gnu99`, `gnu9x`) for C input. -/
+def c99Msg (s : String) : String :=
+  s!"lean-cc: '-std={s}' (C99) is not supported with C input: the C semantics is referenced to C17, so lean-cc accepts c11, c17, c23 and their gnu forms"
+
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
-      | some d => pure d
+      -- The C99 dialects, which lean-c-frontend accepts since its repin
+      -- (#147), stay refused: the semantics is referenced to C17, and
+      -- whether to take a C99 dialect is an open decision (70).
+      | some d => if d.std == .c99 then throw (c99Msg s) else pure d
       | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
