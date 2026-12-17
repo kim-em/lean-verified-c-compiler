@@ -24,5 +24,5 @@ cp -- "$root/include/linux/crc32poly.h" "$work/include/linux/"
 # table layout, the configuration the units are compiled with (CONFIG_64BIT
 # in programs.toml's defs).
 printf '#define CONFIG_64BIT 1\n' > "$work/include/generated/autoconf.h"
-"${CC:-gcc}" -O1 -o "$work/gen_crc32table" "$work/lib/gen_crc32table.c"
+"${CC:-gcc}" -std=gnu17 -O1 -o "$work/gen_crc32table" "$work/lib/gen_crc32table.c"
 "$work/gen_crc32table" > "$gen/crc32table.h"

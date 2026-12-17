@@ -30,7 +30,7 @@ import tomlsubset  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
-RESULTS_SCHEMA = "lvcc-tracker-results/1"
+RESULTS_SCHEMA = "lvcc-tracker-results/2"
 BENCH_SCHEMA = "lvcc-bench-results/1"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -46,6 +46,12 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "ban
 # the left.
 QUOTED = re.compile(r"'([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
+# C17 6.4.1's keywords: a quoted keyword names a type or construct, not an
+# identifier, and is kept (`'double'`, `'return'`).
+C_KEYWORDS = frozenset("""auto break case char const continue default do double else enum extern float for
+goto if inline int long register restrict return short signed sizeof static struct switch typedef union
+unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
+_Static_assert _Thread_local""".split())
 
 
 def esc(x):
@@ -443,7 +449,9 @@ def provenance(b):
 # --- Analysis ------------------------------------------------------------
 
 def norm(message):
-    return QUOTED_IDENT.sub("'…'", message)
+    """MESSAGE with its quoted identifiers masked, so that one reason about
+    different names is one row; quoted keywords are kept."""
+    return QUOTED_IDENT.sub(lambda m: m.group(0) if m.group(0)[1:-1] in C_KEYWORDS else "'…'", message)
 
 
 def program_status(p):
@@ -516,7 +524,7 @@ def analyse(results, ubs, rules):
 
 def unwitnessed(ustats):
     """The unblockers that block some program but are the only blocker of
-    none: no program's results show that their work alone unblocks it.
+    none: no collected program has one as its only observed blocker.
     Those that block no program are not listed, so not flagged (ruling 7,
     read narrowly)."""
     return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
@@ -543,10 +551,13 @@ def off_target(results, per_prog, ubs):
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
         if st == "refused":
-            got = sorted(rs, key=lambda u: ub_order(ubs, u)) + (["capped diagnostics"] if truncated(p) else [])
+            # The id last, so that equal orders still give one order.
+            got = (sorted(rs, key=lambda u: (ub_order(ubs, u), u))
+                   + (["capped diagnostics"] if truncated(p) else []))
         elif st == "missing":
             # program_status's "missing" is either: inputs not found, or no
-            # lean-cc -O1 result (another --levels).
+            # lean-cc -O1 result in the results file (collect.py always
+            # collects -O1, so only a partial or hand-made file lacks it).
             got = ["inputs missing" if p.get("missing") else "lean-cc -O1 not collected"]
         else:
             got = [st]
@@ -699,9 +710,9 @@ KIND_ORDER = {"benchmark": 0, "software": 1, "classic": 2}
 
 def program_groups(progs, per_prog, ubs):
     """The rows of the programs table, in groups: the programs lean-cc
-    compiles first; then the refused ones, roughly in the order they will
-    compile (by the latest unblocker each waits for, then by how many it
-    waits for); then those not collected or failing otherwise. Within a
+    compiles first; then the refused ones, ordered by their observed
+    blockers (by the latest unblocker each waits for, then by how many it
+    waits for; later stages may refuse more); then those not collected or failing otherwise. Within a
     group, and for ties, the order of programs.toml by kind is kept."""
     pos = {p["name"]: (KIND_ORDER.get(p.get("kind"), 9), i) for i, p in enumerate(progs)}
     ok = [p for p in progs if program_status(p) == "ok"]
@@ -713,7 +724,7 @@ def program_groups(progs, per_prog, ubs):
         latest = max((ubs[u]["order"] for u in us), default=0)
         return (latest, len(us), pos[p["name"]])
     groups = [("Compiles", sorted(ok, key=lambda p: pos[p["name"]])),
-              ("Refused, roughly in the order they will compile", sorted(refused, key=when)),
+              ("Refused, ordered by observed blockers", sorted(refused, key=when)),
               ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
     return [(label, g) for label, g in groups if g]
 
@@ -729,7 +740,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
-               'reasons below, and each reason is mapped to the work that removes it.</p>')
+               'reasons below, each grouped under its kind: the planned work that removes it, or a '
+               'refusal by design.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
@@ -752,8 +764,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
                "with the same arguments, on the same host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
-               "intake check in stages, so a program can show only the reasons of the first stage "
-               "that refuses it; more may appear once those are removed.</li></ul></details>")
+               "intake check each translation unit in stages, so each unit shows only the reasons of "
+               "its own first refusing stage, and a program's reasons are its units' together; more "
+               "may appear once those are removed.</li></ul></details>")
 
     # Programs table. The runtime and size columns appear once there is a
     # lean-cc benchmark results file to compare; until then a note says so.
@@ -810,16 +823,19 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
 
     # Unblockers.
     out.append("<h2>What unblocks the refused programs</h2>")
-    out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
+    out.append("<p>The observed refusals, grouped by kind, roughly in the order the planned work "
+               "lands (some kinds are refused by design and have no work planned, as their notes say). "
+               "<em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
                "kind observed so far, as far as each unit's first refusing stage shows. A program whose "
-               "diagnostics were capped, or one with a unit refused without a code, is no unblocker's "
-               "only-blocker program: a reason not shown could be another kind. Its landing lets the "
+               "diagnostics were capped is no kind's only-blocker program, as a reason not kept could be "
+               "another kind; a unit refused without a code adds <em>unclassified</em> to its program's "
+               "kinds, so a coded kind beside it is not the only one. Removing a kind lets the "
                "later stages run on them, which may refuse them for other reasons (an option refused "
-               "before any unit is read hides everything after it). An unblocker that blocks programs but is the only blocker of "
-               "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
+               "before any unit is read hides everything after it). A kind that blocks programs but is the only blocker of "
+               "none is flagged: no collected program has it as its only observed blocker. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
-               "appear once the frontend accepts it.</p>")
+               "are hidden, and may appear once the frontend accepts it.</p>")
     flagged = unwitnessed(ustats)
     if flagged:
         out.append("<p>Flagged, the only blocker of no program: "

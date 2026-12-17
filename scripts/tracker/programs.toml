@@ -280,8 +280,13 @@ gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 # relies on what the kernel assumes of its targets and C17 leaves
 # undefined: inffast.c converts an odd address to `unsigned short *`
 # (6.3.2.3p7) before taking its bytewise path and steps that pointer over
-# bytes (6.5.6p8), and crc32.c's tail loop steps a u8 pointer back before
-# an element's bytes, `(u8 *)(b + 1) - 1` (6.3.2.3p7, 6.5.6p8). gcc's
+# bytes (6.5.6p8). crc32.c's tail loop steps a u8 pointer back before an
+# element's bytes, `(u8 *)(b + 1) - 1`, and on past them: undefined only
+# on the narrow reading that a converted element pointer is bounded by
+# that element; this repository's semantics bounds it by the whole
+# object (docs/C-SEMANTICS.md, char_view_whole_array), so these byte
+# offsets, all inside the driver's declared u32 array, are defined there.
+# gcc's
 # x86-64 build, the reference, checks its own results (the driver exits 1
 # otherwise).
 defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]

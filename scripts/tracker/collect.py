@@ -39,7 +39,7 @@ import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCHEMA = "lvcc-tracker-results/1"
+SCHEMA = "lvcc-tracker-results/2"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
@@ -457,8 +457,10 @@ BACKEND_REFUSAL = re.compile(
 # (`-DN`, `--sysroot=V`, `-Wp,X` for `-Xpreprocessor X`), so that a
 # refusal names one of the row's arguments as written; the collector
 # refuses the others rather than modelling the driver's rewriting.
+# The aliases, with the spelling the driver quotes them in.
+OPTION_ALIASES = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
 REWRITTEN_OPTIONS = frozenset([
-    "--pedantic-errors", "--pedantic", "-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote",
+    *OPTION_ALIASES, "-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote",
     "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
     "-Xpreprocessor", "-Xassembler", "-Xlinker", "--sysroot", "-B", "-MF", "-MT", "-MQ", "-T", "-u",
     "-z", "-o", "-x", "--param"])
@@ -825,6 +827,9 @@ class Program:
                 raise SystemExit(f"collect: {self.name}: gen_srcs without a generation step (gen)")
             self.defs = list(spec.get("defs", []))
             bad = [d for d in self.defs if d in REWRITTEN_OPTIONS]
+            if bad and bad[0] in OPTION_ALIASES:
+                raise SystemExit(f"collect: {self.name}: give '{OPTION_ALIASES[bad[0]]}', the spelling lean-cc "
+                                 f"quotes, not its alias '{bad[0]}' (REWRITTEN_OPTIONS)")
             if bad:
                 raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
                                  "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
