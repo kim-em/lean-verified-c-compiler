@@ -1184,12 +1184,13 @@ concurrency PRs land.
   and writes it back after, so the write-back can still be buffered at
   return. For a named call, intake and dispatch refuse a statically
   misaligned or wrongly sized operand, and an operand found misaligned
-  at execution goes `wrong` at the access check (1.4, N5, 6.3.2.3p5 and p7, 6.5.3.2p4)
-  before any helper effect, so the premise covers only helper effects
+  at execution goes `wrong` at a check at the call's entry (1.4, N5, 6.3.2.3p5 and p7, 6.5.3.2p4)
+  before any helper effect or buffer access, so the premise covers only helper effects
   that execute after that check; a call through an
   environment-supplied pointer has no recorded site for that check, and
   the same width and alignment are an execution premise of it. Both
-  conditions are on the atomic object, not the caller's buffers, whose
+  conditions are on the atomic object, at the width the helper accesses
+  (one byte for `__atomic_test_and_set_N`), not the caller's buffers, whose
   copies are ordinary accesses under their own requirements, and on
   object-access helpers only: a lock-free query (whose
   argument may be null, 7.17.5.1p3, footnote 260) and a fence access no object and
@@ -1214,7 +1215,8 @@ concurrency PRs land.
 - **An unmapping finds no other thread's pending store to the page**
   (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
   target model uses): when the pinned allocator or the kernel removes a
-  page's mapping, no other thread's store buffer holds a store to it,
+  page's mapping, no live allocation or reservation remains on it and
+  no other thread's store buffer holds a store to it,
   the allocator's silent writes after a `free` included. The source
   sees no such store, so it has no verdict to give.
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package

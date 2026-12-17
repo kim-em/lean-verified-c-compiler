@@ -88,7 +88,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
   operations on objects that are not lock-free, and named `libatomic` calls
   for objects whose type is not both naturally aligned and of 1, 2, 4
-  or 8 bytes (N5); an address found misaligned only at run time is not
+  or 8 bytes, at the width the helper accesses (N5); an address found misaligned only at run time is not
   a source rejection but the settled misalignment verdict at the access
   (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4). N3 and N5 constrain object accesses: a lock-free query
   accesses no object and is exempt. The type-based refusals apply to
