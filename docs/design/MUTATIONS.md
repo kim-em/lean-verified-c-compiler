@@ -3630,6 +3630,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-decay-member-layout` | C/Expr | decayExtent: a member asks its element type's alignment, not the layout's member alignment | VerifiedCC/C/SemTestsVla `member_decay_packed_layout` | not measured |
 | `vla-member-path-min` | C/Expr | memberPathAlign: a member asks its own alignment, not the least along its chain (a packed ancestor is ignored) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
 | `vla-member-path-derefaddr` | C/Expr | memberPathAlign: the chain stops at *& ((*&o.in).bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
+| `vla-row-decay-path` | C/Expr | decayExtent: a row of an array member asks its kept alignment, not the member's along its chain | VerifiedCC/C/SemTestsVla `member_row_decay_align` | not measured |
+| `vla-row-decay-own` | C/Expr | decayExtent: a row of an array member asks the member's alignment, even above its own | VerifiedCC/C/SemTestsVla `member_row_decay_align` | not measured |
 | `vla-member-path-subscript` | C/Expr | memberPathAlign: the chain stops at an element of an array member (o.in[1].bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor_subscript` | not measured |
 | `vla-member-path-first` | C/Expr | memberPathAlign: the chain stops at the first element of an array member (o.in->bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor_subscript` | not measured |
 | `vla-basealign-quals` | C/Expr | baseAlign: a member's elements ask their types' kept alignments | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |

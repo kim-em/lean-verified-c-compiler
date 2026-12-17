@@ -725,15 +725,22 @@ member: a packed structure places it at its explicit alignment alone, 1
 when it has none, GCC, so a packed ancestor bounds it), which
 `Red.member` reached at its offset; for a member the table does not have, which
 `Red.member` never reaches, the innermost element type's own alignment
-(`baseAlign`, without any `Quals.align`). A designator `*&e` is `e`'s
-(C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as `s.data` does. -/
+(`baseAlign`, without any `Quals.align`); and for an element of an array
+member (a row `s.a[i]`), at most the member's (`memberPathAlign`): a
+packed structure may place the array below its rows' kept alignment. A
+designator `*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)`
+decays as `s.data` does. -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
   let e := derefAddr e
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := match e.node with
     | .member .. => (memberPathAlign P.composites e).getD (baseAlign L.target P t)
-    | _ => max e.ty.quals.align (arrayExtent L.target P t).2
+    | _ =>
+      let own := max e.ty.quals.align (arrayExtent L.target P t).2
+      match memberPathAlign P.composites e with
+      | some p => min p own
+      | none => own
   match e.node, t with
   | .member .., .array _ .incomplete => (0, al)
   | _, _ =>

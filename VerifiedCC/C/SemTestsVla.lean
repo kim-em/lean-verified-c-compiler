@@ -1503,6 +1503,39 @@ theorem member_decay_packed_ancestor_subscript :
       decayExtent LVn2 actA mAp (bytesOf (elemOf (dz inArrTy) 1)) = (1, 32) :=
   ⟨rfl, rfl, rfl⟩
 
+/-- A row of an array member decays at most at the member's alignment
+along its chain, and at most at its own: with `typedef char R[32]
+__attribute__((aligned(32)))` and `struct __attribute__((packed)) P {
+char c; R a[1]; }`, `s.a[0]` is at offset 1 (GCC) and asks 1, not `R`'s
+kept 32; with `struct Q { int a[2][3] __attribute__((aligned(64))); }`,
+`q.a[1]` is at offset 12 and asks `int`'s 4, not the member's 64; and a
+row of an array that is not a member, `a[0]` for `R a[1]`, asks 32. -/
+def rowR : QualType := .mk (.array charQT (.fixed 32)) { align := 32 } none
+def rowsR : QualType := .mk (.array rowR (.fixed 1)) {} none
+def int3 : QualType := .mk (.array intTy (.fixed 3)) {} none
+def int23 : QualType := .mk (.array int3 (.fixed 2)) {} none
+def pRowComp : Composite :=
+  { tag := none, isUnion := false, size := 33, align := 1, complete := true,
+    hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
+      { name := some "a", type := rowsR, offset := 1, align := 1 }] }
+def qComp : Composite :=
+  { tag := none, isUnion := false, size := 64, align := 64, complete := true,
+    hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "a", type := int23, offset := 0, align := 64 }] }
+def LVr : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[pRowComp, qComp] }] }
+def rowAt (arr : Ast.Expr) (row : QualType) (sz : Nat) (i : Int) : Ast.Expr :=
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) (.mk (.pointer row) {} none) .rvalue default)
+    (.mk (.intConst i) intTy .rvalue default) sz false) (.mk (.pointer row) {} none) .rvalue default) true)
+    row .lvalue default
+
+theorem member_row_decay_align :
+    decayExtent LVr actA mAp (rowAt (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1) rowsR .lvalue default)
+      rowR 32 0) = (32, 1) ∧
+    decayExtent LVr actA mAp (rowAt (.mk (.member (dz (.mk (.composite 1) {} none)) 1 0) int23 .lvalue default)
+      int3 12 1) = (12, 4) ∧
+    decayExtent LVr actA mAp (rowAt (dz rowsR) rowR 32 0) = (32, 32) := ⟨rfl, rfl, rfl⟩
+
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/
 theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
@@ -1659,8 +1692,10 @@ theorem alloca_after_vla_exit (E : EnvSpec) (c : Ast.Expr) (body : Stmt) (stk : 
     .breakS rfl, rfl, rfl, rfl⟩
 
 /-- `__builtin_alloca(0)` is defined, and gives a pointer to a block of
-its own (2) of one byte (`vlaBytes`), which is not null and whose address
-no other live object has: a unique pointer. -/
+its own (2) of one byte (`vlaBytes`): not null, of its own provenance,
+and at a base no other live object of positive size has (a block of no
+bytes may share it, and an adjacent object's one-past address may equal
+it; docs/C-SEMANTICS.md, *`alloca(0)`*). -/
 theorem alloca_zero_unique (E : EnvSpec) (stk : List Frame) (fp : Footprint) (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE 0 fp) .discard (.endBlock [0] .stop) actA stk m1) none
       (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16).1) ∧

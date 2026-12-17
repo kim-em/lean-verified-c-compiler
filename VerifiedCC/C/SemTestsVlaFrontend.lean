@@ -374,7 +374,7 @@ def storesRowElem (e : Ast.Expr) : Bool :=
   | _ => false
 
 /-- C17 6.5.6p10's example from source: `p += 1` is an assignment to `p`
-of a `vmPtrAdd` of 1 scaled by the bound of `n` that `p`'s declarator
+(the local `p` itself, not only a computed value) of a `vmPtrAdd` of 1 scaled by the bound of `n` that `p`'s declarator
 saved, times 4, `(*p)[2] =
 99` stores 99 to element 2 (element size 4) of the row `*p`
 (`storesRowElem`), and `p - a` is a `vmPtrDiff`
@@ -389,7 +389,12 @@ theorem frontend_std_example : True := by
     -- the bound of `p`'s type `int (*)[n]`, the last one saved
     let some bn := bnds.back? | .error "no bound for n"
     let some (_, i, sz, sub) := ss.findSome? (fun s => match s with
-        | .expr e => findPtrAdd e | _ => none) | .error "p += 1 is no vmPtrAdd"
+        | .expr e => match (stripConv e).node with
+          | .assign lhs r => match (stripConv lhs).node with
+            | .var (.local "p") => findPtrAdd r
+            | _ => none
+          | _ => none
+        | _ => none) | .error "p += 1 is no assignment of a vmPtrAdd to p"
     check (!sub && (reprStr i).contains "intConst 1") "the vmPtrAdd does not add 1"
     check (isSizeOf bn 4 sz) s!"the vmPtrAdd's element size is not n * 4: {repr sz.node}"
     check (ss.any fun s => match s with

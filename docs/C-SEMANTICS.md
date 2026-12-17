@@ -7915,13 +7915,16 @@ checked for compatibility (*Type compatibility*).
   __attribute__((aligned(32)))` and `B a[1]` for `typedef int B[8]
   __attribute__((aligned(32)))`, `member_decay_layout_align`; GCC
   refuses an array of `A`, whose element size 16 is below its
-  alignment). The rows of such a member are not members: `s.a[0]` for
-  `B a[1]` in a packed structure decays through `*`, and that decay
-  asks `B`'s kept 32 though GCC places the row at
-  offset 4, so `s.a[0][0]` is undefined here and defined with GCC:
-  spurious undefined behaviour, a Known imprecision of the source
-  semantics. No program the intake accepts reaches it: the intake
-  refuses packed structures (tests/lean/StructsTests.lean, `struct
+  alignment). The rows of such a member are not members, and a row's
+  decay asks at most the member's alignment along its chain
+  (`memberPathAlign`) as well as at most the row's own: `s.a[0]` for
+  `B a[1]` after a `char` in a packed structure decays through `*` and
+  asks 1, not `B`'s kept 32, so `s.a[0][0]` is defined, as with GCC,
+  which places the row at offset 1; and a row of a member with a larger
+  explicit alignment than its rows' (`int a[2][3]
+  __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
+  offset 12 (`member_row_decay_align`). The intake refuses packed
+  structures (tests/lean/StructsTests.lean, `struct
   __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
   well as VLAs. A conversion to a
   pointer to a type of fixed size asks `alignOf` of the type, without
