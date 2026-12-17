@@ -2578,6 +2578,16 @@ gives:
   looks at the stream's state, input-only streams included, so the
   contract performs the `syncAcq` and `syncRel` on every open
   default-mode stream, and the flush accesses only on the eligible ones.
+  **The eligibility test reads every stream's state**: to decide
+  whether to flush or sync, the pinned `_IO_flush_all` reads the
+  stream's orientation and buffer pointers (`0x85cc4` to `0x85cf2`) on
+  every stream it visits, a caller-managed one included, whose lock it
+  skips. So the contract records those reads on every visited stream,
+  with the same origin as the stream's other accesses (`prog` for a
+  caller-managed stream), apart from the conditional flush and sync
+  effects; a concurrent `fgetc` on a caller-managed input stream then
+  races with a null flush that finds nothing to sync, and a regression
+  checks that race.
   **The whole traversal holds the stream-list lock.** The pinned
   `_IO_flush_all` takes glibc's `list_all_lock` (the `lock cmpxchg` at
   `0x85b9d`) before it walks the list of open streams and releases it
@@ -2601,7 +2611,17 @@ gives:
   caller's own null flush (a foreign component's `fopencookie` stream
   whose write function calls `tmpfile()`) nests instead of blocking; a
   regression flushes such a stream with `fflush(NULL)` and checks that
-  the call completes. A null flush spans several environment steps (one per
+  the call completes. **A callback that ends its thread releases the
+  flush's locks**: if a stream callback (a foreign `fopencookie` write
+  function) calls `thrd_exit` during `fflush(NULL)`, the pinned glibc
+  runs `flush_cleanup` (at `0x84610`) in the unwind, which releases the
+  stream's lock and `list_all_lock`. So the contract's unwind (phase 1
+  of `thrd_exit`, 2.1) performs those releases (each lock's depth to
+  zero, with its `syncRel` and the owner cleared) before the thread
+  ends, and later flushes and stream operations proceed (observed: the
+  worker is joined with status 42, the stream's lock can be taken
+  again, and a second `fflush(NULL)` completes); a regression runs that
+  sequence. A null flush spans several environment steps (one per
   stream lock it takes, and it may block on a stream lock another
   thread holds), and while its caller owns the list lock, another
   thread's null flush, and its open or close, block before their
@@ -4873,7 +4893,14 @@ execution only under these hypotheses, each stated in 3.1:
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no strong compare-exchange in it fails only through resolved
   undefined bytes (2.6);
-- lifetime-end verdicts are lifetime violations, not races (1.2.10).
+- lifetime-end verdicts are lifetime violations, not races (1.2.10);
+- the corollary is about **memory-model consistency**, not about the
+  library's results: an execution that relies on a documented runtime
+  departure (the `aligned_alloc` answer for an unsupported alignment,
+  2.2, or the address-sensitive, under-aligned-aggregate and 16-byte
+  lock-free query answers, 6.2) is covered by it only as a
+  memory-model execution, as 3.1 says, not as evidence that those
+  answers conform.
 
 Executions outside those hypotheses are covered only by the
 refinement statements against the pinned runtime and the documented
@@ -5214,7 +5241,11 @@ simulation proof, not of a particular pass:
   fence in S, does a `seq_cst` load of `x`, with no other publication;
   the load must not read the initial 0, which catches a load rule that
   honours earlier `seq_cst` stores but ignores the entries the frontier
-  took from a fence.
+  took from a fence. A fifth schedule isolates **7.17.3p9**: A
+  `seq_cst`-stores `x = 1`; B, after that store in S, executes a
+  `seq_cst` fence and then a relaxed load of `x`, with no other
+  publication; the load must not read the initial 0, which the p10 test
+  (a `seq_cst` load) and the p11 tests (store placement) do not check.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
   *Memory Ordering* section, each with its stated allowed and forbidden
   outcomes, checked by the same kind of enumeration (PR C5b).
