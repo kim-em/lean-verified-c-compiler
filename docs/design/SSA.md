@@ -152,36 +152,36 @@ of the program's paths, independently of how a checker computes it
 4. **Simultaneous transfer** is the semantics itself (above).
 
 `Ssa.check f : Bool` decides it, with `Ssa.check_sound : Ssa.check f =
-true → Cfg.Ssa f` *(to prove)*. It computes dominator sets by the
-iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
-⋂ Dom(p)` over the **reachable** predecessors `p`; Cooper and Torczon, *Engineering a
+true → Cfg.Ssa f` *(proved, PR 5: `Cfg.Ssa.check_sound`, `IR/Cfg/Ssa.lean`)*. The
+dominator sets are the greatest solution of the iterative data-flow
+equations (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪ ⋂ Dom(p)` over the
+**reachable** predecessors `p`; Cooper and Torczon, *Engineering a
 Compiler*, chapter 9; Appel, chapter 19), on the subgraph reachable
-from the entry (computed first; an unreachable block is dominated by
-everything and its uses are not checked, since no path reaches them).
-Restricting to the reachable subgraph is a simplification, not a
-correction: every predecessor of an unreachable block is unreachable,
-so at the greatest solution each unreachable block keeps every label
-and never shrinks a reachable block's intersection. With `entry → live`
-and `dead → live`, `dead` unreachable (C17 allows it: a label reached
-only by a `goto` in dead code), the greatest solution over all
-predecessors gives `Dom(live) = {entry, live}` too. What would go wrong
-is seeding an unreachable block with `{dead}` (a least-style start, or
-an implementation that treats a block without predecessors as the
-entry): then `Dom(live) = {live}`, and a definition in `entry` used in
-`live` would be refused though it dominates the use on every path.
-`SsaTests` has the case. The iteration starts from the set of all
-labels and shrinking, so it terminates on lattice height (PLAN.md, *No
-fuel*) at the **greatest** solution of the equations. Soundness needs
-only that the result satisfies `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b}
-∪ ⋂ Dom(p)`: then, by induction on a path from the entry, every label in
-`Dom(b)` lies on every path to `b`. Every solution satisfies this, small
-ones too (`Dom(b) = {b}`), so soundness does not depend on which one the
-iteration reaches. Completeness does: the dominator relation is the
-greatest solution (for `entry → a → b` with a self-loop at `b`, `Dom(b)
-= {b}` is a solution that omits `entry` and `a`), so the checker is
-complete only because it starts from the full set and computes the
-greatest one, which tests check (`SsaTests`: the dominators of such a
-loop include every block on the way to it).
+from the entry (an unreachable block is dominated by everything and its
+uses are not checked, since no path reaches them). The checker does
+not iterate the equations: it computes the sets from the definition,
+`d ∈ Dom(b)` when `b = d` or `b` is not reachable from the entry
+without passing `d` (one depth-first search per reachable label, 3.4),
+which is the dominator relation itself, so the greatest solution.
+Restricting to the reachable subgraph matters for an iteration, not for
+the definition: with `entry → live` and `dead → live`, `dead`
+unreachable (C17 allows it: a label reached only by a `goto` in dead
+code), `Dom(live) = {entry, live}`, whereas an iteration that seeded an
+unreachable block with `{dead}` (a least-style start, or one that
+treats a block without predecessors as the entry) would give `Dom(live)
+= {live}`, and a definition in `entry` used in `live` would be refused
+though it dominates the use on every path. `SsaTests` has the case.
+Soundness needs only that the sets satisfy `Dom(entry) ⊆ {entry}` and
+`Dom(b) ⊆ {b} ∪ Dom(p)` for every edge from a reachable `p` to `b`,
+which the check verifies: then, by induction on a path from the entry,
+every label in `Dom(b)` lies on every path to `b`. Every solution
+satisfies this, small ones too (`Dom(b) = {b}`), so soundness does not
+depend on how the sets are computed (`checkWith_sound`). Completeness
+does: for `entry → a → b` with a self-loop at `b`, `Dom(b) = {b}` is a
+solution that omits `entry` and `a`, so the checker is complete only
+because it computes the dominator relation, the greatest solution,
+which tests check (`SsaTests`: the dominators of such a loop include
+every block on the way to it).
 
 Who relies on `Cfg.Ssa`: the milestone-8 SSA passes, each of which
 states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
@@ -397,15 +397,19 @@ function unchanged; no theorem covers that case, and none needs to.
 `live` must be a post-fixpoint of the liveness equations of the *input*
 (section 7), which the solver proves of its result.
 
-**The theorem** `Ssa.correct` *(to prove, PR 5)*: for units `gs` with
-`Cfg.Ok` and outputs `gs'` consistent with them (C1–C5 function by
-function, C6 unit by unit),
+**The theorem.** The argument is for units `gs` with `Cfg.Ok` and any
+outputs `gs'` consistent with them (C1–C5 function by function, C6 unit
+by unit):
 
 ```lean
 Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-as a `BSim` with the relation: equal memories, equal environment state
+What is proved (PR 5, `Proof/Ssa/Correct.lean`; section 3.4) is its
+instance for the construction's own output: `Ssa.correct` gives this
+refinement with `gs' = gs.map ssa`, for `gs` with `Cfg.Ok` and distinct
+block parameters, from `correct_gen` and the consistency of every
+certificate the construction uses (`good`). It is proved from a `BSim` (`Proof.Ssa.bsim`) with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, **`σ` is the certified
 renaming replayed to that point**: `envIn l` updated, as C2 rewrites,
@@ -448,7 +452,7 @@ consistent renaming, minimal or not, and even for one that assigns a
 version twice. **That is how the φ placement is proved:** it does not
 need to be. The placement decides only how many parameters there are.
 
-**The construction is consistent** *(to prove, PR 5)*: `Ssa.func` with
+**The construction is consistent** *(proved, PR 5: `Proof.Ssa.cert_consistent`, `Proof/Ssa/Construct.lean`)*: `Ssa.func` with
 its certificate satisfies C1–C6, by construction for steps 2 and 3
 (every join receives every live-in temporary on every edge, and a
 single-predecessor block starts from its predecessor's end), and step 4
@@ -462,12 +466,175 @@ no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
 **`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
-∀ lb ∈ f.blocks, lb.2.params.Nodup) → Cfg.Ssa (ssa g)` (the
+∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Unit.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
-parameter is returned unchanged and keeps its two definitions). One definition holds by construction (fresh versions). Dominance
+parameter is returned unchanged and keeps its two definitions; and,
+since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
+each floating temporary of `g` has at most one definition, and it
+dominates the temporary's uses). One definition holds by construction (fresh versions). Dominance
 is the dominance theory that consistency avoided, and it is needed only
 by milestone 8, so it comes last; until then milestone-8 passes check
 (section 2).
+
+### 3.4 As implemented (PR 5)
+
+PR 5 settled these details; where they differ from 3.1 and 3.3, this is
+what the code does.
+
+* **The certificate** (`Compile.Ssa.Cert`) is the modulus `N`, the
+  environment at the start of each block (`kIn`, a map from temporaries
+  to version numbers `k`, version `k` of `x` being `verT N x k`), the
+  new parameters of each block (`phi`, as the temporaries they stand
+  for) and the position each body's definitions count from (`base`). The
+  output is `rwBlocks` of the certificate: C2 and C6 hold by definition,
+  so `Proof.Ssa.Consistent` keeps only C1 (`bound`: every original
+  temporary and every new parameter's temporary has an index below `N`;
+  an environment's entry is a version number, so it is always a version
+  of its key), C3 (`nodup`: the original and new parameters of a block
+  are distinct, which with `bound` makes their versions distinct) and C4
+  (`edge`).
+* **C5 is not needed.** Both sides start an activation with every
+  temporary `.undef` (`Temps.init`), and the relation asks agreement
+  only on the versions of live temporaries, so the entry's environment
+  is unconstrained.
+* **Versions.** A parameter (original or new) gets an odd version, from
+  a counter over the visit (`addParam`); the definition at body position
+  `n` (counted over the whole function, `bases`) gets `2n + 2`
+  (`defK`). So every definition site of a non-floating temporary has
+  its own version, and version 0 of one is never assigned. A floating
+  temporary is not renamed (`dRen` keeps version 0 for its
+  definitions), so its definitions still write the one temporary.
+* **Joins are decided during the visit.** The visiting order (`order`)
+  starts from the entry and every block with a number of predecessors
+  other than one, visits each single-predecessor block after its
+  predecessor, and ends with every label in storage order; a
+  single-predecessor block whose predecessor has not been visited when
+  it is reached (one on or below a cycle of single-predecessor blocks,
+  which is unreachable) becomes a join. Every join other than the entry
+  gets a parameter for each temporary live at its start that is not one
+  of its own parameters.
+* **Floating temporaries are not renamed** (`Env.get` reads version 0
+  for them, and no join gets a parameter for one): selection refuses a
+  floating block parameter or edge argument (`FuncExtra.fltFree`), so
+  renaming them would make the pipeline refuse units it accepts. A
+  floating temporary keeps its definitions and uses as they are, so the
+  output is `Cfg.Ssa` only if each floating temporary already has at
+  most one definition and it dominates the temporary's uses (a float
+  assigned twice, or loaded in one arm and read after the join, stays
+  so): `Ssa.construct_ssa` (PR 7) is stated for units whose floating
+  temporaries satisfy that, or floats are renamed once selection takes
+  them.
+* **Trivial parameters** are removed on the certificate, not on the
+  code: `substAt` replaces the parameter's version by its one other
+  incoming version `v` in every environment (`tryRemove`), and
+  `removeBlock` drops a block's removed parameters from its list in one
+  pass after trying each (`removePass` over the blocks, iterated by
+  `removeLoop` while the number of new parameters falls; the proof's
+  invariant over a block is the certificate with the parameters removed
+  so far dropped, `removeBlock_ok`). The incoming versions are each
+  predecessor's environment at its end, computed from its body's
+  definitions (`defsOf`, `kOutFast`). For speed: the environments that
+  hold each version are indexed (`Occ`, `occOf`; `OccOk` says the index
+  is complete), so a removal rewrites only those, in place; the passes
+  visit the blocks in reverse postorder, so in an acyclic function a
+  join's incoming versions are settled before it is visited and one
+  pass suffices; and liveness's worklist starts in postorder
+  (`Cfg.blockOrder`). A function of 200 nested conditionals whose outer
+  operands stay live across the inner ones compiles in 0.27 s (it took
+  4.5 s with the removal over every environment and one level of
+  nesting settled per pass). Loops are different: a loop header's
+  parameter is settled only once the loops nested in it are, so a pass
+  settles one level of loop nesting, and each removal moves every
+  environment holding the removed version, the loops inside included.
+  Both make the removal cost the nesting depth times the function's size
+  (1000 nested loops with two live temporaries take 20 s in the
+  interpreter, 250 take 1.2 s; C17 5.2.4.1 asks for 127 levels of
+  nested blocks). Visiting in postorder as well settles the nesting in
+  one pass but leaves the moves quadratic; a replacement map from
+  version to version, resolved at the end, in place of rewriting the
+  environments, would remove both, at the price of a certificate the
+  proof would have to read through it. It is left for when a real
+  input needs it.
+  `Ssa.check` is quadratic in the number of reachable blocks whatever
+  the nesting: `doms` runs one search, and one scan of the reachable
+  blocks, per reachable block, and its sets hold every dominator (block
+  `i` of a chain has `i + 1`). A test aid can afford that; it runs
+  `checkFunc` and the one-definition test first, so a malformed function
+  is refused in linear time.
+* **The added entry** (`addEntry`, applied by `pre` when the entry has a
+  predecessor) is not a separate refinement: the simulation relates the
+  output's first state, at the new block's `jmp`, to the input's first
+  state with index 1 (`StartAt`), and the `jmp` lowers the index to 0.
+* **What `Ssa.func` needs** (`ok`): a `Cfg.FuncOk` function with
+  distinct block parameters whose entry, after `pre`, has no
+  predecessor (always true of a `FuncOk` function, `hasPred_pre`).
+  Otherwise it returns its input. `ok_of` proves `ok` for every
+  `FuncOk` function with distinct block parameters.
+* **The statements.** `Proof.Ssa.correct gs E hok hnd m₀ : Refines
+  (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
+  m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
+  parameters (`hnd`); the composition applies it to `lcs.map
+  linearise`, whose blocks have no parameters (`Main.Linearise.noParams`).
+  The middle end is `Compile.middle lc = ssa (linearise lc)`, and
+  `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
+  `Proof/Iface/*` and `Proof/Emit/Total*.lean` are stated for it.
+* **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
+  `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
+  are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
+  allows the edge arguments construction adds.
+* **The bridge's premises on `gs'`**: `FreshAllocs'` by
+  `Proof.Ssa.freshAllocs`, from the reachability lemma `Proof.Ssa.reach`
+  (every step of the output from a related state corresponds to zero or
+  one steps of the input, `step_back`: zero for the added entry's jump,
+  after which the input state is unchanged, one otherwise; so no case
+  needs the input to go wrong); `ProgOk`,
+  `FuncSymsUnique`, `InitRel` and the layout's well-formedness are proved
+  directly for the middle end's units, whose headers are the linearised
+  ones (`middle_eq`).
+* **`Cfg.Ssa`** (`IR/Cfg/Ssa.lean`) also asks for distinct block
+  parameters (two equal parameters are one definition site holding two
+  values). `Ssa.check` computes the reachable labels by a depth-first
+  search (`dfsGo`, which expands each label once and pushes only the
+  successors of the label it expands) and the dominator sets from the
+  definition (`d` dominates `b` if `b` is `d` or is not reachable
+  without passing `d`: one search per reachable label), not by the
+  iterative formulation, whose list-based form took minutes on the
+  intake's `memcpy.c` in `#eval`. The search's measure is the labels
+  not yet expanded, then the stack's length. `check_sound` (through
+  `checkWith_sound`, for any reachable set and dominator sets) reads
+  neither computation, only the facts the check verifies (3.3's two
+  inclusions, the entry in the reachable set, the set closed under
+  edges). The checker is a test aid; the pipeline does not run it.
+* **Liveness is solved once per function** (`cert` binds `liveSol f`):
+  `liveIn f l` reruns the solver at every call.
+* **Tests** (`Compile/SsaTests.lean`): the cases of 3.1, 2 and 6.1
+  (loop-carried temporary, trivial parameter, unreachable self-loop
+  aliasing, predecessor-free block, unreachable cycle, undefined
+  return, added entry, dominators over a dead predecessor and of a
+  self-loop, a join with an original and an added parameter), the
+  checker's refusals (including an undominated edge argument and a block listing a parameter twice,
+  which construction returns unchanged), a branch whose two edges
+  target one block with different arguments, a join where an integer and a
+  floating temporary are live (only the integer gets a parameter, and
+  `ShapeExtra` holds), and `?:` (integer, pointer-valued, with a null
+  pointer constant arm, and `d ? -1 : 4294967299UL`, whose join parameter is an
+  `unsigned long`) and `int a[100] = {1};` from C.
+  `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
+  the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
+  middle end for every program of its corpus, and the script runs
+  `tests/regalloc/cond-div.c`, `tests/regalloc/zero-agg.c` (which
+  also checks that every omitted element is zero, in a reused frame),
+  `tests/regalloc/cond-ptr.c` (pointer-valued `?:`, one written
+  through and one with a null pointer constant arm, both outcomes) and
+  `tests/regalloc/cond-conv.c` (`d ? -1 : 4294967299UL`, `ULONG_MAX` and 2^32 + 3), both
+  in strict C17, through lean-cc. The body rewrite is tail
+  recursive in compiled code (`rwBodyTR`, a proved `@[csimp]`
+  replacement of `rwBody`), so a long straight-line block does not grow
+  the native stack, and it rewrites each instruction before updating
+  the environment, so the update is in place. The liveness solver runs
+  `Cfg.transferFastIn`, one forward pass per block with hash-set tests
+  (the same members as `transferIn`, `mem_transferFastIn`), so a block
+  with many live temporaries is not quadratic.
 
 ## 4. Destruction
 
@@ -1582,7 +1749,7 @@ generalisation is the largest proof, so the order is:
    initial values: `r` must get the old `p`, which emitting the copies
    in list order would get wrong) and a conditional edge with arguments
    whose copies must run only when that edge is taken.
-5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
+5. **SSA construction** *(proved; 3.4)*: `Cfg` liveness on the shared solver, `ssa`,
    `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
    premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
    Its end-to-end tests include `d ? 100 / d : 210 / (5 - d)` at `d = 0`
