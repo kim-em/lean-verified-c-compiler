@@ -213,7 +213,8 @@ def stringPragmaLine (l : String) : Bool :=
   let ltrim (s : String) : String := String.ofList (s.toList.dropWhile fun c => c == ' ' || c == '\t')
   -- Only a prefix is read: a line can be as long as the whole text (a
   -- string literal of many megabytes), and `gcc -E` writes a pragma's
-  -- `#` at the line's start.
+  -- `#` at the line's start (`stringPragmaIn` passes only lines that
+  -- begin with one).
   let l := ltrim (l.take 256).toString
   l.startsWith "#" &&
     let r := ltrim (dropS l 1)
@@ -238,11 +239,17 @@ the frontend drops. -/
 def stringPragmaIn (file text : String) : Option String := Id.run do
   let mut f := file
   let mut n := 1
-  for l in text.splitOn "\n" do
-    if let some (k, g) := lineMarker? l then
+  -- The lines are views into `text`: only line markers and a prefix of
+  -- a line starting with `#` are copied.
+  for l in text.split '\n' do
+    if let some (k, g) := (if l.startsWith "# " then lineMarker? l.toString else none) then
       f := g; n := k
     else
-      if stringPragmaLine l then return some s!"{f}:{n}"
+      if l.startsWith "#" && stringPragmaLine (l.take 256).toString then
+        -- The name as one line (a `#line` name can hold a line break),
+        -- so that the refusal stays one diagnostic line.
+        let shown := (f.replace "\\" "\\\\").replace "\n" "\\n" |>.replace "\r" "\\r"
+        return some s!"{shown}:{n}"
       n := n + 1
   return none
 

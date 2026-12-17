@@ -877,6 +877,19 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ -s "$cb/orph.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/orph.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/orph.pid")"; } \
     && pass "codegen-baseline: a compilation's orphan in its own session is killed after a normal exit" \
     || fail "codegen-baseline left a compilation's own-session orphan running (rc=$rc)"
+  # A detached chain, each process starting the next in a session of its
+  # own and exiting (a host tool that spawns while cleanup runs): every
+  # link is killed, none left running. The chain ends by itself after
+  # 2000 links, should cleanup miss one.
+  printf 'n=$2; echo $$ >> "$1"; [ "$n" -gt 0 ] || exit 0; sleep 0.01; exec setsid -f bash "$0" "$1" $((n - 1))\n' > "$cb/chain.sh"
+  rm -f "$cb/chain.pids"
+  stub chain "case \$PWD in */tests) setsid -f bash '$cb/chain.sh' '$cb/chain.pids' 2000; for _ in \$(seq 100); do [ -s '$cb/chain.pids' ] && break; sleep 0.05; done ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun chain --seeds 0 --reps 1 --out "$cb/chain.tsv" 2> "$cb/chain.err" || rc=$?
+  sleep 0.5
+  left=""; [ -s "$cb/chain.pids" ] && while read -r q; do running "$q" && left="$left $q"; done < "$cb/chain.pids"
+  [ $rc -eq 0 ] && [ -s "$cb/chain.pids" ] && [ -z "$left" ] && [ "$(wc -l < "$cb/chain.pids")" -lt 2001 ] \
+    && pass "codegen-baseline: a detached chain that spawns while cleanup runs is killed to its last link" \
+    || fail "codegen-baseline left a detached chain running (rc=$rc, left:$left)"
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""

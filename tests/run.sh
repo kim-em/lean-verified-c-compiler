@@ -2527,6 +2527,13 @@ if "$cc" -std=c17 "$out/upragma7.c" -o "$out/upragma7" 2>"$out/s1.err"; then fai
 elif grep -qF 'lean-cc: gen"name.c:10: a pragma whose text begins with a string literal' "$out/s1.err" && [ ! -e "$out/upragma7" ]; then
   pass "intake: a pragma refusal is placed by the line markers, the presumed name decoded (upragma7.c)"
 else fail "intake: upragma7.c: $(head -3 "$out/s1.err")"; fi
+# A presumed name with a line break is shown escaped, so the refusal
+# stays one diagnostic line (the benchmark reads the last line).
+printf '#line 10 "foo\\nbar.c"\n_Pragma(u8"pack(1)")\nint main(void) { return 0; }\n' > "$out/upragma8.c"
+if "$cc" -std=c17 "$out/upragma8.c" -o "$out/upragma8" 2>"$out/s1.err"; then fail "intake: upragma8.c must be refused"
+elif [ "$(tail -n 1 "$out/s1.err")" = 'lean-cc: foo\nbar.c:10: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset' ]; then
+  pass "intake: a pragma refusal after '#line N \"foo\\nbar.c\"' is one line, the name escaped (upragma8.c)"
+else fail "intake: upragma8.c: $(tail -n 2 "$out/s1.err")"; fi
 # A pragma written with a prefixed literal first, which GCC keeps as
 # written, is an unknown pragma, ignored by the frontend as by GCC.
 printf '#pragma u8"vendor"\nint main(void) { return 0; }\n' > "$out/u8direct.c"

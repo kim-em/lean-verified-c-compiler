@@ -295,41 +295,53 @@ def killgrp():
         except ProcessLookupError:
             pass
     killrest()
-def children():  # this process's children, live and zombie, by /proc
-    me, live, dead = os.getpid(), [], []
-    for q in os.listdir("/proc"):
-        if not q.isdigit():
-            continue
+def children():  # this process's children, live and zombie
+    # Its tasks' `children` files (Linux), read in microseconds: a scan
+    # of all of /proc can take longer than a short-lived child lives, and
+    # see only zombies while a new child runs.
+    me, live, dead, ks = os.getpid(), [], [], set()
+    for t in os.listdir("/proc/self/task"):
         try:
-            st = open(f"/proc/{q}/stat").read()
+            ks.update(int(x) for x in open(f"/proc/self/task/{t}/children", "rb").read().split())
+        except OSError:
+            pass
+    for q in ks:
+        try:
+            # Bytes: a process name (comm, truncated at a byte) need not
+            # be UTF-8; the fields after it are ASCII.
+            st = open(f"/proc/{q}/stat", "rb").read()
         except OSError:
             continue
-        f = st[st.rindex(")") + 2:].split()
+        f = st[st.rindex(b")") + 2:].split()
         if int(f[1]) == me:
-            (dead if f[0] == "Z" else live).append(int(q))
+            (dead if f[0] == b"Z" else live).append(q)
     return live, dead
-# Every live child is killed, round after round: a child killed leaves
-# its own children to this subreaper, which kills them next. A child's ID
-# cannot be reused while it is unreaped, so only this tree is signalled.
-# The zombies other than CMD's are then reaped (CMD's is reaped below).
+# Every live child is killed and every zombie but CMD's reaped (CMD's is
+# reaped below), round after round, until a scan finds neither: a child
+# that dies leaves its children to this subreaper (at its exit, before
+# it is a zombie), so a scan that still sees a child, live or zombie,
+# is followed by another, and one that sees none has left no
+# descendant. A child's ID cannot be reused while it is unreaped, so only
+# this tree is signalled.
 def killrest():
-    for _ in range(1000):
-        live, _dead = children()
-        if not live:
+    lead = procs[0].pid if procs else None
+    for _ in range(10000):
+        live, dead = children()
+        dead = [q for q in dead if q != lead]
+        if not live and not dead:
             break
         for q in live:
             try:
                 os.kill(q, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        time.sleep(0.01)
-    lead = procs[0].pid if procs else None
-    for q in children()[1]:
-        if q != lead:
+        for q in dead:
             try:
                 os.waitpid(q, 0)
             except ChildProcessError:
                 pass
+        if live:
+            time.sleep(0.01)
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):

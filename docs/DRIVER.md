@@ -919,10 +919,13 @@ C23 (above):
   (`__has_builtin`, `__has_feature` and `__has_extension` are the
   frontend's in the preprocessing of a unit it checks or compiles, whose
   command force-includes its `__lean_cfront_features.h`; the host passes,
-  `-E` alone, the dependency output and `-save-temps`' `.i`, run the
-  host's `gcc -E` without it, so there they are the host's too, and a
-  file using `#if __has_feature(x)` can pass `-fsyntax-only` and fail
-  under `-E` with GCC 11). `__has_attribute(cleanup)` is 1 in the GNU dialects, and the frontend
+  `-E` alone, the dependency output, `-save-temps`' `.i` and the
+  driver's own dependency scan of a compile that replaces an existing
+  output (the alias checks, which find the files it reads), run the
+  host's `gcc -E` without it, so there they are the host's too. With
+  GCC 11 a file using `#if __has_feature(x)` can pass `-fsyntax-only`
+  and a first `-c`, and fail under `-E` or when the same `-c` rebuilds
+  its object). `__has_attribute(cleanup)` is 1 in the GNU dialects, and the frontend
   then refuses the attribute, so a program whose portable fallback the
   probe would select is refused, not miscompiled. For an attribute the
   frontend drops with a warning, the probe's 1 selects the branch that
