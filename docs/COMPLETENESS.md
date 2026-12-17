@@ -134,7 +134,9 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   not a null pointer constant, and taking their addresses, which C17
   defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the
   program installs would be storage the race check sees while the
-  stream functions access it under the stream lock;
+  stream functions access it under the stream lock; and, for the same
+  reason, calls to POSIX `fmemopen`, `open_memstream` and
+  `open_wmemstream` and GNU `setbuffer`, and taking their addresses;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).

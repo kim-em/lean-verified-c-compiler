@@ -1242,13 +1242,16 @@ with the concurrency statements.
   takes 32 without allocating).
   The pinned glibc behaves so (observed). The predicate is 6.2's: the
   `tss_create` path changes a call's accesses, so an execution that
-  takes it is outside the C17 corollary; the others change only a
-  result (their `errno` writes are ordinary accesses, under 6.2's
-  hypotheses whatever the status), so an execution that takes one is covered only as a
-  memory-model execution, not as evidence the result conforms, and one
-  that takes the `aligned_alloc` path is outside the corollary if it
-  accesses the returned storage or relies on an allocator edge the call
-  enabled (CONCURRENCY.md 6.2). The
+  takes it is outside the C17 corollary; the `tss_set`, `thrd_create`
+  and `atexit` paths change only a result (their `errno` writes are
+  ordinary accesses, under 6.2's hypotheses whatever the status), so an
+  execution that takes one is covered only as a memory-model execution,
+  not as evidence the result conforms. A successful `aligned_alloc` on
+  that path is not result-only: it also creates a live block and
+  consumes the previous deallocation's channel generation, so an
+  execution that accesses the storage or relies on an allocator edge the
+  call enabled is outside the corollary (CONCURRENCY.md 6.2), and
+  otherwise it is covered only as a memory-model execution. The
   once-flag reset is a semantic departure, recorded in
   `docs/C-SEMANTICS.md` (`c17-125`).
 - **Thread-termination and exit-handler detail follows the pinned glibc
