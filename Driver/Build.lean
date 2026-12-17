@@ -885,8 +885,21 @@ def notElfOrArchive (f : String) : IO Bool := do
     -- may lie past the block read (Codex round 14 on PR #155).
     let pe ← if b.size ≥ 0x40 && b[0]! == 0x4d && b[1]! == 0x5a then do
         let off := b[0x3c]!.toNat + 256 * b[0x3d]!.toNat + 65536 * b[0x3e]!.toNat + 16777216 * b[0x3f]!.toNat
+        -- Read on to the offset a block at a time, keeping none of it
+        -- (Codex round 15 on PR #155: not the whole file).
         let sig ← if off + 4 ≤ b.size then pure (b.extract off (off + 4)) else do
-          h.rewind; let all ← h.readBinToEnd; pure (all.extract off (off + 4))
+          let mut pos := b.size
+          let mut sig := ByteArray.empty
+          let mut fin := false
+          while !fin do
+            let c ← h.read 65536
+            if c.isEmpty then fin := true
+            else
+              if pos + c.size > off then
+                sig := sig ++ c.extract (off - min off pos) (off + 4 - min off pos)
+                if sig.size ≥ 4 then fin := true
+              pos := pos + c.size
+          pure sig
         pure (sig.size == 4 && sig[0]! == 0x50 && sig[1]! == 0x45 && sig[2]! == 0 && sig[3]! == 0)
       else pure false
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&

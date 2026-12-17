@@ -860,8 +860,13 @@ refused_with "an absolute version script that does not exist, -Lvs, replacing a 
 refused_with "-Wl,--version with a missing --default-script, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version -Wl,--default-script=absent.ld -o f.s
 printf 'INCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
 refused_with "-Wl,-T,inc.ld (INCLUDE frag.ld) before --version, -o frag.ld" "uses INCLUDE" -Wl,-T,inc.ld,--version -o frag.ld
-# collect2 drops -flto, so ld reads --version as the entry and links.
-refused_with "-Wl,-e,-flto,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
+# collect2 drops a word starting -flto, so the words after it bind
+# otherwise than gcc's plan shows: refused (Codex rounds 14 and 15 on PR
+# #155).
+refused_with "-Wl,-e,-flto,--version, replacing a file" "collect2 removes a linker word starting -flto" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
+cp "$tmpl/inc.ld" "$tmpl/layout.ld"
+refused_with "-Wl,-e,-flto,-e,layout.ld --time-report=layout.ld" "collect2 removes a linker word starting -flto" -nostdlib f.s -Wl,-e,-flto,-e,layout.ld --time-report=layout.ld
+rm -f "$tmpl/layout.ld"
 # ld reads the next word as --flto-partition's operand.
 refused_with "-Wl,--flto-partition,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f,--flto-partition,--version -o frag.ld
 rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
@@ -926,8 +931,9 @@ for i in range(ns):
 open(sys.argv[2], "wb").write(n)' "$work/p.exe" "$work/p2.exe"
   for f in b.obj p2.exe; do
     : > "$work/old.out"
-    (cd "$work" && "$cc" -r "$f" -o old.out 2>"$out/pe.err")
-    grep -q "lean-cc: this build replaces" "$out/pe.err" && fail "-r $f replacing a file: $(head -1 "$out/pe.err")" || pass "-r $f (no ELF, no script) replacing a file: not refused as a script"
+    if [ -s "$work/$f" ] && (cd "$work" && "$cc" -nostdlib -Wl,-e,INPUT "$f" -o old.out 2>"$out/pe.err") && [ -s "$work/old.out" ]; then
+      pass "-nostdlib $f (with a symbol INPUT) replacing a file: linked"
+    else fail "-nostdlib $f replacing a file: $(head -1 "$out/pe.err")"; fi
   done
 else echo "SKIP: objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
 # ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8; a text

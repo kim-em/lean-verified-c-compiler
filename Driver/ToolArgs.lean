@@ -477,6 +477,12 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   for (w, src) in ws do
     if w.startsWith "@" then
       throw (rejectMsg src "a response file forwarded to a host tool would be read after lean-cc's checks")
+  -- gcc's collect2 removes a word starting `-flto` before it runs ld, so
+  -- the words after it bind otherwise than gcc's plan shows (Codex round
+  -- 15 on PR #155: `-Wl,-e,-flto,-e,layout.ld` reads layout.ld).
+  for (w, src) in ws do
+    if w.startsWith "-flto" then
+      throw (rejectMsg src "gcc's collect2 removes a linker word starting -flto, so the words after it would reach ld otherwise than lean-cc reads them")
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as
   | .error w =>
