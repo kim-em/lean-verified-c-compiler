@@ -1281,7 +1281,18 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "an arithmetic operator outside integer arithmetic and floating + - * /") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .cmp _ k a b _, false =>
-    (if cmpKind k then ok else reject "slice.expr" loc "a comparison outside integer and pointer comparison") ++
+    -- The operands' type is named. After `checkExpr`'s early checks (a
+    -- comparison node on which the frontend has set `fenvAccess` is
+    -- `slice.fenv` before any of this), a refused floating, `__int128` or
+    -- complex comparison reaches this `slice.expr` refusal, as its result
+    -- is an int; the arithmetic and unary operators above, whose refused
+    -- kinds give a result type outside the slice, are refused first as
+    -- `slice.type`, which names it. In an arithmetic comparison both
+    -- elaborated operands have the common type, the frontend having
+    -- inserted the usual arithmetic conversions (C17 6.5.8p3, 6.5.9p4).
+    (if cmpKind k then ok else
+      reject "slice.expr" loc
+        s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
       checkExpr a ++ checkExpr b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp _ k a b _, true =>
