@@ -13,7 +13,7 @@ example A). In C17's abstract machine it runs for ever.
 For the infinite silent execution, see `recursion_diverges` (one
 witness; for what #350 adds, see docs/design/RESOURCE-FAULT.md,
 section 5). `recursion_diverges_from_call` is that for one synthetic
-activation (`mCall`), not an accepted environment call (see
+activation, not an accepted environment call (see
 `Step.callIn`'s `CallInTarget`: `mCall`'s `f` is not revealed).
 
 One call is `cycle` (unsigned arithmetic, C17 6.2.5p9; nothing is

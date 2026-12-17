@@ -5697,6 +5697,7 @@ was run once and killed by its named test.
 | `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
 | `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without ByteMayRead: a read of a byte no placement gives is undefined | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
 | `rf-bytemayread-bound` | C/Mem | ByteMayRead with Block.Fits for the bound: a fragment's byte from a base beyond addrBound may be read | C/SemTestsDeep `mFr_no_read_high` | not measured |
+| `rf-bytemayread-observed` | C/Mem | ByteMayRead without its consistent placement: a fragment's byte that contradicts a recorded comparison may be read | C/SemTestsDeep `mFrC_no_read` | not measured |
 | `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |
 | `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |

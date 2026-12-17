@@ -24,7 +24,8 @@ rule can fire for, through any witness of its premises (for a rule that
 lifts another relation's UB, through any lifted constructor). It may
 fire for other causes too. -/
 inductive Class where
-  /-- 1(a): an allocation the step makes has no placement. -/
+  /-- 1(a): an allocation premise has no witness for want of a
+  placement. -/
   | alloc
   /-- 1(b): the step needs a reveal, an exposure or a completed placement
   (`Mem.AllPlaced`) and finds no address (`SemTestsDeep.reveal_full_none`).
@@ -87,10 +88,14 @@ def table : List (Name × Class) := [
   (``Step.extRetNoreturnUB, neither),
   (``Step.asmVolUB, neither),
   (``Step.asmRetVolUB, neither),
+  (``Step.call, neither),
+  (``Step.emitCons, reveal),
+  (``Step.emitNil, reveal),
   -- `CStep`
   (``CStep.bootParamsUB, alloc),
   (``CStep.bootUB, reveal),
   (``CStep.mainRetUB, neither),
+  (``CStep.step, both),
   -- `RedUB`
   (``RedUB.ptrToIntRange, neither),
   (``RedUB.placed, reveal),
@@ -121,7 +126,8 @@ def table : List (Name × Class) := [
   (``AtomicUBSome.volExpected, neither)]
 
 /-- The UB constructors: those of `Step` and `CStep` whose target state,
-reduced, mentions `State.wrong`, and every constructor of `RedUB` and
+reduced, mentions `State.wrong` or a state variable (a rule that passes
+on a state another rule chose), and every constructor of `RedUB` and
 `AtomicUBSome`. -/
 def ubCtors : MetaM (Array Name) := do
   let mut out := #[]
@@ -131,7 +137,9 @@ def ubCtors : MetaM (Array Name) := do
       let some ci := (← getEnv).find? c | throwError "no constructor {c}"
       let wrong ← forallTelescope ci.type fun _ concl => do
         let tgt ← reduce concl.getAppArgs.back!
-        pure (tgt.find? (·.isConstOf ``State.wrong)).isSome
+        let passes ← (Lean.collectFVars {} tgt).fvarIds.anyM fun fv => do
+          pure ((← whnf (← fv.getType)).isConstOf ``State)
+        pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome || passes)
       let ub := all || wrong
       if ub then out := out.push c
   return out

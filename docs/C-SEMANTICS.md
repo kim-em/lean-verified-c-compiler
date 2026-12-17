@@ -322,10 +322,9 @@ canonical half, the only memory a loaded x86-64 image maps,
 `Target.X64.Canonical`). A successful reveal gives an address a `long`
 represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange` cannot make
 `(long)&x` undefined (`long_ptrToInt_defined`; it still applies to
-narrower types, as `(int)&x` at `2 ^ 32`). Addresses are recorded lazily (see
-`Mem.Reveal`, `Mem.observe` and `Step.asmS0`), which is
-what lets the compiler keep objects in registers, merge slots, or remove
-allocations. For where blocks may lie, see `Block.Fits`,
+narrower types, as `(int)&x` at `2 ^ 32`). For when an address is
+recorded, see `Mem.Reveal`, `Mem.observe` and the `asm` entry rules
+(`Step.asmEnter`, `Step.asmS0`). For where blocks may lie, see `Block.Fits`,
 `Mem.Consistent` and `Mem.Placement` (issue #309,
 docs/design/RESOURCE-FAULT.md). A recursion
 as deep as C17's abstract machine allows
@@ -4122,9 +4121,8 @@ typedef that sets no bound (*Excluded* below).
   indeterminate, and an access to it is defined, more than GCC
   promises.
 * **Too large**: see `Step.allocaUB` (*Restrictions*, 1;
-  `alloca_huge_ub`, `alloca_indet_ub`). As for VLAs, the C side has no
-  other stack bound, and stack exhaustion is the target's permitted
-  fault.
+  `alloca_huge_ub`, `alloca_indet_ub`); for the target's stack fault,
+  see `Open.Step.guard`.
 * **The stack-bound certificate is compiler side.** PLAN.md (*Finite
   stack*) asks for a certificate bounding the stack of programs without
   unbounded recursion whose VLAs and `alloca` sizes are bounded. The
@@ -4670,7 +4668,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
 * **Entry.** A statement expression `({ ... })` at an evaluable
-  position starts when no conflict is pending (`Step.stmtExprS`). For
+  position starts as `Step.stmtExprS` gives. For
   its objects, see `AllocLocals` and `Step.stmtExprUB` (restriction 1;
   `stmt_expr_alloc_ub`). Its statements run in the same activation, and
   the enclosing full expression waits in the continuation
@@ -7112,8 +7110,8 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   the relation does not cover (an aggregate or `long double` parameter
   or result, a parameter of enumerated type, a `va_list` parameter, a
   K&R parameter recorded with an atomic type the promotions change) has
-  its own event, `callInUncovered fa ops`, which carries no arguments
-  (see `EnvViolation` and `envRespOps`). A definition `CallInTarget`
+  its own event (see `Event.callInUncovered`, `EnvViolation` and
+  `envRespOps`). A definition `CallInTarget`
   refuses (a variadic one, or a static one the environment never saw)
   takes no `callInUncovered`: a `callIn` there with any arguments is the
   no-target violation above. A `callIn` at an uncovered definition is impossible,
@@ -7691,9 +7689,8 @@ Undefined behaviour at the start, `Step.asmUB`:
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
 
-The operands below are not admitted by `AsmItemsOK` or `AsmDisjoint`;
-for the outcome, see `Step.asmEnter`, `Step.asmUB` and
-`Step.asmPlaceUB`:
+For the operands below, see `AsmItemsOK`, `AsmDisjoint`,
+`Step.asmEnter`, `Step.asmUB` and `Step.asmPlaceUB`, and each case:
 
 * a register output of a volatile type: its store after the block would
   be a volatile access that the block's events do not describe
