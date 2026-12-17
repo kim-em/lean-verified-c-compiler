@@ -49,25 +49,48 @@ STD = "-std=gnu17"
 # frontend's form, "lean-cfront: error: ...", CFrontend/Diagnostic.lean).
 DIAG_RE = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
                      r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
-DIAG_CODE = re.compile(r"\[[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+\]\s*$")
+DIAG_CODE = re.compile(r"\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+DIAG_HEAD = re.compile(r"(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: ")
+
+
+class _DiagMatch:
+    """DIAG.match's result: the groups of DIAG_RE's match."""
+
+    def __init__(self, groups):
+        self._groups = groups
+
+    def group(self, name):
+        return self._groups[name]
+
+    def groupdict(self):
+        return dict(self._groups)
 
 
 class _Diag:
-    """DIAG_RE's match (`DIAG.match(x)`), in linear time: its trailing code
-    is found first, and a line whose text before it (but for the
-    whitespace there, which `\\s*` may take) holds a newline, which
-    neither the file nor the message may cross, is not tried. On any other
-    line each candidate file ends at its first `:LINE:COL: ` and the
-    message runs to that code, so no candidate rescans the line (a line
-    holding many `FILE:LINE:COL: error: ` and no code would otherwise be
-    read once from each)."""
+    """DIAG_RE's match (`DIAG.match(x)`, its groups), in linear time: its
+    trailing code is found first, and a line whose text before it (but for
+    the whitespace there, which `\\s*` may take) holds a newline, which
+    neither the file nor the message may cross, has none. Otherwise the
+    head (DIAG_HEAD, each candidate file ending at its first `:LINE:COL: `)
+    is matched against the text before the code, and the message is the
+    rest of that text less its trailing whitespace (str.rstrip strips what
+    `\\s` matches), so no position is read more than a fixed number of
+    times (DIAG_RE would rescan the line from each candidate file, and an
+    interior run of whitespace from each of its positions)."""
 
     @staticmethod
     def match(x):
         m = DIAG_CODE.search(x)
-        if m is None or "\n" in x[:m.start()].rstrip():
+        if m is None:
             return None
-        return DIAG_RE.match(x)
+        head = x[:m.start()]
+        if "\n" in head.rstrip():
+            return None
+        h = DIAG_HEAD.match(head)
+        if h is None:
+            return None
+        return _DiagMatch(dict(file=h.group("file"), line=h.group("line"), col=h.group("col"),
+                               msg=head[h.end():].rstrip(), code=m.group("code")))
 
 
 DIAG = _Diag()
@@ -272,12 +295,16 @@ def join_refusals(lines):
     from tables of the next and last such lines."""
     n = len(lines)
     lcc = [x.startswith("lean-cc: ") for x in lines]
-    rend = [bool(REJECTED_END.search(x)) for x in lines]
     # A rendered diagnostic, an error or a warning or a note (DIAG,
     # DIAGLINE), ends a record too: a `#line` name may begin `lean-cc: `.
     rendered = [bool(DIAG.match(x)) or bool(DIAGLINE.search(x)) for x in lines]
     ldiag = [lcc[j] and rendered[j] for j in range(n)]
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
+    # A line with REJECTED's ending; but one with only a located refusal's
+    # ending and no located start is a fragment of a name, not an end
+    # (`first\npart (as of sizeof), which is discarded\nlean-cc: other.c`).
+    rend = [bool(REJECTED_END.search(x)) and not (bool(LOCATED_ONLY_END.search(x)) and not loc[j])
+            for j, x in enumerate(lines)]
     # A located refusal's last line (its known start and ending) is the end
     # of a refusal, not a failure, whatever its first part (a fragment of
     # the name, `PANIC: example.c` of `chapter\nPANIC: example.c`) looks like.

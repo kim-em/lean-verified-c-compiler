@@ -188,8 +188,9 @@ with `--bench`. Each file is keyed by its compiler (`lean-cc`, `gcc`,
 `clang`: from the version banner `cc_version` when it names one, else
 from the driver's name `cc`, if that names exactly one) and its `-O` level. A timed file
 gives runtimes and sizes, and a `--size-only` file gives sizes only. The
-program page shows `lean-cc -O1`'s median against each baseline level,
-and its total loadable size (`exe.load_memsz`) against gcc `-O1` and
+program page shows `lean-cc -O1`'s median against each baseline level
+from `-O0` to `-O3` (a timed `-Os` baseline's median is shown, but not
+compared: the committed `-Os` baseline is size-only), and its total loadable size (`exe.load_memsz`) against gcc `-O1` and
 `-Os`; the index shows only its median against gcc `-O1` and clang `-O1`,
 so that the programs table fits the page without sideways scrolling at
 1280 px and wider (settled ruling 12). A
@@ -347,15 +348,22 @@ the group only seconds after the `ready` job found its revision to be
 `main`'s head, so a build `main` has moved past (one whose upload was
 slow) never gets there, and a newer head's deploy job cannot already be
 pending then, as that head's run starts only after its CI, which
-follows its merge, which follows that check.
+follows its merge, which follows that check. That holds within one
+attempt of a run: re-running only a failed deploy job would reuse the
+`ready` verdict of an earlier attempt, made when `main` may have been
+another revision, and could replace the current head's pending deploy
+job. So the deploy job runs only in the attempt in which `ready` ran
+(`ready` records `github.run_attempt`), and a re-run of the failed jobs
+alone deploys nothing. To retry a deploy, dispatch a new run
+(`workflow_dispatch` on `main`).
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
 up instead (its polling times out, or the Pages API keeps failing), it
 fails the job and asks Pages to cancel the deployment, but if that request
 fails too, the slot is released while the deployment may still be pending
 on GitHub's side, and could in principle finish after a later one. Such a
-failed deploy job shows on the run. Before re-running the workflow for
-`main`'s head, confirm in the repository's Deployments (the
+failed deploy job shows on the run. Before dispatching a new run for
+`main`'s head (the retry; above), confirm in the repository's Deployments (the
 `github-pages` environment) that the outstanding deployment has settled
 (finished or cancelled), since a retry that starts while it is pending may
 finish before it; after the retry, check that the live `results.json`

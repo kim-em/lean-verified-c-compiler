@@ -417,7 +417,9 @@ INDEX_PAIRS = [(("gcc", "-O1"), True), (("clang", "-O1"), True)]
 
 
 def offered_pairs():
-    """The (baseline, timed) comparisons the program pages show."""
+    """The (baseline, timed) comparisons the program pages show: runtimes
+    against -O0 to -O3, sizes against gcc -O1 and -Os. A timed -Os
+    baseline's median is shown but not compared (docs/TRACKER.md)."""
     return ([((comp, lv), True) for comp in ("gcc", "clang") for lv in RUN_LEVELS]
             + [(("gcc", lv), False) for lv in ("-O1", "-Os")])
 

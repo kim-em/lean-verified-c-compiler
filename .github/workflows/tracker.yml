@@ -189,6 +189,12 @@ jobs:
   # follows this check by seconds cannot displace a newer head's: that
   # head's run starts only after its CI, which follows its merge, which
   # follows this check.
+  #
+  # Its verdict holds for its own attempt only: re-running just a failed
+  # deploy job would reuse a verdict of an earlier attempt, made when main
+  # may have been another revision, so deploy runs only in the attempt in
+  # which this job ran (`attempt`). To retry a deploy, dispatch a new run
+  # (docs/TRACKER.md).
   ready:
     needs: build
     if: needs.build.outputs.publish == 'true'
@@ -196,6 +202,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       publish: ${{ steps.newer.outputs.publish }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - id: newer
         env:
@@ -229,7 +236,7 @@ jobs:
   # moved past from replacing the current head's.
   deploy:
     needs: ready
-    if: needs.ready.outputs.publish == 'true'
+    if: needs.ready.outputs.publish == 'true' && needs.ready.outputs.attempt == format('{0}', github.run_attempt)
     concurrency:
       group: pages
       cancel-in-progress: false

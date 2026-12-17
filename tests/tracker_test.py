@@ -559,6 +559,9 @@ try:
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): re.findall(r'<td class="num">([^<]*)</td>', m.group(2))
              for m in re.finditer(r"<tr><td>([a-z ]+)</td>(.*?)</tr>", per2.group(0) if per2 else "")}
+    check("offered_pairs: runtimes against -O0 to -O3 only, sizes against gcc -O1 and -Os; documented",
+          (("gcc", "-Os"), True) not in gen.offered_pairs() and (("gcc", "-Os"), False) in gen.offered_pairs()
+          and "a timed `-Os` baseline's median is shown, but not" in open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8").read().replace("\n", " "))
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
@@ -1089,6 +1092,9 @@ try:
           == ["lean-cc: part (as of sizeof), which is discarded"]
           # A whole located refusal before another stays separate.
           and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
+    jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded", "lean-cc: other.c" + loc_])
+    check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
+          jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded\nlean-cc: other.c" + loc_])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
@@ -1160,6 +1166,17 @@ try:
         t1_ = time.perf_counter() - t0_
         check(f"join_refusals, parse_diagnostics: linear on one long line of {what_} heads (under 2 s)"
               + ("" if t1_ < 2 else f": {t1_:.2f} s"), lj_ == [long_] and pd_[0] == [] and t1_ < 2)
+    # A coded diagnostic whose message holds a long run of spaces (a
+    # quoted #error message): read once.
+    ws_ = "f.c:1:2: error: #error a" + " " * 200000 + "b [cpp.error]"
+    t0_ = time.perf_counter()
+    dm_ = collect.DIAG.match(ws_)
+    pw_ = collect.parse_diagnostics(ws_ + "\n", lean=True)
+    t1_ = time.perf_counter() - t0_
+    check("DIAG: linear on a message with a long interior run of whitespace (under 2 s)"
+          + ("" if t1_ < 2 else f": {t1_:.2f} s"),
+          dm_ is not None and dm_.group("code") == "cpp.error" and dm_.group("msg") == "#error a" + " " * 200000 + "b"
+          and dm_.group("file") == "f.c" and dm_.group("line") == "1" and len(pw_[0]) == 1 and t1_ < 2)
     check("DIAG, DIAGLINE: still match a rendered diagnostic at a long line's end",
           collect.DIAGLINE.search("lean-cc: " + "f.c:1:2: warning: w " * 40000 + "[x]")
           and collect.DIAG.match("f.c:1:2: error: m " * 40000 + "[slice.a]").group("code") == "slice.a"
@@ -1637,7 +1654,11 @@ check("tracker.yml: the build checks again after generating, and uploads and dep
 ready_ = job_text.get("ready", "")
 check("tracker.yml: a `ready` job checks again after the upload, outside the deploy group, and gates deploy",
       "concurrency:" not in ready_ and "publish: ${{ steps.newer.outputs.publish }}" in ready_
-      and "    needs: ready\n    if: needs.ready.outputs.publish == 'true'\n" in job_text.get("deploy", "")
+      and "    needs: ready\n    if: needs.ready.outputs.publish == 'true' && needs.ready.outputs.attempt == "
+          "format('{0}', github.run_attempt)\n" in job_text.get("deploy", "")
+      # A re-run of the deploy job alone reuses an earlier attempt's
+      # verdict: deploy runs only in the attempt in which ready ran.
+      and "      attempt: ${{ github.run_attempt }}\n" in ready_
       and list(job_text) == ["current", "build", "ready", "deploy"])
 deploy_steps = job_text.get("deploy", "")
 check("tracker.yml: the deploy job checks inside its slot, just before configure-pages and deploy-pages",
