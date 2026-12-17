@@ -35,14 +35,14 @@ parametrised by a choice record σ:
   the semantics with every outcome permitted has one (whole-step
   liveness, section 4); `Allowed std σ` is the single-edition shorthand;
 * lvcc implements the semantics at one record, `σ_gcc`;
-* "some allowed σ" is meant to be C17's behaviour set, within the
-  modelled domain (section 9: single-threaded hosted programs, the
-  constructs the semantics covers). That is the goal of the completed
+* the runs of sound records, one record per run, are meant to be C17's
+  behaviour set, within the modelled domain and relative to C-conforming
+  library contracts (section 9). That is the goal of the completed
   S_std. Today some allowed outcomes have no rules yet, and S_std also
   needs the C17 undefined behaviour that lvcc defines.
 
 Decision 72(d) adopts this now and keeps the theorems at σ_gcc. Their
-widening to every allowed σ is a later milestone (section 9).
+widening to the runs of every sound σ is a later milestone (section 9).
 
 ## 2. What σ is, and what it is not
 
@@ -73,7 +73,7 @@ and the startup predicates of section 6). σ never appears in a premise
 that an undefined-behaviour rule negates, and structural relations
 (`Red`, `Plug`, `PlugRed`, `CallStep`, `AllocLocals`, `BindParams`, the
 contract and operation-validity checks) stay σ-free. `Step.exprUB` makes
-a redex undefined when no `Red` rule applies to it, so `Red` says which
+a covered redex (`RedInSlice`) undefined when no `Red` rule applies to it, so `Red` says which
 operations are defined, and σ restricts only which transition is taken.
 That includes undefined-behaviour transitions and the events they make
 first: in `v++ + w`, a σ that reads `w` first must also keep an
@@ -119,7 +119,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `assignReread` | the footnote to 6.5.16p3 | an assignment's value (simple, compound, prefix `++`/`--`) taken from the stored value, or read back after the write, for volatile and ordinary objects; not postfix `++`/`--`, whose value is the old one (6.5.2.4p2); a compound assignment's reread stays inside its single evaluation | **fixed**: the stored value, no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | a bit-field store deferred as any store; a compound assignment's read early or late, as `order.compoundRead` | **fixed**: made at once; a compound assignment reads last |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, written scalar by scalar (a union through its first named member, 6.7.9p10) | **fixed** for a declared object: the frontend's step order, the zero steps among the stores in layout order; an overridden initialiser not evaluated |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`); the last side effect stored first; an overridden initialiser not evaluated |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`, `lit_write_waits`); the last side effect stored first; an overridden initialiser not evaluated |
 | `order.paramWrites` | 6.9.1p10, p11 | the parameters' writes in any order, each before a variably modified parameter's bound that reads it | **fixed**: declaration order |
 | `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 for a flexible array member | the padding bytes of a stored structure or union take unspecified values: any byte, or the source's byte as a whole-representation copy leaves it, pointer fragments included; in a byte shared with a named bit-field, only the padding bits free; for the bytes from a flexible array member's offset to the end, also the destination's old bytes, or indeterminate bytes | **partly fixed**: any integer byte for whole padding bytes; padding bits shared with a bit-field kept; the fragment-preserving and indeterminate outcomes excluded |
 | `padding.member` | 6.2.6.1p7 | after a store to a union member, the bytes outside that member that correspond to another member take any value, or keep theirs, fragments included | **fixed**: unchanged |
@@ -127,14 +127,13 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | **fixed**: zero throughout |
 | `atomic.weakCas` | 7.17.7.4p3, p4 | for a valid call (operands and orders valid, 7.1.4p1, 7.17.7.4p2; that check is σ-free and precedes the choice): with equal representations a weak operation succeeds or fails and a strong one succeeds; with unequal ones, both fail | all of them |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | a character read of a never-written byte, or of a pointer object's own bytes once its pointee has died, yields any byte, and repeated reads with no write between may differ; a detached copy made while the pointee lived keeps the address byte | **partly fixed**, once the pre-PR-3 fix lands: a never-written byte chosen at the first read and kept; a dead pointer object's byte fixed to that byte of its address under the run's placement (rulings 17′, 27) |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once its pointee has died, yields any byte, and repeated reads with no write between may differ; a detached copy made while the pointee lived keeps the address byte | **partly fixed**, once the pre-PR-3 fix lands: a never-written byte chosen at the first read and kept; a dead pointer object's byte fixed to that byte of its address under the run's placement (rulings 17′, 27) |
 | `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, suffix or tail overlap otherwise), each keeping its own bounds (6.4.5p6), shared only for coinciding lifetimes | **fixed**: distinct (lvcc's choice; GCC may merge) |
 | `inline` | 6.7.4p7 | per evaluation of a call of a function with an inline definition in the unit, direct or through a pointer: either definition | **fixed** per call position, for the whole execution (`c17-74`); a call through a pointer takes the external definition (ruling 25) |
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any consistent placement of the blocks no premise pins | all of them; revealed blocks at their load addresses (`ImageMem`) |
-| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs`, unary `-` and copies of a NaN, of which core C says only that the result is a NaN | the propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs`, unary `-` and copies **fixed** to the dialect's exact operations. A NaN from an exceptional condition is not a choice (ruling 24) |
-| `staticFloat` | 6.6p5 | a floating constant expression evaluated at translation time with at least the run-time range and precision, wider allowed, for finite and NaN results alike | **fixed**: the run-time format at every operation (`FLT_EVAL_METHOD` 0, FLOATS.md) |
+| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs`, unary `-` and copies of a NaN, of which core C says only that the result is a NaN; the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs`, unary `-` and copies **fixed** to the dialect's exact operations. A NaN from an exceptional condition is not a choice (ruling 24) |
 | `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
@@ -210,12 +209,16 @@ editions allow.
 def Sound (stdOf : Nat → Std) (σ : Choice) : Prop :=
   -- for each field f of the record (written out field by field):
   -- only outcomes the point's own edition allows
-  ∀ p o, σ.f p o → C17.f (stdOf p.unit) p o
+  (∀ p o, σ.f p o → C17.f (stdOf p.unit) p o) ∧
+  -- one placement for the whole run is possible (section 6)
+  Closed σ.placement
 
 def LiveIn (stdOf : Nat → Std) (E : EnvSpec) (σ : Choice) : Prop :=
   -- whole steps: wherever the semantics at `top` has a `Live` step, so has it at σ
   (∀ L, (∀ u, (L.profile u).std = stdOf u) → ∀ tr c, Reach L σ E (c, tr) →
     (∃ l c', Live L (Choice.top stdOf) E tr c l c') → ∃ l c', Live L σ E tr c l c') ∧
+  -- the same for the closed semantics, from states reachable at σ by `CStep`
+  CLive stdOf E σ ∧
   StartLive stdOf E σ
 
 def Allowed (stdOf : Nat → Std) (σ : Choice) : Prop :=
@@ -223,7 +226,8 @@ def Allowed (stdOf : Nat → Std) (σ : Choice) : Prop :=
 ```
 
 `Sound` is the direction principle: σ may narrow the freedom but never
-add an outcome. It is checked per point against that point's own unit's
+add an outcome. It also asks that the placement predicate be closed
+(section 6), which a run needs for one global placement. It is checked per point against that point's own unit's
 edition, so a C17 unit in the link does not narrow the freedom at a C99
 unit's points.
 
@@ -235,13 +239,13 @@ in an operand, `order.interleave` may permit only stepping that operand
 while `order.store` permits only lifting the store past the enclosing
 operator, and together they permit no step.
 
-`Live` is `Step` without `Step.envIdle` and the environment-violation
-transitions (`Step.envBad`, the steps to `.envWrong`). Those exist
-whatever the contracts permit, so counting them would let an oracle
+`Live` is `Step` without the idle steps (`Step.envIdle`, `Step.asmIdle`)
+and the violation steps (`Step.envBad`, `Step.asmBad`, which go to
+`.envWrong`). Those exist whatever the contracts permit, so counting them would let an oracle
 suppress every response a contract permits (by excluding the only
 address the contract allows, say) while the call idles forever. With
 them left out, wherever `Choice.top` has a response to a pending
-external call, σ has one too. The environment's results still live in
+external call or an inline `asm` block, σ has one too. The environment's results still live in
 `EnvSpec`: σ filters only the placement-dependent witnesses of a response
 or of a violation event's valid prefix (the addresses its effects
 allocate, and the constraints its reads of unrevealed or dead addresses
@@ -259,11 +263,16 @@ origin cannot see the environment, and one that a defined execution
 needs in one environment can fail liveness in another: an aligned-only
 policy for an unrevealed `a` that is cast to `int *` after a call `h()`
 is live where `h` allocates nothing, and not where `h`'s only permitted
-response covers every remaining aligned position. `Allowed` is what
+response covers every remaining aligned position. Even within one
+environment, two branches of one run can need different policies: if
+a placement-independent `choose()` returns 0, the program casts `a`
+(defined only at aligned placements), and if it returns 1, it calls such
+an `h()`. No single policy is live for both branches. `Allowed` is what
 `gcc_allowed` proves, and σ_gcc, which permits every placement, is live
-in every environment. The widening's characterisation of S_std is
-therefore per environment (section 9): for each `E`, the union over σ
-with `Sound stdOf σ ∧ LiveIn stdOf E σ`.
+everywhere. Liveness is therefore not how the widening characterises
+S_std. Its characterisation is per run (section 9): a run belongs when
+one sound σ permits all of its choices, and a run that ends stuck
+belongs only where `Choice.top` has no `Live` step either.
 
 The guarantee is local. Liveness keeps a next step at each state the
 semantics at σ reaches. It does not keep every state reachable, or every
@@ -271,8 +280,8 @@ undefined behaviour. A fixed order drops the executions of the other
 orders, and with them any undefined behaviour only those executions
 reach (docs/C-SEMANTICS.md, *Known imprecisions*). Dropping them is the
 safe direction for S(σ_gcc). C17's all-orders reading of 6.5p2 is
-S_std's: the union over σ, once the widening adds the missing outcomes'
-rules (section 9).
+S_std's: the runs over sound σ, once the widening adds the missing
+outcomes' rules (section 9).
 
 **Startup.** `StartLive stdOf E σ` is the startup half: for each
 unresolved link `L` with those editions, each `LinkEnv` and, for the
@@ -280,9 +289,9 @@ closed semantics, each list of host arguments, wherever `Choice.top`
 has an initial state (`openInitA`, `closedInitA` with `ArgsMem`), σ has
 one for the same link, `LinkEnv` and arguments. The first startup choice
 that reads σ is the inline resolution (PR 4), then `C.StartsAt` and the
-startup placement (section 6), then `InitMem` (the #29 PR). The closed
-semantics needs the same check for `CStep`, from states reachable under
-σ.
+startup placement (section 6), then `InitMem` (the #29 PR). `CLive` is the closed semantics' step check: wherever `Choice.top` has
+a `CStep` other than an idle or violation step from a state reachable
+under σ by `CStep`, boot included, σ has one.
 
 `Allowed std σ` for one edition is `Allowed (fun _ => std) σ`. A link's σ
 is allowed when `Allowed (fun u => (L.profile u).std) σ`.
@@ -307,7 +316,7 @@ is widened.
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`) | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause | undefined, 6.3.2.1p2 | a copy is defined and other uses are `wrong`, in both editions (more defined than C); the strict rule, `S_std`'s, reads `std` |
+| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy is defined and other uses are `wrong`, in both editions: more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, a recorded C99 limitation (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -340,8 +349,11 @@ Two dialect rulings apply to those PRs:
 
 * every free field permits all of the outcomes the rules have today;
 * every fixed or partly fixed field permits exactly the outcomes lvcc's
-  rules take today. These are GCC's for the evaluation orders; for
-  `strings` the outcome is lvcc's own, since GCC may merge literals.
+  rules take today. They preserve lvcc's current choices; some are
+  GCC's (the volatile read-modify-write order, decision 26), and others
+  are lvcc's own (`strings`, since GCC may merge literals, and `inline`,
+  where GCC can devirtualise a call through a pointer to the inline
+  body).
 
 ```lean
 theorem Choice.gcc_allowed : ∀ stdOf, Allowed stdOf Choice.gcc
@@ -352,7 +364,8 @@ editions to units, which includes every single edition. Its sound half
 is by construction. For most fields its live half holds because no rule
 exists yet for an outcome σ_gcc excludes, so a step at `Choice.top`
 takes only outcomes σ_gcc permits. The unstable character read is the
-exception (PR 4 adds its rule, section 9): there the proof shows that
+exception (PR 4 adds its guarded rule; the earlier fix supplies only the
+stable one, section 9): there the proof shows that
 wherever `Choice.top` can take an unstable read, a stable successor
 exists at σ_gcc. When the widening adds the other rules, liveness is
 proved again with them.
@@ -366,6 +379,10 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
   it from the base by extraction and renaming, and the copy's remaining
   dependencies are fingerprinted against a base-revision manifest that
   includes the frozen inductives and their constructors (section 11);
+* the initial states correspond in both directions: for the same link,
+  `LinkEnv` and host arguments, every baseline start (each inline
+  resolution, each `ArgsMem` witness) is related to a refactored start
+  at σ_gcc, and conversely;
 * the equivalence relates states through a projection that erases any
   bookkeeping PR 4 adds (origin keys, the unstable-read cache, a ghost
   placement), and is a bisimulation on related reachable states: from
@@ -377,8 +394,11 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
   unchanged at σ_gcc.
 
 Section 6 makes `Allowed stdOf Choice.gcc` a main statement, so a reader
-sees that the semantics the theorems use is one C17 allows, for both
-editions.
+sees that the choice record the theorems use is sound and live for both
+editions. That is a fact about the choice record, not conformance of the
+whole semantics: σ-free rules can still have extra undefined behaviour
+(the named over-approximations, section 9), which the widening and its
+prerequisites address.
 
 ## 6. The change to `Correctness.lean` (waits for Kim)
 
@@ -402,7 +422,7 @@ unspecified behaviour (3.4.4), one field per choice, each citing the
 clause whose freedom it resolves. `GccChoiceStatement` states that the
 record stays within that freedom for every assignment of editions to
 units (`C.Allowed`, `C.Std`). The statements say nothing about the other
-allowed records; widening them to every allowed record is a later
+records; widening them to the runs of every sound record is a later
 milestone (docs/design/CHOICE-ORACLE.md, section 9).
 -/
 ```
@@ -413,10 +433,12 @@ The statements:
 /-- **The choice record lvcc implements stays within C17's freedom**, for
 every assignment of editions to units (`C.Allowed`). Each choice it
 permits at a point is one that the point's unit's edition allows. In
-every environment, from every state reachable at it, it has a successor
-wherever the semantics with every implemented outcome permitted
-(`C.Choice.top`) has one, at startup too. That successor need not be the
-same transition, and C17 alternatives that have no rules yet are not
+every environment, from every state reachable at it, it has a
+successor wherever the semantics with every implemented outcome
+permitted (`C.Choice.top`) has one, counting neither idle nor
+contract-violation steps (`C.Live`); and it has an initial state
+wherever `C.Choice.top` has one. That successor need not be the same
+transition, and C17 alternatives that have no rules yet are not
 covered. -/
 def GccChoiceStatement : Prop := ∀ stdOf : Nat → C.Std, C.Allowed stdOf C.Choice.gcc
 
@@ -485,17 +507,21 @@ The other definitions:
 
 * `srcOf` is unchanged. Its profile now carries `std` through
   `Opts.profile`, and its docstring names it.
-* `C.StartsAt S σ m` (new, in `VerifiedCCSpec/C/Step.lean`): the startup
-  memory `m` of the linked program `S` has a placement σ permits for that
-  link that is consistent with its recorded constraints, revealed
-  addresses included, without pinning unrevealed statics.
+* `C.StartsAt S σ m` (new, in `VerifiedCCSpec/C/Step.lean`): σ permits
+  the startup choices that the memory `m` of the linked program `S`
+  embodies (its static padding, the startup instances of `strings`), and
+  `m` has a placement σ permits for that link that is consistent with
+  its recorded constraints, revealed addresses included, without pinning
+  unrevealed statics. Runtime instances of a field (an automatic const
+  compound literal's sharing, say) are checked by the rules that select
+  them.
 * `C.StartupOK S σ m` takes σ: its placement-quantified tests range over
   the placements σ permits, antitonically (section 2), and the
   witnesses `StaticExprUB` selects along its `RedStar` prefix and at its
   terminal step are guarded.
 * `ImageMem` is unchanged. `C.InitMem` takes no σ until placement
   pinning (section 9); the startup fields (`strings`, `padding.static`,
-  `staticFloat`, `placement`'s startup constraints) are consulted only
+  `placement`'s startup constraints) are consulted only
   by `C.StartsAt` until then.
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` are
   unchanged.
@@ -507,11 +533,16 @@ instances lose nothing.
 **Placement.** The design of the `placement` field:
 
 * `σ.placement` is one predicate on whole placements, fixed for the run.
-  Its point names the link, each block's origin (the static object or
-  literal it holds, or the allocation's site, activation path and
-  occurrence count) and, after #29, the startup pins (section 9). Block
-  identifiers are local to a run, so a policy is keyed by origin, not by
-  identifier.
+  Its point is the link (with, after #29, the startup pins, section 9),
+  not the set of blocks present, and its outcome places every block
+  origin the link can allocate (the static object or literal a block
+  holds, or the allocation's site, activation path and occurrence
+  count). Block identifiers are local to a run, so a policy is keyed by
+  origin, not by identifier. Since the predicate is fixed and a run's
+  recorded constraints only grow, the set of permitted consistent
+  placements only shrinks along a run, so a fact that a successful
+  placement-quantified check relied on (a cast's alignment) stays true
+  later.
 * Every rule that selects a placement-dependent witness carries a guard
   that σ permits a placement consistent with it and with the memory's
   recorded constraints: comparisons, reveals and integer conversions,
@@ -526,7 +557,7 @@ instances lose nothing.
   grow along it (dead-block constraints included), origin keys are
   stable (foreign and startup allocations included), and every
   subwitness of a fused step joins them, so each finite prefix has one
-  permitted placement consistent with all its witnesses. `Allowed`
+  permitted placement consistent with all its witnesses. `Sound`
   requires the predicate to be closed: a placement is permitted if each
   of its restrictions to finitely many blocks extends to a permitted
   placement. A closed predicate turns the prefix witnesses into one
@@ -568,19 +599,21 @@ and one progress proof."
 * **One interpreter.** The reference interpreter is the frontend's
   `CFrontend.Interp` (PLAN.md). This repository has no executable C
   semantics, and the refactor adds none. The interpreter's planned
-  soundness result is stated against the semantics as "permitted at some
-  allowed σ":
+  soundness result is stated against the semantics as "permitted by some
+  sound σ", and needs the interpreter to agree with the relational rules
+  as well as with the choice record (the documented discrepancies, such
+  as the union-member conflict, docs/C-SEMANTICS.md, stay outside it):
   * if every choice the interpreter makes (orders, literal sharing,
     placements, startup state) is one σ_gcc permits, the result holds
     at σ_gcc; an order σ_gcc permits is not enough, since an interpreter
     that merges `"x"` literals still disagrees with σ_gcc (6.4.5p7);
-  * otherwise its witness is one oracle that is `Sound` and live in the
-    environment of the run and permits every choice of the run, not a
-    pointwise permitted trace. Its rules come with section 9.
+  * otherwise its witness is one sound oracle that permits every choice
+    of the run, not a pointwise permitted trace (section 9). Its rules come with section 9.
 * **One progress proof.** `C.progress_units` is proved once, at σ_gcc,
   by the existing proof with σ threaded through. The claim keeps its
-  domain: the open semantics (`C.openLTS`), `L.target =
-  Target.x86_64_linux`, each unit `Typed` and `Scoped`; a closed-semantics
+  domain: the open semantics (`C.openLTS`) from an open startup state
+  `(.wait [] m₀, [])` with `InitMem` (with `C.StartsAt` at σ), `L.target
+  = Target.x86_64_linux`, each unit `Typed` and `Scoped`; a closed-semantics
   claim would also need the hosted `main` and boot hypotheses. A
   σ-generic proof, later (section 9), is stated over an invariant `Inv L
   E` (typed and scoped code, a consistent memory, a well-formed
@@ -588,8 +621,9 @@ and one progress proof."
   oracle can reach states `Choice.top` does not. It has three parts:
   every transition at any σ preserves `Inv`; `Choice.top` has a `Live`
   step from every nonterminal `Inv` state that is not a pending external
-  call; and a pending call has `Step.envIdle` at every σ, independently
-  of the oracle, so it is never stuck. Liveness then transfers the
+  call or `asm` block; and such a pending state has `Step.envIdle` or
+  `Step.asmIdle` at every σ, independently of the oracle, so it is never
+  stuck. Liveness then transfers the
   second part to every σ that is live in that environment. Proving the
   first part for every σ is the milestone's; PR 4 proves the parts at
   σ_gcc and `Choice.top`, which keeps one proof.
@@ -618,13 +652,21 @@ alongside the external C99 bridge.
 
 **Widening (decision 72(d), option c).** The statements' source becomes
 S_std, C17's behaviour set for the unit's edition within the modelled
-domain: single-threaded hosted programs (thread creation, 7.26.5.1, is an
-environment violation today, `VerifiedCCSpec/C/Env.lean`) and the
-constructs the semantics covers, with the theorem premises and the
-bridge stated on that domain. S_std consists of:
+domain: single-threaded hosted programs (an announced `.threadStart`
+event is an environment violation today, `VerifiedCCSpec/C/Env.lean`,
+and a contract that lets thread creation succeed unannounced is outside
+the domain) and the constructs the semantics covers, with the theorem
+premises and the bridge stated on that domain. S_std is relative to the
+supplied environment `E`; it is C17's behaviour set only when `E`'s
+library contracts conform to C17 (under `Contract.any`, `getchar()` may
+return `INT_MAX`, which 7.21.7.1 excludes, and no σ removes it). For
+each `E`, S_std consists of:
 
-* for each environment `E`, the behaviours of S(std, σ, E) for every σ
-  that is `Sound` and live in `E` (section 4);
+* the behaviours of the runs of S(std, σ, E), each run taken at one σ
+  with `Sound stdOf σ` that permits all of its choices; a run that ends
+  stuck counts only where `Choice.top` has no `Live` step from its final
+  state either, so that a restrictive σ adds no stuck behaviour
+  (liveness is not used: section 4's `choose()` example has no live σ);
 * the C17 undefined behaviour that lvcc defines, made undefined again
   (section 2), replacing, not joining, the continuation at its first
   strict UB point: a run that reaches one goes `wrong` there and has no
@@ -658,7 +700,7 @@ steps. The milestone:
 
 * adds the rules for the outcomes σ_gcc excludes (the **fixed** and
   **partly fixed** rows of section 3), so that S(σ) is complete at every
-  allowed σ;
+  sound σ;
 * proves progress for every σ live in the environment (section 7);
 * restates the theorems against S_std. Their proofs factor through
   S_lvcc ⊑ S_std, with no rewrite of the simulation proofs.
@@ -698,12 +740,18 @@ unpinned outcome are within C17's freedom.
 
 **The over-approximations named in decision 72(d)** each get their own
 PR, before or alongside the milestone. Each is a place where the
-semantics has more undefined behaviour or more outcomes than C17:
+semantics has more undefined behaviour or more outcomes than the bound
+it should meet:
 
-* internal statics not pinned (#29, above);
-* `rmw_builtin_outcomes`;
-* the spurious distinct-member conflict UB;
-* indeterminate `unsigned char` arithmetic being undefined.
+* internal statics not pinned (#29, above): more placements than the
+  loaded image has, not more than C17 allows (6.2.4p2), so #29 removes no
+  C17 outcome from S_std;
+* `rmw_builtin_outcomes` and the spurious distinct-member conflict UB,
+  which exceed C17;
+* indeterminate `unsigned char` arithmetic being undefined, which
+  exceeds C17 too, including,
+  in C99 units, the uses of a never-address-taken uninitialised
+  `unsigned char` object, which C99 leaves defined (section 4).
 
 **The indeterminate-read fix** (the last of these, before PR 3; rulings
 15, 17, 17′, 19, 22, 23, 27). Its scope:
@@ -715,8 +763,10 @@ semantics has more undefined behaviour or more outcomes than C17:
   value (`indet.charRead`), except in the 6.3.2.1p2 case, whose copy
   stays defined and other uses `wrong`; σ_gcc chooses it at the first
   read and keeps it, while C17's relation also allows repeated reads to
-  differ (DR 260, DR 451), and the rules have both outcomes, σ_gcc
-  permitting only the stable one; no definedness test reads σ's
+  differ (DR 260, DR 451). The stages: this fix adds only the stable
+  rule, the baseline PR 4's equivalence compares against; PR 3's
+  `C17.indet.charRead` lists the unstable alternative; PR 4 adds the
+  unstable rule behind its σ guard, which σ_gcc does not pass; no definedness test reads σ's
   permission for the value, though ordinary checks read the values
   permitted choices produce;
 * a character read of a pointer-fragment byte, live or dead, yields that
