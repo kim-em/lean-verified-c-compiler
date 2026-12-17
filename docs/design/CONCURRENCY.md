@@ -699,7 +699,10 @@ anyway; section 5.3 and 7.2 give the argument.
    holds the original number of levels (observed: a peer's
    `mtx_trylock` returns `thrd_busy` during a depth-two
    `cnd_timedwait`, and two unlocks after it both succeed). The design
-   follows it (2.2). It binds only the runtime.
+   follows it (2.2). It binds only the runtime. An execution with a
+   `cnd_wait` or `cnd_timedwait` at depth above 1 is outside the C17
+   corollary (6.2), because C17 may require the wait to release the
+   mutex, and POSIX warns that it may not.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1383,10 +1386,21 @@ harness checks it at startup.
   returned, while the completion store is still buffered, waits like a
   call made during the effective call. It acquires the completion
   once its view includes the completion and never runs the
-  initialiser a second time. A fixed-schedule test makes the second
+  initialiser a second time. **Such a call's race-checked `objAcc` comes
+  after that `syncAcq`**, as on the completed path: while the
+  generation it continues is completed in the contract's history, its
+  reads of stale bytes are retries with no race check, as a waiter's
+  are. Otherwise a call made after the completion would race with the
+  flag's `ONCE_FLAG_INIT` write whenever the completion is its only
+  ordering with that write, though 7.26.2.1p2 makes the completion
+  synchronise with it. A fixed-schedule test makes the second
   call after the first returns, before the first thread's buffer
   drains, and checks that the initialiser runs once and that the
-  second call returns with the completion acquired. **A reset is the other way
+  second call returns with the completion acquired. Its variant uses an
+  automatic flag whose address the first thread publishes with a
+  relaxed store after its call, so the completion is the second
+  thread's only ordering with the flag's initialisation, and expects no
+  race. **A reset is the other way
   back to it**: an initialiser that ends its thread makes the
   environment restore the initial bytes in the same live block (the
   unwind rule below), with waiters pending on that generation. The
@@ -1800,20 +1814,26 @@ The contracts use them like this:
   mutex. So once a broadcast has returned, **no waiter that the
   broadcast woke** accesses the condition variable again. A waiter
   that woke independently (a timeout or a spurious wake-up) made its
-  own `objAcc` at that wake-up, on its own thread, and nothing orders
-  it before a later broadcaster's destruction and `free` unless the
-  program orders it (the waiter reacquiring the mutex first, say); a
-  free not ordered with it is the program's lifetime violation (1.2.10,
-  3.1), as the pinned runtime's
-  timed-out waiter does touch the object. So the guarantee is for the
-  waiters the broadcast woke, and a thread that still holds the mutex can
-  destroy and free it (7.26.3.2p2: no thread is blocked on it) without
-  a race or a dead-object access. A test broadcasts, destroys and frees
+  own `objAcc` at that wake-up, on its own thread. C17 lets a thread
+  that holds the mutex destroy the condition variable then, because
+  that waiter is no longer blocked on it (7.26.3.2p2), so the waiter's
+  access must not make the destruction undefined (decision 72). **So
+  `cnd_destroy` waits for every independently woken waiter's wake-up
+  access and acquires it** through the condition variable's `obj g`
+  channel: the wake-up access ends with a `syncRel` on that key, and
+  the destroy's `objAcc` comes after the matching `syncAcq`. The pinned
+  glibc's destroy waits in the same way for the waiters' references to
+  the object to drop before it returns. That edge is not a C17 witness
+  (6.2). So every waiter's use of the condition variable is ordered
+  before a destroy that returns, and a thread that still holds the
+  mutex can destroy and free it (7.26.3.2p2: no thread is blocked on it)
+  without a race or a dead-object access. A test broadcasts, destroys and frees
   the condition variable, then unlocks the mutex, and checks that the
   waiter returns from `cnd_wait`; another lets a timed waiter time out
   after the broadcaster has locked the mutex and before it broadcasts,
-  destroys and frees, and expects `wrong`, classified as a lifetime
-  violation, with no data-race verdict for that pair. The second, after a wake-up, is
+  destroys and frees, and expects the destroy to return, no `wrong` and
+  no race, and the waiter to return `thrd_timedout` once the mutex is
+  unlocked. The second, after a wake-up, is
   the relock before the return: the `syncAcq` on the mutex for a wait
   entered at depth one, and only the restored depth, with no
   `syncAcq`, for one entered deeper (above). Both steps access the mutex too
@@ -4186,7 +4206,22 @@ Steps:
   `Tso.MainTls`) and removed at `threadEnd`, and the check covers them
   too; a negative test has an unmarked instruction of a spawned thread
   access its instance of a `volatile _Thread_local` object and checks
-  that the image is rejected.
+  that the image is rejected. **An inline atomic operation that the
+  source treats as non-volatile is the exception** (1.4, decision 72):
+  a volatile flag or `_Atomic` object reached through `void *` gets an
+  atomic label with no `Event.vol`, though its target access touches a
+  volatile range. The image records the instructions that lower inline
+  atomic operations, in a table like `vol`, and such an instruction may
+  touch a volatile range with no volatile event. It is matched to the
+  source step's atomic label at that address, neither erased nor matched
+  as a volatile event. The source decides the match: a recorded
+  instruction whose source step makes a volatile event has no match, so
+  recording a genuine volatile access only makes the theorem
+  unprovable. Unrecorded instructions keep the check. A TLS regression
+  passes a spawned thread's `volatile _Thread_local atomic_flag` through
+  `void *` to an inline `atomic_flag_clear` on a peer, and checks that
+  the image is accepted, that the trace has no volatile event for the
+  clear, and that the flag is clear afterwards.
   `Open.Step.vol` today needs exactly one data access (`OutA … [a]`),
   so a read-modify-write instruction has no `vol` step. The `seq_cst`
   store to a `volatile _Atomic` object is an `xchg` with memory (7.1),
@@ -4782,6 +4817,7 @@ def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    HelperRefsOK units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
@@ -4792,6 +4828,7 @@ def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    HelperRefsOK units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
@@ -4809,6 +4846,7 @@ def ConcSafeAt (T : Target) (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
+    HelperRefsOK units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) E) c₀) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
@@ -4945,11 +4983,12 @@ of the environment, recorded in `docs/TRUST.md`. **A second departure
 is the 16-byte answer**: on the resolved AVX/CX16 path (5.2) the
 operations on an aligned 16-byte object are machine atomics, with no
 library lock, but the pinned query returns false. The answer is
-consistent for the type, but 7.17.5.1p3 also asks it to say whether
-the operations are lock-free; it is recorded in `docs/TRUST.md` beside
-the first, and a program that
-relies on C17's consistency for such a type is outside what the
-runtime gives. **For the sizes 1, 2, 4, 8 and 16 the answer is
+consistent for the type, since every pointer to it gets false. The
+departure is that the answer does not describe the lock-free
+implementation actually selected, which 7.17.5.1p3 asks it to do. It is
+recorded in `docs/TRUST.md` beside the first, and a program that relies
+on the answer to tell whether those operations take a lock is outside
+what the runtime gives. **For the sizes 1, 2, 4, 8 and 16 the answer is
 consistent for C17's objects, not for every address**: GCC raises the
 alignment of an `_Atomic` type of those sizes to its size, so every
 object of such a type is naturally aligned and every query on it gets
@@ -5118,7 +5157,8 @@ statements are stated the same way, over thread-tagged events:
   by one thread to another thread's volatile TLS through a pointer is
   matched against that instance's ranges, and it cannot be erased as an
   ordinary access. That is the post-switch form of the live-TLS check
-  that `Open.NoVolTouch` gives today. Because `live` depends on the
+  that `Open.NoVolTouch` gives today, with the same exception for the
+  recorded inline atomic instructions (5.2). Because `live` depends on the
   prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
   `HasPrefixBy`, which are trusted text for Kim's review. A post-switch
   regression spawns a thread from a foreign `extRet` and from an
@@ -5155,6 +5195,18 @@ The statements add to the trusted base `C.Conc.*`, `Tso.*`, the new
 `scripts/main-statements.txt` gains the three statements, and
 `scripts/statement-deps.sh` tracks them like the others.
 
+**The generic helpers' provenance is a premise.** `E.LibatomicOK`
+constrains the `libatomic` contracts, not their call sites, and
+`LinkedFrom` runs `Link.link`, not the driver's checks. So the three
+statements take `HelperRefsOK units L`. It says that every reference in
+`L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
+`__atomic_compare_exchange` is a call site that some unit records as
+the lowering of a builtin on a type 1.2.13 accepts, or that symbol's
+validated `R_X86_64_JUMP_SLOT` binding. The pre-lowering refusal and the
+linked-image check of 1.2.13 establish it. The driver's check is proved
+to decide it. Its
+definition is trusted text for Kim's review.
+
 **The C17 corollary, with its scope.** Besides the three statements,
 the validation theorem (3.1) has a C17 corollary: every execution of
 the source machine is a consistent C17 execution (`C17Exec.Consistent`
@@ -5179,7 +5231,8 @@ execution only under these hypotheses, each stated in 3.1:
   mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
   functions' edges (`pthread_create`, `pthread_join`,
   `pthread_mutex_*`, `pthread_once`), stream channels, the stream-list
-  and exit-handler channels (1.2.22, 1.2.27), foreign components'
+  and exit-handler channels (1.2.22, 1.2.27), `cnd_destroy`'s edge
+  from independently woken waiters (2.2), foreign components'
   channels, and the split edges of a lock-path helper RMW;
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no strong compare-exchange in it fails only through resolved
@@ -5193,6 +5246,10 @@ execution only under these hypotheses, each stated in 3.1:
   C17 writes an indeterminate value (2.1), and the pinned allocator's
   and stream functions' extra `errno` and lock accesses beyond C17's
   (2.2, 2.6). Matching synchronisation edges is not enough;
+- no `cnd_wait` or `cnd_timedwait` in it is entered with its recursive
+  mutex held at depth above 1 (1.2.28): the pinned wait keeps the
+  mutex, so a peer's lock can wait in the model where C17 may let it
+  proceed;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
@@ -5639,7 +5696,9 @@ simulation proof, not of a particular pass:
   worker with nothing pending that releases, lets a compiled worker
   respond, and reads the response (2.1, `envTop`); a foreign call on
   one thread that leaves another thread's locals and TLS unchanged, and
-  a TLS access after a foreign call and a call-in (2.4).
+  a TLS access after a foreign call and a call-in (2.4); the condition
+  wait at depth two on a recursive mutex, with its depth-one control
+  (2.2, 1.2.28), as a contract regression.
 - **Bit-fields (R9)**: two threads write distinct bit-fields of one
   run with no synchronisation, which must race even when the fields
   occupy different bytes; and two fields separated by a zero-width
@@ -5948,7 +6007,9 @@ To `kim-em/lean-verified-asm`, label `cross-repo`:
 >    destination with `Mem.loadInt` after the write hook, so unmapping a
 >    written byte turns a store into `nonmem_store`. (c) Each write is
 >    preceded by its `require_write_access`. A statement shape:
->    `theorem step_footprint (e) (s) : Effects.Footprint (e.step s ret) s.data.dmem`,
+>    `theorem step_footprint (e) (s) : Effects.Footprint (e.step s .done) s.data.dmem`
+>    (with `.done`, as the lifting uses it: an arbitrary continuation may
+>    change memory with no hook),
 >    with `Effects.Footprint` defined over the `Effects` tree.
 > 2. **A classification of instructions**, `Instr.lockedAccess` (the
 >    `lock` flag, or `xchg` with a memory operand), `Instr.isMfence`, and
