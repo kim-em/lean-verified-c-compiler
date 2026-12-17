@@ -37,7 +37,8 @@ function.
   `ptrAdd_lea_scales` (`lea` at scales 1, 2, 4 and 8 only),
   `bin_const_left_all` and `cmp_const_left_all` (every integer type,
   every operator and every comparison, against tables written out in
-  the tests); `nested_swaps` (a swap tile under a swap tile: order,
+  the tests); `cmp_const_left_wide` (a constant above 32 bits);
+  `nested_swaps` (a swap tile under a swap tile: order,
   scratch registers and the next index); `optU` (`#guard`s): the pipeline's `select` itself picks
   the `lea`, the swapped `add` and the mirrored `setcc`;
 * `all_select_ok` (a `#guard`): a function using every instruction and every
@@ -445,6 +446,15 @@ def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.fla
   | .alu .imul .. => true
   | .mov _ _ (.imm 5) => true
   | _ => false
+
+/-- A full-width left constant: the swapped 64-bit `setcc` with the
+mirrored condition, the constant as the immediate. -/
+theorem cmp_const_left_wide :
+    (selExpr Rules.opt (.cmp .lt (.const 0x100000001) (.temp (⟨3⟩ : Temp (.int .b64 false)))) 0).1 =
+      [.setcc .b64 .a (tmpReg 0) (tempReg (⟨3⟩ : Temp (.int .b64 false))) (.imm 0x100000001)] ∧
+    (selExpr Rules.opt (.cmp .ge (.const 0x100000001) (.temp (⟨3⟩ : Temp (.int .b64 true)))) 0).1 =
+      [.setcc .b64 .le (tmpReg 0) (tempReg (⟨3⟩ : Temp (.int .b64 true))) (.imm 0x100000001)] := by
+  decide +kernel
 
 /-- Nested swap tiles: the right operand's tile first, into scratch 0,
 then the comparison into scratch 1, with the next index 2. -/
