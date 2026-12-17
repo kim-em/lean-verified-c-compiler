@@ -21,8 +21,8 @@ increment is of `a[0]`, unsequenced with the read of `a[0]`.
 `order_postfix_member_conflict_ub`). Here they compose, as steps of the
 full expression (`deferred_order_wrong`), from the expression the
 frontend gives (`fullE`, `frontend_deferred_shape`), in the unit's startup
-memory (`m0`, `m0_init`). Every step is a `Step.exprStep`, with no conflict yet
-(`nc_of`), and the last a `Step.exprConflictUB`:
+memory (`m0`, `m0_init`). Every step but the last is a `Step.exprStep`,
+with no conflict yet (`nc_of`); the last is a `Step.exprConflictUB`:
 
 * the nodes are started and `g` and `a` designate their blocks
   (`Red.unfold`, `Red.globalVar`; `unfold_to_e0`);
@@ -501,9 +501,10 @@ theorem e0_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk
 
 /-- **`a[g.b[g.i++]]++ + a[0]` is undefined** (C17 6.5p2), from its
 source expression (`fullE`, the frontend's: `frontend_deferred_shape`),
-in the unit's startup memory (`m0`, `m0_init`: `g.i` and `a` zero): in the order that reads `g.b[0]` before the
-store of `g.i++`, the increment is of `a[0]`, and the execution ends in
-`.wrong` when `a[0]` is read (`unfold_to_e0`, `e0_wrong`). -/
+in the unit's startup memory (`m0`, `m0_init`: `g.i` and `a` zero): in
+the order that reads `g.b[0]` before the store of `g.i++`, the increment
+is of `a[0]`, and the execution ends in `.wrong` when `a[0]` is read
+(`unfold_to_e0`, `e0_wrong`). -/
 theorem deferred_order_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Silent E log (.expr (.src fullE) c k aW stk m0) .wrong :=
   unfold_to_e0 E log c k stk _ (e0_wrong E log c k stk)
