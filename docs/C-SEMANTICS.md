@@ -4983,8 +4983,13 @@ volatile unsigned v : 3; }`, whose byte `v` shares (`BFTouch`: the bytes
 do not tell bits apart; `s.f`, named, is judged by the field); and so is
 an `asm` statement's register output stored after the block
 (`Step.asmRetVolUB`, by the bytes: the destinations keep no lvalue), `u.i`
-of a union with a volatile member. No program the intake accepts reaches
-any of the five: each needs a volatile member of
+of a union with a volatile member; and so is a character access through
+a cast of a union's own address, `*(unsigned char *)&u` for `union {
+unsigned char c; volatile int v; }`, which 6.7.2.1p16 lets read `u.c`:
+`convAcc` takes the character cast before `ptrObj` can pick the member,
+so the access is judged by the union's bytes (reject test
+`tests/intake/reject/union-char-cast-member.c`). No program the intake accepts reaches
+any of the six: each needs a volatile member of
 a structure or union, which `Slice.memberOk` refuses wherever the
 structure or union is used (an object of it, `Slice.checkCompObj`; a
 member access, `Slice.checkMember`; pointer arithmetic on a pointer to
@@ -4999,7 +5004,7 @@ foreign unit's private static, `EnvStatic`, and a block announced by
 `union-flex-volatile-copy.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
 statement too, `asm-volatile-union-output.c`). A slice
-that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
+that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
 slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
 from the frontend's layout of its storage unit, so a character access to
@@ -5071,7 +5076,9 @@ guard against calls: a call anywhere in the right operand, in an arm a
 conditional may skip too, defers it until the call is gone, so for
 `*(int *)&v += (w ? 1 : f())` with `w` nonzero the undefined behaviour
 is found after the read of `w`, when the conditional has dropped the
-arm with the call (`early_read_vol_cond_call_late`). C17 also has the
+arm with the call (`early_read_vol_cond_call_late`: no judgement while
+the arm with the call remains; `early_read_vol_after_arm_ub`: the
+judgement once only the call-free arm's value is left). C17 also has the
 order with the read of `v` first (6.5.16p3). The report is later, so the
 compiler must produce the read of `w` first, a stricter obligation,
 never a weaker one. <a id="c17-117"></a>*More defined than C17 (6.7.3p6, 6.5.16p3): forbids* cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object.
@@ -9381,7 +9388,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
-| Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
+| Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
