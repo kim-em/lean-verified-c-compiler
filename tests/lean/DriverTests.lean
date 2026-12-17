@@ -1101,6 +1101,14 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "long a[1 + (7L % 3L)];\nint f(int x, int y) { return x % y; }") (some [1])
   run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
   run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
+  -- Issue #54: a constant expression nested in an unevaluated operand is
+  -- still folded where C requires one (an array bound in a type name, a
+  -- file-scope compound literal's initialiser), and refused; the
+  -- operand's own remainder, which the frontend discards, the driver
+  -- refuses too (conservatively, as above).
+  run_tac expectEq (foldedRemLines "unsigned long n = sizeof *(int (*)[1 + 4 % 3])0;") (some [1])
+  run_tac expectEq (foldedRemLines "unsigned long n = sizeof (int){4 % 3};") (some [1])
+  run_tac expectEq (foldedRemLines "unsigned long f(int x) { return sizeof (x % 3); }") (some [1])
   trivial
 
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
@@ -1218,6 +1226,10 @@ outside `sizeof`. -/
 theorem bool_init_typeof : True := by
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") (some [(1, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
+  -- The operand of C23 `alignof` is not evaluated either (#54).
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
+  -- And GNU `__alignof__`'s (its own keyword).
+  run_tac expectEq (boolInitCols "unsigned long n = __alignof__(__typeof__((_Bool)0));") (some [])
   run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
   trivial
 
