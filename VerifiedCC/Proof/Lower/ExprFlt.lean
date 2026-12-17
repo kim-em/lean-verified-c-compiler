@@ -317,8 +317,9 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
 /-- **A floating value to an integer type with no lowered step**: the
-operand is no value of the format, or its truncation is out of the
-type's range (undefined, C17 6.3.1.4p1), and C's conversion has no rule
+operand is no value of the format; or it is a NaN or an infinity, which
+has no integer truncation; or it is finite and its truncation is out of
+the type's range (undefined, C17 6.3.1.4p1). C's conversion has no rule
 either. -/
 theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 

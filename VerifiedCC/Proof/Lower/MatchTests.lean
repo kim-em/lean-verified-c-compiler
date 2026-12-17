@@ -35,10 +35,11 @@ the lowering (`LowerTests.lean`) do not reach:
   is false and a NaN true (C17 6.3.1.2, 6.8.4.1p2; `eval_ftruth`);
 - `x && y` with `x` a floating `-0.0` takes C's `Red.logAndL` to `0`
   without evaluating `y`, and matches the lowered `set` of 0 (C17
-  6.5.13p4; `ite_logAnd` from `ready_ftruth`);
-- the conversion of an `unsigned long` to a floating type matches only
-  an unsigned lowered operand (`ValOk`, which `MRAt.fltConv` carries),
-  and `itof_src` gives `itof` the unsigned conversion;
+  6.5.13p4; `ite_logAnd` from `ready_ftruth`); through the head's code,
+  the `ite` on `ftruth x` leaves only that `set` (`head_of_readyD` with
+  `CondRAt.flt`);
+- `(double)5ul` matches as `itof` of the unsigned lowered operand, and
+  not of a signed one (`MRAt.fltConv` carries the operand's `ValOk`);
 - a floating value converted to `unsigned char` is the lowering's
   `ftoi` of the type's width and signedness (`fltToInt_S`), and
   `(unsigned char)300.0` is undefined in both (C17 6.3.1.4p1).
@@ -222,24 +223,54 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m 
   have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
   exact ite_logAnd (ready_ftruth hv h) hn hy hsb (eval_ftruth hv h) rfl
 
+/-- The same through the head's lowered code: `x && y` with `x` a
+floating `-0.0` whose code has run has no condition code (`CondRAt.flt`),
+and the step of its `ite` on `ftruth x` leaves only the `set` of 0, the
+right operand's code `cb` not run (`head_of_readyD`). -/
+example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {x y : Ast.Expr} {ty : QualType} {fp : C.Footprint} {e : Expr (.flt .f64)} {n n₂ n₃ cb vb sb}
+    (hv : ValR G ρ (.f64 0x8000000000000000) (some ⟨.flt .f64, e⟩)) (he : ReadsBelow n₂ e) (hn : n ≤ n₂)
+    (hy : LowRAt X true y (n₂ + 1) cb (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ true vb sb) :
+    AdvAt X L a G true ρ (.op (.logAnd x y) ty [.val (.f64 0x8000000000000000) fp]) m m n
+      [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have hd := head_of_readyD (L := L) (a := a) (nd := .logAnd x y) (ty := ty) (ka := .val (.f64 0x8000000000000000) fp) (rr := some ⟨.cint, .temp ⟨n₂⟩⟩)
+    (n' := n₃) (s := .ite (.ftruth e) (seqList (cb ++ [sb]))
+      (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))) (rest := [])
+    trivial (MRAt.val (m := m) hv (.some he) hn) .flt (.inl ⟨_, _, .refl, hv⟩) rfl
+    (fun w fp hr hn => logAnd_ready hr hn hy hsb) (fun _ w fp hr hn => .logAndReady hr hn hy hsb)
+  simpa [flatS] using hd.1 ρ m _ (.ite (eval_ftruth hv h) rfl)
+
 /-- An unqualified `unsigned long`. -/
 def ulongQ : QualType := .mk (.int .ulong) {} none
 
-/-- An `unsigned long` operand of a floating conversion lowered to a
-signed 64-bit value does not match: `ValOk` asks for the unsigned type. -/
-example (x : Expr (.int .b64 true)) : ¬ ValOk ulongQ (some ⟨.int .b64 true, x⟩) := fun h => by
-  obtain ⟨v, hv, hs⟩ := h (.int .ulong) rfl
-  cases hv; cases hs
+/-- The constant `5ul`, a typed `unsigned long` value. -/
+def five : Ast.Expr := .mk (.intConst 5) ulongQ .rvalue default
 
-/-- With the unsigned operand, `itof` is the unsigned conversion of the
-operand's type. -/
-example {Y : Frontend.Typed.Ctx} {ck cf fe ty c l} {x : Expr (.int .b64 false)}
-    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y true (.mk (.conv ck (.mk (.var (.local "u")) ulongQ .lvalue default) cf fe) ty c l))
-    (hv : ValOk ulongQ (some ⟨.int .b64 false, x⟩) ∧ FltOk ulongQ (some ⟨.int .b64 false, x⟩)) :
-    ∃ k₁, k₁ = .ulong ∧ (false : Bool) = Target.x86_64_linux.isSigned k₁ := by
-  obtain ⟨k₁, he, hs, -⟩ := itof_src hck h hv
-  cases he
-  exact ⟨_, rfl, hs⟩
+/-- `(double)5ul` with its operand lowered unsigned matches as `itof`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hT : X.T = Target.x86_64_linux) {fp n}
+    (hv : ValR G ρ (.int 5) (some ⟨.int .b64 false, constOf .b64 false 5⟩)) :
+    MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [.val (.int 5) fp]) n
+      [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof (constOf .b64 false 5)))] (some ⟨.flt .f64, .temp ⟨n⟩⟩) (n + 1) :=
+  .fltConv (.inr (.inr (.inr (.inr rfl)))) (.val hv (.some .const) (Nat.le_refl _)) (by rw [hT]; decide)
+    (fun h => by cases h) .itof ⟨fun τ hτ => ⟨_, rfl, by cases hτ; rfl⟩, fun k hk => by cases hk⟩
+
+/-- `(double)5ul` with its operand lowered signed does not match: the
+conversion's match asks the operand's `ValOk`, of the unsigned type. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr} {n r n'}
+    {x : Expr (.int .b64 true)} :
+    ¬ MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [k]) n
+      [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] r n' := by
+  intro h
+  generalize hc : [Lc.Stmt.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] = c at h
+  cases h with
+  | fltConv _ _ _ _ hst hv =>
+    obtain ⟨rfl, rfl⟩ : _ ∧ _ := by simpa [List.singleton_eq_append_iff] using hc
+    cases hst
+    obtain ⟨_, h₁, h₂⟩ := hv.1 (.int .ulong) rfl
+    cases h₁; cases h₂
+  | convInt _ _ hs | convPtr _ _ hs =>
+    simp only [dblQ, QualType.ty, styOf?, Option.map_eq_some_iff] at hs
+    obtain ⟨_, -, h⟩ := hs; cases h
 
 end VerifiedCC.Proof.Lower.MatchTests

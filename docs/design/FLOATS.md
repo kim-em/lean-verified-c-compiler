@@ -997,10 +997,12 @@ type, so `MRAt.fltConv` and `OwnAt.fltConv` carry the operand's
 `lowR_valOkT` at the decomposition; with the typing (`conv_src_ty`) the
 operand is then an integer type of at most 64 bits of that signedness
 (`itof_src`). The truth value of a floating operand is its `ftruth`, no
-code (`CondRAt.flt`; `ready_ftruth`): `!e`, `(_Bool)e`, `&&`, `||` and
-`?:` take their steps at either flag (`head_logNot`, `head_toBool`,
-`cond_headsAt`), and the second operand of `&&` and `||` its `ftruth`
-(`TruthRAt.flt`, `head_logRight`). A `void` expression has no lowered
+code (`CondRAt.flt`; `ready_ftruth`): `!e` and `(_Bool)e` take their
+steps at either flag (`head_logNot`, `head_toBool`), `&&`, `||` and
+`?:` their branch on the condition (`cond_headsAt`), and the second
+operand of `&&` and `||` its `ftruth` (`TruthRAt.flt`, `head_logRight`).
+The copy of a `?:`'s chosen value into its result
+(`head_condValRight`) is still at `false`. A `void` expression has no lowered
 result at either flag (`lowR_void`, for the chosen operand of a `void`
 `?:`). The other heads, and `OwnAt.headOf`, are still at `false`; the
 combined floating redexes and the assembly are the rest of floats PR
