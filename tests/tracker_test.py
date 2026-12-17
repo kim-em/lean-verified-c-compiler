@@ -236,21 +236,6 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
-# Without the floats flag, the intake's refusal of a comparison, an
-# arithmetic operator or a unary operator names no type, but only a floating one is refused
-# (Slice.lean, checkExpr); the messages are read from the source, so a
-# rewording fails here rather than falling to aggregates.
-with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
-    slice_src_ = f.read()
-flt_msgs_ = ["a comparison outside integer and pointer comparison",
-             "an arithmetic operator outside integer arithmetic",
-             "a unary operator outside integer arithmetic"]
-check("classify: a refused comparison, arithmetic or unary operator without the floats flag is floats",
-      all(f'reject "slice.expr" loc "{m}")' in slice_src_ for m in flt_msgs_)
-      and all(gen.classify("slice.expr", m, rules) == "floats" for m in flt_msgs_)
-      # Other refusals that name no floating type keep their catch-all.
-      and gen.classify("slice.expr", "a compound assignment to a _Bool is outside the slice", rules)
-      == "aggregates")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 # lean-c-frontend's own refusals, each in its named unblocker with its
@@ -394,8 +379,12 @@ try:
         # Every demo includes with <...>, so any string literal is in the code.
         if (u != "varargs-calls") and re.search(r"\b[a-z]*printf\s*\(", code_):
             demo_bad_.append((d, "printf"))
-        if u == "strings" and not lits_:
-            demo_bad_.append((d, "no string literal"))
+        # And each uses its own construct, so it still needs its unblocker.
+        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r'"', "string-init": r'\[\]\s*=\s*"',
+                 "void-ptr": r"\bmalloc\s*\(.*?\bfree\s*\(", "floats": r"\bdouble\b",
+                 "volatile": r"\bvolatile\b"}[u]
+        if not re.search(uses_, code_, re.S):
+            demo_bad_.append((d, "own construct"))
         if u == "string-init" and len(lits_) != 1:
             demo_bad_.append((d, "string literals"))
         if u not in ("strings", "string-init") and lits_:
@@ -515,13 +504,44 @@ try:
         list_ = (runs("scripts/tracker/classics/listsort.c", None) or "").splitlines()
         mandel_ = (runs("scripts/tracker/classics/mandel.c", None) or "").splitlines()
         ticks_ = runs("scripts/tracker/classics/ticks.c", None) or ""
+        # Python references for the demos' checksums, the same computations
+        # modulo 2^32.
+        def roman_ref(n):
+            out_, place_, unit_ = "", 6, 1000
+            while unit_:
+                d_, n = n // unit_, n % unit_
+                if d_ == 9:
+                    out_ += "IVXLCDM"[place_] + "IVXLCDM"[place_ + 2]
+                elif d_ == 4:
+                    out_ += "IVXLCDM"[place_] + "IVXLCDM"[place_ + 1]
+                else:
+                    out_ += ("IVXLCDM"[place_ + 1] if d_ >= 5 else "") + "IVXLCDM"[place_] * (d_ % 5)
+                unit_, place_ = unit_ // 10, place_ - 2
+            return out_
+        rsum_ = 0
+        for n_ in range(1, 4000):
+            for c_ in roman_ref(n_):
+                rsum_ = (rsum_ * 31 + ord(c_)) % 2 ** 32
+        seed_, keys_ = 12345, []
+        for _ in range(20000):
+            seed_ = (seed_ * 1664525 + 1013904223) % 2 ** 32
+            keys_.append(seed_ >> 8)
+        keys_.sort()
+        lsum_ = 0
+        for k_ in keys_:
+            lsum_ = (lsum_ * 31 + k_) % 2 ** 32
+        x_, tsum_ = 7, 0
+        for _ in range(64):
+            x_ = (x_ * 75 + 74) % 65537
+            tsum_ = (tsum_ * 33 + x_ % 256) % 2 ** 32
         check("classics: the only-blocker demos run (gcc -O1) to the outputs they describe",
               collatz_.endswith("longest below 100000: 77031 (350 steps)\n")
               and len(fizz_) == 100 and fizz_[14] == "FizzBuzz" and fizz_[2] == "Fizz" and fizz_[3] == "4"
-              and roman_[:4] == ["I", "II", "III", "IV"] and "MMMCMXCIX" in roman_
-              and len(list_) == 11 and list_[10].startswith("20000 ") and list_[10].endswith(" y")
+              and roman_[:4] == ["I", "II", "III", "IV"] and roman_[-2] == "MMMCMXCIX"
+              and roman_[-1] == str(rsum_)
+              and list_ == [str(k_) for k_ in keys_[:10]] + [f"20000 {lsum_} y"]
               and len(mandel_) == 32 and all(len(ln) == 78 for ln in mandel_) and "@" in "".join(mandel_)
-              and re.fullmatch(r"[0-9a-f]{8}\n", ticks_) is not None)
+              and ticks_ == f"{tsum_:08x}\n")
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -608,15 +628,17 @@ try:
     check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
           gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
-    # The floats demo's refusals (mandel.c, as lean-cc gives them): a
-    # floating type, and a floating comparison whose message names no type.
-    # Both are floats, so the program is floats' only-blocker witness, not
-    # also blocked by aggregates.
+    # The floats demo's refusals (mandel.c): a floating type, and a
+    # comparison refused in double, whose message names the operand type
+    # (the intake names it from the message PR on; until then it names
+    # none and falls to aggregates). Both are floats, so the program is
+    # floats' only-blocker witness, not also blocked by aggregates.
     wflt_ = dict(refused_("w-flt"), diagnostics=[
         dict(code="slice.type", message="'zr' in 'escape' has type 'double', outside the slice", repeats=1),
-        dict(code="slice.expr", message="a comparison outside integer and pointer comparison", repeats=1)])
+        dict(code="slice.expr", message="a comparison of 'double' values outside integer and pointer comparison",
+             repeats=1)])
     _, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
-    check("analyse: a floating type and an untyped floating comparison make floats the only blocker",
+    check("analyse: a floating type and a comparison refused in double make floats the only blocker",
           wstf_["floats"]["only"] == {"w-flt"} and wstf_["aggregates"]["programs"] == set())
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
