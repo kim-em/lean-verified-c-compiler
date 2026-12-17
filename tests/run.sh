@@ -1635,6 +1635,21 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/fdlast.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
   [ "$got" = "fdlast.sh:1" ] && pass "#104: the last copy into stdin decides what grep reads" \
     || fail "#104: the lint reports '$got' for fdlast.sh"
+  # Codex round 16 on PR #206: a reserved word as the variable of for is
+  # a name; a descriptor copied to itself keeps its binding; a numeric
+  # prefix of a quoted operand is no descriptor. A command substitution
+  # inside a delimiter's expansion, and a pipeline in a group in a
+  # substitution that reads a pipe, fail closed.
+  printf 'for case in x; do yes x | grep -q x; done\n' > "$plt/forcase.sh"
+  printf 'yes x | { grep -q x 3<<<other 30<&0 0<&3"0"; }\n' > "$plt/fdpre.sh"
+  printf 'seq 100000 | { grep -q x 3<<<x 3<&3 0<&3; cat >/dev/null; }\n' > "$plt/fdself.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forcase.sh" "$plt/fdpre.sh" "$plt/fdself.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "forcase.sh:1 fdpre.sh:1 " ] && pass "#104: the lint reads for case, 3<&3 and 0<&3\"0\" as Bash does" \
+    || fail "#104: the lint reports '$got' for forcase.sh, fdpre.sh and fdself.sh"
+  printf 'cat <<${a:-$( echo hi )}\n${a:-$(echo hi)}\nyes | grep -q y\n' > "$plt/hdcmd2.sh"
+  lint_cannot "$plt/hdcmd2.sh"
+  printf 'printf x | value=$( { yes y | grep -q y; } ) # pipefail-ok: printf writes one byte\n' > "$plt/subpipe3.sh"
+  lint_cannot "$plt/subpipe3.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

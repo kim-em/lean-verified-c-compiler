@@ -119,13 +119,14 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; DFD[k] = ""; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
 # subshell after one (PF), an output substitution (OSUB) or a piped
 # compound command (KPL). A piped group or compound opened inside one is
 # outside the subset the lint follows (the ruling of the coordinator on PR
 # #206): the scan fails.
+function insubpiped(k,   x) { for (x = k; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/ && (PF[x] || inpipedframe(x))) return 1; return 0 }
 function inpipedframe(k,   x) { for (x = k; x >= 0; x--) if (code(T[x]) && (PF[x] || OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) return 1; return 0 }
 function nested(what) { printf "pipefail-lint: %s:%d: cannot scan: %s inside a frame that reads a pipe (outside the subset the lint follows)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
@@ -269,7 +270,7 @@ function closekw(k) {
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
 }
-function endword(   k, w, r, q, st) {
+function endword(   k, w, r, q, st, fv) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
   if (RED[k] != "") { RED[k] = ""; return }
@@ -286,11 +287,15 @@ function endword(   k, w, r, q, st) {
     if (w == "esac" && !q && NW[k] == 0) { CASE[k]--; closekw(k); return }
   }
   # A quoted or escaped word is no reserved word (`\047{\047` is a command; #104).
-  if (NW[k] == 0 && !q) {
+  # The variable of for or select is a name, a reserved word too (`for
+  # case in x`; Codex round 16 on PR #206).
+  fv = FV[k]; FV[k] = 0
+  if (NW[k] == 0 && !q && !fv) {
     if (TK[k] && w ~ /^-/) return                # time -p (#104)
     TK[k] = 0
     if (w ~ /^(if|while|until|for|select|case)$/) {
       KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr" }
+      if (w == "for" || w == "select") FV[k] = 1
       # A piped compound inside another keeps the pipeline of the outer one to
       # restore when it closes (Codex round 5 on PR #206).
       if (PIPED[k] && (KPL[k] || inpipedframe(k))) nested("a piped compound command")
@@ -322,7 +327,8 @@ function pipe(   k) {
   # A pipeline of its own in a substitution whose command reads a pipe is
   # outside the subset (Codex round 15 on PR #206: an exemption of the
   # outer pipe would cover it).
-  if (T[k] ~ /^(cmd|bt|pst|pst2)$/ && (PF[k] || inpipedframe(k)) && !PIPED[k]) nested("a pipeline in a substitution")
+  # (Through groups inside the substitution too: Codex round 16.)
+  if (!PIPED[k] && insubpiped(k)) nested("a pipeline in a substitution")
   if (!PS[k]) PS[k] = CL[k] ? CL[k] : FNR
   endcmd(k); PIPED[k] = 1; CL[k] = 0; CONT[k] = 1
 }
@@ -405,6 +411,8 @@ function hdword(line, i,   n, c, q, nul, x, m, v) {
       HDW = HDW substr(line, i, m); i += m; v = 1
       while (i <= n && v > 0) {
         c = substr(line, i, 1)
+        # A command substitution inside is respelled too (Codex round 16).
+        if ((c == "$" && substr(line, i + 1, 1) == "(") || c == "`") { HDX = 1; return n + 1 }
         if (index("\047\"\\", c)) { HDX = 1; return n + 1 }
         if (x == "`" && c == "`") v = 0; else if (x != "`" && c == (x == "}" ? "{" : "(")) v++; else if (c == x) v--
         HDW = HDW c; i++
@@ -551,12 +559,13 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.
       # Any later redirection of that descriptor rebinds it (3<&0 makes it a
       # copy of the pipe; Codex round 13 on PR #206).
-      if (fd ~ /^[0-9]+$/) gsub(" " (fd + 0) " ", " ", DFD[k])
+      # (Not by a copy to itself, 3<&3: Codex round 16.)
+      if (fd ~ /^[0-9]+$/ && !((two == "<&" || two == ">&") && match(substr(line, i + 2), /^[0-9]+([ \t;|&<>()]|$)/) && substr(line, i + 2, RLENGTH) + 0 == fd + 0)) gsub(" " (fd + 0) " ", " ", DFD[k])
       if (c == "<" && !toin && fd ~ /^[0-9]+$/ && two != "<&" && two != "<(") DFD[k] = DFD[k] " " (fd + 0) " "
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
         HDCONT = 0; AMB = 0; HDX = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
-        if (HDX) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a quote in an expansion, or one left open (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        if (HDX) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a command substitution, a quote in an expansion, or one left open (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # A \u or \U escape above ASCII in the delimiter depends on the
         # locale Bash runs in (Codex round 10 on PR #206): the scan fails.
         if (AMB) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a non-ASCII escape (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
@@ -582,7 +591,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # Each copy rebinds: the last one into stdin decides (Codex round 15
       # on PR #206: 3>&0 4<<<x 0>&4 0>&3 reads the pipe again).
       if (two == "<&" || two == ">&") {
-        v = ""; if (match(substr(line, i + 2), /^[0-9]+([^0-9A-Za-z_]|$)/)) v = substr(line, i + 2, RLENGTH) + 0
+        # A whole literal operand only (30<&0 0<&3"0" copies 30: Codex round 16).
+        v = ""; if (match(substr(line, i + 2), /^[0-9]+([ \t;|&<>()]|$)/)) v = substr(line, i + 2, RLENGTH) + 0
         if (toin && (two == "<&" || fd ~ /^0+$/)) {
           if (substr(line, i + 2) ~ /^-([^0-9A-Za-z_]|$)/) SIN[k] = 1
           else if (v == "" || v != 0) SIN[k] = (v != "" && index(DFD[k], " " v " ")) ? 1 : 0
