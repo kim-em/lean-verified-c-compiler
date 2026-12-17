@@ -539,7 +539,8 @@ theorem relroPageL_readOnly :
 `X64.Image.perms`): at the bias `0x10000` the protected page is
 `[0x415000, 0x416000)`; over mapped bytes, an allocation starting below
 it and crossing into it is no listed operation, one starting at its
-exclusive end is, and a store to its first byte is refused. A listed
+exclusive end is, and a store to its first byte is refused while one to
+the byte at its exclusive end is permitted. A listed
 environment write to that byte is not refused (`Open.Ops.write`, unlike
 a store of our code), and an announcement of no bytes at the page's
 base spans no protected byte. -/
@@ -548,12 +549,14 @@ theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
     (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x414ffc 8] m' h') ∧
       Open.Ops (Open.image relroPageL st F) m h [.alloc 0x416000 4] m ((0x416000, 0x416004) :: h) ∧
       ¬ ((relroPageL.toImage st).perms m).write ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ ∧
+      ((relroPageL.toImage st).perms m).write ⟨⟨0x416000, by decide⟩, ⟨0x416001, by decide⟩⟩ ∧
       Open.Ops (Open.image relroPageL st F) m h [.write 0x415000 7]
         (m.insert (BitVec.ofNat 64 0x415000) (UInt8.ofBitVec 7)) h ∧
       Open.Ops (Open.image relroPageL st F) m h [.alloc 0x415000 0] m ((0x415000, 0x415000) :: h) := by
   have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
     relroPageL_readOnly
   refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun hw => ?_,
+    ⟨fun a h1 h2 => hm a (by simp at h1; omega) (by simp at h2; omega), fun a h1 h2 ⟨r, hr, r1, r2⟩ => ?_⟩,
     .write (hm 0x415000 (by omega) (by omega)) .nil, .alloc (fun x h1 h2 => by omega) .nil⟩
   · cases hs with
     | alloc hw _ =>
@@ -564,6 +567,10 @@ theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
     rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
   · exact hw.2 0x415000 (Nat.le_refl _) (by decide)
       ⟨(0x415000, 0x416000), by rw [relroPageL_readOnly]; simp, by decide, by decide⟩
+  · rw [relroPageL_readOnly] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    simp at h1 h2
+    rcases hr with rfl | rfl <;> simp at r1 r2 <;> omega
 
 /-- **Between the hull and the RELRO page** (`Open.Ops.alloc`), in
 `relroPageL` at the bias `0x10000`: an allocation over mapped bytes

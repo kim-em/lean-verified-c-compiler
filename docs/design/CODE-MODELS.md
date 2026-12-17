@@ -1470,29 +1470,27 @@ exception or keeps the old interception rule alive.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
-  it, with GNU ld's default script; for a lazy link that script ends
-  the range inside `.got.plt`, when there is one, after its reserved 24
-  bytes, so the lazily bound slots,
-  which the loader writes later, stay writable; and `-z norelro` gives a
+  it, with GNU ld's default script; for a lazy link the lazily bound
+  slots, which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
   our pieces, no code, and no extent of an object symbol of `L.symbols`
   under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
   symbol by its address in the range, a mentioned one, of unknown
   extent, whenever it starts below the range's end, and a PIE's
   unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
-  dynamic loader*; and every page is mapped) but requires no header and
-  no inclusion: the shared-object check (PR 4) is to require the
+  dynamic loader*; and every page is mapped); the header is optional,
+  and nothing need lie in it: the shared-object check (PR 4) is to require the
   protection its rules ask for, the `JUMP_SLOT` slots a modelled call
   uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
   protected or initially read-only pages (section 10, *The PR
-  series*). `Linked` carries
-  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A
+  series*). `Linked.relro` holds the kept, nonempty candidate
+  ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
   ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
   and refused by the image check. The
-  ranges are the nonempty page-rounded ranges of the headers a dynamic
-  loader applies (`ImageCheck.relroRanges`: none for a supported static
+  candidates are the page-rounded ranges of the headers
+  (`ImageCheck.relroRanges`, empty ones included: none for a supported static
   `ET_EXEC`; a static PIE, `ET_DYN` without `PT_INTERP`, would count as
   dynamically loaded for the helper, but the reader refuses it before
   any model is built), as

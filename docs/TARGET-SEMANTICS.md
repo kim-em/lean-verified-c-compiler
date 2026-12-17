@@ -750,7 +750,7 @@ link keeps of the components' `Component.relro` (`Linked.relro`: kept
 only where they meet no other component's piece and no object our
 units may modify, `Linked.relroKept`; none for our units). For the
 check's foreign component they are the nonempty ranges of the file's
-`PT_GNU_RELRO` headers that a dynamic loader applies, rounded to pages
+candidate `PT_GNU_RELRO` headers, rounded to pages
 as glibc rounds them (`ImageCheck.relroRanges`; none for a static file,
 and the check refuses a dynamically loaded file with more than one
 header), and the full check requires each to survive the link; that

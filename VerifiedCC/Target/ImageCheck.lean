@@ -241,7 +241,7 @@ inductive Problem where
   | dynExport (name : Label)
   /-- A range a `PT_GNU_RELRO` header describes meets our pieces, code
   (a `.text` piece or an executable segment, which the loader's
-  `PROT_READ` would make unexecutable; also in `--loader-only`), or an
+  `PROT_READ` would make unexecutable), or an
   object symbol's extent under `dynamicProblemsWith`'s rules (lane D). -/
   | relro (lo hi : Nat)
   /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
@@ -983,8 +983,7 @@ def relroCountProblems (f : Elf.File) : List Problem :=
 the loadable segments' pages (`Segment.pages`, as the kernel maps them),
 in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
-startup the loader aborts before `e_entry` (for a shared object loaded
-later, its `dlopen` fails). It depends on the file alone, so the
+startup the loader aborts before `e_entry`. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 `dynamicProblems` (PR 21's eighth review). The count of
 `PT_GNU_RELRO` headers (`relroCountProblems`) depends on the file alone

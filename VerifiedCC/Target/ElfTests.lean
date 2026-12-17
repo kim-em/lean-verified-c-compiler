@@ -782,9 +782,9 @@ theorem dyn_relro_code : True := by
     (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) []
   trivial
 
-/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a static `ET_EXEC`
-file, without a program interpreter (a static `-nostdlib` link with `-z
-relro` and an unrelated `.data.rel.ro` object), nothing applies it, by
+/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a constructed
+`ET_EXEC` file without a program interpreter (the shell test's static
+`-nostdlib` link is the real case), nothing applies it, by
 the trusted premise on static startup (an `ET_DYN` file without one, a
 shared object or a static PIE, is dynamically loaded for the RELRO
 helpers, `relro_shared_object`, and refused by the reader,
@@ -1082,9 +1082,9 @@ def relroTwoF : Elf.File :=
     segments := (relroF 0x1000).segments ++
       [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 8, memsz := 8, align := 1 }] }
 
-/-- `f` with no dynamic-linking metadata: no `PT_INTERP` or
-`PT_DYNAMIC` header, and no `SHT_DYNAMIC` or `SHT_DYNSYM` section, so
-that `Elf.File.isDynamic` is false. -/
+/-- `f` without a `PT_INTERP` or `PT_DYNAMIC` header and without an
+`SHT_DYNAMIC` or `SHT_DYNSYM` section, so that `Elf.File.isDynamic` is
+false. -/
 def staticOf (f : Elf.File) : Elf.File :=
   let segs := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_DYNAMIC
   { f with header := { f.header with phnum := segs.length }, segments := segs,
@@ -1167,8 +1167,8 @@ def relroNoInterpF (type : Nat) : Elf.File :=
 /-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`, the
 helper's classification; the reader refuses such a file until PIC PR 4):
 `ld.so` protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no
-`PT_INTERP`; an `ET_EXEC` file without one is static, and by the
-trusted premise on static startup nothing protects it. -/
+`PT_INTERP`; in a supported static `ET_EXEC`, by the trusted premise
+on static startup nothing protects it. -/
 theorem relro_shared_object : True := by
   run_tac expectEq (ImageCheck.relroRanges (relroNoInterpF Elf.ET_DYN)) [(0x400000, 0x401000)]
   run_tac expectEq (Elf.File.isDynamic (staticOf (relroF 0x1000))) false

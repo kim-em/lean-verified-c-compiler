@@ -151,8 +151,8 @@ structure Image where
   /-- Read-only data, `[lo, hi)` for each `(lo, hi)` (milestone 3: the
   linked image's `.rodata` hull, and, since D5 of
   docs/design/CODE-MODELS.md, the `PT_GNU_RELRO` ranges the link keeps,
-  `Link.Linked.toImage`): its mapped bytes may be read and never written
-  by the program (`perms`). A single unit has none (the default). -/
+  `Link.Linked.toImage`): `perms` admits reads of its mapped bytes and
+  refuses writes. A single unit has none (the default). -/
   readOnly : List (Nat × Nat) := []
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l

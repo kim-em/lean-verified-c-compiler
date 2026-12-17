@@ -13,8 +13,7 @@ import VerifiedCC.Proof.Emit.Run
 it): in a loaded linked program, the initial bytes of each defined global
 of an emitted unit, at the global's address in the flat layout
 (`Emit.layout`), are the encodings of its `DataItem`s, zero-padded to its
-size; a `.bss` global is zero; `.rodata` is read-only and `.data`/`.bss`
-writable.
+size; a `.bss` global is zero.
 
 The steps:
 

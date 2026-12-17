@@ -1107,11 +1107,11 @@ its boundary assumes of the other code in the process:
   (`C.Mem.EnvBadOps.allocBad`), a rule of this project's contracts, as
   C17 7.22.3p1 leaves the result of a zero-size request
   implementation-defined. The check gives the
-  foreign component the nonempty range of the `PT_GNU_RELRO` header a
-  dynamic loader applies (`Component.relro`, the range
-  `ImageCheck.relroRanges` reads, its ends rounded down to pages as
-  glibc rounds them; none for a static file, whose headers are inert,
-  nor for a header that rounds to an empty range). In an image the check
+  foreign component the nonempty candidate ranges of its
+  `PT_GNU_RELRO` headers (`Component.relro`, the ranges
+  `ImageCheck.relroRanges` reads, their ends rounded down to pages as
+  glibc rounds them; none for a static file, nor for a header that
+  rounds to an empty range). In an image the check
 accepts, `Link.link` has kept it in `Linked.relro` (the second step
 below),
   and `Linked.toImage` makes it read-only besides the `.rodata` hull,
