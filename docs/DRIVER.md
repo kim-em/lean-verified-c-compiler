@@ -124,7 +124,10 @@ link). This is checked before any step runs, in every mode (`-c`, `-S`,
 What a build *reads* is protected the same way, not only its positional
 inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
-a linker script given with `-T`), `-include` and `-imacros` files, and,
+a linker script given with `-T`; only the operands of the options that
+read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
+as named; the linker restrictions are below),
+`-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
 part of each step on its own in a private directory: a `-M` pass of the
@@ -139,8 +142,10 @@ escapes it (`makeWords`, PR 61's fourth review: a space or tab after
 name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
 exist (a name the dependency syntax cannot spell back) refuses the
 build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed; nor are
-gcc's own start files and libraries, which no input names. The libraries
+read only once, so the headers it includes are not listed. Of gcc's own
+link inputs, the files its link plan names (`gcc -###`: the start files,
+the plugin) are listed for a link that replaces an existing file
+(`ldPlanReads`), the libraries its `-l` options find are not. The libraries
 `-l` finds and the members of thin archives are listed for a link the
 pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
 fifth review); in other builds they are not. `-` is standard output where the tool reads it
@@ -158,6 +163,52 @@ back. A link map with `%` is read with GNU ld's (BFD's) substitution
 only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
 or any program whose `--version` is not GNU ld's) such a map is refused.
 
+**Linker scripts and ld's reads.** When the build links and replaces an existing file, every
+linker script the user gives ld is refused, whatever it holds ("ld reads
+the linker script 'X', whose reads lean-cc does not follow"): the
+operand of `-T`, `-dT` or `--default-script`, a section-ordering file,
+an MRI script (`-c`, `--mri-script`), and an input reaching ld that is
+no ELF file, archive (ordinary or thin), x86-64 COFF object (classic or
+BigObj) nor PE file (a C or assembly source reaches it as its object;
+an input that is not a regular file, such as a FIFO, counts as a script
+and is not opened by this guard; a final link's unit-record pre-scan,
+which runs first, reads the inputs as ld does, and so waits on a FIFO
+as ld would). A script's grammar names files in more ways than
+lean-cc follows (`INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR`, `INSERT`
+with the default script, `OUTPUT`, a file name as an input-section
+selector). This guard lets a first build with `-o`, which replaces
+nothing, link with them as gcc does (the restrictions of *Checking
+separate links* and the linked-image check still apply); a link without `-o` and with such a script is refused,
+a first build too, as the script's `OUTPUT` may name the output, and
+so is such a link whose ld words bind otherwise than lean-cc reads them,
+or that remaps its inputs or names one relative to the sysroot. A
+rebuild (a build that replaces an existing file) is also refused if ld would search its
+directories (the `-L` ones, gcc's) for another file it reads that is
+not readable as named (a relative name in the current directory, where
+ld looks first; also an absolute one): the version, dynamic-list and
+symbol-list files; if it chooses an input format (`-b`, `--format`);
+and if gcc's plan for ld has a word collect2 removes (below) as an
+option's separate operand, the operand of the driver's `-T` included (a
+standalone driver flag gcc passes collect2, such as `-fuse-ld=bfd`, is
+not refused), or a one-dash abbreviation of a long option (`-entr`,
+which a first build with `-o` accepts, as the table reads it, but ld
+reads as `-entry`). A link with an option
+after which ld exits without linking (`-Wl,--version`, `--help`,
+`--target-help`, `--print-sysroot`) is checked as any other: gcc's
+`collect2` may drop a word of the plan (`-flto`), so which word ld reads
+as the query, and so what it reads before it, cannot be told from the
+plan. A file ld reads named relative to its sysroot (`=/x.ld`,
+`$SYSROOT/x.ld`) is refused. Remapped inputs
+(`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
+operand is scanned even when it names a source the driver compiles,
+and each word binds to the option ld binds it to over the whole link
+line (in `-Wl,-e f.o`, `f.o` is the entry symbol, not an input). The
+check that no output names a file the build reads counts every named
+`--default-script`. Known gaps: a
+library that `-l` finds and that is a linker script, and a
+`-R`/`--just-symbols` operand that is no object (ld reads it as a
+script), are not scanned.
+
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
@@ -172,8 +223,11 @@ compiling, do not.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
-GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
-replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
+from the last `.` of its file name replaced; when that is the output
+itself, as in `-MD x.c -o .d`, a checked link is refused, as GCC writes
+the file and then links over it; as GCC does, `-c` keeps the object
+and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -227,7 +281,9 @@ one is refused: ld takes long options with one dash or two and any
 unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
-reads it; `-G 0x10` is a size).
+reads it; `-G 0x10` is a size). As measured, ld takes a sign only in the
+joined form: `-G+8` is a size, but `-G +8` is a shared request followed
+by an input `+8`, so it is refused.
 
 **Forwarded options.** The words given to the host preprocessor
 (`-Wp,…`, `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
@@ -249,9 +305,15 @@ refuses in every link lean-cc allows, or ignores (`-EB`, a change of
 target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-F`/`--filter` and `--no-define-common`, which need `-shared`;
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
-`-K`, which this assembler does not take; and abbreviations of long
+`-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list. A forwarded word the model cannot classify is
+tables do not list (a one-dash spelling the table reads as a short option
+with a joined operand, `-entr`, is accepted, and refused only on a
+rebuild or a link without `-o`: below); and, in every link, the forwarded linker words gcc's
+collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
+`-fuse-ld=X`, and `-debug`), after which the words would reach ld
+otherwise than they are read. The driver option `-fuse-ld=X` itself is
+not forwarded and is not refused. A forwarded word the model cannot classify is
 refused, not guessed; so is a forwarded response file (`-Wa,@file`,
 `-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
 lean-cc's checks. Words forwarded to the preprocessor are also judged as on
@@ -322,7 +384,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -658,7 +720,23 @@ compiler, not the host gcc's under the same flags. `-ffreestanding`
 changes a standard macro (`__STDC_HOSTED__`, C17 6.10.8.1) that the
 frontend predefines as `1`, so it is refused with C input wherever the
 slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
-assembly inputs keep it, through the host preprocessor. The GCC-specific
+assembly inputs keep it, through the host preprocessor. The frontend's
+preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
+`-ffile-prefix-map=`) either, so C input that lean-cc compiles or checks
+(`-fsyntax-only`, `-c`, `-S`, linking) is refused under either, before
+any step runs, whatever the map: whether a map changes a name the unit
+expands cannot be told reliably from the preprocessed text (`#include
+__FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
+name on its own, and decodes a `#line` name by its own rules; issue
+#19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
+and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
+include tree, and so is `--time-report`: the files the check reads,
+which the report must not replace, would be known only from a second
+preprocessing pass (which a source or header on a FIFO would not
+survive). An assembler option that prints and exits without
+assembling (`-Wa,--version`, `--help`, `--target-help`,
+`--dump-config`) is refused when the build assembles (`-c`, linking),
+not with `-S` or `-E`. The GCC-specific
 macros that reflect the host compiler's own code-generation state
 (`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
 `__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,
@@ -803,8 +881,7 @@ in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
 `--sysroot=DIR` word that is another option's operand
 (`-Wl,-u,--sysroot=DIR`), which GNU ld still takes for its sysroot; a
 default script of the link's own (`-Wl,-dT`, with which ld still
-searches its built-in directories); a linker selector given to collect2
-(`-Wl,-fuse-ld=X`; `ldUnmodelled`); a `-T` script with an `INSERT AFTER`
+searches its built-in directories); a `-T` script with an `INSERT AFTER`
 or `INSERT BEFORE` command, which augments the default script instead of
 replacing it (`scriptInserts`), or with an `INCLUDE`, which the scan
 does not follow (commands are read outside parentheses:
@@ -1011,8 +1088,9 @@ to compare). Code that no record names is foreign there too.
 **Paths in executables.** A record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
-`-ffile-prefix-map=OLD=NEW` is not applied to the recorded paths,
-because the replay needs the real ones. Rewriting them in the published
+No prefix map rewrites them: `-ffile-prefix-map=` is refused when
+compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
+debug paths, of which none are emitted; the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
 
 **Tests.** `tests/run.sh`, *Separate links*: separate
