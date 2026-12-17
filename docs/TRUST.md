@@ -1333,7 +1333,7 @@ with the concurrency statements.
   foreign wait on or signal of a condition variable a unit waits on, a
   foreign lock of a unit's mutex, a unit's call on a mutex, condition
   variable or attribute object that a foreign component set up, a
-  foreign join or detach of a thread a unit created, a foreign component handing a unit a thread handle it created other than through the unit's `thrd_current`, or a thread-ending
+  foreign join or detach of a thread a unit created, a foreign component handing a unit a thread handle it created other than through the unit's `thrd_current`, or a pointer to a C11 function whose direct use intake restricts or refuses (`mtx_init`, `call_once`, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep`, `thrd_detach`, `tss_delete`), or a thread-ending
   operation that foreign code issues from inside a unit's TSS destructor), that is
   `envBad`: it excuses the guarantee from that point, and is never the
   program's undefined behaviour. **Process-level steps are not such
@@ -1356,7 +1356,7 @@ with the concurrency statements.
   publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`,
   except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it (exposing an unregistered slot is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
-- **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
+- **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`). Likewise no later foreign object announcement (`EnvOp.alloc`, a POSIX-created worker's `&local` passed to a callback) overlaps a region reserved for a thread's stack or TLS area: such an announcement has no target transition and is outside the concurrent target's coverage.
 - **The thread pointer's self-word holds the thread pointer** (CONCURRENCY.md, 2.3): the word at each thread's `fsBase`, which TLS address sequences load from `%fs:0`, equals `fsBase` at startup and from `spawn` on, and no environment step changes it.
 - **The allocator hands off quiet memory** (CONCURRENCY.md, 2.4): when an allocation takes a byte, no other thread's store buffer holds a store to it and no other thread writes it before the allocation returns. An allocation that breaks this has no target transition, so the execution is outside the theorem from that point, as for the spawn layout.
 - **The process-wide default thread attributes are glibc's initial ones.** `thrd_create` uses the defaults that
@@ -1402,7 +1402,7 @@ with the concurrency statements.
   `atexit` registration can fail for lack of memory before 32 have
   succeeded (7.22.4.2p3; the `at_quick_exit` list starts empty and
   takes 32 without allocating), and once either exit processing has
-  closed registration, a registration with the other API fails.
+  closed registration, a registration with the other API fails (C17 leaves unspecified only one that does not happen before that API's own call).
   The pinned glibc behaves so (observed). The predicate is 6.2's: the
   `tss_create` path changes a call's accesses, so an execution that
   takes it is outside the C17 corollary; the `tss_set`, `thrd_create`
@@ -1412,10 +1412,8 @@ with the concurrency statements.
   not as evidence the result conforms. A successful `aligned_alloc` on
   that path is not result-only: it also creates a live block and, when
   it reuses freed storage, consumes the channel generations of its
-  bytes' pending deallocations, so an
-  execution that accesses the storage or relies on an allocator edge the
-  call enabled is outside the corollary (CONCURRENCY.md 6.2), and
-  otherwise it is covered only as a memory-model execution. The
+  bytes' pending deallocations, so an execution in which it succeeds is
+  outside the corollary (CONCURRENCY.md 6.2). The
   once-flag reset is a semantic departure, recorded in
   `docs/C-SEMANTICS.md` (`c17-125`).
 - **Thread-termination and exit-handler detail follows the pinned glibc
@@ -1522,13 +1520,11 @@ concurrency PRs land.
   constant, it does not evaluate the argument (CONCURRENCY.md 1.2.15)
   and no helper call occurs; a query that does not fold is an emitted
   helper call under the named query contract and the named-entry-point
-  binding premise above. The driver's pre-fold gate on the typed operand refuses
-  an argument with side effects, an atomic access, a pointer-to-integer
-  conversion or a read of an object of non-pointer type; an argument whose C17 evaluation would
-  race, be undefined, or conflict unsequenced with another evaluation of
-  its full expression is not seen by the gate: those executions are
-  outside the C17 corollary by its hypothesis (CONCURRENCY.md 1.2.15,
-  3.1), not established here.
+  binding premise above. The driver's pre-fold gate admits only a null
+  pointer constant or `&` of an identifier naming a static or automatic
+  object as the pointer argument (CONCURRENCY.md 1.2.15, 1.4), whose
+  evaluation reads, writes and commits nothing and is never undefined,
+  so the fold erases nothing observable.
 
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
