@@ -36,7 +36,10 @@ import Driver.CLinkCheck
   (`Driver.CLinkCheck.wfCore`, sound by `wfCore_sound`), and
   `ForeignFor` and `Placed` are decided
   of the compiled objects (by decision procedures proved equivalent to
-  them below, so they track the statement), and the objects link.
+  them below, so they track the statement), and the objects link. The
+  objects' symbol tables are exactly the units' external definitions,
+  strong and of their kinds: an unreferenced `int counter;` is one, and
+  a used `static int s` is not.
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -80,6 +83,12 @@ def env : List Link.Component :=
    { foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
+/-- Each section of object `i` at its own base, in the area of its kind
+(`.text` from `0x400000`, `.rodata`, `.data` and `.bss` each `0x100000`
+higher). -/
+def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
+  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * s.kind.rank + 0x10000 * i
+
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem preempted_by_unit : True := by
   run_tac do
@@ -91,7 +100,7 @@ theorem preempted_by_unit : True := by
     match compileObj opts p with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok o =>
-      match Link.link (placedComps [o] [[0x401000]] ++ env) "__vcc_env_ret" with
+      match Link.link (placedComps [o] (basesFor [o]) ++ env) "__vcc_env_ret" with
       | .error e => throw (.error .missing s!"the object does not link: {reprStr e}")
       | .ok L => expectEq (L.exported, L.externs) (["helper"], [("g", 0)])
   trivial
@@ -306,7 +315,7 @@ end decide
 /-! ### Two compiled units -/
 
 def src1 : String := "extern int w;\nint h(void);\nint f(void) { w = 1; return h(); }\n"
-def src2 : String := "int counter;\nint h(void) { return 2; }\n"
+def src2 : String := "int counter;\nstatic int s;\nint h(void) { s = 1; return s + 1; }\n"
 
 /-- `w` in foreign `.data`; the return label in foreign `.text`. -/
 def env2 : List Link.Component :=
@@ -314,12 +323,6 @@ def env2 : List Link.Component :=
      defs := [{ name := "w", func := false, size := 4 }] },
    { foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
      defs := [{ name := "__vcc_env_ret" }] }]
-
-/-- Each section of object `i` at its own base, in the area of its kind
-(`.text` from `0x400000`, `.rodata`, `.data` and `.bss` each `0x100000`
-higher). -/
-def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
-  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * s.kind.rank + 0x10000 * i
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem two_units : True := by
@@ -342,8 +345,10 @@ theorem two_units : True := by
       expectEq (decide (ForeignFor units env2 "__vcc_env_ret")) true
       -- The unreferenced tentative definition `counter` is a strong object symbol of the second object.
       expectEq ((definedNames units).contains "counter") true
-      expectEq (objs.map fun o => o.defs.filter (·.name == "counter") |>.map fun d => (d.weak, d.func))
-        [[], [(false, false)]]
+      -- The objects' whole symbol tables: the units' external definitions, strong, of their kinds,
+      -- and nothing else (not the internal `s`, whose label is `u2.s`).
+      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.weak, d.func))
+        [[("f", false, true)], [("h", false, true), ("counter", false, false)]]
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
       let roW : Link.Component :=

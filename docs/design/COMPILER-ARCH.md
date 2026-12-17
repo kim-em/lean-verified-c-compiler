@@ -681,6 +681,7 @@ target `T` (not the `srcOf` of plain programs above):
   (Main.srcOf Target.x86_64_linux units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
     (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
       (d.func = true ↔ n ∈ definedFuns units)) ∧
+    (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
     ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
       ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
         ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units

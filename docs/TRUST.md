@@ -399,7 +399,12 @@ units' own declarations, not C17 compatibility (`int f(int *)` and
 foreign definitions of are those the frontend's elaborated program uses
 (`C.usedSyms`): an operand that constant folding drops (`b` in
 `1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
-Both make the conjunct stronger, not weaker. The units' own linking
+Both make the conjunct stronger, not weaker. The same folding hides an
+internal reference from the units' own linking check: for `static int
+missing(void); int x = 1 ? 0 : missing();` the flattened initializer
+does not mention `missing`, so `C.Linked.WF.localDef` does not ask its
+definition, though C17 6.9p3 does (a constraint, which GCC diagnoses in
+pedantic C17): such a unit is inside the totality domain. The units' own linking
 conditions, a premise, are the model's well-formedness check
 (`C.Linked.WF`), not a complete C17 link check. It compares the
 declarations of a name only among the symbols the units define or use
@@ -451,7 +456,12 @@ alignment specifiers across units). The premises:
   writable foreign object's section, where the check asks only that
   its extent not overlap the `.rodata` hull (so it takes, say, such an
   object in `.text` before the hull, and skips the check in a link
-  with no `.rodata`). The fields that read resolution read
+  with no `.rodata`). And `defines` and `hasArity` read the source's
+  uses (`foreignSyms`), not the objects' references, which the checks
+  read: for `extern void g(void); int f(void) { return 0; g(); }` the
+  object refers to no `g`, and the model links without one, but
+  `defines` asks a definition of `g` (and `hasArity` its arity, if it is
+  a function). The fields that read resolution read
   the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
   alone): the units' definitions are strong, so on every name the units
   do not define the link resolves as the foreign components alone do
