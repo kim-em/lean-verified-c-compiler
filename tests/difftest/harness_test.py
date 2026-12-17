@@ -925,6 +925,18 @@ def run(d):
           ("int a[sizeof \"a\" \"b\" + (0 && (1, 2))];\n", ("strinit",)),
           ("int a[2] = (signed int[2]){1, 2};\n", ("ints",)),
           ("long int a[2] = (long[2]){1, 2};\n", ("ints",)))))
+    t("lexical slice check: unnamed VLA parameters, excess compound literal elements, incomplete arrays of pointers refused; repeated qualifiers kept (round 26)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(int n, char [n]);\n", ("strinit",)),
+          ("int f(int n, char [*]);\n", ("strinit",)),
+          ("int f(int n, char *[n]);\n", ("strinit",)),
+          ("char a[2] = (char[2]){1, 2, 3};\n", ("strinit",)),
+          ("int f(void) { return sizeof(char (*[])[2]); }\n", ("strinit",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(char [2]);\n", ("strinit",)),
+          ("char a[2] = (char[2]){1};\n", ("strinit",)),
+          ("const char a[2] = (const const char[2]){65, 0};\n", ("ints", "const")),
+          ("int f(void) { return sizeof(char (*)[]) + sizeof(char (*[2])[]); }\n", ("strinit",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

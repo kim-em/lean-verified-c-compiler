@@ -658,8 +658,10 @@ L"ab"`, of `wchar_t`'s width but not compatible with it
 (`init.string-type`, tests/intake/reject/string-init-wide-type.c).
 Adjacent literals concatenate (6.4.5p5): an unprefixed token takes the
 prefix of a wide neighbour (`"A" u"B"` is a `u` literal), and the frontend
-refuses two different nonempty prefixes (`u"a" U"b"`, which C17 makes
-implementation-defined; `parse.string-prefix-mismatch`). So `char a[] = "ok";`, `char
+refuses two different nonempty prefixes (`parse.string-prefix-mismatch`):
+`u8` with a wide prefix (`u8"a" L"b"`), which C17 forbids (6.4.5p2), and
+two different wide prefixes (`u"a" U"b"`), whose meaning C17 leaves
+implementation-defined (6.4.5p5). So `char a[] = "ok";`, `char
 a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
 dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
 `unsigned short u[] = u"..."`, `unsigned int U[2] = U"\x10ffff"` and the member

@@ -448,7 +448,8 @@ def type_key(words):
     order and spelling (C17 6.7.2p2): `signed int`, `int signed` and `int`
     are one type, `long int` is `long`; `char`, `signed char` and
     `unsigned char` stay three."""
-    quals = sorted(w for w in words if w in ("const", "volatile", "restrict"))
+    # A repeated qualifier is one (6.7.3p5).
+    quals = sorted({w for w in words if w in ("const", "volatile", "restrict")})
     t = [w for w in words if w not in ("const", "volatile", "restrict")]
     if "char" not in t:
         t = [w for w in t if w != "signed"]
@@ -498,8 +499,8 @@ def same_bound(toks, lb, rb, suffix, brace):
         # complete it from the compound literal (decl.incomplete-object).
         return False
     dec = int_value(toks[lb + 1][2])
-    if lit is not None:
-        return lit == dec
+    if lit is not None and lit != dec:
+        return False
     # Count the list's elements at its top level.
     # A comma in a conditional's middle operand (`{0 ? 3, 4 : 5}`)
     # separates no elements: `pend` counts the `?`s awaiting their `:`.
@@ -528,7 +529,9 @@ def same_bound(toks, lb, rb, suffix, brace):
             last = v
         k += 1
     elements = count + (last not in ("{", ","))
-    return elements == dec
+    # A list longer than the bound is init.excess; a shorter one with a
+    # bound is zero-filled.
+    return elements <= dec if lit is not None else elements == dec
 
 
 def array_declarator(toks, i, starts, block):
@@ -546,7 +549,13 @@ def array_declarator(toks, i, starts, block):
                 p -= 1
                 n += {"]": 1, "[": -1}.get(toks[p][2], 0)
         p -= 1
-    if p < 1 or not is_name(toks[p]):
+    if p >= 0 and not is_name(toks[p]):
+        # An abstract declarator (`int f(int n, char [n]);`, `char *[n]`):
+        # the suffix follows the specifiers, `*`s or parentheses directly.
+        while p >= 0 and toks[p][2] in ("*", "(", "const", "volatile", "restrict"):
+            p -= 1
+        return p >= 0 and toks[p][2] in DECL_KEYWORDS and toks[p + 1][2] != "("
+    if p < 1:
         return False
     p -= 1
     while p >= 0 and toks[p][2] in ("*", "(", "const", "volatile", "restrict"):
@@ -941,7 +950,9 @@ def check(text, allow=()):
                         # (*)[]`, a complete pointer type).
                         if vla_bound(toks, j):
                             vla = True
-                        elif j + 1 < len(toks) and toks[j + 1][2] == "]" and not grouped:
+                        elif j + 1 < len(toks) and toks[j + 1][2] == "]" and not (grouped and depth == 0):
+                            # Inside the group the array is the operand's
+                            # (`char (*[])[2]`, an array of pointers).
                             empty = True
                         nest = 1
                         while nest and j + 1 < len(toks):

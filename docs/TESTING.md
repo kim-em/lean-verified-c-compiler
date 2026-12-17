@@ -282,7 +282,11 @@ starts a directive. It recognises a string-initialised array's
 declarator only as a bare name (`char a[2] = "x"`, not the equivalent
 `char (a)[2] = "x"`), and refuses a block-scope `static` or `extern`
 array initialised from a string literal (or an array compound literal),
-as the real intake does. The lexical check is a conservative stand-in for the real slice
+as the real intake does. Outside the forms `strinit` adds it may refuse
+what it cannot classify; such a program is excluded from the comparison
+(an `out-of-slice` failure, a `not-in-slice` corpus file, an uninteresting
+reduction candidate), never counted as agreeing. Its known acceptances
+of out-of-slice programs, which predate `strinit`, are listed in #276. The lexical check is a conservative stand-in for the real slice
 check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
