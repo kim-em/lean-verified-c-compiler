@@ -862,17 +862,59 @@ def eraseEnumsL (es : Array EnumInfo) : List QualType → List QualType
   termination_by structural qs => qs
 end
 
+mutual
+/-- `t`, compared position by position with `t'`, with each enumerated
+type of the enum table `es` that faces a type other than an enumerated
+one replaced by its compatible integer type (`eraseEnums`), and each
+that faces an enumerated type kept (so that `Linked.enumRel` compares
+the two): through pointers, arrays, functions and atomic types, not into
+structures and unions. The parameters of a prototype facing none (the
+other type has no prototype) are erased whole, so that the default
+argument promotions see their compatible types (6.7.6.3p15). -/
+def alignEnums (es : Array EnumInfo) : CType → CType → CType
+  | .enum e, .enum _ => .enum e
+  | .enum e, _ => eraseEnums es (.enum e)
+  | .pointer q, .pointer q' => .pointer (alignEnumsQ es q q')
+  | .array q n, .array q' _ => .array (alignEnumsQ es q q') n
+  | .function f, .function g => .function (alignEnumsF es f g)
+  | .atomic b sz al, .atomic b' _ _ => .atomic (alignEnums es b b') sz al
+  | t, _ => t
+  termination_by structural t => t
+
+/-- `alignEnums` of a qualified type. -/
+def alignEnumsQ (es : Array EnumInfo) : QualType → QualType → QualType
+  | .mk t q w, .mk t' _ _ => .mk (alignEnums es t t') q w
+  termination_by structural q => q
+
+/-- `alignEnums` of a function type: its result and parameters. -/
+def alignEnumsF (es : Array EnumInfo) : FunType → FunType → FunType
+  | .mk r ps v p, .mk r' ps' _ _ => .mk (alignEnumsQ es r r') (alignEnumsL es ps ps') v p
+  termination_by structural f => f
+
+/-- `alignEnums` of parameter lists, pairwise; a parameter facing none is
+erased (`eraseEnumsQ`). -/
+def alignEnumsL (es : Array EnumInfo) : List QualType → List QualType → List QualType
+  | [], _ => []
+  | q :: qs, q' :: qs' => alignEnumsQ es q q' :: alignEnumsL es qs qs'
+  | q :: qs, [] => eraseEnumsQ es q :: alignEnumsL es qs []
+  termination_by structural qs => qs
+end
+
 /-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
-are compatible (`Linked.CompatTy`), or are once their enumerated types
-are replaced by their compatible integer types (`eraseEnums`: C17
-6.7.2.2p4 makes the two compatible, which `Linked.CompatTy` does not
-see; so `enum E *` and `unsigned *` for an `enum E` whose compatible type
-is `unsigned int`). Two enumerated types with one compatible integer
-type count compatible too *(choice)*: this relation serves only to
-leave calls out of `Step.callUB` (`IntEnumCall`), so it errs towards
-outside the domain. -/
+are compatible up to enumerated types (C17 6.7.2.2p4: an enumerated type
+is compatible with its compatible integer type, which `Linked.CompatTy`
+does not see): compatible once each enumerated type facing a type other
+than an enumerated one is replaced by its compatible integer type, at
+every position (`alignEnums`), while two enumerated types facing each
+other are still compared by `Linked.enumRel`. So `enum E *` and
+`unsigned *`, for an `enum E` whose compatible type is `unsigned int`,
+are compatible, and with them `enum F *` and `enum F *` in another
+parameter, but `enum E` and another enumerated type with the same
+compatible type are not. Compatible types (`Linked.CompatTy`) are
+compatible up to enumerated types, so every call `CallReady` accepts is
+one `IntEnumCall` accepts. -/
 def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
-  L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (eraseEnums (L.enums u₁) t₁) (eraseEnums (L.enums u₂) t₂)
+  L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (alignEnums (L.enums u₁) t₁ t₂) (alignEnums (L.enums u₂) t₂ t₁)
 
 /-- A call from unit `u₀` with operands `kids` into a definition of the
 units with a parameter of enumerated type (`EnumParams`), which no rule

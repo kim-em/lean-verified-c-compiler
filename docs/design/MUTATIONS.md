@@ -3847,6 +3847,17 @@ After round 4, `EnumCompatTy` erases enumerated types at any depth
 and `ea-intenumcall-pass` changed or moved, and the new
 `ea-intenumcall-args`, `ea-erase-pointer` and `ea-erase-function`, run
 once with `LAKE_ARTIFACT_CACHE=false -j 4`: all six killed.
+After round 6, `EnumCompatTy` compares position by position
+(`alignEnums`: an enumerated type facing another is kept, one facing
+anything else erased), so each position may match either way and two
+distinct enumerated types do not: `ea-erase-pointer` and
+`ea-erase-function` retired (`eraseEnums` now serves only the aligned
+positions and the parameters facing no prototype), the new
+`ea-align-kept`, `ea-align-pointer`, `ea-align-function`,
+`ea-align-noproto` and `ea-intenumcall-passable` (its test
+`int_enum_param_unpassable_ub` new), and `ea-enumcompatty` and
+`ea-intenumcall-pass` (their tests changed), run once with
+`LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3858,7 +3869,10 @@ once with `LAKE_ARTIFACT_CACHE=false -j 4`: all six killed.
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
 | `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-erase-pointer` | C/Step | eraseEnums: a pointer's pointed-to type not erased | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-erase-function` | C/Step | eraseEnums: a function type not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-align-kept` | C/Step | alignEnums: an enumerated type facing another erased too | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-align-pointer` | C/Step | alignEnums: a pointer's pointed-to type not aligned | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-align-function` | C/Step | alignEnums: a function type not aligned | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-align-noproto` | C/Step | alignEnumsL: a parameter facing no prototype not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |

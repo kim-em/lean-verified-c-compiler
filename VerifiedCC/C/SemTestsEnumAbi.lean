@@ -48,7 +48,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   out), `take_ext_call_ok`, `take_enum_step` and `get_take_roundtrip`
   (an external `take(get())`),
   `int_enum_param_missing_ub` (as is one passing the missing value of a
-  call),
+  call), `int_enum_param_unpassable_ub` and `unpassable_args` (or an
+  indeterminate value or a dangling pointer),
   `callIn_enum_param_no_ub` (nor is such a callback, `Step.callInUB`).
 -/
 
@@ -64,11 +65,12 @@ def eInfo (k : IntKind) (cs : Array (String × Int)) : EnumInfo :=
   { tag := none, compatible := k, fixedUnderlying := false, enumerators := cs, complete := true }
 
 /-- `enum u { A, B }` (compatible type `unsigned int`, as GCC chooses it),
-`enum s { M = -1 }` (`int`) and `enum __attribute__((packed)) c { C = 200 }`
-(`unsigned char`): the frontend's entries for them
+`enum s { M = -1 }` (`int`), `enum __attribute__((packed)) c { C = 200 }`
+(`unsigned char`) and `enum x { X = 5 }` (`unsigned int` again): the frontend's entries for them
 (`SemTestsEnumAbiFrontend.frontend_enum_compatible`). -/
 def enums : Array EnumInfo :=
-  #[eInfo .uint #[("A", 0), ("B", 1)], eInfo .int #[("M", -1)], eInfo .uchar #[("C", 200)]]
+  #[eInfo .uint #[("A", 0), ("B", 1)], eInfo .int #[("M", -1)], eInfo .uchar #[("C", 200)],
+    eInfo .uint #[("X", 5)]]
 
 /-- A unit with these enumerations. -/
 def unitE : Program := { unitA with enums }
@@ -114,7 +116,7 @@ theorem ofAbi_enum_packed (m : Mem) :
 the unit's table does not have, is no value of an enumerated type. -/
 theorem ofAbi_enum_width (m m' : Mem) (v : Val) (x : BitVec 64) (y : BitVec 32) (z : BitVec 32) :
     ¬ OfAbi T #[] enums m (.enum 0) (.mk 64 x) m' v ∧ ¬ OfAbi T #[] enums m (.enum 2) (.mk 32 y) m' v ∧
-      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 3) (.mk 32 z) m' v := by
+      ¬ OfAbi T #[] enums m (.enum 0) (.sse 32 y) m' v ∧ ¬ OfAbi T #[] enums m (.enum 4) (.mk 32 z) m' v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
   · cases h with
     | enum he h =>
@@ -326,6 +328,31 @@ theorem get_take_roundtrip (m : Mem) (x : BitVec 32) :
   rw [hx] at h
   exact .enum rfl h
 
+/-- **The trace of `take(get())` from unit 1**: with `get()` pending
+inside the call of `take` (its hole the second operand), `get`'s return
+of the 32 bits 7 resumes unit 1 with the value 7 in that hole
+(`Step.extRet`, `OfAbi.enum`), and from there the call of `take`, every
+operand evaluated, makes the event `extCall "take" [.mk 32 7]`
+(`CallStep.external`, `ToAbi.enum`): no enumerated object is read. -/
+theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {p : Ptr}
+    {b : BlockId} {blk : Block}
+    (hargs : args.toList.map (·.ty.ty) = [.enum 0])
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
+    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) :
+    Step L2e EnvSpec.any log
+        (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
+        (some (.extRet (some (.mk 32 7)) []))
+        (.expr (.op (.call fn args cbTy) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
+      CallStep L2e EnvSpec.any log (.op (.call fn args cbTy) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
+        act1 [] m (some (.extCall "take" [.mk 32 7]))
+        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false)) := by
+  refine ⟨.extRet trivial .nil (.val (.enum rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
+    (PlugRet.kid (i := 1) rfl .here), ?_⟩
+  have hnc : NoConflict [[], []] := by
+    intro i j f g _ hf _ ⟨x, hx, _⟩
+    rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
+  exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl
+
 /-- **A callback into unit 1's `cb` reads its `enum u` argument with
 unit 1's table** (`EnvViolation`, `ArgsReadable`): 8 bits, the width of
 unit 0's enum 0, are the environment's violation, and 32 bits are not
@@ -371,34 +398,51 @@ theorem erase_e0 : eraseEnums (L2e.enums 1) (.enum 0) = .int .uint ∧
 /-- An enumerated type and its compatible integer type are compatible
 (C17 6.7.2.2p4, `EnumCompatTy`), either way round and under a pointer
 (`enum u *` and `unsigned *`, 6.7.6.1p2), though `Linked.CompatTy` does
-not see it; another integer type or `double` is not. -/
+not see it; another integer type or `double` is not, nor is another
+enumerated type with the same compatible type (`enum u *` and `enum x
+*`: `alignEnums` keeps enumerated types facing each other). -/
 theorem enum_compat_ty :
     EnumCompatTy L2e 1 1 (.enum 0) (.int .uint) ∧ EnumCompatTy L2e 1 1 (.int .uint) (.enum 0) ∧
       EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (.mk (.int .uint) {} none)) ∧
       ¬ L2e.CompatTy 1 1 (.enum 0) (.int .uint) ∧
-      ¬ EnumCompatTy L2e 1 1 (.enum 0) (.int .uchar) ∧ ¬ EnumCompatTy L2e 1 1 (.enum 0) (.float .double) := by
+      ¬ EnumCompatTy L2e 1 1 (.enum 0) (.int .uchar) ∧ ¬ EnumCompatTy L2e 1 1 (.enum 0) (.float .double) ∧
+      ¬ EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (eTy 3)) := by
   refine ⟨.inr (Linked.compatTy_none (by decide)), .inr (Linked.compatTy_none (by decide)),
-    .inr (Linked.compatTy_none (by decide)), ?_, ?_, ?_⟩
+    .inr (Linked.compatTy_none (by decide)), ?_, ?_, ?_, ?_⟩
   · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
   · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
     · simp [tyCompatIn] at h
-    · rw [erase_e0.1] at h; simp [eraseEnums, tyCompatIn] at h; exact absurd h (by decide)
+    · rw [show alignEnums (L2e.enums 1) (.enum 0) (.int .uchar) = .int .uint from rfl,
+        show alignEnums (L2e.enums 1) (.int .uchar) (.enum 0) = .int .uchar from rfl] at h
+      simp [tyCompatIn] at h; exact absurd h (by decide)
   · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
     · simp [tyCompatIn] at h
-    · rw [erase_e0.1] at h; simp [eraseEnums, tyCompatIn] at h
+    · rw [show alignEnums (L2e.enums 1) (.enum 0) (.float .double) = .int .uint from rfl,
+        show alignEnums (L2e.enums 1) (.float .double) (.enum 0) = .float .double from rfl] at h
+      simp [tyCompatIn] at h
+  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
+    · simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
+    · rw [show alignEnums (L2e.enums 1) (.pointer (eTy 3)) (.pointer (eTy 0)) = .pointer (eTy 3) from rfl,
+        show alignEnums (L2e.enums 1) (.pointer (eTy 0)) (.pointer (eTy 3)) = .pointer (eTy 0) from rfl] at h
+      simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
 
 /-- Function types against `cb`'s `void (enum u)`: `void (*)(unsigned)`
 is compatible (`EnumCompatTy`), though not by `Linked.CompatTy`;
 `void (*)(double)` by neither. `void (enum u, enum u *)` and
-`void (unsigned, unsigned *)` are compatible. And `void (*)()`, without a
-prototype, is compatible with `void (enum u)` (its compatible type
-`unsigned int` is unchanged by the promotions, 6.7.6.3p15), but not
-with unit 0's `void (enum c)` (`unsigned char`, which they change). -/
+`void (unsigned, unsigned *)` are compatible, and so are `void (enum u,
+enum x *)` and `void (unsigned, enum x *)` (an enumerated type against
+its compatible type in one position, the same enumerated type in
+another). And `void (*)()`, without a prototype, is compatible with
+`void (enum u)` (its compatible type `unsigned int` is unchanged by the
+promotions, 6.7.6.3p15), but not with unit 0's `void (enum c)` (`unsigned
+char`, which they change). -/
 def uTy : FunType := .mk (.mk .void {} none) [.mk (.int .uint) {} none] false true
 def dTy : FunType := .mk (.mk .void {} none) [.mk (.float .double) {} none] false true
 def cb2Ty : FunType := .mk (.mk .void {} none) [eTy 0, .mk (.pointer (eTy 0)) {} none] false true
 def u2Ty : FunType :=
   .mk (.mk .void {} none) [.mk (.int .uint) {} none, .mk (.pointer (.mk (.int .uint) {} none)) {} none] false true
+def cb3Ty : FunType := .mk (.mk .void {} none) [eTy 0, .mk (.pointer (eTy 3)) {} none] false true
+def u3Ty : FunType := .mk (.mk .void {} none) [.mk (.int .uint) {} none, .mk (.pointer (eTy 3)) {} none] false true
 def npTy : FunType := .mk (.mk .void {} none) [] false false
 
 theorem enum_fun_compat :
@@ -406,21 +450,21 @@ theorem enum_fun_compat :
       ¬ EnumCompatTy L2e 1 1 (.function cbTy) (.function dTy) ∧
       EnumCompatTy L2e 1 1 (.function cb2Ty) (.function u2Ty) ∧
       EnumCompatTy L2e 1 1 (.function cbTy) (.function npTy) ∧
-      ¬ EnumCompatTy L2e 0 0 (.function cbTy) (.function npTy) := by
+      ¬ EnumCompatTy L2e 0 0 (.function cbTy) (.function npTy) ∧
+      EnumCompatTy L2e 1 1 (.function cb3Ty) (.function u3Ty) := by
   refine ⟨.inr (Linked.compatTy_none (by decide)), ?_, ?_, .inr (Linked.compatTy_none (by decide)),
-    .inr (Linked.compatTy_none (by decide)), ?_⟩
+    .inr (Linked.compatTy_none (by decide)), ?_, .inr (Linked.compatTy_none (by decide))⟩
   · rintro ⟨R, -, -, h⟩; simp [cbTy, uTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
-  · have he : eraseEnums (L2e.enums 1) (.function cbTy) = .function uTy := rfl
-    rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
+  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
     · simp [cbTy, dTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
-    · rw [he] at h
-      simp [uTy, dTy, eraseEnums, eraseEnumsF, eraseEnumsQ, eraseEnumsL, tyCompatIn, funCompatIn, qtCompatIn,
-        paramsCompatIn] at h
-  · have he : eraseEnums (L2e.enums 0) (.function cbTy) =
-        .function (.mk (.mk .void {} none) [.mk (.int .uchar) {} none] false true) := rfl
-    rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
+    · rw [show alignEnums (L2e.enums 1) (.function cbTy) (.function dTy) = .function uTy from rfl,
+        show alignEnums (L2e.enums 1) (.function dTy) (.function cbTy) = .function dTy from rfl] at h
+      simp [uTy, dTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
+  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
     · simp [cbTy, npTy, eTy, tyCompatIn, funCompatIn, qtCompatIn] at h; exact absurd h (by decide)
-    · rw [he, show eraseEnums (L2e.enums 0) (.function npTy) = .function npTy from rfl] at h
+    · rw [show alignEnums (L2e.enums 0) (.function cbTy) (.function npTy) =
+          .function (.mk (.mk .void {} none) [.mk (.int .uchar) {} none] false true) from rfl,
+        show alignEnums (L2e.enums 0) (.function npTy) (.function cbTy) = .function npTy from rfl] at h
       simp [npTy, tyCompatIn, funCompatIn, qtCompatIn] at h
       exact absurd h (by decide)
 
@@ -527,6 +571,27 @@ theorem int_enum_param_missing_ub (L : Linked) (E : EnvSpec) {u₀ m args fty ki
   · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).1 rfl
+
+/-- So is one passing an argument that is not passable (C17 6.9.1p12 does
+not cover these; the explicit restriction of *Restrictions*): an
+indeterminate value or a pointer to a dead object, checked by
+`Passable` alone. -/
+theorem int_enum_param_unpassable_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p vs fps v}
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hin : v ∈ vs) (hnp : ¬ Passable m v) :
+    CallUBGuard L E log u₀ m args fty kids := by
+  refine ⟨.inr ?_, ?_⟩
+  · rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+    rw [hv] at hv'; cases hv'
+    exact hnp (hpass _ hin).2
+  · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
+    rw [hv] at hv'; cases hv'
+    exact hnp (hpass _ hin).2
+
+/-- The two such arguments: an indeterminate value, and a pointer that
+is not live. -/
+theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
+    ¬ Passable m .undef ∧ ¬ Passable m (.ptr q) :=
+  ⟨fun h => h trivial, hq⟩
 
 /-- A callback into a definition with a parameter of enumerated type has
 no step to undefined behaviour (`Step.callInUB` needs `¬ EnumParams`),

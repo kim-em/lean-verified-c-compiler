@@ -3920,23 +3920,27 @@ outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
 of a call, compatible types, agreeing arguments in number and type),
-with each enumerated type, at any depth outside structures and unions,
-replaced by its compatible integer type (`EnumCompatTy`, `eraseEnums`;
-`enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+with an enumerated type compatible with its compatible integer type
+at every position outside structures and unions (`EnumCompatTy`,
+`alignEnums`: an enumerated type facing a type other than an enumerated
+one is replaced by its compatible integer type, and two facing each
+other are still compared by `Linked.enumRel`, so each position may
+match either way; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
 *))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
 too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
 when `unsigned int`, the compatible type, is unchanged by the default
 argument promotions (6.7.6.3p15), and an old-style definition with an
 `enum u` parameter (whose incoming type is its promoted type) is compared
 as `CallReady` compares it. Two distinct enumerated types with one
-compatible integer type count compatible here *(choice)*: the relation
-only leaves calls out of `Step.callUB`, so it errs towards outside the
-domain. A call that could not be valid stays undefined: through an
+compatible integer type are not compatible (`enum u *` and `enum x *`,
+`enum_compat_ty`), nor are they in C (6.7.2.2p4 relates each only to
+its compatible type). A call that could not be valid stays undefined: through an
 incompatible type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9;
 `int_enum_incompat_ub`), with the wrong number of arguments,
 `((void (*)())cb)()` (6.5.2.2p6; `int_enum_arity_ub`), or passing the
 missing value of a call, an indeterminate value or a dangling pointer
-(6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`). A call to the
+(6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`,
+`int_enum_param_unpassable_ub`). A call to the
 environment's function with an enumerated parameter is checked as any
 other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
 `take(get())` for `void take(enum u)` and `enum u get(void)`, once
@@ -3958,12 +3962,17 @@ ask an integer source type), and its store, are stuck, as before.
 
 `_Atomic` enumerated types have no ABI value here, as no atomic type
 does yet; the atomics slice reads an atomic result as its non-atomic
-type, which this case then covers. The intake refuses enumerated types
-(`Slice.CType.slice?` has no case for them: a call of enumerated type
-is refused at `Slice.checkExpr`, and an enumerated parameter or result
-at `Slice.checkFunType`; `tests/intake/reject/enum-return.c`,
-`enum-param.c`), and the frontend's profile refuses `_Atomic`, so no
-compiled program meets these rules yet. The target's foreign-function
+type, which this case then covers. The intake refuses every
+enumerated value and signature a program uses (`Slice.CType.slice?` has
+no case for enumerated types: a call of enumerated type is refused at
+`Slice.checkExpr`, and an enumerated parameter or result of a function
+the program defines or calls at `Slice.checkFunType`;
+`tests/intake/reject/enum-return.c`, `enum-param.c`), and the frontend's
+profile refuses `_Atomic`, so no compiled program meets these rules yet.
+It keeps what involves no such value: enumeration constants, which have
+type `int` (6.7.2.2p3; `enum E { A }; int f(void) { return A; }`), and a
+declaration of a function with an enumerated signature that the program
+never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
 signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
 
 ## External contracts (`Env.lean`, `Contract`)
@@ -6373,7 +6382,7 @@ checked for compatibility (*Type compatibility*).
   from another unit through `void (*)(unsigned, struct S *)`, where the
   caller's `struct S { unsigned x; }` and the callee's `struct S { enum
   E x; }` are compatible (6.2.7p1), but `CompMatch` compares their
-  members by `tyCompatIn` and `eraseEnums` does not enter structures.
+  members by `tyCompatIn` and `alignEnums` does not enter structures.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
