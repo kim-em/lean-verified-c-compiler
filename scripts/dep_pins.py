@@ -444,7 +444,17 @@ def check_checkout(name, d, rev, url, at_pin=True):
     # module globs do not read .gitignore, so it could compile them.
     rc, out = git(d, "ls-files", "--others", "--ignored", "-z", "--exclude-per-directory=.gitignore",
                   "--", ":(glob)**/*.lean", raw=True)
-    lean = [x for x in out.split(b"\0") if x and not x.startswith(b".lake/")]
+    lean = []
+    for x in out.split(b"\0"):
+        if not x or x.startswith(b".lake/"):
+            continue
+        if x.endswith(b"/"):
+            # An ignored nested repository, listed as a directory: what Lean
+            # files it holds.
+            lean += [os.path.relpath(os.path.join(t, f), os.fsencode(d)) for t, _, fs in os.walk(os.path.join(os.fsencode(d), x))
+                     for f in fs if f.endswith(b".lean")]
+        else:
+            lean.append(x)
     if rc != 0:
         problems.append(f"{name}: git ls-files --ignored failed in the checkout")
     elif lean:
@@ -483,7 +493,15 @@ def check(root, checkouts=True, tests_dir=False):
     if tests_dir and (pkgs_dir.startswith("/") or [c for c in pkgs_dir.split("/") if c not in ("", ".")] != [".lake", "packages"]):
         problems.append(f"the packagesDir is {pkgs_dir!r}: the tests read the dependencies from .lake/packages")
     by_name = {}
-    dirs_seen = set()
+    dirs_seen, real_seen = set(), set()
+    # Settings git reads from where it runs, or that change which commit a
+    # hash names: this check's probes could not reproduce them.
+    if os.environ.get("GIT_REPLACE_REF_BASE", "refs/replace/") != "refs/replace/":
+        problems.append("GIT_REPLACE_REF_BASE is set: git would take replacement commits from another namespace")
+    for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        v = os.environ.get(k)
+        if v and not os.path.isabs(v) and v != os.devnull:
+            problems.append(f"{k} is relative ({v!r}): git reads it from the directory it runs in")
     # In a git checkout, the lockfile must be the committed one: a build
     # could otherwise have resolved a fresh manifest.
     rc, top = git(root, "rev-parse", "--show-toplevel")
@@ -527,6 +545,14 @@ def check(root, checkouts=True, tests_dir=False):
             problems.append(f"{p['name']!r}: lake-manifest.json gives another package the same directory, {name}")
             continue
         dirs_seen.add(name)
+        # One checkout per package, as spelled: not a link to another
+        # package's (Lake would move it to the other pin).
+        dd = os.path.join(root, pkgs_dir, name)
+        if os.path.islink(dd) or (os.path.lexists(dd) and os.path.realpath(dd) in real_seen):
+            problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is a link, or the checkout of another package too")
+            continue
+        if os.path.lexists(dd):
+            real_seen.add(os.path.realpath(dd))
         url = p.get("url")
         if p.get("type") != "git" or not isinstance(url, str) \
                 or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?", url):
@@ -568,12 +594,17 @@ def check(root, checkouts=True, tests_dir=False):
                 f = os.path.join(d, sel)
                 if os.path.lexists(f) and os.path.relpath(os.path.realpath(f), os.path.realpath(d)) != os.path.normpath(sel):
                     problems.append(f"{name}: the checkout's configuration {sel!r} goes through a link")
-                # At the pin, Lake loads it as it is (otherwise it checks
-                # out the pin and runs git clean -xf, which removes ignored
-                # files too): it must be the pinned commit's.
-                elif git(d, "rev-parse", "--verify", "HEAD^{commit}")[1] == rev \
-                        and os.fsencode(os.path.normpath(sel)) not in (tree_entries(d) or {}):
-                    problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
+                else:
+                    # At the pin, Lake loads it as it is; otherwise it checks
+                    # out the pin and runs git clean -xf, which leaves
+                    # untracked directories. So any candidate present must
+                    # be HEAD's (a tracked one the pin lacks is removed).
+                    tracked = tree_entries(d) or {}
+                    for cand in [sel] if ext else [cfg + ".lean", cfg + ".toml"]:
+                        if os.path.lexists(os.path.join(d, cand)) and os.fsencode(os.path.normpath(cand)) not in tracked:
+                            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r}: the checkout has a local "
+                                            f"{cand!r}, not a file of its commit, which Lake could load")
+                            break
             else:
                 # Lake initializes the checkout (git init) and fetches into
                 # it: the configuration is a new repository's (global,
@@ -585,6 +616,11 @@ def check(root, checkouts=True, tests_dir=False):
                         problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
                         continue
                     problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh) + replace_problems(name, fresh)
+                    # The template's config file, copied into the new
+                    # repository: an include in it resolves from there.
+                    rc, local_inc = git(fresh, "config", "--local", "--name-only", "--get-regexp", r"^include\.")
+                    if rc == 0 and local_inc:
+                        problems.append(f"{name}: git's init template config has an include, which resolves from the new checkout")
                     # Git resolves a relative template directory from where
                     # it runs init: the package directory, for Lake.
                     rc, tdir = git(fresh, "config", "--path", "--get", "init.templateDir")
@@ -871,7 +907,7 @@ def selftest_cases():
             fh.write("-- local\n")
         g("checkout", "-q", pinned)
         got = check(root, checkouts=False)
-        ok = any("configFile 'lakefile' is not a file of the pinned commit" in x for x in got)
+        ok = any("configFile 'lakefile': the checkout has a local 'lakefile.lean'" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses an ignored NAME.lean that a cached checkout at its pin would load" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(os.path.join(pkg, "lakefile.lean"))
@@ -1021,6 +1057,22 @@ def selftest_cases():
             ok = any(want in x for x in got)
             print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only {desc}" + ("" if ok else f" (got {got})"))
             fails += not ok
+        write(new)
+        os.symlink(pkg + ".away", pkg)
+        expect_source_only("refuses a package directory that is a link", "is a link")
+        os.remove(pkg)
+        for k, v, want in (("GIT_REPLACE_REF_BASE", "refs/other/", "GIT_REPLACE_REF_BASE is set"),
+                           ("GIT_CONFIG_GLOBAL", "gitconfig", "GIT_CONFIG_GLOBAL is relative"),
+                           ("GIT_CONFIG_SYSTEM", "sysconfig", "GIT_CONFIG_SYSTEM is relative")):
+            saved_v = os.environ.get(k)
+            os.environ[k] = v
+            try:
+                expect_source_only(f"refuses {k}={v}", want)
+            finally:
+                if saved_v is None:
+                    del os.environ[k]
+                else:
+                    os.environ[k] = saved_v
         for r in ("main", new[:12], new.upper()):
             write(r)
             expect_source_only(f"refuses the locked rev {r!r}", "not a commit")
@@ -1075,6 +1127,14 @@ def selftest_cases():
         os.environ["GIT_TEMPLATE_DIR"] = tmpl
         try:
             expect_source_only("refuses grafts a fresh checkout gets from its template", "info/grafts")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        os.remove(os.path.join(tmpl, "info", "grafts"))
+        with open(os.path.join(tmpl, "config"), "w") as fh:
+            fh.write("[include]\n\tpath = rewrites\n")
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses an include in the template's config", "template config has an include")
         finally:
             del os.environ["GIT_TEMPLATE_DIR"]
         os.environ["GIT_TEMPLATE_DIR"] = "template"
@@ -1232,6 +1292,25 @@ def selftest_cases():
             fh.write("def extra := 1\n")
         expect("an ignored Lean file outside .lake fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/Extra.lean')")
         os.remove(os.path.join(pkg, "Deep", "__pycache__", "Extra.lean"))
+        with open(os.path.join(pkg, "Deep", "__pycache__", "lakefile.toml"), "w") as fh:
+            fh.write('name = "local"\n')
+        write(new, extra={"configFile": "Deep/__pycache__/lakefile.toml"})  # HEAD is not the pin: Lake checks it out
+        got = check(root, checkouts=False)
+        ok = any("the checkout has a local 'Deep/__pycache__/lakefile.toml'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses an ignored config a checkout to the pin would leave" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.remove(os.path.join(pkg, "Deep", "__pycache__", "lakefile.toml"))
+        write(ignored)
+        tool = os.path.join(pkg, "Deep", "__pycache__", "tool")
+        os.makedirs(tool)
+        subprocess.run(["git", "-C", tool, "init", "-q"], check=True, env=env)
+        with open(os.path.join(tool, "README"), "w") as fh:
+            fh.write("x\n")
+        expect("an ignored nested repository with no Lean files passes", root, None)
+        with open(os.path.join(tool, "T.lean"), "w") as fh:
+            fh.write("def t := 1\n")
+        expect("an ignored nested repository with a Lean file fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/tool/T.lean')")
+        subprocess.run(["rm", "-rf", tool], check=True)
         os.makedirs(os.path.join(pkg, ".lake", "out"))
         with open(os.path.join(pkg, ".lake", "out", "Out.lean"), "w") as fh:
             fh.write("-- build output\n")
