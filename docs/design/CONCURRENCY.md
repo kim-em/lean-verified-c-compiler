@@ -2650,7 +2650,7 @@ executions in which a read takes an implicit initial entry that no C17
 side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -5763,6 +5763,9 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
   channel release's identity, writer, key and drain status live,
   reconciled with 2.2's channel rule when the types are written;
+- round 144 #1: items 7 and 23 state the block-level writability rule alike;
+- round 144 #2: the census mirrors N2's execution predicate for foreign unions;
+- round 144 #3: the RMW mapping notes name the formats the sequential rules support;
 - round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
   record: a foreign free ordered after A's writes, B's unordered `p + 1`
   on the freed block gives `envWrong`; for the precedence case, one
