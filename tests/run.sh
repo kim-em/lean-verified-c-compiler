@@ -792,7 +792,7 @@ elif grep -q "a shared library with lean-cc's units (loaded by the link" "$out/s
   pass "separate link: a link refused before the members' probes writes no time report over a member's header"
 else fail "separate link: time report before the members' probes: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
 if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh "$sl/dso/fs-abs.ld" --time-report=hf.h -o ../app-trd 2>"$out/stage.err"); then fail "separate link: a linker script with INPUT on a rebuild must be refused"
-elif grep -q "fs-abs.ld' uses INPUT" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+elif grep -q "ld reads the linker script '[^']*fs-abs.ld', whose reads lean-cc does not follow" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
   pass "separate link: a linker script input with INPUT, replacing a member's header: refused early, the header intact"
 else fail "separate link: a linker script with INPUT on a rebuild: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
 #     An explicit archive with an unused 32-bit member: skipped, as ld

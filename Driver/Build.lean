@@ -958,6 +958,21 @@ def ldPlanReads (as : List Arg) (made : List String) : List String :=
     | .opt _ none _ => none
     | .operand w => if made.contains w then none else some w
 
+/-- The linker scripts the user gives ld in its words `ldArgs` (but the
+objects the build makes, `made`): the operands of `ldScriptNames`
+(`-T`, `--default-script`), section-ordering files, and the inputs that
+reach ld that are no ELF file, archive, COFF object nor PE file, which
+ld reads as scripts. -/
+def linkScripts (ldArgs : List Arg) (made : List String) : IO (List String) := do
+  let named := ldArgs.filterMap fun
+    | .opt s (some v) _ => if (ldScriptNames ++ ["-section-ordering-file", "--section-ordering-file"]).contains s.name then some v else none
+    | _ => none
+  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
+  let inputs ← positional.filterM fun (f : String) => do
+    unless ← System.FilePath.pathExists f do return false
+    notElfOrArchive f
+  return named ++ inputs
+
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
@@ -1029,14 +1044,7 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
   -- lean-cc follows (INCLUDE, INSERT with the default script, OUTPUT, a
   -- file name as an input-section selector, an INCLUDE in a
   -- section-ordering file; Codex rounds 17 to 19).
-  let named := opsOf (ldScriptNames ++ ["-section-ordering-file", "--section-ordering-file"])
-  -- The inputs that reach ld: every operand of those words; one that is
-  -- no ELF file, archive, COFF object nor PE file ld reads as a script.
-  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
-  let inputs ← positional.filterM fun (f : String) => do
-    unless ← System.FilePath.pathExists f do return false
-    notElfOrArchive f
-  if let some f := (named ++ inputs).head? then
+  if let some f := (← linkScripts ldArgs made).head? then
     die s!"lean-cc: this build replaces an existing file, and ld reads the linker script '{f}', whose reads lean-cc does not follow; not supported"
   -- The other files ld looks for in its search directories.
   for f in opsOf (ldSearchNames.filter fun n => !ldScriptNames.contains n && !ldMriNames.contains n) do
@@ -1277,7 +1285,15 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
     (cache : Option GccPlans := none) :
     IO Unit := do
   let ws ← buildWrites o p extra cache
-  if ws.isEmpty then return
+  if ws.isEmpty then
+    -- Without `-o`, a script's `OUTPUT` may name the output, which the
+    -- writes above do not show (Codex rounds 19 and 20 on PR #155): such
+    -- a link with a user linker script is refused, a first build too.
+    if runsLinker o && o.output.isNone then
+      if let some (.ok as) ← linkPlan o p cache then
+        if let some f := (← linkScripts as (madeObjects p)).head? then
+          die s!"lean-cc: this link has no -o, and ld reads the linker script '{f}', which may name the output (OUTPUT) where lean-cc does not look; not supported (give -o)"
+    return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
   -- ld's reads as gcc's plan binds them too (`ldPlanReads`), when it

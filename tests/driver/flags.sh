@@ -872,6 +872,12 @@ rm -f "$tmpl/lay.ld" "$tmpl/old.out"
 printf 'OUTPUT(named.o)\nSECTIONS { .text : { *(.text) } }\n' > "$tmpl/out.ld"; printf 'old\n' > "$tmpl/a.out"
 refused_with "-T with OUTPUT(named.o), no -o, an a.out there" "ld reads the linker script 'out.ld'" -nostdlib f.s -Wl,-e,f -T out.ld
 rm -f "$tmpl/out.ld" "$tmpl/a.out"
+# And with no a.out there: the script may name any output, so a link
+# without -o and with a script is refused, a first build too (Codex round
+# 20 on PR #155: OUTPUT(custom.bin) replaced on the second run).
+printf 'OUTPUT(custom.bin)\nSECTIONS { .text : { *(.text) } }\n' > "$tmpl/out.ld"
+refused_with "-T with OUTPUT(custom.bin), no -o, no a.out" "this link has no -o, and ld reads the linker script 'out.ld'" -nostdlib f.s -Wl,-e,f -T out.ld
+rm -f "$tmpl/out.ld"
 # A -T script with INSERT beside a plain one: the plain one replaces the
 # default script, which ld does not read (Codex round 7 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$work/aug.ld"

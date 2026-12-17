@@ -96,17 +96,21 @@ an MRI script (`-c`, `--mri-script`), and an input reaching ld that is
 no ELF file, archive (ordinary or thin), x86-64 COFF object (classic or
 BigObj) nor PE file (a C or assembly source reaches it as its object;
 an input that is not a regular file, such as a FIFO, counts as a script
-and is not opened). A script's grammar names files in more ways than
+and is not opened by this guard; a final link's unit-record pre-scan,
+which runs first, reads the inputs as ld does, and so waits on a FIFO
+as ld would). A script's grammar names files in more ways than
 lean-cc follows (`INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR`, `INSERT`
 with the default script, `OUTPUT`, a file name as an input-section
-selector). A first build, which replaces nothing, links with them as
-gcc does. Such a build is also refused if ld would search its
+selector). A first build with `-o`, which replaces nothing, links with
+them as gcc does; a link without `-o` and with such a script is refused,
+a first build too, as the script's `OUTPUT` may name the output. A
+rebuild (a build that replaces an existing file) is also refused if ld would search its
 directories (the `-L` ones, gcc's) for another file it reads that is
 not readable as named (a relative name in the current directory, where
 ld looks first; also an absolute one): the version, dynamic-list and
 symbol-list files; if it chooses an input format (`-b`, `--format`);
-and if gcc's plan for ld has a word collect2 removes (below), the
-operand of the driver's `-T` too. A link with an option
+and if gcc's plan for ld has a word collect2 removes (below), anywhere,
+the operand of the driver's `-T` included. A link with an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
 `--target-help`, `--print-sysroot`) is checked as any other: gcc's
 `collect2` may drop a word of the plan (`-flto`), so which word ld reads
