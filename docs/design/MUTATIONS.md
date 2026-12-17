@@ -104,7 +104,9 @@ commands, so two kinds of line end a span:
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
   clause (see below), `with`, `by`, `:=`, a closing bracket, a raw
-  string literal, a `--` comment or a plain `/-` comment). Any other column-0 line starts a command
+  string literal, a `--` comment or a plain `/-` comment). Any other
+  column-0 line, a `deriving` line aside (it has its own rule, below),
+  starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -158,10 +160,14 @@ A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span; a clause
 `deriving C, ...` whose whole class list (simple or escaped names, after
-an optional `@[...]`) is on the line continues it, as does a comment
-line after it, and a next line beginning with a comma is refused; any
-other spelling (a comment or a line break after `deriving` or
-`noncomputable`, a trailing comma, a parenthesis) is refused.
+an optional `@[...]`) is on the line continues it, and the next line
+after it (comment lines aside) must plainly start a command (a command
+keyword, a modifier, `@[`, a doc comment, a `#` command or another
+`deriving`), else it may continue the class list (`, BEq`, `$ 0`, an
+argument) and is refused; any other spelling (a comment or a line break
+after `deriving` or `noncomputable`, a trailing comma, a parenthesis) is
+refused. This rule comes before the column-0 rule above: a column-0
+`deriving` line that it refuses is not taken for a command.
 
 Strings are lexed as plain literals: a quote opens one and the next
 unescaped quote closes it, whatever introduces it (`s!"..."` included;
@@ -169,13 +175,19 @@ its `{...}` terms are not lexed). A raw string literal (`r"..."`,
 `r#"..."#`, where the `r` is not part of an identifier such as `x.r`),
 outside strings and comments, has no escapes and ends at the first quote
 followed by the opener's number of `#` (none for `r"`). A raw-string
-opener whose token boundary is not told (after a backtick, `»` or a
-non-ASCII character, as in `` `r"`` or `«X».r"`, or after a `.` that
-begins a projection, as in `(x).r"`) is refused. A span containing a
-syntax quotation `` `( `` (from its declaring line) is refused rather
-than ended by a `deriving noncomputable instance` line or by a command
-after a comment opened after a token: such a line may be a term inside
-the quotation. A span that runs into a block
+opener whose token boundary is not told is refused: after a backtick, `»` or
+a non-ASCII character (`` `r"``, `«X».r"`), after a dot or digit that
+may begin a projection or number (`(x).r"`, `p.1r"`), or after a run
+that is not a plain identifier following a space or bracket (`#evalr"`,
+`!x.r"`). The quote toggling misplaces text in an escaped identifier
+`«...»`, in an interpolation's `{...}` and in a syntax quotation `` `(...) ``,
+so the three rules that could act on such text (a raw string, a
+`deriving noncomputable instance` line and a line resumed after a
+comment) are refused rather than applied wherever the file before them
+(from its first line, comments and strings included) holds a `«`, a
+`` `( `` or a `{` inside a string, where they may act on text: a
+raw-string opener, a span that one of the two would end, or the named
+test's declaration on a resumed line. A span that runs into a block
 comment (or string) never closed by the end of the file has no
 determinable end and is refused like an ambiguous line.
 

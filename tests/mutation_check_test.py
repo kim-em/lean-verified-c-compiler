@@ -285,6 +285,50 @@ try:
     check("still: a raw-string lookalike after a qualified identifier is not one",
           tryspan(LEAN_PRE + 'def t (x : R) : CoreM Unit := throwErrorAt x.r"a\\""\ndef u : String := "first\n'
                   'second"\n') == (9, 10))
+    # Round 6 of #411: a raw string, a deriving command or a resumed line
+    # after text main's quote toggling may misplace (an escaped identifier,
+    # an interpolation, a quotation) is refused; the raw opener's token
+    # boundary; a line after a `deriving` clause must plainly start a command.
+    check('a raw string after a numeric projection (`p.1r#"`) is refused',
+          tryspan('import Lean\nopen Lean\ndef t (p : Syntax × Nat) : CoreM Unit := throwErrorAt p.1r#"a "quote\nopaque inside"#\naxiom o : Nat\n') == 'refused')
+    check('a raw string after a `#` command word (`#evalr#"`) is refused',
+          tryspan('theorem t0 : True := trivial\n#evalr#"a "quote\nopaque inside"#\ntheorem t : True := trivial\naxiom o : Nat\n') == 'refused')
+    check("a raw-string opener after an escaped identifier's opener is refused",
+          tryspan('theorem t («local r#"q"» : True) : True := trivial\ndef u := r#"foo"#\naxiom o : Nat\n') == 'refused')
+    check('a raw-string opener after a `{` in a string (interpolation) is refused',
+          tryspan('def t : String := s!"{r#"r##"q" end"#}"\ndef u := r##"foo"##\naxiom o : Nat\n') == 'refused')
+    check('still: an operator line after a `deriving` clause is refused',
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n$ 0\naxiom o : Nat\n') == 'refused')
+    check('still: an operator line after a `deriving` clause and a comment line is refused',
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n-- comment\n<| 0\naxiom o : Nat\n') == 'refused')
+    check('still: an indented argument after a `deriving` clause is refused',
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    0\naxiom o : Nat\n') == 'refused')
+    check("a deriving command after an escaped identifier's opener is refused",
+          tryspan('structure S where\n  x : Nat\ndef t («token\nderiving noncomputable instance Repr for S\n  X» : Nat) : Nat := 0\naxiom o : Nat\n') == 'refused')
+    check('a deriving command after a `{` in a string is refused',
+          tryspan('structure S where\n  x : Nat\ndef t : String := s!"{"text\nderiving noncomputable instance Repr for S"}"\naxiom o : Nat\n') == 'refused')
+    check('a command after a comment opened in an escaped identifier is refused',
+          tryspan('def t : Nat := by\n  let «name /- note\n-/ theorem u : True := trivial» := 0\n  exact 0\naxiom o : Nat\n') == 'refused')
+    check('a declaration after a comment opened in an escaped identifier is refused',
+          tryspan('def q : Nat := by\n  let «name /- note\n-/ theorem t : True := trivial» := 0\n  exact 0\naxiom o : Nat\n') == 'refused')
+    check('a command after a comment opened in an interpolation is refused',
+          tryspan('def t : String := s!"{"first /- note\n-/ theorem u : True := trivial"}"\naxiom o : Nat\n') == 'refused')
+    check('a declaration after a comment opened in an interpolation is refused',
+          tryspan('def q : String := s!"{"first /- note\n-/ theorem t : True := trivial"}"\naxiom o : Nat\n') == 'refused')
+    check("a command after a comment, after a quotation on a string's closing line, is refused",
+          tryspan('import Lean\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := "first\nsecond"; `(command| /- note\n-/ theorem u : True := trivial)\naxiom o : Nat\n') == 'refused')
+    check("a deriving command after a quotation on a string's closing line is refused",
+          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := "first\nsecond"; `(command|\nderiving noncomputable instance Repr for S)\naxiom o : Nat\n') == 'refused')
+    check("a command after a comment, after a quotation on a raw string's closing line, is refused",
+          tryspan('import Lean\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := r#"first\nsecond"#; `(command| /- note\n-/ theorem u : True := trivial)\naxiom o : Nat\n') == 'refused')
+    check('a declaration after a comment opened in a quotation is refused',
+          tryspan('import Lean\ndef q : Lean.MacroM Lean.Syntax := `(command| /- note\n-/ theorem t : True := trivial)\naxiom o : Nat\n') == 'refused')
+    check('a quotation after the command that ends the span does not refuse it',
+          tryspan('import Lean\ntheorem t : True := trivial /- note\n-/ def u : Lean.MacroM Lean.Syntax := `(True)\naxiom o : Nat\n') == (2, 3))
+    check('a quotation after a deriving command on its line does not refuse it',
+          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S -- `(\naxiom o : Nat\n') == (3, 4))
+    check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
+          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax := `(command| theorem u : True := trivial)\nderiving instance Repr for S -- noncomputable\naxiom o : Nat\n') == (4, 5))
     check("still: a string with balanced braces is read as plain",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
     # A named-test file that cannot be read.

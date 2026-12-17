@@ -6044,11 +6044,12 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # other (a comment or a line break after `deriving` or `noncomputable`)
 # is refused.
 DERIVING = re.compile(r"deriving(?![\w'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving[ \t]+(?:noncomputable[ \t]+)?instance(?![\w'!?.])")
+DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![\w'!?.])")
 # A clause is accepted only as a whole simple class list on its line,
 # possibly after one `@[...]` (`deriving Repr, BEq`); anything else (a
 # trailing comma, a comment, a parenthesised term) is refused, as is a
-# line beginning with `,` after a clause, comment lines between included.
+# next line (comment lines aside) that does not plainly start a command
+# (`, BEq`, `$ 0`, an argument may continue the class list).
 _CLS = r"(?:[A-Za-z_][\w'.]*|«[^»]*»)"
 DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))(?:@\[[^\]]*\][ \t]*)?"
                              + _CLS + r"(?:[ \t]*,[ \t]*" + _CLS + r")*[ \t]*$")
@@ -6106,31 +6107,51 @@ def raw_opener(line, i):
     but may follow an operator such as `!` (`!r"x"`). Where the identifier
     around it cannot be told from ASCII alone (after a backtick, `»`, a
     projection dot or a non-ASCII character: `` `r"``, `«X».r"`, `(x).r"`,
-    `℀r"`), LexUncertain is raised."""
+    `℀r"`), or where the run of identifier characters before it does not
+    begin a plain identifier after a space or bracket (`p.1r"`, `#evalr"`,
+    `!x.r"`), LexUncertain is raised."""
     m = re.match(r'r(#*)"', line[i:])
     if not m:
         return None
     j = i
     while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?."):
         j -= 1
+    run = line[j:i]
     if (j > 0 and (line[j - 1] in "`\u00bb" or ord(line[j - 1]) > 127)) \
-            or any(ord(ch) > 127 for ch in line[j:i]) or (j < i and line[j] == "."):
+            or any(ord(ch) > 127 for ch in run):
         raise LexUncertain()
-    if j < i and (line[j].isalpha() or line[j] == "_"):
-        return None
-    return '"' + m.group(1)
+    k = next((n for n, ch in enumerate(run) if ch.isalpha() or ch == "_"), None)
+    if k is None:
+        # only operators before the `r` (`!r"`): a raw string; a digit or a
+        # dot there (`1r"`, `(x).r"`) is not told apart
+        if any(ch.isdigit() or ch == "." for ch in run):
+            raise LexUncertain()
+        return '"' + m.group(1)
+    # an identifier ending in `r`: only after a plain separator, with no
+    # operator or digit before it on the run and no numeric projection
+    # (`p.1r"`, `#evalr"`, `!x.r"` are not told apart)
+    if k > 0 or (j > 0 and line[j - 1] not in " \t([{,;") or re.search(r"\.\d", run):
+        raise LexUncertain()
+    return None
 
 
-def lex_state(line, depth, in_str):
-    """The (block-comment depth, string state) after LINE, given those
-    before it. The string state is False outside string literals, True in
-    an ordinary one, or the closing delimiter of a raw one. Nested `/- -/`
-    comments, `--` line comments, string literals with escapes (a quote
-    toggles: interpolation is not lexed), raw string literals opened in
-    code (`r"..."`, `r#"..."#`, see raw_opener: no escapes, closed by a
+def lex_state(line, depth, in_str, murky=False):
+    """The (block-comment depth, string state, murky) after LINE, given
+    those before it. The string state is False outside string literals,
+    True in an ordinary one, or the closing delimiter of a raw one. Nested
+    `/- -/` comments, `--` line comments, string literals with escapes (a
+    quote toggles: interpolation is not lexed), raw string literals opened
+    in code (`r"..."`, `r#"..."#`, see raw_opener: no escapes, closed by a
     quote followed by the opener's number of `#`, none for `r"`; a further
     `#` begins the next token), and character literals such as '"' (so
-    that they open no string) are recognised."""
+    that they open no string) are recognised.
+
+    MURKY says whether the file so far may hold text that the quote
+    toggling misplaces, so that a raw string, comment or command seen
+    after it may be text instead: an escaped identifier `«` or a syntax
+    quotation `` `( `` anywhere (in comments and strings too), or a `{`
+    inside a string (an interpolation). A raw-string opener after such
+    text, on an earlier line or earlier on LINE, raises LexUncertain."""
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6145,6 +6166,8 @@ def lex_state(line, depth, in_str):
                 continue
             if c == '"':
                 in_str = False
+            elif c == "{":
+                murky = True
         elif depth > 0:
             if line.startswith("/-", i):
                 depth += 1
@@ -6163,6 +6186,8 @@ def lex_state(line, depth, in_str):
         elif c == '"':
             in_str = True
         elif c == "r" and raw_opener(line, i):
+            if murky or "\u00ab" in line[:i] or "`(" in line[:i]:
+                raise LexUncertain()
             in_str = raw_opener(line, i)
             i += 1 + len(in_str)
             continue
@@ -6172,7 +6197,7 @@ def lex_state(line, depth, in_str):
                 i += m.end()
                 continue
         i += 1
-    return depth, in_str
+    return depth, in_str, murky or "\u00ab" in line or "`(" in line
 
 
 def first_token(line, depth):
@@ -6232,7 +6257,7 @@ def decl_span_lines(lines, name):
     # "resume" for a comment opened after a token on its line.
     pending = None
     after_clause = False  # the previous judged line (comments aside) was a `deriving` clause
-    quoted = False  # a line of the span so far has a syntax quotation `(
+    murky = False  # see lex_state: the lines before this one may hide text from the lexer
     for i, l in enumerate(lines):
         eff = None  # the line as judged, or None (nothing to judge)
         resumed = False
@@ -6253,27 +6278,36 @@ def decl_span_lines(lines, name):
                 pending = None
             elif d == 0:
                 pending = None
+        if resumed and murky and pat.match(eff):
+            raise SpanError(f"line {i + 1} declares {name} after a block comment opened on an "
+                            f"earlier line, which may be text in an escaped identifier, "
+                            f"interpolation or syntax quotation before it; cannot determine "
+                            f"whether {name} is declared there")
         if eff is not None and pat.match(eff):
             if span is not None or start is not None:
                 raise SpanError(f"{name} is declared more than once (lines "
                                 f"{(span or (start + 1,))[0]} and {i + 1})")
             start = i
-            quoted = "`(" in l
         elif start is not None and eff is not None:
             tok = eff.lstrip()
-            if "`(" in l:
-                quoted = True
-            was_clause = after_clause
-            after_clause = after_clause and tok.startswith(("--", "/-"))
-            if was_clause and tok.startswith(","):
-                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} continues a `deriving` "
-                                f"clause on a new line; cannot determine where {name} ends")
-            new_end = (DERIVING.match(tok) and DERIVING_COMMAND.match(tok) and "noncomputable" in tok) or (
+            was_clause = after_clause and not tok.startswith("--")
+            after_clause = after_clause and tok.startswith("--")
+            # After a `deriving` clause, the next line must plainly start a
+            # command: anything else (`, BEq`, `$ 0`, an argument) may
+            # continue the clause's class list.
+            if was_clause and not (DERIVING.match(tok) or COMMAND.match(" " + tok)
+                                   or AMBIGUOUS.match(" " + tok)):
+                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may continue a "
+                                f"`deriving` clause on a new line; cannot determine where "
+                                f"{name} ends")
+            dc = DERIVING.match(tok) and DERIVING_COMMAND.match(tok)
+            new_end = (dc and dc.group(1)) or (
                 resumed and not CONTINUATION.match(tok)
                 and ((eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff)))
-            if new_end and quoted:
-                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may be inside a syntax "
-                                f"quotation begun in the span; cannot determine where {name} ends")
+            if new_end and murky:
+                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may be text in an escaped "
+                                f"identifier, interpolation or syntax quotation earlier in the file; "
+                                f"cannot determine where {name} ends")
             if DERIVING.match(tok):
                 if DERIVING_COMMAND.match(tok):
                     span, start = (start + 1, i + 1), None
@@ -6297,7 +6331,7 @@ def decl_span_lines(lines, name):
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
         try:
-            depth, in_str = lex_state(l, depth, in_str)
+            depth, in_str, murky = lex_state(l, depth, in_str, murky)
         except LexUncertain:
             raise SpanError(f"line {i + 1} has a raw-string opener whose token boundary the span "
                             f"parser does not tell (see raw_opener); the scan for {name} cannot "
