@@ -289,7 +289,7 @@ def compare_tree(name, d):
     real_d = os.path.realpath(d)
     blobs = []
     for path, (mode, oid) in sorted(entries.items()):
-        f = os.path.join(d.encode(), path)
+        f = os.path.join(os.fsencode(d), path)
         if mode == "160000":
             problems.append(f"{name}: the checkout has a submodule, {path.decode(errors='replace')!r}")
         elif mode == "120000":
@@ -393,12 +393,16 @@ def check_checkout(name, d, rev, url):
     return problems
 
 
-def check(root, checkouts=True):
+def check(root, checkouts=True, tests_dir=False):
     """The list of problems (empty when every check passes). Without
     CHECKOUTS, only the manifest and lakefile are checked (the source
-    policy and pins), as before the first build, when there are none."""
+    policy and pins), as before the first build, when there are none.
+    With TESTS_DIR, the packages must be in .lake/packages, where the
+    tests read the dependencies' sources (the frontend corpus)."""
     pkgs, pkgs_dir, requires = load(root)
     problems = []
+    if tests_dir and os.path.normpath(os.path.join(root, pkgs_dir)) != os.path.normpath(os.path.join(root, ".lake", "packages")):
+        problems.append(f"the packagesDir is {pkgs_dir!r}: the tests read the dependencies from .lake/packages")
     by_name = {}
     # In a git checkout, the lockfile must be the committed one: a build
     # could otherwise have resolved a fresh manifest.
@@ -406,6 +410,9 @@ def check(root, checkouts=True):
     if rc != 0 and os.path.lexists(os.path.join(root, ".git")):
         problems.append("git cannot read this checkout (dubious ownership?), so lake-manifest.json cannot be "
                         "checked against the commit")
+    elif rc == 0 and os.path.realpath(top) != os.path.realpath(root) and os.path.lexists(os.path.join(root, ".git")):
+        problems.append(f"git takes this checkout's top level to be {top!r} (core.worktree?), so lake-manifest.json "
+                        "cannot be checked against the commit")
     elif rc == 0 and os.path.realpath(top) == os.path.realpath(root):
         entries = tree_entries(root) or {}
         ent = entries.get(b"lake-manifest.json")
@@ -459,21 +466,25 @@ def check(root, checkouts=True):
         if isinstance(cfg, str) and (os.path.isabs(cfg) or ".." in cfg.split("/")):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} leaves the checkout")
             continue
-        if not checkouts:
-            problems += rewrite_problems(name, root, url)
+        # Lake loads only NAME.lean or NAME.toml (checked before any fetch).
+        ext = lean_ext(cfg) if isinstance(cfg, str) else None
+        if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg) in ("", ".", "..") \
+                or ext not in ("", ".lean", ".toml"):
+            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a NAME.lean or NAME.toml inside the checkout")
             continue
         d = os.path.join(root, pkgs_dir, name)
+        if not checkouts:
+            # Lake fetches into an existing checkout (a restored cache)
+            # with that repository's configuration, and clones a missing
+            # one with the workspace's.
+            problems += rewrite_problems(name, d if os.path.isdir(d) else root, url)
+            continue
         if not os.path.isdir(d):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is absent (run lake build)")
             continue
         # The configuration file Lake loads: the name as given when it has
         # an extension; otherwise NAME.lean if it exists, else NAME.toml.
-        ext = lean_ext(cfg) if isinstance(cfg, str) else None
-        if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg) in ("", ".", "..") \
-                or ext not in ("", ".lean", ".toml"):
-            # Lake loads only NAME.lean or NAME.toml.
-            sel = None
-        elif ext:
+        if ext:
             sel = cfg
         else:
             # Lake falls back to NAME.toml when NAME.lean does not resolve
@@ -543,7 +554,7 @@ def main(argv):
         print("usage: dep_pins.py [--source-only] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     try:
-        problems = check(root, checkouts=not source_only)
+        problems = check(root, checkouts=not source_only, tests_dir=True)
     except Unreadable as e:
         print(f"dep-pins: {e}", file=sys.stderr)
         return 2
@@ -667,6 +678,11 @@ def selftest_cases():
         os.rename(os.path.join(root, ".lake", "packages", "Dep"), os.path.join(root, "deps", "Dep"))
         write(new, pkgs_dir=None, lake_head='packagesDir = "deps"\n')
         expect("the lakefile's packagesDir is used when the manifest has none", root, None, toml=True)
+        if tomllib is not None:
+            got = check(root, tests_dir=True)
+            ok = any("the tests read the dependencies from .lake/packages" in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the gate refuses a packagesDir the tests do not read" + ("" if ok else f" (got {got})"))
+            fails += not ok
         with open(os.path.join(root, "deps", "Dep", "A.lean"), "w") as f:
             f.write("def a := 9\n")
         expect("a change in the lakefile's packagesDir checkout fails", root, "has local changes", toml=True)
@@ -829,6 +845,12 @@ def selftest_cases():
         for c in ("", "sub/."):
             write(new, extra={"configFile": c})
             expect(f"a configFile {c!r} with no file name fails", root, "is not a NAME.lean or NAME.toml")
+        for c in ("lakefile.md", "cfgdir/"):
+            write(new, extra={"configFile": c})
+            got = check(root, checkouts=False)
+            ok = any("is not a NAME.lean or NAME.toml" in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses the configFile {c!r}" + ("" if ok else f" (got {got})"))
+            fails += not ok
         write(new, extra={"configFile": "sub/.."})
         expect("a configFile 'sub/..' fails", root, "configFile 'sub/..' leaves the checkout")
         write(new, extra={"scope": None})
@@ -951,6 +973,10 @@ def selftest_cases():
         write(new)
         g("config", "url./var/tmp/local/.insteadOf", "https://github.com/t/")
         expect("an insteadOf rewrite of the checkout's origin fails", root, "the checkout fetches from /var/tmp/local/dep")
+        got = check(root, checkouts=False)
+        ok = any("git rewrites lake-manifest.json's URL" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a rewrite in an existing checkout's configuration" + ("" if ok else f" (got {got})"))
+        fails += not ok
         g("config", "--remove-section", "url./var/tmp/local/")
         expect("the checkout passes once the rewrite is gone", root, None)
         write(new, extra={"rev": None})
@@ -1121,6 +1147,9 @@ def selftest_cases():
         with open(os.path.join(root, "lake-manifest.json"), "a") as fh:
             fh.write(" ")
         expect("in a git root, a lake-manifest.json differing from the commit fails", root, "differs from the committed one")
+        subprocess.run(["git", "-C", root, "config", "core.worktree", os.path.join(root, ".lake")], check=True, env=env)
+        expect("a git root whose core.worktree points elsewhere fails", root, "(core.worktree?)")
+        subprocess.run(["git", "-C", root, "config", "--unset", "core.worktree"], check=True, env=env)
         subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
         write(new)
         expect("the pinned checkout still passes", root, None)
@@ -1136,6 +1165,21 @@ def selftest_cases():
         got = check(odd, checkouts=False)
         ok = any("lake-manifest.json is not committed" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: in a git root whose path is not UTF-8, an uncommitted lake-manifest.json fails" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        # A clean checkout under that path compares clean.
+        oddpkg = os.path.join(odd, "p")
+        os.makedirs(oddpkg)
+        with open(os.path.join(oddpkg, "A.lean"), "w") as fh:
+            fh.write("def a := 1\n")
+        subprocess.run(["git", "-C", oddpkg, "init", "-q"], check=True, env=env)
+        subprocess.run(["git", "-C", oddpkg, "add", "A.lean"], check=True, env=env)
+        subprocess.run(["git", "-C", oddpkg, "commit", "-qm", "a"], check=True, env=env)
+        try:
+            got = compare_tree("p", oddpkg)
+        except UnicodeError as e:
+            got = [f"crash: {e}"]
+        ok = got == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a clean checkout under a path that is not UTF-8 compares clean" + ("" if ok else f" (got {got})"))
         fails += not ok
         subprocess.run(["rm", "-rf", odd], check=True)
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
