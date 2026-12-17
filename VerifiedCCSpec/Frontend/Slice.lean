@@ -977,25 +977,53 @@ def pathLayoutLE : List SubobjectStep → List SubobjectStep → Bool
   | _ :: _, [] => false
   | a :: as, b :: bs => subobjectPlace a < subobjectPlace b || (subobjectPlace a == subobjectPlace b && pathLayoutLE as bs)
 
+/-- A store's path and value. -/
+abbrev PathStore := List SubobjectStep × Expr
+
+/-- The maximal runs of stores in layout order (`pathLayoutLE`), in list
+order: a list already in layout order is one run. -/
+def storeRuns : List PathStore → List (List PathStore)
+  | [] => []
+  | a :: as => match storeRuns as with
+    | (b :: r) :: rs => if pathLayoutLE a.1 b.1 then (a :: b :: r) :: rs else [a] :: (b :: r) :: rs
+    | rs => [a] :: rs
+
+/-- Merge two runs, stably (the first run's store first among equal
+places); `n` bounds the steps, structurally, and is the runs' total
+length. -/
+def mergeStores : Nat → List PathStore → List PathStore → List PathStore
+  | 0, as, bs => as ++ bs
+  | _ + 1, [], bs => bs
+  | _ + 1, as, [] => as
+  | n + 1, a :: as, b :: bs =>
+    if pathLayoutLE a.1 b.1 then a :: mergeStores n as (b :: bs) else b :: mergeStores n (a :: as) bs
+
+/-- Merge adjacent runs. -/
+def mergeRunPairs : List (List PathStore) → List (List PathStore)
+  | a :: b :: rest => mergeStores (a.length + b.length) a b :: mergeRunPairs rest
+  | rs => rs
+
+/-- Merge the runs into one, halving their number in each pass; `n`
+bounds the passes and is the number of runs. -/
+def mergeRuns : Nat → List (List PathStore) → List PathStore
+  | _, [] => []
+  | _, [r] => r
+  | 0, rs => rs.flatten
+  | n + 1, rs => mergeRuns n (mergeRunPairs rs)
+
 /-- The stores' values in the layout order of their subobjects: the
 frontend gives the steps in initialiser-list order
 (lean-c-frontend#166), and this stably sorts the stores by their paths
-(`pathLayoutLE`, by insertion), so stores of one subobject keep their
-list order. The sorted prefix is kept reversed and each store inserted
-from its end, so a list already in layout order (one without designators)
-takes linear time: the time is that of the list and its inversions. -/
+(`pathLayoutLE`), so stores of one subobject keep their list order. It is
+a natural merge sort, structural so that `decide` evaluates it: linear
+for a list already in layout order (one without designators), and
+`O(n log n)` otherwise. -/
 def layoutStores (steps : List InitStep) : List Expr :=
-  ((steps.filterMap fun
-      | .store p v => some (p.toList, v)
-      | _ => none).foldl (fun acc a => insertStore a acc) []).reverse.map (·.2)
-where
-  /-- Insert into a reversed sorted list, before (that is, after in
-  layout order) the first store no later in layout (stable: a later store
-  of one subobject stays after an earlier one); structural, so that
-  `decide` evaluates it. -/
-  insertStore (a : List SubobjectStep × Expr) : List (List SubobjectStep × Expr) → List (List SubobjectStep × Expr)
-    | [] => [a]
-    | b :: bs => if pathLayoutLE b.1 a.1 then a :: b :: bs else b :: insertStore a bs
+  let stores := steps.filterMap fun
+    | .store p v => some (p.toList, v)
+    | _ => none
+  let rs := storeRuns stores
+  (mergeRuns rs.length rs).map (·.2)
 
 /-- The position of a store's value written in the source before the
 value of the store before it in layout order (`layoutStores`): an
@@ -1057,6 +1085,21 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
   | e :: es => Expr.namesLocal x e || Expr.listNamesLocal x es
 end
 
+/-- A read of a temporary the frontend evaluated a value into before the
+initialisation that names it (`hoistSelfReads`: a local `__initv.N`, a
+name no C identifier spells, of the value's unqualified type): the lvalue
+conversion of the temporary. `checkHoisted` refuses every such value
+that may read or modify an object, so in a unit it accepts the value read
+reads nothing, as the original in its place did; `checkInitOrder` takes
+the read for what it stands for. -/
+def Expr.hoistedRead : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local t)) q _ _) _ _) _ _ _ => t.startsWith "__initv." && !q.quals.volatile
+  | _ => false
+
+/-- A value of an initialiser that reads nothing (`Expr.readsNothing`), or
+the read of a hoisted temporary (`Expr.hoistedRead`). -/
+def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v || Expr.hoistedRead v
+
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
@@ -1081,19 +1124,20 @@ may have a side effect or read an object (`Expr.readsNothing`) and either
 
 These are the programs refused while the frontend gave layout order,
 re-expressed for list-order steps. An out-of-order list whose values read
-nothing is accepted: its values are fixed for the whole initialiser; so is
+nothing is accepted: its values are fixed for the whole initialiser (a read of a
+value the frontend hoisted counts as the value, `Expr.initPure`); so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
 position the frontend made up (offset 0) after a source one is refused
 too, as a precaution. Admitting more means the semantics adopting GCC's
 layout order (docs/COMPLETENESS.md). -/
 def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
-  if steps.toList.all (fun | .store _ v => Expr.readsNothing v | _ => true) then ok else
+  if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
       "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), GCC in layout order"
   | none =>
     match steps.toList.findSome? (fun
-        | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
+        | .store _ v => if !Expr.initPure v && Expr.namesLocal x v then some v.loc else none
         | _ => none) with
     | some pos =>
       if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
@@ -2337,22 +2381,38 @@ linkage and no symbol attribute (empty `SymbolAttrs`: `funPrunable`,
 through other such definitions, and without the string literals that
 no definition it keeps designates (`funStrs`, `globalStrs`): those of
 the removed definitions, so that an unused header helper with a literal
-does not make the unit one with string literals (`slice.string`). -/
+does not make the unit one with string literals (`slice.string`). The
+other C names of a symbol (`sharedGlobals`, `sharedFunctions`, `__asm__`
+labels) go with their symbol's entry: kept with it (with what an inline
+body among them refers to and its literals), removed with it. -/
 def prune (sys : String → Bool) (p : Program) : Program :=
-  let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++
+  -- What a function refers to, with the bodies of the other names of its
+  -- symbol (`sharedFunctions`: an inline definition's, which a call may
+  -- use, C11 6.7.4p7): they go with it.
+  let refsOf (f : FunctionDecl) : List String :=
+    funRefs f ++ (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap funRefs
+  let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap refsOf ++
     (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs
-  let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, funRefs f)) ++
+  let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
     (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, globalRefs g))
   let kept := reachable cs roots
   let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
   let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
+  -- The other names of a kept symbol, and only those: a removed entry's
+  -- would name a symbol the unit no longer has.
+  let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
+  let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
   -- The literals a kept definition designates (not computed for a unit
-  -- with none). A list: the unit is refused anyway if any is left
-  -- (`slice.string`), so the lookup's cost is that of a rejected unit.
-  let strs := if p.strings.isEmpty then [] else fs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
+  -- with none), a kept other name's inline body included. A list: the
+  -- unit is refused anyway if any is left (`slice.string`), so the
+  -- lookup's cost is that of a rejected unit.
+  let strs := if p.strings.isEmpty then [] else
+    fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
   { p with
     functions := fs
     globals := gs
+    sharedFunctions := sfs
+    sharedGlobals := sgs
     strings := p.strings.filter fun d => strs.contains d.symbol }
 
 /-- The intake of an elaborated unit whose system headers are the files of

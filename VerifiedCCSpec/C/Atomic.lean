@@ -310,6 +310,20 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
       Mem.ARmw so m (casChunk c) al p b off m₁ v m₃ d m₄ →
       AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
         (.casOk (labelOrder so) b off c.size v d be oe e) (.val (.int 1) (f₁ ++ f₂ ++ f₃).settleCall) m₄
+  /-- As `casOk`, with write-back (`__sync_val_compare_and_swap`): before
+  `desired` is stored, the object's bytes, which hold the value the
+  comparison found equal, are copied into `*expected`
+  (`Mem.CasWriteBack`, as on failure), so that `*expected` holds the
+  object's old value with its own provenance whether or not the exchange
+  happens; undefined if `*expected` is not writable. -/
+  | casOkWB {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ m₃' m₄} :
+      casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
+      ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
+      m₁.Load (casChunk c) al' pe be oe m₂ e → AtomicSame m₂ v e m₃ true →
+      m₃.CasWriteBack b off c.size be oe m₃' →
+      Mem.ARmw so m (casChunk c) al p b off m₁ v m₃' d m₄ →
+      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false true) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+        (.casOk (labelOrder so) b off c.size v d be oe e) (.val (.int 1) (f₁ ++ f₂ ++ f₃).settleCall) m₄
   /-- A compare-exchange that fails: the values differ, or a weak one
   fails spuriously, whatever the comparison gives (7.17.7.4p5). It is the
   atomic read of the object with the failure order, then the ordinary
@@ -329,12 +343,12 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   (7.17.7.4p3; a `lock cmpxchg` writes its destination whatever the
   comparison gives), so a compare-exchange on an object defined `const`
   is undefined (6.7.3p6). -/
-  | casFail {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq m₄} :
+  | casFail {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq m₄} :
       casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
       Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void → m₃.CasWriteBack b off c.size be oe m₄ →
-      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
         (.casFail (labelOrder fo) b off c.size v be oe e) (.val (.int 0) (f₁ ++ f₂ ++ f₃).settleCall) m₄
   /-- `atomic_thread_fence` (7.17.4.1): no effect with one thread; every
   order is allowed. Labelled as the other operations are (`labelOrder`:
@@ -356,7 +370,7 @@ def AtomicNodeIn (T : Target) : ExprNode → Prop
   | .atomicLoad obj _ false | .atomicStore obj _ _ false => (atomicAccessOf T obj.ty).isSome
   | .atomicExchange obj _ _ false => (atomicAccessNV T obj.ty).isSome
   | .atomicRMW op obj _ _ _ => (atomicAccessNV T obj.ty).isSome ∧ AtomicRMWOpIn T obj.ty.ty.nonAtomic op
-  | .atomicCompareExchange obj ex _ _ _ _ false false =>
+  | .atomicCompareExchange obj ex _ _ _ _ false _ =>
       ∃ c al al', atomicAccessNV T obj.ty = some (c, al) ∧ ex.ty.quals.volatile = false ∧ accessOf T ex.ty = some (c, al')
   | .atomicFence _ | .atomicSignalFence _ => True
   | _ => False
@@ -383,7 +397,8 @@ an integer type), as `RedUB.fcompoundBack` has it for the non-atomic
 operator. It applies only to conversions of the slice
 (`FltCompoundInSlice`): one outside it has no result for any value, and
 the operation is stuck, not undefined. The second is a compare-exchange
-with a failure branch whose write-back is undefined. -/
+with a failure branch whose write-back is undefined, or with write-back
+and a success branch whose copy is. -/
 inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | farithBack {o k ct tc fc obj val old ord ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k obj.ty.ty.nonAtomic ct.ty tc fc →
@@ -396,11 +411,20 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   7.17.7.4p5, or a pointer comparison may go either way) and whose
   failure's store into `*expected` is undefined (read-only storage, a
   dead object), although it may also succeed (`AtomicStep.casOk`). -/
-  | casFailBack {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq} :
+  | casFailBack {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq} :
       casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
       Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → (¬ ∃ m₄, m₃.CasWriteBack b off c.size be oe m₄) →
-      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+  /-- A compare-exchange with write-back (`AtomicStep.casOkWB`) that may
+  succeed and whose success's copy into `*expected` is undefined, although
+  it may also fail (a pointer comparison may go either way). -/
+  | casOkWBBack {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃} :
+      casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
+      ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
+      m.Load (casChunk c) al p b off m₁ v → m₁.Load (casChunk c) al' pe be oe m₂ e →
+      AtomicSame m₂ v e m₃ true → (¬ ∃ m₃', m₃.CasWriteBack b off c.size be oe m₃') →
+      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false true) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
 
 end VerifiedCC.C

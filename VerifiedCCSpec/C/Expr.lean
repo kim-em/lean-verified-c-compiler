@@ -549,12 +549,13 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .bitField e _ _ => some [e]
   -- Atomics (`AtomicStep`, `VerifiedCCSpec/C/Atomic.lean`): the object,
   -- then the value operands, unsequenced; a fence has none.
-  -- Only the value forms (`buffer = false`); GCC's generic byte-copy
+  -- Only the value forms (`buffer = false`), a compare-exchange with
+  -- write-back or not (`AtomicStep.casOkWB`); GCC's generic byte-copy
   -- forms (`buffer = true`) have no semantics yet (the slice refuses every
   -- atomic operation, `slice.atomic`).
   | .atomicLoad obj _ false => some [obj]
   | .atomicStore obj v _ false | .atomicExchange obj v _ false | .atomicRMW _ obj v _ _ => some [obj, v]
-  | .atomicCompareExchange obj ex d _ _ _ false false => some [obj, ex, d]
+  | .atomicCompareExchange obj ex d _ _ _ false _ => some [obj, ex, d]
   | .atomicFence _ | .atomicSignalFence _ => some []
   | _ => none
 
