@@ -20,12 +20,14 @@ before the side effects of its right operand (`Red.compoundRead`,
 * `g.b[g.i++]`, `g.i` zero, reads `g.b[0]` as 0 with the store pending
   (`order_postfix_old`), or as 1 once it is made, by `Red.pendFire` or
   by `Red.incDec` itself (`order_postfix_new`); the pending store is
-  lifted out of the designator to the load (`pend_lift_load`), and out
+  lifted out of the designator to the load (`pend_lift_load`), along the
+  whole path to the `+` (`pend_lift_path`), and out
   of the comma's last operand (`pend_lift_seqd`), but not out of its
   first, a call's operands or a builtin's (`pend_waits`);
 * so `a[g.b[g.i++]]++ + a[0]` and `a[g.b[(g.i = 1) - 1]]++ + a[0]` are
   undefined, in the order that reads 0 (`order_postfix_member_ub`,
-  `order_assign_member_ub`);
+  `order_assign_member_ub`), where the `+` finds the conflict
+  (`order_postfix_member_conflict_ub`);
 * `g.c += (g.i = 2, 1)` may read `g.c` before the store to `g.i`, and
   gives 1 (`order_compound_early`), so `a[g.c += (g.i = 2, 1)]++ + a[1]`
   is undefined (`order_compound_member_ub`); with a call left in the
@@ -164,6 +166,31 @@ not. -/
 theorem order_postfix_member_ub :
     Conflict (incA [rI, wI, rB] 0) (readA 0) ∧ ¬ Conflict (incA [rI, wI, rB] 1) (readA 0) := by
   unfold incA readA Conflict Touch.Same rI wI rB; decide
+
+/-- **The pending store is lifted along the whole path** to the load and
+past it (`Red.pendLift`, `liftThrough`): out of `g.b + _`'s index (its
+pointer arithmetic), `*_`, the load of `a[_]`'s index, `a[_]++`'s
+designator and the `+`, so it may still be pending when `g.b[_]` is
+read, and the read of `a[0]` and the increment of `a[k]` meet at the
+`+`. -/
+theorem pend_lift_path (k₀ k₁ : RExpr) (m : Mem) :
+    Red X (.op (.ptrAdd (rv (.intConst 0) intTy) (rv (.intConst 0) intTy) 1 false) intTy [k₀, .pend st1 k₁]) m
+      (.pend st1 (.op (.ptrAdd (rv (.intConst 0) intTy) (rv (.intConst 0) intTy) 1 false) intTy [k₀, k₁])) m ∧
+    Red X (.op (.deref (rv (.intConst 0) intTy) false) intTy [.pend st1 k₁]) m
+      (.pend st1 (.op (.deref (rv (.intConst 0) intTy) false) intTy [k₁])) m ∧
+    Red X (.op incNode intTy [.pend st1 k₁]) m (.pend st1 (.op incNode intTy [k₁])) m ∧
+    Red X (.op SemTests.plusNode intTy [.pend st1 k₁, k₀]) m (.pend st1 (.op SemTests.plusNode intTy [k₁, k₀])) m :=
+  ⟨.pendLift (i := 1) rfl rfl, .pendLift (i := 0) rfl rfl, .pendLift (i := 0) rfl rfl, .pendLift (i := 0) rfl rfl⟩
+
+/-- **...and the conflict is found** (`Step.exprConflictUB`): at the `+`,
+the increment of `a[0]` (after `g.b[0]` read 0) and the read of `a[0]`
+are unsequenced, whatever the values. -/
+theorem order_postfix_member_conflict_ub (E : EnvSpec) (log : List Event) (v₁ v₂ : Val) (c : ExprCont)
+    (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.val v₁ (incA [rI, wI, rB] 0), .val v₂ (readA 0)])
+      c k a stk m) none .wrong :=
+  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by
+    simp only [RExpr.touched]; unfold incA readA Conflict Touch.Same rI wI rB; decide⟩
 
 /-- `g.i = 1` with its operands evaluated. -/
 def asgR : RExpr := .op (.assign gI (rv (.intConst 1) intTy)) intTy [.loc (.blk 0 0) [], .val (.int 1) []]

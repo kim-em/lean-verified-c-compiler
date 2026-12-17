@@ -2075,7 +2075,9 @@ later access, the other order can make a conflict: `a[g.b[g.i++]]++ +
 a[0]`, `a[g.b[(g.i = 1) - 1]]++ + a[0]` and `a[g.c += (g.i = 2, 1)]++ +
 a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
 (`order_postfix_member_ub`, `order_assign_member_ub`,
-`order_compound_member_ub`).
+`order_compound_member_ub`): the pending store is lifted along the whole
+path to the `+` (`pend_lift_path`), where `Step.exprConflictUB` finds
+the conflict (`order_postfix_member_conflict_ub`).
 
 Not reordered (fewer orders than C17, the safe direction): the store of
 a bit-field (`Red.bfAssign` and its kin), of a volatile object
