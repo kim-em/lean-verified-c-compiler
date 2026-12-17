@@ -43,7 +43,8 @@ about*):
   modules (`--pipeline=`, module prefixes, comma-separated, except the
   data modules `--data=`), nor `E` or `C` wherever they are defined, is
   reached other than through `D` or a listed
-  check that produces no object (`--allow=`, neither `E` nor `C`), and `D` is reached; and the
+  check (`--allow=`, neither `E` nor `C`; that it produces no object is
+  for the manifest's review, not checked), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
   That the emission path's IO writes what `T` returns is not checked (a
   reference check cannot see data flow; docs/TRUST.md).

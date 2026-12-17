@@ -68,7 +68,8 @@
 # shell elsewhere. A wrapper is reported when one of its words is named
 # grep, egrep or fgrep (by path too); env with options and a string run
 # by a shell when a word contains grep; and an expanded command given any
-# `--s...` option: so some commands that run no grep are reported. Two false reports are kept, each to be exempted: a
+# `--s` option (`--s` and lowercase letters): so some commands that run
+# no grep are reported. Two false reports are kept, each to be exempted: a
 # group whose standard input is redirected after its `}` (`{ grep -q p;
 # } < f` after a pipe), and a wrapper whose operand is named grep
 # (`timeout 5 cat grep`).
@@ -129,6 +130,10 @@ function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
   if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (CL[o] ? CL[o] : FNR)) }
+# The substitutions ($(...), `...`, <(...)) open around the current frame:
+# a group or subshell does not delay a pending here-document, a
+# substitution does (Codex round 53 on PR #206).
+function nsub(   j, s) { s = 0; for (j = 1; j <= d; j++) if (T[j] == "cmd" || T[j] == "pst" || T[j] == "bt") s++; return s }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A construct read (THE SUBSET): refused unless it is in ALLOW.
@@ -405,9 +410,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
         use(three == "<<-" ? "a <<- here-document" : "a here-document")
         # One opened in a substitution while an outer one is pending is
         # read out of order: refused (Codex round 52 on PR #206).
-        if (nh > 0 && HDD[1] < d) outside("a here-document in a substitution while an outer one is pending")
+        if (nh > 0 && nsub() != HDD[1]) outside("a here-document in a substitution while an outer one is pending")
         i = hdword(line, i + (three == "<<-" ? 3 : 2))
-        nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
+        nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = nsub()
         if (toin) SIN[k] = 1
         continue
       }
@@ -425,9 +430,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
   if (t == "arith") return
   endword(); k = owner()
   if (!CONT[k]) sep("\n")
-  # Pending here-documents are read after a newline of the frame that
-  # opened them, not one inside a substitution still open (#104).
-  if (nh > 0 && d <= HDD[1]) { inhd = 1; hi = 1; HJ = 0 }
+  # Pending here-documents are read after a newline in the substitution
+  # that opened them (a group or subshell opened since included), not one
+  # inside a substitution opened since (#104).
+  if (nh > 0 && nsub() <= HDD[1]) { inhd = 1; hi = 1; HJ = 0 }
 }
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)

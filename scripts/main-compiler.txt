@@ -19,7 +19,8 @@
 #   pipeline M...       the compiler's code modules (module prefixes), which
 #                       MAIN's code may reach only through D or an allowed check;
 #   data M...           modules exempt from `pipeline` (the object's fields);
-#   allow N...          checks MAIN may run that produce no object (not E or C).
+#   allow N...          checks MAIN may run that produce no object (not E or C;
+#                       the no-object part is this file's review, not checked).
 # Changes need human review, like the statements themselves.
 compiler VerifiedCC.Compile.compileObj
 entry VerifiedCC.Compile.compileUnit

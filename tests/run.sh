@@ -2039,8 +2039,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "37 38 39 40 58 59 60 " ] && pass "#84, #104: a wrapper, a command named by an expansion, sh -c and env with options, path-qualified or not, and env -S are reported as unsupported" \
-  || fail "#84, #104: the lint reports unsupported at lines '$got', not '37 38 39 40 58 59 60 '"
+[ "$got" = "37 38 39 40 58 59 60 70 " ] && pass "#84, #104: a wrapper, a command named by an expansion, sh -c and env with options, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '37 38 39 40 58 59 60 70 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -2112,6 +2112,8 @@ if plt=$(mktemp -d); then
   outside_cannot fd3.sh 'a 3< redirection'; outside_cannot time.sh time
   printf 'cat <<A "$(cat <<B\nb\nB\n)"\na\nA\n' > "$plt/nesthd.sh"
   outside_cannot nesthd.sh 'a here-document in a substitution while an outer one is pending'
+  printf '{ cat <<A; } | cat < <(cat <<B\nb\nB\n)\na\nA\n' > "$plt/nesthd2.sh"
+  outside_cannot nesthd2.sh 'a here-document in a substitution while an outer one is pending'
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
