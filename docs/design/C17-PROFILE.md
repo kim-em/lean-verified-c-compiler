@@ -1539,7 +1539,8 @@ as today. C17 makes that value wholly indeterminate (C-SEMANTICS,
 *Known imprecisions*: "Bit-field accesses are value-level about
 indeterminacy"), so keeping the known byte would drop an outcome C17
 allows with no named entry covering it; a precise bit-field read is a
-later narrowing, with its own justification. Where 6.3.2.1p2 applies (an automatic
+later narrowing PR under the series retirement rule (section 9), with
+its own C17 citation (coordinator, 2026-12-17). Where 6.3.2.1p2 applies (an automatic
 object that could have been declared `register` and whose address is
 never taken), the lvalue conversion itself is undefined, so the read is
 to be checked there, not at a later use (a read that is only copied or
