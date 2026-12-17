@@ -314,7 +314,8 @@ type is `char[N]`, 6.4.5p6), so they are the `BlockKind` constructor
 `mergeable` (coordinator ruling on Q2; strings PR-A introduces it). It
 is for string literals, which have static storage wherever they appear
 (6.4.5p6), and for file-scope compound literals only: a block-scope
-compound literal is initialised again at each evaluation (6.5.2.5p16),
+compound literal is initialised again at each evaluation (6.5.2.5p5,
+p6, and p15's example),
 so two that agreed when placed can come to differ. A block-scope `const` compound literal is an
 `object true` block made read-only by `ConstAt` (this narrows Q2's
 ruling to file scope; coordinator accepted, with a *Known imprecisions*
@@ -344,8 +345,10 @@ subobject (each union member an alternative), recursively, so an
 intermediate aggregate (`a[1]` of type `struct Inner` in `struct Outer
 { struct Inner a[2]; }`) is a witness for an aggregate access. -/
 inductive Sub (O : ObjType) (n : Nat) : Nat → QualType → Quals → Prop
-/-- `Leaf O n j o t q`: byte `j` of an object of type `O.type` and size
-`n` lies in its subobject of type `t` at offset `o`, whose qualifiers,
+/-- `Leaf O n j k o t q`: bit `k` of byte `j` of an object of type
+`O.type` and size `n` lies in its subobject of type `t` at offset `o`
+(the witness carries its bit coverage, so two bit-fields sharing a
+byte are told apart), whose qualifiers,
 with those of every structure, union and array enclosing it, are `q`, and
 that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
 holding its bits), or, per bit, the padding of the innermost structure
@@ -359,7 +362,7 @@ that fit in `n`; a flexible array member's bytes inside the structure's
 size are also padding of the structure (`PadAt.fam`, 6.7.2.1p18), so
 they keep a padding leaf, with the structure's inherited qualifiers,
 beside the element leaves. -/
-inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → QualType → Quals → Prop
+inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → Nat → QualType → Quals → Prop
 ```
 
 The attributes are what holds **of every leaf covering a bit** (the
@@ -372,10 +375,9 @@ and is undefined, 6.7.3p6), and volatility of an access on the bits it
 reads or writes:
 
 ```lean
--- `LeafBit O n j k o t q`: bit `k` of byte `j` lies in leaf `(o, t, q)` (from `Leaf`)
-def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, LeafBit O n j k o t q → q.const
-def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, LeafBit O n j k o t q → q.volatile
-def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ o t q, Leaf O n j o t q → ∃ b s a, t.ty = .atomic b s a
+def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, Leaf O n j k o t q → q.const
+def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, Leaf O n j k o t q → q.volatile
+def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ k o t q, Leaf O n j k o t q → ∃ b s a, t.ty = .atomic b s a
 /-- A memory location (3.14) of the object, as its designation (the
 path of members and indices) and the bits it covers in each byte: a
 scalar leaf, an atomic object as a whole (aggregates included, a model
@@ -444,7 +446,9 @@ other than the one last stored) waits for a further rule (section 8):
   it of the whole atomic operand on failure too, as today; an aggregate
   compare-exchange (section 7) also asks it of `*expected` on failure
   (an ISO-form success with a read-only `*expected` stays defined, more
-  defined than C17, 7.1.4p1, named), the scalar rule as on main. Initialisation is not modification (6.7.9):
+  defined than C17, 7.1.4p1, named), the scalar rule as on main. For
+  `WritableAt`, initialisation is not modification (6.7.9; its stores
+  still count for rules that track modifications, such as `restrict`):
   the initialisation writes (`Initialise`/`InitAgg`, `Red.litZero*`,
   `Red.litString`, `Red.litStartAgg`, `Step.initAgg`'s prefill, the
   bit-field initialisation rules) ask no `WritableAt` and keep writing
@@ -461,7 +465,7 @@ other than the one last stored) waits for a further rule (section 8):
   for linking. The startup bridge's premise (`StartBlock.writable`,
   which proves a symbol writable from `.object true`, now also the kind
   of `static const int x = 1` and `__func__`) is restated per byte: a
-  byte where `WritableAt` holds lies in a writable target section.
+  byte with some writable bit lies in a writable target section.
   **const-members**: `struct { const int k; int x; } s; s.x = 1` is
   defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so #222's refusal
   of `const` members can be lifted by a later intake PR, once
@@ -613,11 +617,6 @@ spike keeps its own, and its proofs are untouched. A new module
 `VerifiedCCSpec/C/Bytes.lean` defines:
 
 ```lean
-/-- The identity of an indeterminate byte: the event that made it and the
-byte's index. A copy of the byte's representation (`memcpy`, a
-compare-exchange's write-back) keeps it, so the copy holds the same
-unknown bits; a store of an indeterminate value gets a fresh one,
-except for bits whose value #267's oracle keeps (rule 4). -/
 /-- Where an identity comes from, by what today's semantics does with
 those bits: `indet`, bits today keeps indeterminate (allocation, and a
 value store or copy of an indeterminate value, `Mem.Decode.indet` and
@@ -634,6 +633,11 @@ inductive UndefSrc where
   | fill (n : Nat)
   deriving DecidableEq, Repr
 
+/-- The identity of an indeterminate byte: the event that made it and the
+byte's index. A copy of the byte's representation (`memcpy`, a
+compare-exchange's write-back) keeps it, so the copy holds the same
+unknown bits; a store of an indeterminate value gets a fresh one,
+except for bits whose value #267's oracle keeps (rule 4). -/
 structure UndefId where
   src : UndefSrc
   idx : Nat
@@ -913,7 +917,10 @@ the split). After PR 4, with typed blocks and `ReprSame`:
 - **Volatile atomic aggregates** have no step: the exclusion is a
   shared, state-dependent coverage check that gates every success and
   failure path, judged by the operand lvalue's qualifier (main's
-  policy) and, new in PR 5, by the object reached (`VolatileAt`; c17-8);
+  policy) and, new in PR 5, by the object reached: its known
+  designation first, as in section 4.3 (a cast-away `u.v` beside a
+  non-volatile `u.n` is excluded), `VolatileAt` only when it is lost
+  (c17-8);
   main's `expected` check stays. They
   are outside the semantics, not `Step.atomicVolUB`'s `wrong`: PR 5's
   atomic rules produce no aggregate volatile events, whatever event
@@ -974,7 +981,8 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   tells overlapping members apart (a member path, or an index into the
   layout witnesses), mapped to its extent and type by a layout relation
   in `Layout.lean` shared with `Leaf`. With it, an access's attributes
-  become those of the designated leaf, which removes section 4.3's
+  become those of the designated subobject (an aggregate's through its
+  `Sub` witness and the leaves beneath it), which removes section 4.3's
   every-leaf cases with a member designation. A byte copy or write
   over a whole object stays defined, more defined than C17 (6.7.3p6,
   7.24.2.1), named: a union's until the semantics records the member it
@@ -1060,6 +1068,8 @@ code (coordinator, 2026-12-17); sections 3 to 8 fix the design. One line
 each:
 
 **Deferred to PR 3**:
+- the startup bridge's writability premise: a byte with a nonempty
+  admitted write mask (some writable bit) is placed writable;
 - the prefill's partly covered bit-field bytes and re-entry details;
 - the contract lift's exact view of main's block fields (kind, volatile
   ranges from every linked declaration, TLS template ranges);
@@ -1110,7 +1120,8 @@ each:
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
   bytes, `ReprSame` and the write-back's copy relation
-  tested directly, #267's foreign-first read);
+  tested directly, #267's foreign-first read if the merged #267
+  baseline has that rule);
 - when a dead, never-placed block's address used by `ReprSame` becomes
   fixed, consistent with `Mem.Consistent`;
 - mask-preserving `Decode` and `encode`, and fresh identities at every

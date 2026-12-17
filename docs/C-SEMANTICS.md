@@ -10457,7 +10457,7 @@ checked for compatibility (*Type compatibility*).
   section 4.2) covers string literals and file-scope `const` compound
   literals, which are initialised once before the program starts. A
   block-scope literal is initialised again each time its expression is
-  evaluated (6.5.2.5p16), so two that agreed when placed can come to
+  evaluated (6.5.2.5p5, p6, and p15's example), so two that agreed when placed can come to
   differ after their shared address was observed, and the semantics
   would need the merged blocks to stay byte-compatible for their shared
   lifetime. It keeps them distinct, which is more defined than C. <a id="c17-88"></a>*More defined than C17 (6.5.2.5p7): forbids* merging block-scope `const` compound literals with equal values or overlapping representations.
@@ -11398,8 +11398,9 @@ checked for compatibility (*Type compatibility*).
   those whose source bytes are known (`u` with only its low byte 42,
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. PR 4's
-  per-bit determinacy keeps this, and a later narrowing PR can give both
-  precisely (docs/design/C17-PROFILE.md, section 6).
+  per-bit determinacy keeps this, and a later narrowing PR can make a
+  read or store case precise only where each outcome it drops is one
+  C17 excludes (docs/design/C17-PROFILE.md, section 6).
 * **Variable length arrays** (*Variable length arrays and `alloca`*)
   are more defined than C17 in these places. An array type with a
   variable length is compatible with any array type of compatible
