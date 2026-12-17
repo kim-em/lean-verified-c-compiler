@@ -82,8 +82,11 @@ section-name table, a symbol table with a local and two global symbols.
   (another object's `PT_TLS`: `.tdata` a section of the view, `.tbss`
   and the thread-local symbols left out), `tls_two`, `tls_filesz`,
   `tls_align`, `tls_mapped`, `tls_inside`, `tls_meets` (each malformed
-  case refused, naming its header) and `tls_tbss_relocs` (a `.tbss` is
-  no memory for the dynamic relocations).
+  case refused, naming its header), `tls_sym_value` (no symbol of the
+  view labels the initialization image; GNU ld's `__start_S`/`__stop_S`
+  bounds left out), `tls_sections` (a thread-local section's type,
+  permissions and overlaps) and `tls_tbss_relocs` (a `.tbss` is no
+  memory for the dynamic relocations).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -2089,7 +2092,7 @@ theorem tls_meets : True := by
   run_tac (expectEq (tlsOnlyErr tlsEhdrF)
     (some (.badSegment 2 "PT_TLS: its initialization image's file bytes [0x10, 0x18) meet the file header or a header table")))
   run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".alias", type := 1, offset := 0x204, size := 4 }] })
-    (some (.badSection 8 "section .alias's file bytes meet PT_TLS's initialization image's [0x200, 0x208)")))
+    (some (.badSection 8 "section .alias's file bytes meet PT_TLS's initialization image at file offsets [0x200, 0x208)")))
   run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x500000, offset := 0x204, filesz := 4, memsz := 4 }])))
     (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
   run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e553, vaddr := 0x401204, offset := 0x900, filesz := 4, memsz := 4 }])))
@@ -2099,7 +2102,7 @@ theorem tls_meets : True := by
   run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x401204, offset := 0x204, filesz := 0, memsz := 0 }]))) none
   -- An allocated `SHT_NULL` entry with contents is no exception.
   run_tac (expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".null", type := 0, flags := 2, addr := 0x500000, offset := 0x204, size := 4 }] })
-    (some (.badSection 8 "section .null's file bytes meet PT_TLS's initialization image's [0x200, 0x208)")))
+    (some (.badSection 8 "section .null's file bytes meet PT_TLS's initialization image at file offsets [0x200, 0x208)")))
   -- A second loadable segment mapping its file bytes at another address
   -- (where the interpreter's name, read by address, could be).
   run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 1, flags := 4, vaddr := 0x500200, offset := 0x200, filesz := 8, memsz := 8 }])))
@@ -2164,8 +2167,10 @@ theorem tls_sections : True := by
   run_tac expectEq (tlsErr (let f := tlsF { tlsSeg with memsz := 20 }; { f with sections := f.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x401210, size := 4 }] })) none
   trivial
 
-/-- A `.tbss` is no memory of the image: a dynamic relocation's field in
-it is in no writable section (`File.dynRelocErrors`), and a bias
+/-- A `.tbss` is no memory of the image: a dynamic relocation's field
+whose only candidate writable section is a `.tbss` is in none
+(`File.dynRelocErrors`; one also in a section ld places at `.tbss`'s
+addresses, such as `.init_array`, is that section's), and a bias
 relocation's field in `.dynbss`, whose addresses `.tbss` shares, is not
 in a `@nobits` section. -/
 theorem tls_tbss_relocs : True := by

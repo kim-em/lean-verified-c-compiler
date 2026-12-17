@@ -15612,7 +15612,7 @@ MUTATIONS += [
          hunks=[('s.type != STT_FILE && s.type != STT_TLS', 's.type != STT_FILE')],
          test=(ELFTESTS, "tls_ok")),
     dict(id="elf-tbss-dynfield",
-         what="File.dynRelocErrors: a dynamic relocation's field may lie in a .tbss",
+         what="File.dynRelocErrors: a .tbss can be the writable section a dynamic relocation's field lies in",
          file=ELF,
          hunks=[('r.offset + n ≤ s.addr + s.size && !s.tbss) do', 'r.offset + n ≤ s.addr + s.size) do')],
          test=(ELFTESTS, "tls_tbss_relocs")),

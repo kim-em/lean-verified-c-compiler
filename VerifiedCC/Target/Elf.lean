@@ -636,10 +636,12 @@ variable (f : File)
 
 def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 
-/-- The checks of a static non-PIC executable's segments: a program-header
-table Linux loads (one to 73 entries, counted by `e_phnum` itself, not
-`PN_XNUM`), no interpreter, no dynamic section (another object's TLS
-segment: `tlsErrors`), loadable segments in ascending `p_vaddr` order and disjoint at page granularity. -/
+/-- The program-header and loadable-segment checks common to every
+executable this reader accepts: a program-header table Linux loads (one
+to 73 entries, counted by `e_phnum` itself, not `PN_XNUM`), loadable
+segments in ascending `p_vaddr` order, disjoint at page granularity,
+and writable if they have a zero-filled tail. An interpreter and a dynamic section are `dynamicErrors`', a `PT_TLS`
+`tlsErrors`'. -/
 def staticErrors : R Unit := do
   -- Linux reads the program-header table into one buffer: it refuses an
   -- empty table, and one of more than 64 KiB or of more than the page
@@ -883,19 +885,23 @@ def loaderMeta : List (Nat × Nat) := f.loaderMetaWith fun g => g.vaddr + g.mems
 Our units have no thread-local objects: lean-cc refuses, at intake
 (`slice.global`), every thread-local definition it retains and every
 reference that needs a thread-local symbol, after elaboration and
-pruning (`sizeof own` needs none; an unreferenced `static
-_Thread_local` definition in a system header, like a header helper
-that alone refers to one, is pruned; an unused `extern _Thread_local`
+pruning (`sizeof own` needs none; a `static _Thread_local`
+definition in a system header with no symbol attribute (no `used`,
+`section`, ...), like such a header helper that alone refers to one,
+is pruned unless a retained definition reaches it, `Slice.prune`; an unused `extern _Thread_local`
 declaration, which needs no object, passes; TLS in our units is
 milestone 9). Another
 object of the link may have them, and a Lake executable always does
 (the Lean runtime's), so the file has a `PT_TLS` segment and its
 thread-local sections (gABI, *Thread-Local Storage*; docs/TRUST.md,
-*Foreign thread-local storage*): its initialization image `.tdata`
-and its zero-filled tail `.tbss`, either of which may be absent or
-empty. The kernel ignores `PT_TLS`. The dynamic loader reads it to lay
+*Foreign thread-local storage*): its initialization image, which
+holds the `.tdata` sections, and its zero-filled tail, which holds
+the `.tbss` ones, each possibly with padding, and either of which may
+be absent or empty. The kernel ignores `PT_TLS`. The dynamic loader reads it to lay
 out the main thread's TLS block, which it allocates outside the image, as
-it allocates the thread control block of every process, and copies the
+glibc's loader allocates the thread control block of every hosted
+process (the driver's freestanding startup sets up neither,
+docs/DRIVER.md), and copies the
 initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
 the image's memory there and writing nothing in the image (trusted).
 A later thread's block would be the thread library's (possibly in
@@ -905,10 +911,13 @@ start that can affect the units (a successful `pthread_create`, or a
 foreign component's own thread) is to be announced in the first
 response it can affect, possibly a call into the units before
 `pthread_create` returns, as the bad operation `EnvOp.threadStart`,
-which the target's `Open.Ops` has no rule for; a failed
-`pthread_create` starts no thread, and a foreign thread that affects
-no response need not be announced (docs/C-SEMANTICS.md,
-*Restrictions*, 16). So `PT_TLS` maps nothing: the initialization image is bytes
+which the target's `Open.Ops` has no rule for (and a thread-creating
+function's contract is to require the announcement in its success
+responses); a failed `pthread_create` starts no thread, and a foreign
+thread with no observable activity that can affect a response to the
+units or their termination (no I/O, volatile access, write to memory
+they can see, or call into them, directly or indirectly) need not be
+announced (docs/C-SEMANTICS.md, *Restrictions*, 16). So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
 memory of the image and is left out: its link addresses, which `ld`
@@ -944,12 +953,14 @@ each refusal names its program or section header, or its symbol):
   are not listed: in GNU ld's layout they are ordinary sections, which
   the image must not meet, and what the startup reads there is the
   environment's, docs/TRUST.md, *The dynamic loader*), no nonempty
-  allocated section that is not thread-local, and no program header's bytes but those of a
-  `PT_NULL`, a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO` (a note,
-  `PT_GNU_PROPERTY`, `PT_DYNAMIC`, ...); by file offset, not the file
-  header, the program-header or section-header table, another section's
-  contents (allocated or not, an allocated `SHT_NULL` entry included)
-  or such a program header's;
+  allocated section that is not thread-local, and no range a program
+  header describes (its `p_vaddr` or `p_offset` and `p_filesz`) but
+  those of a `PT_NULL`, a loadable one, `PT_GNU_STACK`, `PT_GNU_RELRO`
+  or `PT_TLS` itself (so not a note's payload, `PT_GNU_PROPERTY`'s or
+  `PT_DYNAMIC`'s); by file offset, not the file header, the
+  program-header or section-header table (whose entries include
+  `PT_TLS`'s own), another section's contents (allocated or not, an
+  allocated `SHT_NULL` entry included) or such a described range;
 * every thread-local section (`SHF_TLS`) allocated, data
   (`SHT_PROGBITS` or `SHT_NOBITS`, which `parse` checks before reading
   any section as a table by its type; not executable) and inside
@@ -1105,7 +1116,7 @@ def tlsErrors : R Unit := do
           throw (.badSegment l.index s!"loadable segment {l.index} maps PT_TLS's initialization image's file bytes [{hex fo}, {hex fe}) at another address")
       for s in f.sections do
         if !s.tls && !s.nobits && (s.type != 0 || s.alloc) && meets s.offset s.size then
-          throw (.badSection s.index s!"section {s.name}'s file bytes meet PT_TLS's initialization image's [{hex fo}, {hex fe})")
+          throw (.badSection s.index s!"section {s.name}'s file bytes meet PT_TLS's initialization image at file offsets [{hex fo}, {hex fe})")
       for h in f.segments do
         if ![0, PT_LOAD, PT_TLS, PT_GNU_STACK, PT_GNU_RELRO].contains h.type &&
             (meets h.offset h.filesz || (h.filesz > 0 && h.vaddr < mid && lo < h.vaddr + h.filesz)) then

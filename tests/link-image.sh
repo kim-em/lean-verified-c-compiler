@@ -716,13 +716,16 @@ if ! { ishex "$tcv" && ishex "$tlv" && ishex "$tda" && ishex "$tdz"; }; then
 else
 if ! ishex "$tpv" || [ "$tpz" != 8 ] || [ "$trs" -ne 0 ]; then
   fail "the foreign-TLS PIE's tls_ptr is not an eight-byte STT_TLS ($tpv, $tpz)"
-elif awk -v a=$(( 16#${tlv#0x} + 16#$tpv )) '$3 == "R_X86_64_RELATIVE" && strtonum("0x" $1) == a { f = 1 } END { exit !f }' "$out/tls.r"; then
+elif awk -v a="$(printf '%016x' $(( 16#${tlv#0x} + 16#$tpv )))" '$1 == a && $3 == "R_X86_64_RELATIVE" { f = 1 } END { exit !f }' "$out/tls.r"; then
   pass "the loader relocates tls_ptr's template word (R_X86_64_RELATIVE at p_vaddr + st_value)"
 else fail "no R_X86_64_RELATIVE at tls_ptr's template word ($tlv + $tpv)"; fi
 tco=$(( 16#${tlv#0x} + 16#$tcv - 16#$tda ))
 # The scan of the dynamic relocations' fields (readelf -D: the tables the
 # dynamic section names, not the retained ones) must itself succeed
 # (status 0: none meets the byte's word; 1: one does; else it failed).
+# It takes every field as eight bytes, which holds for this fixture's
+# relocations; an R_X86_64_COPY, whose field is its symbol's size, fails
+# the scan.
 python3 -I -c '
 import re, sys
 a = int(sys.argv[1])
@@ -730,6 +733,8 @@ seen = 0
 for line in open(sys.argv[2]):
     m = re.match(r"([0-9a-f]{16})\s+[0-9a-f]{16}\s+R_X86_64_", line)
     if m:
+        if "R_X86_64_COPY" in line:
+            sys.exit(3)
         seen += 1
         o = int(m.group(1), 16)
         if o < a + 4 and a < o + 8:

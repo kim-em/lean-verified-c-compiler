@@ -489,10 +489,11 @@ otherwise `lean-cc` fails listing every problem:
   readable, not executable, loadable segment maps (in no other
   loadable segment's declared file range), sharing no address with an
   allocated section that is not thread-local or the loader's
-  relocation-time metadata (the ranges `loaderMetaWith` lists), and no
-  address or file byte with a program header other than a `PT_NULL`,
-  `PT_LOAD`, `PT_GNU_STACK` or `PT_GNU_RELRO`, and no file byte with
-  another section's contents or the file's headers; every thread-local section data inside `PT_TLS`, none
+  relocation-time metadata (the ranges `loaderMetaWith` lists), no
+  address or file byte with the range a program header describes, but
+  for a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK`, `PT_GNU_RELRO` or the
+  `PT_TLS` itself, and no file byte with another section's contents,
+  the file header or a header table; every thread-local section data inside `PT_TLS`, none
   without one; and no symbol of the view, and no piece of our units, in
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS

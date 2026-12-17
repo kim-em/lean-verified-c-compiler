@@ -5255,7 +5255,7 @@ The reader's rules for another object's `PT_TLS` (`Elf.File.tlsErrors`),
 the `.tbss` it leaves out of the loader's view and of the address
 lookups, the thread-local symbols it leaves out (`File.definedSymbols`),
 and the check's refusal of an anchor in a thread-local section
-(`ImageCheck.place`). Killed by `Target/ElfTests.lean` (`tls_*`) and
+(`ImageCheck.place`). Killed by `Target/ElfTests.lean` (`tls_*`, `dso_handle_size`) and
 `Target/ImageTests.lean` (`place_tls`); tests/link-image.sh links gcc's
 `tests/link-image/tls.c` with addr-data's units, as a PIE and not, and
 checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
@@ -5300,7 +5300,7 @@ changes, a test of the rules' precedence.
 | `elf-tbss-overlap` | Elf | File.sectionOverlapErrors: a .tbss counts as taking its addresses, so the section ld places there overlaps it | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
 | `elf-tbss-image` | Elf | File.rawSections: a .tbss is a section of the loader's view | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
 | `elf-tls-symbols` | Elf | File.definedSymbols: a thread-local symbol's value (a TLS offset) is taken as an address | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
-| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a dynamic relocation's field may lie in a .tbss | ElfTests `tls_tbss_relocs` | not measured |
+| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a .tbss can be the writable section a dynamic relocation's field lies in | ElfTests `tls_tbss_relocs` | not measured |
 | `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
 | `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | not measured |
 | `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | not measured |

@@ -1757,9 +1757,10 @@ at its link addresses, together with the reader's PIE rules
 Our units have no thread-local storage: lean-cc refuses, at intake
 (`slice.global`), every thread-local definition it retains and every
 reference that needs a thread-local symbol, after elaboration and
-pruning (`sizeof own` needs none; an unreferenced `static
-_Thread_local` definition in a system header, like a header helper
-that alone refers to one, is pruned; an unused `extern _Thread_local`
+pruning (`sizeof own` needs none; a `static _Thread_local`
+definition in a system header with no symbol attribute (no `used`,
+`section`, ...), like such a header helper that alone refers to one,
+is pruned unless a retained definition reaches it, `Slice.prune`; an unused `extern _Thread_local`
 declaration, which needs no object, passes; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
 image has a `PT_TLS` segment and thread-local sections: `.tdata` within
@@ -1792,10 +1793,12 @@ whether it passes:
   `DT_INIT_ARRAY`'s, are not listed: in GNU ld's layout they are
   ordinary sections, and what the startup reads there is the
   environment's, *The dynamic loader* above), no nonempty allocated
-  section that is not thread-local, and no program header's bytes but those of a `PT_NULL`,
-  a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO`; by file offset, not
-  the file header, the program- or section-header table, another
-  section's contents or such a program header's;
+  section that is not thread-local, and no range a program header
+  describes (by `p_vaddr` or `p_offset`, `p_filesz` bytes) but those of
+  a `PT_NULL`, a loadable one, `PT_GNU_STACK`, `PT_GNU_RELRO` or
+  `PT_TLS` itself (so not a note's payload); by file offset, not the file
+  header, the program- or section-header table, another section's
+  contents or such a described range;
 - every thread-local section allocated, `SHT_PROGBITS` or `SHT_NOBITS`
   and not executable, inside `PT_TLS` (a `.tdata` within the image at
   the file offset `PT_TLS` maps to its address, a `.tbss` within the
@@ -1829,7 +1832,8 @@ its contents. Trusted, beyond the cases above:
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
 - **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
   the main thread, which it allocates outside the image (as it allocates
-  the thread control block of every process, `PT_TLS` or not), the block
+  the thread control block of every hosted process, `PT_TLS` or not; the
+  driver's freestanding startup sets up neither, docs/DRIVER.md), the block
   placed congruent to `p_vaddr` modulo `p_align` (`l_tls_firstbyte_offset`),
   so a thread-local section's alignment, met at its link address, is met
   in every copy; before
@@ -1845,11 +1849,14 @@ its contents. Trusted, beyond the cases above:
   foreign component's own thread) is to be announced in the first
   response it can affect, possibly a call into the units before
   `pthread_create` returns, as the bad operation `EnvOp.threadStart`
-  (`EnvBadOps`), which the target's `Open.Ops` has no rule for; a
-  failed `pthread_create` starts no thread, and a foreign thread that
-  affects no response, such as a private worker using only its own
-  thread-local storage, need not be announced (docs/C-SEMANTICS.md,
-  *Restrictions*, 16). `%fs` and the TLS blocks are the
+  (`EnvBadOps`), which the target's `Open.Ops` has no rule for (and the
+  contract of a thread-creating function such as `thrd_create` or
+  `pthread_create` is to require the announcement in its success
+  responses); a failed `pthread_create` starts no thread, and a foreign
+  thread with no observable activity that can affect a response to the
+  units or their termination (no I/O, volatile access, write to memory
+  they can see, or call into them, directly or indirectly) need not be
+  announced (docs/C-SEMANTICS.md, *Restrictions*, 16). `%fs` and the TLS blocks are the
   environment's: our units have no thread-local symbol reference and
   no compiler-generated TLS access; an access of ours through a pointer
   foreign code supplies (`&x` of its own `_Thread_local int x`, which
