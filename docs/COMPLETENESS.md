@@ -104,13 +104,12 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an inline (phased) pointer compare-exchange whose saved
-  `*expected` pointee or atomic-entry pointee dies after its expected read
-  and before its comparison
+  `*expected` pointee or atomic-entry pointee is dead at its comparison
   (N6); any step while an `asm` frame is pending (a frame suspended
   below a callback included), or an `asm` entry, while another thread is
   live, the step that makes a second thread live under such a frame
   included, and with one thread live an `asm` write-only memory operand over
-  atomic storage (N7). The static part of N7, an `asm` memory operand of
+  a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension;
