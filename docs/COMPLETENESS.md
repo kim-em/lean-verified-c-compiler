@@ -88,11 +88,16 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   bytes (N5). N3 and N5 constrain object accesses: a lock-free query
   accesses no object and is exempt. The type-based refusals apply to
   the unit's objects, casts, accesses and defined functions, not to the
-  prototypes of `<stdatomic.h>`. The execution-level parts of N2, N3 and N4 (an atomic operation
-  on a union with a `volatile` member defined in another unit, mixed-size or
-  overlapping accesses to atomic storage while another thread is live,
-  in-place reallocation and unmapping of atomic storage) are not intake
-  checks: they are hypotheses of the C17 corollary.
+  prototypes of `<stdatomic.h>`. The execution-level parts are not intake
+  checks but hypotheses of the C17 corollary, each as 1.4 states it: an
+  atomic operation on a union object with a `volatile` member defined in
+  another unit (N2); an atomic access overlapping an atomic history of
+  another span, whatever the live threads (N3); a non-atomic access to
+  atomic storage while another thread is live (N3); an in-place
+  `realloc` of a block with an atomic history, whatever the live threads
+  (N4); an unmapping of atomic storage while another thread is live
+  (N4); and a pointer compare-exchange whose saved `*expected` pointee
+  dies between its phases (N6).
 * unit references to `pthread_*`: any identifier beginning with
   `pthread_` that a unit calls, takes the address of or otherwise
   references, whether POSIX.1-2017 defines it or it is a GNU extension
