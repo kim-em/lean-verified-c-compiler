@@ -1,0 +1,471 @@
+# The choice oracle: C17's freedom and lvcc's choices
+
+Status: **design; implements decisions 72(d) and 72(e) (the choice oracle
+and placement pinning) and 70(b) (the per-unit edition). Section 6's
+change to `VerifiedCCSpec/Correctness.lean` is a change of statement text
+and waits for Kim's review.**
+
+## 1. The problem
+
+C17 leaves some behaviour unspecified (3.4.4: "two or more possibilities
+… with no further requirements on which is chosen in any instance"). The
+C semantics (docs/C-SEMANTICS.md) handles that freedom in one of two
+ways:
+
+* it keeps the freedom as nondeterminism, as for the evaluation orders of
+  #229 (`Red.defer`, `Red.compoundRead`); or
+* it fixes one possibility, usually GCC's, as for the volatile
+  read-modify-write order (decision 26).
+
+Where it fixes one, the choice is recorded in prose and in a rule's
+premises. It has no name, so a reader cannot tell lvcc's choices from
+C17's requirements. A later widening to C17's full behaviour set would
+also have to find the choices first.
+
+Decision 72(b) gives each choice a name. The one semantics is
+parametrised by a choice record σ:
+
+* `Allowed std σ` says that σ stays within the freedom that edition
+  `std` allows;
+* lvcc implements the semantics at one record, `σ_gcc`;
+* "some allowed σ" is C17's behaviour set.
+
+Decision 72(d) adopts this now and keeps the theorems at σ_gcc. Their
+widening to every allowed σ is a later milestone (section 9).
+
+## 2. What σ is, and what it is not
+
+σ covers **unspecified behaviour** only: the choices C17 leaves to every
+execution, with no documentation required. The other kinds of freedom
+already have a home and stay there.
+
+| Freedom | C17 | Where it lives |
+|---|---|---|
+| unspecified behaviour | 3.4.4 | **σ** (`C.Choice`) |
+| implementation-defined behaviour: sizes, layouts, representations, the integer–pointer mapping | 3.4.1 | the C-level `Target` the frontend elaborates for, and the ABI facts it records |
+| implementation choices GCC makes selectable by flags: effective types, `restrict`, contraction, loop termination, signed overflow, and now the edition | 3.4.1, 6.5p7, 6.7.3.1, 6.5p8, 6.8.5p6 | the per-unit `C.Profile` (decision 51; `Profile.std` added by decision 70(b)) |
+| undefined behaviour | 3.4.3 | the rules (`RedUB`, `Step.*UB`), each citing its clause; edition-gated UB reads `std` (section 4) |
+| the environment's results (library calls, the top-level caller) | 7, 5.1.2.2 | `C.EnvSpec` and its contracts |
+| TS 6010's ambiguous provenance | TS 6010 | `Mem.ambChoice`: TS 6010 resolves it by the program's next use, not by the implementation |
+
+The table holds two rules:
+
+* σ never decides whether something is undefined;
+* undefined behaviour never depends on σ, except through the outcome σ
+  chose. For example, an access that is misaligned under the chosen
+  placement is undefined.
+
+**Places where the semantics is more defined than C17** are not σ fields
+either. Examples are 6.3.2.1p2's uninitialised automatic objects, an
+unnamed bit-field read as zero, and a character access to an
+indeterminate byte. Defining what C17 leaves undefined only restricts
+the compiler, and S(σ) refines C17 there for every σ. The widening's
+S_std states those cases as undefined (section 9). Until then they stay
+where they are recorded today: in the rules' documentation and in
+docs/C-SEMANTICS.md, *Known imprecisions*.
+
+## 3. The choice record σ (`C.Choice`)
+
+Each field is a choice point where C17 allows several outcomes. For
+every field the docstring:
+
+* cites the clause whose freedom it resolves;
+* names every outcome that clause allows;
+* names the rules that consult it;
+* says what σ_gcc picks.
+
+The fields below come from a survey of today's semantics: every place
+docs/C-SEMANTICS.md calls a choice unspecified or a model choice within
+C17's freedom.
+
+| Field | C17 freedom | Outcomes C17 allows | Today's semantics (σ_gcc) | Rules |
+|---|---|---|---|---|
+| `order.interleave` | 6.5p2, p3 (unsequenced subexpressions), 5.1.2.3p3 | any interleaving of unsequenced operands' steps | all of them: any position steps (`Plug`) | `Step.expr`, `Plug`, `PlugRed` |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations, before the next sequence point), 5.1.2.3p3 | the store made at once or deferred to any point before the sequence point | all of them (#229) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
+| `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | all of them (#229) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the right operand evaluated before or after the volatile read; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
+| `order.bitField` | 6.5p2, 6.5.16p3 (a bit-field store's side effect, like any other) | the store deferred as an ordinary store is | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
+| `order.init` | 6.7.9p23 (initialisation-list evaluations indeterminately sequenced) | any order of the initialiser list's evaluations | **fixed**: list order | `Step.initV` and the initialiser walk |
+| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
+| `padding.static` | 6.7.9p10 (static objects without an initialiser: padding zero) and 6.2.6.1p6 (with one: unspecified) | zero, or for an initialised object any value | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or shared where the elements agree | **fixed**: distinct (`Mem.PtrEq.unknownNe`) | `InitMem.strs`, `Linked.strBlock` |
+| `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced NaN's payload to IEC 60559, which leaves it open (§6.2.3) | any payload IEC 60559 permits | all of them: `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
+
+The names are provisional. The implementing PR fixes the field types
+(section 11).
+
+**The shape of a field.** Each field is a relation `σ.f : P_f → O_f →
+Prop` between the field's choice points `P_f` and their outcomes `O_f`,
+where `σ.f p o` says that σ permits outcome `o` at point `p`. A rule that
+makes the choice has the premise `σ.f p o` for the outcome it takes.
+This is the only way a rule reads σ. The trusted base defines C17's
+freedom at each point as `C17.f std : P_f → O_f → Prop`.
+
+A field that σ_gcc fixes (marked **fixed** in the table) has every
+outcome C17 allows in `O_f`, not only GCC's. That way `Allowed` can match
+C17 from the start, and σ_gcc permits exactly one outcome. The other
+outcomes have no rules yet: the runtime expressions have no form for a
+volatile read kept across the right operand's evaluation. Section 9
+adds those rules. Until then, the semantics at a σ that picks one of
+those outcomes is incomplete, and no theorem is stated at such a σ.
+
+A field that σ_gcc leaves free (the #229 orders, padding, placement,
+NaN payloads) stays nondeterministic at σ_gcc. lvcc's compiler picks
+one outcome, and that is a refinement, so σ_gcc need not fix more than
+today's semantics does.
+
+## 4. `Allowed std σ` and the edition
+
+Decision 70(b) adds the edition to the per-unit profile.
+`VerifiedCCSpec/C/Profile.lean` gets:
+
+```lean
+/-- The C edition a unit is read under (decision 70(b)). -/
+inductive Std where
+  /-- ISO/IEC 9899:1999 with its technical corrigenda (`-std=c99`, `-std=gnu99`). -/
+  | c99
+  /-- ISO/IEC 9899:2011, and 9899:2018, which only corrects C11 and is the
+  edition docs/C-SEMANTICS.md cites (`-std=c11`, `-std=c17` and their GNU forms). -/
+  | c17
+```
+
+and `Profile.std : Std`, with no default value. C23 becomes a third
+constructor once the GCC pin moves, without restructuring.
+
+`Allowed` is the trusted statement that σ stays within the edition's
+freedom:
+
+```lean
+def Allowed (std : Std) (σ : Choice) : Prop :=
+  ∀ f, -- for each field f of the record (written out field by field)
+    (∀ p o, σ.f p o → C17.f std p o) ∧          -- sound: only outcomes the edition allows
+    (∀ p, (∃ o, C17.f std p o) → ∃ o, σ.f p o)   -- live: some outcome wherever the edition has one
+```
+
+The first conjunct is the direction principle: σ may narrow the freedom
+but never add an outcome. The second makes sure σ cannot make the
+source stuck where C17 lets it go on. Without it, an `Allowed` σ could
+permit nothing and hide every behaviour, and "some allowed σ" would
+gain spurious stuck behaviours.
+
+A link has one σ, and each unit has its own `std`. A link's σ is allowed
+when `∀ u < L.units.length, Allowed (L.profile u).std σ`. A field's
+choice points carry the unit they arise in, so σ can choose per unit
+without a per-unit record.
+
+**C99 and C11/17 have the same freedom today.** Every `C17.f` is the
+same function of `std` at both editions. The citation mapping table that
+decision 70(b) asks for (docs/C-SEMANTICS.md) gives each field's C99
+clause. Where C99's sequencing words differ from C11's (C99 has sequence
+points, while C11 has "sequenced before" and indeterminate sequencing in
+5.1.2.3p3, 6.5.2.2p10 and 6.7.9p23), the mapping records which reading
+the semantics takes. `C17.f .c99` may grow only where C99 provably
+leaves more freedom, and σ_gcc must stay within it (section 11).
+
+**Edition-gated undefined behaviour reads `std` directly, not σ.**
+
+| Rule | C99 | C11/17 | Today |
+|---|---|---|---|
+| `INT_MIN % -1` (and `/`) | undefined, by decision 70(b) (C99's 6.5.5p6 states its identity only when the quotient is representable; C11 made the case explicit) | undefined, 6.5.5p6 | undefined in both (`intArith`): no change |
+| uninitialised automatic object whose address is never taken | no such clause | undefined, 6.3.2.1p2 | not undefined in either (more defined than C, docs/C-SEMANTICS.md): no change; a later strict rule would read `std` |
+| loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value is C11/17-only and reads `std` |
+| `realloc(p, 0)` | — | — | undefined in C23 only; that comes with C23 |
+
+A rule reads the edition of the unit it runs in as `(X.L.profile
+u).std`. Decision 70(b) also asks for the `-std=c99` and `-std=gnu99`
+dialects, edition-indexed library contracts, and `<threads.h>` refused
+in C99 units. Those belong to the edition PR (section 10, PR 2), not to
+σ.
+
+## 5. σ_gcc and its lemma
+
+`C.Choice.gcc` is the record of the table's σ_gcc column:
+
+* every free field permits all of the outcomes the rules have today;
+* every fixed field permits GCC's outcome only.
+
+The refactor preserves behaviour: S(std, σ_gcc) has exactly today's
+steps. The implementing PR checks this mechanically. Every existing
+semantics test (`VerifiedCC/C/SemTests*.lean`) must hold unchanged at
+σ_gcc.
+
+The lemma is trusted in its statement:
+
+```lean
+theorem Choice.gcc_allowed : ∀ std, Allowed std Choice.gcc
+```
+
+Its proof is mostly by construction. For a free field, `σ_gcc.f` is the
+rules' own side conditions, which `C17.f` states. For a fixed field it
+is one outcome that `C17.f` lists. Section 6 makes it a main statement,
+so a reader sees that the semantics the theorems use is one that C17
+allows, for both editions.
+
+## 6. The change to `Correctness.lean` (waits for Kim)
+
+The semantics takes σ as an argument, `C.openLTS (L : Linked) (σ :
+Choice) (E : EnvSpec)`, and so do `C.closedLTS` and `C.Step`. The
+statements take σ as a parameter next to the C-level target `T` and are
+instantiated at `C.Choice.gcc`. The proposed text follows, with
+docstrings abbreviated where they do not change, and with a new
+paragraph in the module documentation.
+
+The new paragraph, after *Reading the refinement statement*:
+
+```lean
+/-
+## The choice record
+
+The source semantics is read at the choice record `C.Choice.gcc`
+(`C.openLTS (srcOf T units) σ E` with `σ = C.Choice.gcc`;
+docs/design/CHOICE-ORACLE.md): the choices lvcc makes within C17's
+unspecified behaviour (3.4.4), one field per choice, each citing the
+clause whose freedom it resolves. `GccChoiceStatement` states that the
+record stays within that freedom for every edition a unit may select
+(`C.Allowed`, `C.Std`). The statements say nothing about the other
+allowed records; widening them to every allowed record is a later
+milestone (PLAN.md).
+-/
+```
+
+The statements:
+
+```lean
+/-- **The choice record lvcc implements stays within C17's freedom**, for
+every edition (`C.Allowed`: each choice it permits is one the edition
+allows, and wherever the edition allows a choice it permits one). -/
+def GccChoiceStatement : Prop := ∀ std, C.Allowed std C.Choice.gcc
+
+/-- **Theorem 2 (refinement, …), for a C-level target and a choice
+record.** … The source semantics is read at the choice record `σ`
+(module documentation, *The choice record*); the main theorem is about
+`Target.x86_64_linux` and `C.Choice.gcc` (`RefinesStatement`). -/
+def RefinesAt (T : Target) (σ : C.Choice) (compile : Compiler) : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    ∃ c₀, ImageStart T units L s₀ c₀ ∧
+      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) σ E) c₀
+
+/-- **Theorem 2, its statement for x86-64 Linux**: `RefinesAt` at the
+C-level target of the x86-64 instance and the choice record lvcc
+implements. -/
+def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linux C.Choice.gcc compile
+
+/-- **Theorem 2' (no unexpected stuck states), its statement.** … The
+source semantics is read at `C.Choice.gcc`. -/
+def NoStuckStatement (compile : Compiler) : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
+    (∀ u ∈ units, Intake u.2) →
+    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) C.Choice.gcc E) c₀ bs ∧ bt.Improves bs ∧
+          ∀ tr, bs ≠ .stuck tr
+
+/-- **The safe-program corollary, for a C-level target and a choice
+record.** … Safety is of the source read at `σ`, as is the behaviour
+it yields. -/
+def SafeAt (T : Target) (σ : C.Choice) (compile : Compiler) : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    (∀ c₀, ImageStart T units L s₀ c₀ → Safe (C.openLTS (srcOf T units) σ E) c₀) →
+    ∃ c₀, ImageStart T units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf T units) σ E) c₀ bs ∧
+          (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+
+/-- **The safe-program corollary, its statement for x86-64 Linux**:
+`SafeAt` at `Target.x86_64_linux` and `C.Choice.gcc`. -/
+def SafeStatement (compile : Compiler) : Prop := SafeAt Target.x86_64_linux C.Choice.gcc compile
+```
+
+The rest of the file is unchanged:
+
+* `srcOf` is unchanged. Its profile now carries `std` through
+  `Opts.profile`, and its docstring names it.
+* `ImageStart` and `ImageMem` are unchanged. `C.InitMem` takes no σ
+  until placement pinning (section 9).
+* `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` are
+  unchanged.
+
+`scripts/main-statements.txt` gains `VerifiedCCSpec.Correctness
+VerifiedCC.Main.GccChoiceStatement`. It is proved by `theorem
+gcc_choice : GccChoiceStatement` in `Main/Theorems.lean`, listed in
+`scripts/main-proved.txt`. `scripts/check-axioms.sh` checks that a proved
+row's type is the statement applied to the compiler, so it learns that
+this statement takes no compiler (section 11).
+
+The statement dependencies change in the expected way. Each refinement
+statement gains `C.Choice`, `C.Choice.gcc` and the σ argument of
+`C.openLTS`, and `GccChoiceStatement` brings `C.Allowed`, `C.Std` and the
+`C17.*` freedoms into the trusted base.
+
+## 7. One semantics, one interpreter, one progress proof
+
+Decision 72(b) says: "There is still one set of rules, one interpreter
+and one progress proof."
+
+* **One set of rules.** σ is an argument of the existing rules, consulted
+  through the premises `σ.f p o` of section 3. No rule is duplicated
+  per field or per outcome, and there is no separate "lvcc semantics"
+  beside a "C17 semantics". `Std` is read by the edition-gated UB rules
+  only.
+* **One interpreter.** The reference interpreter is the frontend's
+  `CFrontend.Interp` (PLAN.md, *The reference interpreter is the
+  frontend's*). This repository has no executable C semantics, and the
+  refactor adds none. The interpreter's planned soundness result is
+  stated against the semantics as "permitted at some allowed σ".
+  * If the interpreter's order exploration stays within σ_gcc, the result
+    holds at σ_gcc.
+  * If it explores an order that σ_gcc excludes, such as a volatile
+    right operand read after the RMW's read, its witness is C17's, and
+    the soundness result takes that σ. Its rules come with section 9.
+* **One progress proof.** `C.progress_units` is proved once, at σ_gcc,
+  by the existing proof with σ threaded through. The liveness conjunct of
+  `Allowed` makes a σ-generic progress proof possible later (section 9),
+  without a second proof.
+
+**No proof may rely on determinism** (decision 72(a)). No lemma may say
+that a σ-consulting rule has a unique outcome at σ_gcc, and no simulation
+proof may use such a fact. A proof picks the source step that matches
+the target's, which needs existence, not uniqueness. Lemmas about
+functions the semantics computes are unaffected, such as `resolve_det`
+and `ptrAdd_det` (no σ choice is involved). The implementing PR adds
+this to docs/design/HYGIENE.md's review checklist.
+
+## 8. The direction principle (PLAN.md note)
+
+This PR adds a dated note to PLAN.md, *The source semantics*, under
+*Nondeterminism*:
+
+> Direction principle (decision 72, 2026-12-17): the semantics is
+> parametrised by a choice record σ (docs/design/CHOICE-ORACLE.md).
+> `Allowed` must match C17: it allows exactly the freedom the edition
+> leaves. σ_gcc, the record lvcc implements, must satisfy `Allowed` for
+> every edition. No proof may rely on determinism. The semantics may fix
+> a choice C17 leaves open, but may never allow a behaviour or undefined
+> behaviour that C17 or the image excludes.
+
+## 9. Later work: a planned milestone
+
+Decision 72(d) and (e) schedule two pieces of work after the refactor,
+alongside the external C99 bridge.
+
+**Widening (decision 72(d), option c).** The statements' source becomes
+S_std, C17's behaviour set for the unit's edition:
+
+* the behaviours of S(std, σ) for every σ with `Allowed std σ`;
+* the C17 undefined behaviour that lvcc defines, made undefined again
+  (section 2).
+
+S_std becomes the trusted source. S_lvcc = S(std, σ_gcc) moves out of the
+trusted base, and a proved lemma states that S_lvcc refines S_std. The
+milestone:
+
+* adds the rules for the outcomes σ_gcc excludes (the **fixed** rows of
+  section 3), so that S(σ) is complete at every allowed σ;
+* proves progress for every allowed σ, using `Allowed`'s liveness;
+* restates the theorems against S_std. Their proofs factor through
+  S_lvcc ⊑ S_std, with no rewrite of the simulation proofs.
+
+**Pinned placements (decision 72(e), issue #29).** Today `ImageStart`
+fixes the addresses of the revealed blocks only. A block of an
+internal-linkage object stays unrevealed, and a placement may put it
+anywhere consistent, not where the image has it. The work:
+
+* `C.InitMem` takes placement constraints, the `pins` that
+  `Correctness.lean` already computes;
+* the environment contracts respect them;
+* `placement` gains an outcome that honours the startup pins, and
+  pinning becomes σ_gcc's choice.
+
+This is a further change of statement text, so it waits for Kim in its
+own PR. Placement is unspecified (6.2.4p2), so both the pinned and the
+unpinned outcome satisfy `Allowed`.
+
+**The over-approximations named in decision 72(d)** each get their own
+PR, before or alongside the milestone. Each is a place where the
+semantics has more undefined behaviour or more outcomes than C17:
+
+* internal statics not pinned (#29, above);
+* `rmw_builtin_outcomes`;
+* the spurious distinct-member conflict UB;
+* indeterminate `unsigned char` arithmetic being undefined.
+
+The direction principle makes each of these a bug to fix, not a choice
+to keep.
+
+## 10. The PR sequence
+
+1. **This design PR.** It adds this document and the PLAN.md note
+   (section 8). No code changes.
+2. **TRUSTED: the edition** (decision 70(b)). It adds:
+   * `C.Std` and `Profile.std`;
+   * the driver's `-std=c99`, `gnu99`, `c11`, `gnu11`, `c17` and `gnu17`;
+   * the C99 citation mapping table in docs/C-SEMANTICS.md;
+   * `<threads.h>` refused in C99 units;
+   * edition-indexed library contracts.
+
+   No rule reads `std` yet, and `INT_MIN % -1` is undefined in both
+   editions already. The statements are unchanged: `srcOf` takes the
+   profile from `Opts.profile`.
+3. **TRUSTED: the choice record.** It adds `C.Choice` with the fields of
+   section 3, the `C17.*` freedoms, `C.Allowed`, `C.Choice.gcc` and the
+   proof of `gcc_allowed`. No rule reads σ yet, and the statements are
+   unchanged.
+4. **TRUSTED: the semantics at σ** (waits for Kim). It does the
+   following:
+   * threads σ through `Ctx`, `Step`, `C.openLTS` and `C.closedLTS`;
+   * gives each choosing rule its `σ.f p o` premise;
+   * updates every proof at σ_gcc, `C.progress_units` included;
+   * makes the change to `Correctness.lean` in section 6 and adds
+     `GccChoiceStatement`;
+   * regenerates the statement-dependency goldens.
+
+   The semantics tests stay unchanged at σ_gcc, which is the check that
+   the refactor preserves behaviour.
+5. **The over-approximation fixes** (section 9), one PR each.
+6. **The planned milestone** (section 9): placement pinning (#29, a
+   statement change), then the widening.
+
+## 11. Open for implementing PRs
+
+* The exact Lean types of `P_f` and `O_f` for each field. Examples are
+  the position and the redex for `order.interleave`, a pending store's
+  target for `order.store`, and a block set for `placement`. Also whether
+  a free field is stated as a relation, or as `True` at σ_gcc with
+  `C17.f` carrying the side conditions.
+* Where σ lives in the rules: a field of `Ctx` (`X.σ`), or a separate
+  argument of `Red`, `RedUB` and `Step`.
+* Whether `padding.static`, the zero padding of explicitly initialised
+  statics, is a σ field (an unspecified value) or a case where the
+  semantics is more defined than C17 (section 2). The unnamed bit-field
+  case, which 6.7.9p9 makes indeterminate, is the latter.
+* Whether the value of a volatile assignment expression (the stored
+  value, not reread: a model choice in *Volatile read-modify-write*) is
+  a σ field under 6.5.16p3, or implementation-defined under 6.7.3p7
+  (what constitutes a volatile access), which belongs to the `Target`.
+* Whether bit-field storage-unit alignment (6.7.2.1p11, unspecified)
+  belongs in σ. Layouts come from the frontend's elaborated AST for its
+  `Target`, so a σ field there would have to agree with the frontend's
+  recorded layout.
+* The exact `C17.f .c99` for each field, from the C99 citation table.
+  It equals `C17.f .c17` unless C99 provably leaves more freedom.
+* `scripts/check-axioms.sh` and `scripts/CheckStatementType.lean`
+  support a main statement that takes no compiler (`GccChoiceStatement`).
+* The HYGIENE.md checklist item for "no proof relies on determinism"
+  (section 7), and whether a lint can find uniqueness lemmas about
+  σ-consulting rules.
+* Mutation targets for the new trusted definitions: a mutant that adds
+  an outcome to `C17.f`, or drops σ_gcc's only outcome, must be killed
+  by a test in `VerifiedCC/C/SemTests*.lean`.
+* Whether the widening milestone gets a number in PLAN.md's
+  *Milestones*, and its place beside the external C99 bridge.
