@@ -307,7 +307,14 @@ it from being a violation itself and from conflicting with an
 obligation a known access set up; it never sets one up. An obligation
 for `P` (an object accessed through an lvalue based on `P` and modified)
 needs a known access based on `P`; an unknown write still counts as the
-modification. So when `f(int *restrict p)` is called with `&g`, never
+modification. The object `X` is the one the access through `P`
+designates, and an obligation is recorded over its bytes: a later
+access by the semantics whose bytes overlap them accesses `X` too,
+whatever its lvalue type, character lvalues and the builtin `memcpy`'s
+reads and writes included (6.5p7 lets them access `X`), so with `p ==
+&g`, `*p = 1; return *(unsigned char *)&g;` is a violation; an access
+to a sibling member whose bytes are disjoint from `X`'s accesses
+another object and is no alias of it. So when `f(int *restrict p)` is called with `&g`, never
 uses `p`, and foreign code independently obtains `&g` and passes it to
 a callback that writes through it before `f` writes `g` by name, there
 is no obligation for `p` and no violation, as in C17. The association
@@ -1511,7 +1518,15 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   bit with that identity, the expression's value, a volatile load's
   event (`VolStep.load`, `VolAbi`, also when the result is discarded:
   `(void)*(volatile unsigned char *)p`), share the one value, drawn
-  lazily through the run's choice oracle (Open for PR 4, #267). After `p->a = 1` in a `malloc`-backed `struct S { unsigned
+  lazily through the run's choice oracle (Open for PR 4, #267). A draw
+  is its own step, committed before the rule that consumes it: a fused
+  operation (`Red.bfCompound`, a compound assignment to a bit-field)
+  then sees one completion, and its failure under that completion is a
+  failure (`RedWrong`'s no-reduction premise holds of the committed
+  state), as on main, where the earlier `BFWrite` has fixed the bit:
+  after `p->a = 1` fills the one-bit `b`, `p->b += INT_MAX` overflows
+  when the committed fill is 1, rather than succeeding through the
+  other draw. After `p->a = 1` in a `malloc`-backed `struct S { unsigned
   a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, and after `a = 1` in a
   `malloc`-backed `struct { unsigned a:9, b:7; }` copied into a
   `static unsigned short v`, `v & 511` is 1; after `a = 0` in a
