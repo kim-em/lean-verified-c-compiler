@@ -100,10 +100,10 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _
     | convPtr hk _ hs =>
       exact valOk_styOf (hT ▸ hs) _
-    | @unary op k e _ _ _ _ _ w s v _ he _ =>
+    | @unary _ op k e _ _ _ _ _ w s v _ he _ =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
-    | @builtin b e _ _ _ _ _ w s v _ r _ _ he hr =>
+    | @builtin _ b e _ _ _ _ _ w s v _ r _ _ he hr =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := lowR_valOk hT e he ht.1
@@ -130,13 +130,13 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | toBool _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
-    | @arith op k a b _ _ _ _ _ va _ _ _ _ _ _ ha _ _ har =>
+    | @arith _ op k a b _ _ _ _ _ va _ _ _ _ _ _ ha _ _ har =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       cases har <;>
       · exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT a ha ht.1.1.1.1.2))
     | cmpPtr _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
-    | @cmpInt _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
+    | @cmpInt _ _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
       cases k with
       | pointer => exact absurd rfl hk
       | _ => simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
@@ -149,14 +149,14 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | condVoid hv _ _ _ _ => exact valOk_none (slice_voidTy hv)
     | condVal _ _ _ hs _ _ => exact valOk_styOf (hT ▸ hs) _
-    | @comma a b _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | @comma _ a b _ _ _ _ _ _ _ _ _ _ _ hb =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with hv | ⟨_, hs⟩
       · exact fun τ hτ => by rw [slice_void hv.1] at hτ; cases hτ
       · exact valOk_congr hs.symm (lowR_valOk hT b hb ht.1.2)
     | addrOf _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
-    | @assign lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
+    | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
     | compound _ _ hs =>
