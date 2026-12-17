@@ -2,8 +2,8 @@
 # Run the test suite. Assumes `lake build` has been run.
 # Usage: tests/run.sh [--only AREA[,AREA...]]
 #        tests/run.sh --list
-# With no option it runs every area. --only runs just the named areas, in
-# this file's order, after the shared setup (the foreign components and
+# With no option it runs every area. --only runs just the named areas'
+# blocks, in this file's order, after the shared setup (the foreign components and
 # the two-unit fixture variables). --list prints the areas, one per line
 # with what each covers. Every run first clears tests/out, so to keep the
 # logs of several areas, name them in one --only list. A PR's gate runs the areas its change touches
@@ -11,7 +11,9 @@
 # under load, is for main.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-# The areas, in run order, with what each covers (for --list).
+# The areas, in the order each first appears in this file, with what each
+# covers (for --list). An area can have several blocks; the selected
+# blocks run in file order.
 area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
@@ -33,7 +35,7 @@ usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
 only=; only_set=0; list=0
 while [ $# -gt 0 ]; do
   case $1 in
-    --list) list=1; shift ;;
+    --list) [ "$list" = 0 ] || { echo "run.sh: --list given twice; $usage" >&2; exit 2; }; list=1; shift ;;
     --only|--only=*)
       [ "$only_set" = 0 ] || { echo "run.sh: --only given twice (name the areas in one comma-separated list); $usage" >&2; exit 2; }
       if [ "$1" = --only ]; then
@@ -65,6 +67,12 @@ area() {
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
   return 1
 }
+# For this script's self-test (the scripts area): print the areas `area`
+# selects and stop, before tests/out is touched or anything runs.
+if [ "${VCC_RUN_SH_SELFTEST:-}" = 1 ]; then
+  for e in "${area_list[@]}"; do area "${e%%:*}" && echo "${e%%:*}"; done
+  exit 0
+fi
 cc="$root/.lake/build/bin/lean-cc"
 out="$root/tests/out"
 rm -rf "$out"; mkdir -p "$out"
@@ -1910,21 +1918,33 @@ done
 fi # intake
 
 if area scripts; then
-# --- This script's own options: --list names every area once, and a
-#     malformed selector is refused (exit 2) before tests/out is touched,
-#     so a gate cannot run less than it names.
-listed=$("$root/tests/run.sh" --list | cut -d: -f1 | tr '\n' ' ')
-if [ "$listed" = "$(for e in "${area_list[@]}"; do printf '%s ' "${e%%:*}"; done)" ] \
-   && [ "$(tr ' ' '\n' <<< "$listed" | sed '/^$/d' | sort | uniq -d)" = "" ]; then
-  pass "run.sh: --list names each area once, in run order"
-else fail "run.sh: --list: $listed"; fi
+# --- This script's own options: --list names each area once; --only
+#     selects exactly the areas it names; a malformed command line is
+#     refused (exit 2). Each probe runs with VCC_RUN_SH_SELFTEST=1, under
+#     which run.sh prints the areas it selects and stops before touching
+#     tests/out, so a parser regression cannot recurse into the suite.
+all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done)
+listed=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --list)
+if [ "$listed" = "$(printf '%s\n' "${area_list[@]}")" ] && [ -z "$(cut -d: -f1 <<< "$listed" | sort | uniq -d)" ]; then
+  pass "run.sh: --list names each area once, in order of first appearance"
+else fail "run.sh: --list: $(tr '\n' ' ' <<< "$listed")"; fi
 touch "$out/selector-canary"
-# Each case is its arguments separated by '|'.
+# Each case is its arguments separated by '|', then '=>' and the areas
+# selected, comma-separated.
+for good in "=>$(paste -sd, <<< "$all_areas")" "--only|driver=>driver" "--only=workflows=>workflows" \
+            "--only|driver,intake=>intake,driver" "--only|abi,difftest,abi=>difftest,abi"; do
+  IFS='|' read -r -d '' -a good_args < <(printf '%s' "${good%%=>*}")
+  [ -n "${good%%=>*}" ] || good_args=()
+  got=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" "${good_args[@]}" 2>&1 | paste -sd, -); r=$?
+  if [ "$r" -eq 0 ] && [ "$got" = "${good#*=>}" ] && [ -e "$out/selector-canary" ]; then
+    pass "run.sh: '${good%%=>*}' selects ${good#*=>}"
+  else fail "run.sh: '${good%%=>*}' selects '$got' (exit $r), not ${good#*=>}"; fi
+done
 for bad in "--only" "--only=" "--only|nope" "--only|intake," "--only=,intake" "--only|intake|--only|driver" \
-           "--only|intake|--list" "--list|--only|intake" "--frob" $'--only=tracker\n,intake' "--only=intake driver"; do
+           "--only|intake|--list" "--list|--only|intake" "--list|--list" "--frob" $'--only=tracker\n,intake' "--only=intake driver"; do
   IFS='|' read -r -d '' -a bad_args < <(printf '%s' "$bad")
-  "$root/tests/run.sh" "${bad_args[@]}" > /dev/null 2> "$out/selector.err"; r=$?
-  if [ "$r" -eq 2 ] && [ -e "$out/selector-canary" ] && has '^run.sh: ' < "$out/selector.err"; then
+  VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" "${bad_args[@]}" > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has '^run.sh: ' < "$out/selector.err"; then
     pass "run.sh: refuses $(printf '%q ' "${bad_args[@]}")before running anything"
   else fail "run.sh: $(printf '%q ' "${bad_args[@]}"): exit $r, $(head -1 "$out/selector.err")"; fi
 done
