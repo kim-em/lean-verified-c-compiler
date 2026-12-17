@@ -59,6 +59,7 @@ tests/run.sh               # end-to-end fixtures and slice-1 programs (all lean-
                            # and the quick modes of the differential and ABI harnesses
 tests/run.sh --list        # its areas (fixtures, separate-link, intake, driver, build-systems, ...)
 tests/run.sh --only intake,driver  # just those areas: a PR's gate runs the areas it touches
+                           # (each run clears tests/out first: name all the areas in one list)
 python3 -I tests/difftest/difftest.py run --seeds 0:1000   # differential testing (docs/TESTING.md)
 python3 -I tests/difftest/difftest.py corpus --c-testsuite  # in-slice c-testsuite cases (bench/fetch.sh c-testsuite)
 python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all four combinations

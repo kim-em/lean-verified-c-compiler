@@ -5,7 +5,8 @@
 # With no option it runs every area. --only runs just the named areas, in
 # this file's order, after the shared setup (the foreign components and
 # the two-unit fixture variables). --list prints the areas, one per line
-# with what each covers. A PR's gate runs the areas its change touches
+# with what each covers. Every run first clears tests/out, so to keep the
+# logs of several areas, name them in one --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
 # under load, is for main.
 set -uo pipefail
@@ -28,17 +29,30 @@ area_list=(
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
-only=; only_set=0
+usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
+only=; only_set=0; list=0
 while [ $# -gt 0 ]; do
   case $1 in
-    --list) printf '%s\n' "${area_list[@]}"; exit 0 ;;
-    --only) [ $# -ge 2 ] || { echo "run.sh: --only needs AREA[,AREA...]" >&2; exit 2; }; only=$2; only_set=1; shift 2 ;;
-    --only=*) only=${1#--only=}; only_set=1; shift ;;
-    *) echo "run.sh: unknown argument '$1' (usage: tests/run.sh [--only AREA[,AREA...]] | --list)" >&2; exit 2 ;;
+    --list) list=1; shift ;;
+    --only|--only=*)
+      [ "$only_set" = 0 ] || { echo "run.sh: --only given twice (name the areas in one comma-separated list); $usage" >&2; exit 2; }
+      if [ "$1" = --only ]; then
+        [ $# -ge 2 ] || { echo "run.sh: --only needs AREA[,AREA...]" >&2; exit 2; }
+        only=$2; shift 2
+      else only=${1#--only=}; shift; fi
+      only_set=1 ;;
+    *) echo "run.sh: unknown argument '$1'; $usage" >&2; exit 2 ;;
   esac
 done
+if [ "$list" = 1 ]; then
+  [ "$only_set" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
+  printf '%s\n' "${area_list[@]}"; exit 0
+fi
 if [ "$only_set" = 1 ]; then
-  [ -n "$only" ] || { echo "run.sh: --only names no area" >&2; exit 2; }
+  # One line of comma-separated area names, nothing else (no empty name,
+  # no blank or newline), so that a malformed list cannot run less than
+  # it names.
+  [[ "$only" =~ ^[a-z-]+(,[a-z-]+)*$ ]] || { echo "run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'" >&2; exit 2; }
   IFS=, read -r -a only_areas <<< "$only"
   for a in "${only_areas[@]}"; do
     known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
@@ -1894,6 +1908,27 @@ done
   || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 fi # intake
+
+if area scripts; then
+# --- This script's own options: --list names every area once, and a
+#     malformed selector is refused (exit 2) before tests/out is touched,
+#     so a gate cannot run less than it names.
+listed=$("$root/tests/run.sh" --list | cut -d: -f1 | tr '\n' ' ')
+if [ "$listed" = "$(for e in "${area_list[@]}"; do printf '%s ' "${e%%:*}"; done)" ] \
+   && [ "$(tr ' ' '\n' <<< "$listed" | sed '/^$/d' | sort | uniq -d)" = "" ]; then
+  pass "run.sh: --list names each area once, in run order"
+else fail "run.sh: --list: $listed"; fi
+touch "$out/selector-canary"
+# Each case is its arguments separated by '|'.
+for bad in "--only" "--only=" "--only|nope" "--only|intake," "--only=,intake" "--only|intake|--only|driver" \
+           "--only|intake|--list" "--list|--only|intake" "--frob" $'--only=tracker\n,intake' "--only=intake driver"; do
+  IFS='|' read -r -d '' -a bad_args < <(printf '%s' "$bad")
+  "$root/tests/run.sh" "${bad_args[@]}" > /dev/null 2> "$out/selector.err"; r=$?
+  if [ "$r" -eq 2 ] && [ -e "$out/selector-canary" ] && has '^run.sh: ' < "$out/selector.err"; then
+    pass "run.sh: refuses $(printf '%q ' "${bad_args[@]}")before running anything"
+  else fail "run.sh: $(printf '%q ' "${bad_args[@]}"): exit $r, $(head -1 "$out/selector.err")"; fi
+done
+fi # scripts
 
 if area scripts; then
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
