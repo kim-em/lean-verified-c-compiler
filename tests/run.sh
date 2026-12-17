@@ -372,6 +372,17 @@ if fp -no-pie "$cc" -fPIE -U__PIE__ -c "$out/fakepie/pu.c" -o "$app.o" 2>"$out/f
    && { "$app"; [ $? = 8 ]; }; then
   pass "code model: a unit compiled with -fPIE -U__PIE__ is replayed with __PIE__ undefined and __PIC__ 2"
 else fail "code model: the -fPIE -U__PIE__ unit's replay: $(head -3 "$out/fakepie/err")"; fi
+#     A recorded -D__PIE__=2 at level 0 is replayed as given: __PIE__ is 2
+#     and __PIC__ stays undefined, under either default.
+printf 'int main(void) {\n#if __PIE__ == 2 && !defined(__PIC__)\n  return 6;\n#else\n  return 7;\n#endif\n}\n' > "$out/fakepie/pd2.c"
+app="$out/fakepie/pd2"
+if fp -pie "$cc" -fno-pie -D__PIE__=2 -c "$out/fakepie/pd2.c" -o "$app.o" 2>"$out/fakepie/err" \
+   && fp -no-pie "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && fp -no-pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && { "$app"; [ $? = 6 ]; }; then
+  pass "code model: a unit compiled with -fno-pie -D__PIE__=2 is replayed with __PIE__ 2 and no __PIC__"
+else fail "code model: the -fno-pie -D__PIE__=2 unit's replay: $(head -3 "$out/fakepie/err")"; fi
 #     A -B prefix whose specs file flips gcc's default (#187's second
 #     review): a link of a recorded object under -B is of the flipped
 #     kind, gcc's own (the driver adds neither -pie nor -no-pie), checked.

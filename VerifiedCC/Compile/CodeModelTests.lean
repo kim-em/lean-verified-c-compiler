@@ -117,7 +117,7 @@ int a(int x) { if (x) return b(x - 1); return 1; }
 #guard !(asmOf .pic "u1" srcFwd).contains "\tcall a" && !(asmOf .pic "u1" srcFwd).contains "\tcall b"
 
 /-- Internal linkage inherited from an earlier `static` declaration
-(C17 6.2.2p4-5): `h` gets no alias, and `f` calls it by its unit-qualified
+(C17 6.2.2p4-6): `h` gets no alias, and `f` calls it by its unit-qualified
 label. -/
 def srcInherit : String := "
 static int h(void);
@@ -129,9 +129,32 @@ int f(void) { return h(); }
 #guard (labels (asmOf .pic "u1" srcInherit)).contains "u1.h:"
 #guard callsOf (asmOf .pic "u1" srcInherit) "f:" == ["\tcall u1.h"]
 
-/-- A weak function definition, which D1's alias would bind locally
-against the link: the compile refuses it (`slice.attribute`) under every
-code model. -/
+/-- Inline definitions (C17 6.7.4p7): `extern inline` `g` is an external
+definition (function 0) and gets an alias, which `f` (2) calls; `static
+inline` `s` (1) keeps its unit-qualified label. -/
+def srcInline : String := "
+extern inline int g(int x) { return x + 1; }
+static inline int s(int x) { return x - 1; }
+int f(int x) { return g(x) + s(x); }
+"
+
+#guard (labels (asmOf .pic "u1" srcInline)).filter (isAliasOf "u1") == [".Lvu1_0_a:", ".Lvu1_2_a:"]
+#guard callsOf (asmOf .pic "u1" srcInline) "f:" == ["\tcall .Lvu1_0_a", "\tcall u1.s"]
+
+/-- An inline-only definition (no `extern` or non-inline declaration):
+refused (`slice.function`) under every code model. -/
+def srcInlineOnly : String := "
+inline int g(int x) { return x + 1; }
+int f(int x) { return g(x); }
+"
+
+#guard [VerifiedAsm.CodeModel.pic, .pie, .nonPic].all fun cm => match asmOf cm "u1" srcInlineOnly with
+  | [l] => l.startsWith "compile error VerifiedCC.Compile.CompileError.rejected" && (l.splitOn "id := \"slice.function\"").length == 2
+  | _ => false
+
+/-- A weak function definition. D1's alias could disagree with the link
+when a competing definition wins it, so the compile refuses it
+(`slice.attribute`) under every code model. -/
 def srcWeak : String := "
 int g(void) __attribute__((weak));
 int g(void) { return 7; }
@@ -262,7 +285,8 @@ def linkWith (second : Option VerifiedAsm.CodeModel) :
   | none => return (link [startC true, c1] envRetL, o1.defs)
 
 /-- The link, or its errors, of the units `us` (each its source, its tag
-and its `.text` base, compiled under PIC) and the foreign component `fc`
+and the base of all its sections, compiled under PIC: for text-only
+fixtures) and the foreign component `fc`
 first. -/
 def linkSrcs (fc : Component) (us : List (String × String × Nat)) : IO (Except (List LinkError) Linked) := do
   let cs ← us.mapM fun (s, tag, base) => do
@@ -274,7 +298,7 @@ def linkSrcs (fc : Component) (us : List (String × String × Nat)) : IO (Except
     | .error e => throw (IO.userError s!"compileUnit fails: {reprStr e}")
   return link (fc :: cs) envRetL
 
-/-- One C spelling, `g`, three ways (C17 6.2.2p2-5): `u1`'s static `g`,
+/-- One C spelling, `g`, three ways (C17 6.2.2p2-6): `u1`'s static `g`,
 which `fa` calls; `u2`'s public `g`, which `fb` calls; and `u3`'s
 declaration of `g`, which `fc` calls. -/
 def srcSA : String := "
@@ -427,7 +451,7 @@ theorem pic_static_foreign_link : True := by
   trivial
 
 /-- No public `g` anywhere: `fc`'s reference stays undefined, though `u1`
-has a static body spelled `g` (C17 6.2.2p2-5, 6.9p5). -/
+has a static body spelled `g` (C17 6.2.2p2-6, 6.9p5). -/
 theorem pic_static_unresolved_link : True := by
   run_tac do
     match ← linkSrcs (startC false) [(srcSA, "u1", 0x401000), (srcSC, "u3", 0x404000)] with
