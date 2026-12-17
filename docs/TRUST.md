@@ -194,27 +194,55 @@ follow-up issue). Both predate the specification library:
   assembles) and its model (`sections` and `defs`, what the target
   semantics and the theorems see) are stated to be the same code, data
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
-  decision 53): the program's sections are named once each (the
-  assembler would concatenate two of one name) and it has no common
-  symbols (whose storage the assembler allocates outside its
-  sections); each model section is the program section of the same
-  index, of the same kind, opened by its start label, with the model
-  directive of each item (a Kraken directive is itself, in its encoded
-  size; zero fill and alignment padding are `Link.blank`; a branch the
-  assembler may relax (`relaxable`: `jcc`, `jmp` to a displacement), a
-  data word other than a constant or `label + addend` (`wordOk`: the
-  assembler may fold a difference of labels before the link) and any
-  other item refuse the object) and the largest alignment of its items; each
-  symbol definition is a symbol of the program of the same name,
-  binding, type and size (a function's size the size between its label
-  and its end label), the definitions are named once each, and every
-  defined symbol of non-local binding is one; each section's start
-  label is a defined local symbol (so the assembler keeps it). What remains is not in the statements: that the printer and the
-  assembler turn each directive into bytes that decode to it, in the
-  encoder's size, and give each symbol its table entry (no `.size` or
-  binding error). The linked-image check checks this on the links it
-  covers. The symbols' visibility (always default) and the program's
-  `.file` table are not related;
+  decision 53):
+  - the program names each section once (the assembler would
+    concatenate two of one name) and has no common symbols (whose
+    storage the assembler allocates outside its sections);
+  - each model section is the program section of the same index and
+    kind, opened by its start label, which is a defined local symbol
+    (so the assembler keeps it), and its alignment is the largest of its
+    alignment items;
+  - each item has its model directive: a Kraken directive is itself, in
+    its size (`dirSize?`: an instruction's is the asm library's encoding
+    of its printed form, `X86Asm.Elf.encodeAs`, near form), and zero
+    fill and alignment padding are `Link.blank`. A branch whose
+    encoding depends on the layout (`layoutBranch`: a `jcc` or a `jmp`
+    to a displacement, which the assembler relaxes, and a `jrcxz`,
+    which has only a short form), a data word other than a constant or
+    `label + addend` (`wordOk`: the assembler may fold a difference of
+    labels, or a word relative to its own address, before the link) and
+    any other item refuse the object;
+  - each symbol definition is a symbol of the program with the same
+    name, binding, type and size (for a function, the size between its
+    label and its end label); the definitions are named once each, and
+    every defined symbol of non-local binding is one.
+
+  What remains is not in the statements: that the printer and the
+  assembler turn each directive into bytes that decode to it, in that
+  size, and give each symbol its table entry. The linked-image check
+  checks the bytes on the links it covers. Of the symbol table it checks
+  only the entries of the winning global and weak definitions
+  (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
+  A local object's or function's size or type is not checked. Symbol
+  visibility (always default) and the program's `.file` table are not
+  related to the model.
+
+  **Known imprecision of the sizes.** For some instructions GNU `as`
+  emits another length than the asm library's encoder
+  (`X86Asm.Elf.asLengthDiffers`):
+  - an `xchg` of `%ax` or `%rax` with itself, which `as` writes as a `nop`;
+  - a `mov` between the accumulator and an absolute address at a 32-bit
+    address size, which `as` writes in the `moffs32` form;
+  - a memory operand whose displacement field `as` sizes from the value
+    as written, differently from the encoder.
+
+  `Object.Models` does not refuse these yet, so on such a program the
+  model's offsets after the instruction would be wrong. The emitter
+  produces none of them. This is checked on emitted units and on the
+  general lowering of large frame offsets (`noAsMismatch`,
+  `VerifiedCC/Proof/Emit/Tests.lean`), and the linked-image check would
+  refuse such an image. Refusing them in `dirSize?`, with the proof that
+  emitted instructions are none of them, is queued as a follow-up PR;
 - the totality statement (`TotalStatement`, `Correctness.lean`) asks
   only that the compiler returns an object, not that the object links:
   a compiler whose objects never link would satisfy it.

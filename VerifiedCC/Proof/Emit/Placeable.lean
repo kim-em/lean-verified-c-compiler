@@ -58,19 +58,27 @@ def posB : Except EncodeError Encoding → Bool
 
 /-- An instruction whose normal form encodes with an opcode has a positive size. -/
 theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
-    (h : posB (encodeNorm .near n) = true) (hr : relaxable i = false) : 0 < instrSize i := by
-  unfold instrSize encode
-  simp only [hr, Bool.false_eq_true, ite_false]
+    (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false)
+    (haw : X86Asm.Elf.addrSize i = .W64) : 0 < instrSize i := by
   cases he : encodeNorm .near n false with
   | error e => rw [he] at h; simp at h
   | ok e =>
     rw [he] at h
-    rw [hl]; simp only [bind_ok', he]
     simp only [posB_ok, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
-    show 0 < (Encoding.serialize e).size
-    simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
-    have := List.length_pos_iff.2 h
-    omega
+    have hpos : 0 < (Encoding.serialize e).size := by
+      simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
+      have := List.length_pos_iff.2 h
+      omega
+    have henc : encode i .near = .ok (Encoding.serialize e) := by
+      unfold encode; rw [hl]; simp only [bind_ok', he]; rfl
+    have has : X86Asm.Elf.encodeAs i .near = .ok (Encoding.serialize e) := by
+      unfold X86Asm.Elf.encodeAs
+      rw [henc, hl]
+      simp only [bind_ok']
+      cases i <;> simp only [X86Asm.Elf.addrSize] at haw <;> simp [haw] <;> rfl
+    unfold instrSize
+    simp only [hr, Bool.false_eq_true, ite_false, has]
+    exact hpos
 
 /-- Evaluate the encoder of a normal form, symbolically. -/
 macro "enc_simp" : tactic => `(tactic| simp (config := {decide := true}) [encodeNorm, moffs?, gprOf, encodeRm,
@@ -180,8 +188,9 @@ theorem encB_instr {i : _root_.Instr} (h : 0 < instrSize i) : encB (.instr i) = 
 
 /-- An instruction whose normal form encodes is placeable. -/
 theorem encB_of (i : _root_.Instr) (n : NormInstr Value) (hl : lower i = .ok n)
-    (h : posB (encodeNorm .near n) = true) (hr : relaxable i = false := by rfl) : encB (.instr i) = true :=
-  encB_instr (size_pos n hl h hr)
+    (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false := by rfl)
+    (haw : X86Asm.Elf.addrSize i = .W64 := by rfl) : encB (.instr i) = true :=
+  encB_instr (size_pos n hl h hr haw)
 
 theorem fits32_iff {d : Int} (h : fits32 d = true) : -2 ^ 31 ≤ d ∧ d < 2 ^ 31 := by
   unfold fits32 at h; simpa using h

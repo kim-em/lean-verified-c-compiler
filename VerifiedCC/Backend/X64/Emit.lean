@@ -25,9 +25,10 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   the undefined names the unit refers to), and
 * its model: the same sections as sized Kraken directives
   (`ObjSection`), with each instruction's size the asm library's encoder's
-  (`Encode.encode`, near form; no emitted instruction is relaxable, so
-  this is the size in the object) and the alignment padding of the data
-  as zero fill, together with the unit's global symbol definitions.
+  (`X86Asm.Elf.encodeAs`, near form; no emitted instruction is a
+  `layoutBranch`, so this is the size in the object, `Object.Models`)
+  and the alignment padding of the data as zero fill, together with the
+  unit's global symbol definitions.
 
 Both come from one list of `EItem`s per section, so they cannot drift
 apart. The asm library's checker (`Program.check`) is then run, and its
@@ -59,8 +60,8 @@ inductive EItem where
 emitted instruction encodes, `Proof/Emit` tests; a failure would make
 the linked-image check reject the image, never a wrong model). -/
 def instrSize (i : _root_.Instr) : Nat :=
-  if relaxable i then 0 else
-  match X86Asm.Encode.encode i .near with
+  if layoutBranch i then 0 else
+  match X86Asm.Elf.encodeAs i .near with
   | .ok f => f.size
   | .error _ => 0
 
@@ -337,8 +338,8 @@ theorem dirSize?_of_placeable {d : Directive} (h : dirPlaceable ⟨d, dirSize d�
   | instr i =>
     simp only [dirPlaceable, dirSize, instrSize] at h
     simp only [dirSize?, dirSize, instrSize]
-    cases hr : relaxable i
-    · cases he : X86Asm.Encode.encode i .near with
+    cases hr : layoutBranch i
+    · cases he : X86Asm.Elf.encodeAs i .near with
       | ok f => rfl
       | error _ => simp [hr, he] at h
     · simp [hr] at h

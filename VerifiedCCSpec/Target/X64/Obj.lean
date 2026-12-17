@@ -6,6 +6,7 @@ import VerifiedCCSpec.Target.X64.Link
 import VerifiedAsm.Program.Check
 import X86Asm.Program.X86
 import X86Asm.Encode.Lower
+import X86Asm.Elf.Object
 
 /-!
 # The compiled unit: the artifact of the totality theorem
@@ -60,11 +61,13 @@ structure ObjSection where
 open VerifiedAsm (Item Section SectionName Symbol) in
 section
 
-/-- A branch whose size the assembler chooses: a `jcc`, or a `jmp` to a
-displacement, which GNU `as` encodes short when the displacement fits
-(relaxation). The model has fixed sizes, so it refuses them. -/
-def relaxable : _root_.Instr → Bool
-  | .regular _ _ (.jcc ..) _ | .regular _ _ (.jmp (.rel _) _) _ => true
+/-- A branch whose encoding depends on the layout: a `jcc`, or a `jmp`
+to a displacement, which GNU `as` encodes short when the displacement
+fits (relaxation), and a `jrcxz`, which has only a short form, so the
+layout decides whether it assembles at all. The model has fixed sizes and
+does not check reach, so it refuses them. -/
+def layoutBranch : _root_.Instr → Bool
+  | .regular _ _ (.jcc ..) _ | .regular _ _ (.jmp (.rel _) _) _ | .regular _ _ (.jrcxz _) _ => true
   | _ => false
 
 /-- A data word whose value is the link's as the model computes it
@@ -79,10 +82,12 @@ def wordOk (n : Nat) (e : ConstExpr) : Bool :=
     | _ => false
 
 /-- The size of a directive in the object: an instruction's is the asm
-library's encoding's (near form); `none` for an instruction it does not
-encode, a relaxable branch and a word the model refuses. -/
+library's encoding of its printed form (`X86Asm.Elf.encodeAs`, near
+form: the encoder's, with the `addr32` prefix the printer writes);
+`none` for an instruction it does not encode, a branch whose encoding
+depends on the layout and a word the model refuses. -/
 def dirSize? : Directive → Option Nat
-  | .instr i => if relaxable i then none else (X86Asm.Encode.encode i .near).toOption.map (·.size)
+  | .instr i => if layoutBranch i then none else (X86Asm.Elf.encodeAs i .near).toOption.map (·.size)
   | .label _ => some 0
   | .byteArray b => some b.size
   | .word n e => if wordOk n e then some n else none

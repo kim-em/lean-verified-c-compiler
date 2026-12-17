@@ -44,9 +44,17 @@ theorem align_after_items :
   decide
 
 /-- A `jmp` to a label is refused: the assembler chooses its size. -/
-theorem relaxable_refused :
+theorem jmp_refused :
     (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label "x") .after_current_instruction))
       false) false))]).isNone = true := rfl
+
+/-- So is a `jcc`. -/
+theorem jcc_refused :
+    (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jcc .z "x") false))]).isNone = true := rfl
+
+/-- And a `jrcxz`: short only, so the layout decides whether it reaches. -/
+theorem jrcxz_refused :
+    (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jrcxz "x") false))]).isNone = true := rfl
 
 /-- A word `label + addend` is kept; a difference of labels, which the
 assembler may fold, is refused. -/
@@ -54,6 +62,11 @@ theorem word_abs_kept : (itemsModel 0 [.kraken (.word 8 (.add (.label "a") (.int
     some [8] := rfl
 
 theorem word_diff_refused : (itemsModel 0 [.kraken (.word 8 (.sub (.label "a") (.label "b")))]).isNone = true := rfl
+
+/-- A word relative to its own address, which the assembler may fold, is
+refused. -/
+theorem word_pcrel_refused :
+    (itemsModel 0 [.kraken (.word 4 (.sub (.label "a") .before_current_instruction))]).isNone = true := rfl
 
 /-! ## A section -/
 
@@ -150,6 +163,13 @@ theorem defNames_rejected :
 /-- A section's start label must be a symbol the assembler keeps. -/
 theorem anchors_rejected : ¬ Object.Models asmA [objA] [] :=
   fun h => by obtain ⟨_, hs, -⟩ := h.anchors _ (List.mem_singleton_self _); simp [asmA] at hs
+
+/-- A weak symbol, which another unit can override, cannot anchor a section. -/
+theorem anchors_weak_rejected :
+    ¬ Object.Models { asmA with symbols := [symF "s" .weak .notype (some (.atLabel (.bytes 0)))] } [objA] [] :=
+  fun h => by
+    obtain ⟨_, hs, -, hb, -⟩ := h.anchors _ (List.mem_singleton_self _)
+    simp only [List.mem_singleton] at hs; subst hs; simp [symF] at hb
 
 /-- A local common symbol allocates storage outside the sections. -/
 theorem noCommon_rejected :

@@ -758,4 +758,25 @@ def capFn : Mx.Func where
 
 #guard Place.depths capFn == [0, 6, 6, 6, 5, 4, 3, 2, 1, 0]
 
+/-! The emitter's instructions are none of the forms GNU `as` assembles to
+another length than the asm library's encoder (`X86Asm.Elf.asLengthDiffers`;
+docs/TRUST.md, *Known imprecisions*, the object model's sizes): checked
+on emitted units (spilled and with registers) and on the general lowering
+of large frame offsets and displacements. -/
+def noAsMismatch (c : List Directive) : Bool := c.all fun d => match d with
+  | .instr i => (X86Asm.Elf.asLengthDiffers i).isNone && !layoutBranch i | _ => true
+
+def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
+  match e with
+  | .ok o => o.sections.all fun s => noAsMismatch (s.dirs.map (·.directive))
+  | .error _ => false
+
+#guard objNoAsMismatch (emit { unitTag := "r" } regsUnit regsAl)
+#guard objNoAsMismatch (emit { unitTag := "r" } regsUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "a" } alignUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "t" } namesUnit spillAll)
+#guard noAsMismatch (ldRsp .rax (2 ^ 33) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++
+  stRsp 8 .rdx ++ ldRsp .rax 0 ++ stRsp 127 .rax ++ ldRsp .rax 128 ++ leaRsp .rcx (2 ^ 31) ++
+  ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))
+
 end VerifiedCC.Proof.Emit.Tests
