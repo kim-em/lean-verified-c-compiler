@@ -716,8 +716,18 @@ placement. The placement covers every block ever allocated, dead ones
 included (`Mem.constraints`). That byte is one of the unspecified values
 C17 allows for the indeterminate pointer's representation, and it is
 the value of the copied bytes. It is the same before and after death,
-and it is what GCC's memory holds. This refinement of the
-"unspecified byte" wording is awaiting the coordinator's ruling.
+and it is what GCC's memory holds. Memory keeps the fragments.
+
+Two conditions hold:
+
+* **Live pointees.** For a live pointee, the rule gives exactly today's
+  result, including the reveal and the exposure that today's live read
+  records.
+* **Dead pointees.** Reading a dead block's address bytes reveals
+  nothing that could later make an access defined. A dead block's
+  address legitimises no access: an access, or a pointer made from the
+  integer, through that address is as undefined as it was before the
+  read.
 
 Its tests are:
 
@@ -741,7 +751,12 @@ Its tests are:
 * plain `char` reads of a stored pointer's bytes after its object dies,
   which are defined, and yield unspecified bytes;
 * an `unsigned char` copy of a live pointer (by `memcpy`), read before
-  and after the pointee dies, with no write between: the reads agree. With it, σ_gcc's "kept"
+  and after the pointee dies, with no write between: the reads agree;
+* an equivalence test at σ_gcc: a character read of a live pointer's
+  bytes has the same result, reveal and exposure as today's read;
+* after a character read of a dead pointer's address bytes, an access
+  through an integer-to-pointer conversion of that address is still
+  undefined. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
