@@ -5276,7 +5276,8 @@ hunk became the thread-local sections'; the eleventh split
 `elf-tls-file-tables` (now the section-header table's) into
 `elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`;
 the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
-`elf-tls-mapped-once` to `elf-tls-align-zero`. `m6-nobits-empty` and
+`elf-tls-mapped-once` to `elf-tls-align-zero`; the thirteenth the rows
+from `elf-tls-bound` to `elf-tls-dynsym-tls-scan`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks.
 
@@ -5335,10 +5336,14 @@ exclusion in their hunks.
 | `elf-tls-file-null` | Elf | File.tlsErrors: an allocated SHT_NULL entry's contents may be the initialization image's file bytes | ElfTests `tls_meets` | none |
 | `elf-tls-sec-meet-empty` | Elf | File.tlsErrors: an empty thread-local section inside another is taken to meet it | ElfTests `tls_sections` | none |
 | `elf-tls-meets-empty` | Elf | File.tlsErrors: an empty allocated section inside the initialization image is taken to meet it | ElfTests `tls_meets` | none |
-| `elf-tls-file-empty` | Elf | File.tlsErrors: an empty file range inside the initialization image's is taken to meet it | ElfTests `tls_meets` | none |
+| `elf-tls-file-empty` | Elf | File.tlsErrors: an empty file range inside the initialization image's file range is taken to meet it | ElfTests `tls_meets` | none |
 | `elf-tls-addr-segment-empty` | Elf | File.tlsErrors: a program header with no bytes inside the initialization image is taken to meet it | ElfTests `tls_meets` | none |
 | `elf-tls-sym-value-size` | Elf | File.tlsErrors: a size-0 symbol at the initialization image's first byte labels none of it | ElfTests `tls_sym_value` | none |
 | `elf-tls-align-zero` | Elf | File.tlsErrors: PT_TLS's p_align may be 0 (the gABI's none, which the profile refuses) | ElfTests `tls_align` | none |
+| `elf-tls-bound` | Elf | File.tlsErrors: GNU ld's __start_S/__stop_S bounds of a thread-local section are refused as ordinary symbols | ElfTests `tls_sym_value` | none |
+| `elf-tls-bound-value` | Elf | File.tlsBound: a __stop_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | none |
+| `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | none |
+| `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | none (the reader refuses such an anchor first) |
 
 ## The ABI relation's C side (decision 50, PR C1)

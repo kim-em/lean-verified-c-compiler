@@ -2111,6 +2111,17 @@ theorem tls_sym_value : True := by
     (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
   run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x401200, size := 0 }] })
     (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- GNU ld's bounds of a thread-local section, `__start_S` and
+  -- `__stop_S`, pass (and are left out of the view); a symbol of that
+  -- name elsewhere in the section is an ordinary one.
+  run_tac (expectEq ([("__start_.tdata", 0x401200), ("__stop_.tdata", 0x401208)].map fun (n, v) =>
+      (tlsView { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := 2, value := v, size := 0 } else y }).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := "__stop_.tdata", type := 0, shndx := 2, value := 0x401204, size := 0 } else y })
+    (some (.badSymbol 3 "symbol __stop_.tdata is defined in a thread-local section but is not STT_TLS")))
+  -- A thread-local dynamic definition's value is an offset: not taken as
+  -- an address in the image (`dynamicErrors` refuses it as thread-local).
+  run_tac expectEq (tlsOnlyErr { tlsF with dynsyms := [{ index := 1, name := "z", bind := 1, type := 6, shndx := 7, value := 0x401200, size := 4 }] }) none
   -- Entering it from below; ending where it starts (no byte of it).
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x4011fc, size := 8 } else y })
     (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))

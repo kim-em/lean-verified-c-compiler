@@ -329,14 +329,14 @@ of these hold:
   it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
   no symbol. Its field is 8 bytes, under the same rules as the others:
-  inside one writable non-executable section, not in the loader's
-  metadata, and overlapping no other field. A bias relocation's field
-  (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
-  must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
-  ours or foreign (a nonempty `.tbss`, though `SHT_NOBITS`, is not
-  among these ranges: it is no memory of the image, and `ld` gives its
+  inside one writable non-executable section of the loader's view (a
+  `.tbss` is not one: it is no memory of the image, and `ld` gives its
   link addresses to the sections after it; *Foreign thread-local
-  storage* in `Target/Elf.lean`): the reader's view at bias 0 writes its link-time
+  storage* in `Target/Elf.lean`), not in the loader's metadata, and
+  overlapping no other field. A bias relocation's field (a `RELATIVE`
+  one, or a symbolic one that resolves to the PIE itself) must also
+  hold file bytes, not lie in a nonempty `SHT_NOBITS` section of the
+  view, ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
   `@nobits` section has none of. The restriction follows the check's
   classification (`isBiasRelocIn`), which is conservative, not where

@@ -479,13 +479,15 @@ otherwise `lean-cc` fails listing every problem:
   image one `PT_TLS` segment and its thread-local sections (`.tdata`
   within its initialization image, `.tbss` within its zero-filled range,
   either possibly absent or empty). On top of the image's other
-  checks, which still apply, the TLS-specific restrictions are (*Foreign
-  thread-local storage* in `VerifiedCC/Target/Elf.lean`, which lists
-  them all; docs/TRUST.md): one `PT_TLS`, its `p_align` a power of two
-  at most 4096 that `p_vaddr` and `p_offset` are congruent modulo, its
-  `p_memsz` at most `2 ^ 32`; its initialization image, if not empty,
-  bytes that one readable, not executable, loadable segment maps (and
-  no other), sharing no byte (by address or by file offset) with a
+  checks, which still apply, the TLS-specific restrictions are, in
+  summary (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`
+  is the complete list; docs/TRUST.md): one `PT_TLS`, its `p_align` a
+  power of two at most 4096 (a larger `_Alignas` on a foreign
+  thread-local object is refused) that `p_vaddr` and `p_offset` are
+  congruent modulo, its `p_filesz` at most its `p_memsz`, which is at
+  most `2 ^ 32`; its initialization image, if not empty, bytes that one
+  readable, not executable, loadable segment maps (in no other
+  loadable segment's declared file range), sharing no byte (by address or by file offset) with a
   section that is not thread-local, the loader's relocation-time
   metadata (the ranges `loaderMetaWith` lists), the bytes of a program
   header other than a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK` or
@@ -494,8 +496,8 @@ otherwise `lean-cc` fails listing every problem:
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS
   dynamic relocations (a TLS block a shared library defines or binds
-  to) stay refused, and so do a thread-local definition and every use of
-  a thread-local object in a unit lean-cc compiles (`slice.global`; an
+  to) stay refused, and so do a thread-local definition and every
+  reference that needs a thread-local symbol in a unit lean-cc compiles (`slice.global`; an
   unused `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
   freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
   unset, so a foreign object's access to its thread-local storage

@@ -1755,7 +1755,8 @@ at its link addresses, together with the reader's PIE rules
 ### Foreign thread-local storage (issue #290, item 2)
 
 Our units have no thread-local storage: lean-cc refuses a thread-local
-definition, and every use of a thread-local object, at intake
+definition, and every reference that needs a thread-local symbol (one
+that survives elaboration: `sizeof own` needs none), at intake
 (`slice.global`; an unused `extern _Thread_local` declaration, which
 needs no object, passes; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
@@ -1775,8 +1776,10 @@ whether it passes:
   static TLS cannot overflow);
 - its initialization image `[p_vaddr, p_vaddr + p_filesz)`, if not
   empty, mapped from the file at `p_vaddr` by one readable loadable
-  segment that is not executable (`PF_X`), its file bytes mapped by no
-  other loadable segment, not at address 0 (glibc takes a null image for
+  segment that is not executable (`PF_X`), its file bytes in no other
+  loadable segment's declared file range (the kernel may still map a
+  file page shared with a neighbouring segment twice, as padding no
+  check reads), not at address 0 (glibc takes a null image for
   none), and sharing no byte the reader or the loader reads: by address,
   none of the loader's metadata (`Elf.File.loaderMetaWith`: the ranges
   the loader reads while it applies the relocations, which it lists,
@@ -1798,8 +1801,10 @@ whether it passes:
   without a `PT_TLS`;
 - every defined thread-local symbol in a thread-local section or at
   `SHN_ABS` (GNU ld's absolute alias of one, also a TLS offset); no
-  other symbol (but a section or file symbol of the symbol table) in
-  one, in the symbol table or the dynamic one; and no symbol the view
+  other symbol in one, in the symbol table or the dynamic one, but, in
+  the symbol table, a section or file symbol and GNU ld's
+  `__start_S`/`__stop_S` bounds of the section (`Elf.File.tlsBound`,
+  left out of the view; refused in the dynamic table); and no symbol the view
   keeps labelling a byte of the image, whatever its section index;
 - no field the reader reads (a GOT slot's lazy stub address,
   `Elf.File.readAddr`) read from a thread-local section, and no extent

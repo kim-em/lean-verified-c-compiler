@@ -620,7 +620,7 @@ else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err
 # the image passes and runs; each malformed PT_TLS, and each of our
 # pieces or symbols made thread-local, is refused for its reason.
 # lean-cc's own units still refuse a thread-local definition (and every
-# use of a thread-local object).
+# reference that needs a thread-local symbol).
 gcc -c -O2 -fpie "$src/tls.c" -o "$out/tls.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlspie" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlsnopie" \
@@ -665,6 +665,14 @@ if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   && checka "$out/tlsalign" 2>"$out/err" && tlsrun "$out/tlsalign" && tls_ran; then
   pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
+# GNU ld's bounds of a thread-local section named like a C identifier
+# (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0) pass.
+if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '$8 == "__stop_my_tls" && $4 == "NOTYPE" { f = 1 } END { exit !f }' \
+  && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
+  pass "a PIE whose foreign object takes a thread-local section's __start/__stop bounds passes (and runs)"
+else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
 # GNU ld's absolute alias of a thread-local symbol (STT_TLS at SHN_ABS,
 # its value a TLS offset) passes.
 if pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -Wl,--defsym,tls_alias=tls_count+0 -o "$out/tlsabs" \
@@ -688,8 +696,8 @@ reject_at() {
 shidx() { LC_ALL=C readelf -SW "$out/tlspie" | sed -n "s/^ *\[ *\([0-9]*\)\] $1 .*/\1/p"; }
 tph=$(phidx TLS); sph=$(phidx GNU_STACK); csh=$(shidx .comment); dsh=$(shidx .tdata)
 [ -n "$tph" ] && [ -n "$sph" ] && [ -n "$csh" ] && [ -n "$dsh" ] || fail "the foreign-TLS PIE's header indices ($tph, $sph, $csh, $dsh)"
-# The check does not read the initialization image: a byte of
-# tls_count's initializer changed, it passes as before (the run, whose
+# The check's verdict does not depend on the initialization image's
+# contents: a byte of tls_count's initializer changed, it passes as before (the run, whose
 # constructor checks the value, is not made). The byte's offset in .tdata
 # is read from the linked symbol (its TLS-block offset) and PT_TLS, and
 # must be in .tdata and in no dynamic relocation's field.
@@ -697,8 +705,23 @@ tcv=$(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_count" && $4 == "TLS"
 tlv=$(awk '$1 == "TLS" { print $3 }' "$out/tls.l")
 read -r tda tdz < <(awk '$1 == ".tdata" { print $3, $5 }' "$out/tls.s")
 tco=$(( 16#${tlv#0x} + 16#$tcv - 16#$tda ))
-if [ -z "$tcv" ] || (( tco < 0 || tco + 4 > 16#$tdz )) \
-  || LC_ALL=C readelf -rW "$out/tlspie" | awk -v a=$(( 16#$tda + tco )) '$1 ~ /^[0-9a-f]+$/ { o = strtonum("0x" $1); if (o < a + 4 && a < o + 8) f = 1 } END { exit !f }'; then
+# The scan of the dynamic relocations' fields must itself succeed
+# (status 0: none meets the byte's word; 1: one does; else it failed).
+LC_ALL=C readelf -rW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
+python3 -I -c '
+import re, sys
+a = int(sys.argv[1])
+seen = 0
+for line in open(sys.argv[2]):
+    m = re.match(r"([0-9a-f]{16})\s+[0-9a-f]{16}\s+R_X86_64_", line)
+    if m:
+        seen += 1
+        o = int(m.group(1), 16)
+        if o < a + 4 and a < o + 8:
+            sys.exit(1)
+sys.exit(0 if seen else 2)
+' $(( 16#$tda + tco )) "$out/tls.r"; tsc=$?
+if [ -z "$tcv" ] || (( tco < 0 || tco + 4 > 16#$tdz )) || [ "$trs" -ne 0 ] || [ "$tsc" -ne 0 ]; then
   fail "tls_count's initializer is not a byte of .tdata outside every relocation field ($tcv, $tco)"
 elif corrupt_from tlspie tls-byte secbyte .tdata $tco && checka "$out/tls-byte" 2>"$out/err"; then
   pass "a PIE whose TLS initializer byte changed passes as before"
