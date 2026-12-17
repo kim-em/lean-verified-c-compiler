@@ -17,9 +17,11 @@ subobject's address `ptrAdd` (when its offset is not `0`) has a result
 because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
 memory (`commitAdd_blk`), and the lowered `init` is C's
 (`initialise_memEq`, `initialise_det`). The C access of the subobject is
-the lowered type's chunk, its type being a slice type (`accessOf_slice`)
-or, at the flag, a floating type, of its format's chunk (`initTy`,
-`accessOf_initTy`).
+related to the lowered type's chunk (`ChunkR`), its type being a slice
+type (`accessOf_slice`) or, at the flag, a floating type (`initTy`,
+`accessOf_initTy`): the same chunk, but for `_Bool`, whose C chunk
+`.bool` initialises as the lowered unsigned byte does
+(`ChunkR.init_iff`); a floating type's is its format's chunk.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -114,8 +116,10 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualTyp
     cases qt <;> first | (exact absurd rfl (hq _)) | rfl
 
 /-- **The C access of a subobject an initialiser's step matches**
-(`initTy`): not volatile, and the chunk of its lowered type; a floating
-one's is its format's (`flt_access`). -/
+(`initTy`): not volatile, and a chunk related to its lowered type's
+(`ChunkR`): the same chunk, but for `_Bool`'s `.bool`, which
+initialises as the lowered unsigned byte (`ChunkR.init_iff`); a
+floating one's is its format's (`flt_access`). -/
 theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
     (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
     ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by

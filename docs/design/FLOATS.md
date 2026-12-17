@@ -1164,9 +1164,10 @@ are open:
   flag, so the expression-step theorem at `true` (`exprMatch_step_all`)
   takes no part or seam as a hypothesis: only its premises, the setting
   (`SettingAt true`), a matched expression state (`MSAt`), its
-  invariant (`InvAt true`) and a target step that is not a call.
-  `ExprFacts.step` stays at `false`; at `true` the theorem stands alone,
-  for the assembly. It covers a step the target takes other than a call:
+  invariant (`InvAt true`) and a target step from a statement `S` with
+  `NotCall S`. `ExprFacts.step` stays at `false`; at `true` the theorem
+  stands alone, for the assembly. The steps of call instructions,
+  `callUB` included, are the calls' proof's:
   the calls' match (`exprMatch_call`) and that the target has a step
   (`exprMatch_codeOK`, `rel_progress`) are still at `false`. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,

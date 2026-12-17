@@ -12,9 +12,12 @@ code has run (`FullRAt.ret` with no code left for the operand match), for
 `StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
-the returns match (`MSAt.ret`). The returned value has the function's
-lowered result type (`RetVal`): the result's type is that type
-(`RetR`, which `FullRAt.ret` keeps) and the value is of its type (`ValR`).
+the returns match (`MSAt.ret`). The returned value satisfies `RetVal`:
+the result's type is the function's lowered result type (`RetR`, which
+`FullRAt.ret` keeps) and the value is of its type (`ValR`, whose `TyOK`
+also admits an indeterminate representation, as from
+`double d; return d;`). Whether the value can be delivered to the
+caller is checked later, by the return transition.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -35,7 +38,9 @@ theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : Option AExpr} 
   | some r => cases hr; exact hv.2
 
 /-- **`return e`, its code done**: the lowered `ret` returns the value C
-returns, of the function's lowered result type; or C goes wrong. -/
+returns, with `RetVal` (of the function's lowered result type; possibly
+an indeterminate representation, which the later return transition
+checks); or C goes wrong. -/
 theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl ps us)
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .ret k a stk m))
     (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')

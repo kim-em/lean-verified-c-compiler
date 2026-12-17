@@ -20,7 +20,8 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 Its `false` instance gives `ExprFacts.step`, which takes the `false`
 setting (`Setting`); at `true` it is a theorem of its own, for the
 assembly. From a matched expression state (`MSAt.expr`) and a target
-step that is not a call:
+step from a statement `S` with `NotCall S` (so no step of a call
+instruction, `callUB` included, which the calls' proof covers):
 
 * a stuttering target step keeps the match (`exprStep_stutter`);
 * the mid-stage of a combined redex (`MidMAt`) is `hMid` (lane A21);
@@ -32,8 +33,8 @@ step that is not a call:
   (`OwnLAt`) is C's `Red.member` when its premises hold, and otherwise
   C goes wrong (`ownL_step`; a null base, as in `p->x` with `p` null,
   C17 6.5.2.3p4, 6.5.3.2p4). A combined head's load is `hEnter` (lane
-  A21): it leads to `MidMAt`, or C silently goes wrong (as for `++*p`
-  with `p` null, 6.5.3.2p4). At `__builtin_trap()`
+  A21), of `StepOutAt`; its proof `midEnter_holds` reaches `MidMAt`, or
+  C silently goes wrong (as for `++*p` with `p` null, 6.5.3.2p4). At `__builtin_trap()`
   the target traps, and C traps too, unless a state on the way, or the
   one with the trap, has conflicting accesses, where C silently goes
   wrong (`RStar.trap`; C17 6.5p2). Every other head has `HeadOKAt`
@@ -185,10 +186,14 @@ section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **A member's `ptrAdd`** (the head of a designator, `OwnLAt`): C's
-`Red.member` when its premises hold; otherwise C goes wrong (`Wrongs`):
-the step's result is outside the object, the base is no object's (a
-null `p` in `p->x`, C17 6.5.2.3p4, 6.5.3.2p4), or C's catch-up on the
-operand goes wrong first. -/
+`Red.member` when its premises hold; otherwise C goes wrong (`Wrongs`).
+`Red.member` needs two pointer additions to succeed: by the member's
+offset, and by the whole aggregate's size, so that the base designates
+a whole object of the aggregate's type (C17 6.5.2.3p4). It fails on a
+null base (`p->x` with `p` null, 6.5.3.2p4), a member outside the
+block, or a block too small for the aggregate (a 4-byte block as the
+base of an 8-byte structure); or C's catch-up on the operand goes
+wrong first. -/
 theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
@@ -286,7 +291,8 @@ section
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **A step of an operand's lowered code**: at a combined redex's load,
-`hEnter` (the mid-stage, or C silently goes wrong); at a member's
+`hEnter` (its `StepOutAt`; its proof `midEnter_holds` reaches the
+mid-stage or C's silent failure); at a member's
 `ptrAdd`, `ownL_step` (C's `Red.member`, or C goes wrong); at
 `__builtin_trap()`, the trap (C traps, or silently goes wrong on
 conflicting accesses, `RStar.trap`); at every other head, its `HeadOKAt`
@@ -400,9 +406,11 @@ end
 
 
 /-- `exprMatch_step_of` with the proved parts (`stepPartsAt fl`), at the
-flag `fl`: its premises left are the two seams of the combined redexes,
-`MidStepAt fl` and `MidEnterAt fl` (lane A21), which `exprMatch_step_all`
-discharges (`midStep_holds`, `midEnter_holds`). -/
+flag `fl`: the proof components left are the two seams of the combined
+redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
+`exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
+besides the theorem's own premises (the setting, the matched state, the
+invariant, the target step). -/
 theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))

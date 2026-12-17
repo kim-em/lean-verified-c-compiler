@@ -18,8 +18,8 @@ run, toward `StepPartsAt.ready` and `StepPartsAt.dec`:
 * `dec_step`: a decided loop condition (C17 6.8.5p4). When the
   condition of `while` or `for` is true, entering the body's `block` is
   C's `whileV` or `forV` into the body; when that of `do` is true, the
-  lowered `loop` starts its body again (`skipLoop`), as C's `doV` does
-  (6.8.5.2p1). When false, the `exit 0` out of the loop is C's step to
+  lowered `loop` restarts the loop (`skipLoop`), as C's `doV` does
+  (6.8.5.2p1), the body running next. When false, the `exit 0` out of the loop is C's step to
   the end of the loop.
 
 The step of a `for` (`forStep`) is no condition: `done_forStep` takes
@@ -211,7 +211,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 /-! ### A decided loop condition -/
 
 /-- **A decided loop condition**: when true, into the body's `block`
-(`while`, `for`) or the body again (`do`); out of the loop by `exit 0`
+(`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))

@@ -15,8 +15,8 @@ slice (`fl = true`):
   (`midStep_holds`, `midEnter_holds`) hold at `true`, so no part or seam
   is a hypothesis of the expression-step theorem at `true`
   (`exprMatch_step_all`): only its premises, the setting, the match, the
-  invariant, and a target step (`Lc.Step`) that is not a call
-  (`NotCall`);
+  invariant, and a target step (`Lc.Step`) from a statement `S` with
+  `NotCall S` (no call instruction's step, `callUB` included);
 - a floating condition is related at `true` only (`CondRAt.flt`), and its
   truth value is ready from the value's (`ready_ftruth`), the case
   `done_cond` adds: in binary64 and binary32, both zeros false, NaNs
@@ -929,7 +929,8 @@ def zeroFill (sl n : Nat) : String :=
 `init` of `1.5` (`0x3FF8000000000000`) through it at alignment `8`, and
 no other write before the `return` reads `v.y`: after the prefill, one
 explicit store for each member, in the initialiser list's order (C17
-6.7.9p17). For the `float` member: byte `4`,
+6.7.9p17: the undesignated initialisers go to the members in order;
+p19: the order of the initialisation). For the `float` member: byte `4`,
 the binary32 bits of `1.5f` (`0x3FC00000`), alignment `4`. -/
 #guard bodyP memSrc = some ("scope [0] {" ++ zeroFill 0 16 ++ "; init<i32> slot 0 2:i32 @4; " ++
   "t2:ptr := ptrAdd slot 0 8:i64 *1 whole none; init<f64> t2:ptr 0x3ff8000000000000:f64 @8; " ++
