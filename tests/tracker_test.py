@@ -1203,6 +1203,54 @@ try:
           rcl_ == 0 and "missing" not in cl_["programs"][0]
           and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
           and tl_ < 15 and not os.path.exists(late2_))
+    # A link-args file that cannot be decoded fails its row only: the
+    # collection goes on to the next row.
+    badla_ = os.path.join(work, "gen-badla.sh")
+    with open(badla_, "w") as f:
+        f.write(open(genscript_).read() + 'printf "\\377\\n" > "$gen/link-args"\n')
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "gentest"\ntitle = "Gen"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\n'
+                f'repo_srcs = ["{os.path.join(work, "gen-main.c")}"]\n'
+                f'gen = ["{badla_}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n\n'
+                '[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                'stdin = "scripts/tracker/classics/wc.input"\n')
+    rcla_, cla_ = run_gen(f'exec {host_gcc} "$@"\n', "cla.json")
+    pla_ = {p_["name"]: p_ for p_ in cla_["programs"]}
+    check("collect: an undecodable link-args fails its own row; the collection goes on to the next",
+          rcla_ == 0 and pla_["gentest"]["missing"]
+          == ["generated inputs (gen-badla.sh wrote a link-args that cannot be read (UnicodeDecodeError))"]
+          and pla_["wc"]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # A failing step's log is shown by its tail only (4000 bytes of each).
+    loud_ = os.path.join(work, "gen-loud.sh")
+    with open(loud_, "w") as f:
+        f.write('i=0; while [ $i -lt 20000 ]; do echo "line $i of the log"; i=$((i+1)); done\n'
+                'echo "the end of stderr" >&2\nexit 3\n')
+    gen_programs(loud_)
+    lerr_ = io.StringIO()
+    with contextlib.redirect_stderr(lerr_):
+        rcld_, cld_ = run_gen(f'exec {host_gcc} "$@"\n', "cld.json")
+    check("collect: a failing step's log is shown by its tail, not whole",
+          rcld_ == 0 and cld_["programs"][0]["missing"] == ["generated inputs (gen-loud.sh exited with status 3)"]
+          and "line 19999 of the log" in lerr_.getvalue() and "line 0 of the log" not in lerr_.getvalue()
+          and "the end of stderr" in lerr_.getvalue() and len(lerr_.getvalue()) < 9000)
+    # gen_srcs with no generation step is a configuration error, even beside
+    # ordinary sources.
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "nogen"\ntitle = "No gen"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\ngen_srcs = ["gen.c"]\n')
+    try:
+        os.chdir(work)
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", gprog_, "--out", "nogen.json"])
+        nogen_ = None
+    except SystemExit as e:
+        nogen_ = str(e)
+    finally:
+        os.chdir(cwd)
+    check("collect: gen_srcs without gen is refused as a configuration error, beside ordinary sources too",
+          nogen_ is not None and "nogen: gen_srcs without a generation step" in nogen_)
     # The page says a generation step failed, not that inputs were not fetched.
     gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
     pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()

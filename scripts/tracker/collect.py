@@ -735,6 +735,10 @@ class Program:
             # compile nothing and still count as compiling.
             if not self.srcs and not (self.gen and self.gen_srcs):
                 raise SystemExit(f"collect: {self.name}: no translation unit (srcs, repo_srcs or gen_srcs)")
+            # Generated units with no step to write them (a missing or
+            # misspelt `gen`) would be silently left out.
+            if self.gen_srcs and not self.gen:
+                raise SystemExit(f"collect: {self.name}: gen_srcs without a generation step (gen)")
             self.defs = list(spec.get("defs", []))
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
@@ -777,11 +781,17 @@ class Program:
                                      stdout=fo, stderr=fe, start_new_session=True)
             except OSError as e:
                 return f"{shown}: {type(e).__name__}"
+            # The leader is waited for without being reaped (WNOWAIT), so
+            # its PID, the group's ID, cannot be reused before the group is
+            # signalled; only then is it reaped.
+            deadline = time.monotonic() + TIMEOUT
+            timed_out = True
             try:
-                p.wait(timeout=TIMEOUT)
-                timed_out = False
-            except subprocess.TimeoutExpired:
-                timed_out = True
+                while time.monotonic() < deadline:
+                    if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                        timed_out = False
+                        break
+                    time.sleep(0.02)
             finally:
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
@@ -792,8 +802,9 @@ class Program:
                 return f"{shown}: TimeoutExpired"
             if p.returncode != 0:
                 for fh in (fo, fe):
-                    fh.seek(0)
-                    sys.stderr.write(fh.read()[-4000:].decode("utf-8", "replace"))
+                    # Only the tail is read: a verbose log is not loaded whole.
+                    fh.seek(max(0, os.fstat(fh.fileno()).st_size - 4000))
+                    sys.stderr.write(fh.read(4000).decode("utf-8", "replace"))
                 return f"{shown} exited with status {p.returncode}"
         absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
         if absent:
@@ -801,9 +812,14 @@ class Program:
         self.incs.insert(len(self.spec.get("repo_incs", [])), gendir)
         self.srcs += [os.path.join(gendir, s) for s in self.gen_srcs]
         la = os.path.join(gendir, "link-args")
-        if os.path.isfile(la):
-            with open(la, encoding="utf-8") as f:
-                self.libs += [x for x in f.read().split("\n") if x]
+        if os.path.lexists(la):
+            # A link-args file that cannot be read or decoded fails this
+            # row, not the collection.
+            try:
+                with open(la, encoding="utf-8") as f:
+                    self.libs += [x for x in f.read().split("\n") if x]
+            except (OSError, UnicodeDecodeError) as e:
+                return f"{shown} wrote a link-args that cannot be read ({type(e).__name__})"
         self.roots.insert(0, (gendir, "generated"))
         return None
 
