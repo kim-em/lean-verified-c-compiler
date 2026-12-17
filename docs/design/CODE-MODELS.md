@@ -686,8 +686,9 @@ open:
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A stray write through a cast is then not trapped
    at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
-   it. To revisit when `const` enters the intake: emit `.data.rel.ro`,
-   which adds a section kind to the link model. The trusted loader fact
+   it. Emitting our own objects into `.data.rel.ro`, which adds a
+   section kind to the link model, stays deferred (`const` pointer
+   initialisers are in the intake already, section 1). The trusted loader fact
    (the `mprotect` after relocation) and the read-only mapping of the
    checked file's `PT_GNU_RELRO` pages are in already (`Linked.relro`,
    D5, PIC PR 2); our own objects are not yet emitted there.

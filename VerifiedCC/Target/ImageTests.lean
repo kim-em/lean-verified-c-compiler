@@ -456,26 +456,32 @@ theorem model_relro : True := by
     | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial
 
-/-- `relroFile relro` with a writable loadable segment mapping
-`[0x400000, 0x410000)`, so that its RELRO page is mapped. -/
+/-- `relroFile relro` with an executable, read-only loadable segment
+mapping `.text`'s page and a writable one mapping `[0x403000, 0x406000)`,
+so that its RELRO page is mapped by a writable segment, as `ld` lays it
+out. -/
 def relroMappedFile (relro : Nat) : Elf.File :=
   { relroFile relro with
     segments := (relroFile relro).segments ++
-      [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }] }
+      [{ index := 2, type := Elf.PT_LOAD, flags := 5, offset := 0x1000, vaddr := 0x401000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 },
+        { index := 3, type := Elf.PT_LOAD, flags := 6, offset := 0x3000, vaddr := 0x403000, filesz := 0x3000, memsz := 0x3000, align := 0x1000 }] }
 
 /-- The problems of `modelFast` (the model `checkFile` builds) of
-`relroMappedFile 0x404000` with `auxWritesY`, and the file's
+`relroMappedFile 0x404000` with `auxWritesY`, and the file's segment
+checks (`segmentProblems`, `roSegmentProblems`), `relroMapProblems` and
 `dynamicProblems` against that model. -/
 def relroMappedProblems : List Problem × List Problem :=
-  match modelFast (relroMappedFile 0x404000) relroRawY [auxWritesY] [] envRetL with
-  | .ok (ps, L) => (ps, dynamicProblems (relroMappedFile 0x404000) L)
+  let f := relroMappedFile 0x404000
+  match modelFast f relroRawY [auxWritesY] [] envRetL with
+  | .ok (ps, L) => (ps, segmentProblems f L ++ roSegmentProblems f L ++ relroMapProblems f ++ dynamicProblems f L)
   | .error ps => (ps, [])
 
 /-- **A dropped range is refused when nothing else is** (`checkFile`,
-`checkFile_model`): with its RELRO page mapped, the file passes
-`dynamicProblems` (and so `relroMapProblems`), and the only problem of
-the model `checkFile` builds is `relroDropped`, for the page our
-declaration of `y` reaches beyond `y`'s symbol. -/
+`checkFile_model`): with its RELRO page mapped by a writable segment and
+`.text` by an executable one, the file passes the segment checks,
+`relroMapProblems` and `dynamicProblems`, and the only problem of the
+model `checkFile` builds is `relroDropped`, for the page our declaration
+of `y` reaches beyond `y`'s symbol. -/
 theorem model_relro_only : True := by
   run_tac expectEq relroMappedProblems ([.relroDropped 0x404000 0x405000], [])
   trivial

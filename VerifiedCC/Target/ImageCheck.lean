@@ -92,10 +92,11 @@ compiled units before the foreign components; PR 21's eighth review), every prob
 the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 `L`'s code is mapped as data by a section or a segment (the image's part
 of `X64.Loaded.code`), no writable or executable segment meets `L`'s
-`.rodata` hull (the first of the image's `readOnly` ranges; its
-`PT_GNU_RELRO` ranges, `Linked.relro`, may lie in a writable segment,
-which the loader makes read-only after relocation, and are checked by
-`dynamicProblems` instead), the externals' addresses satisfy `BoundaryAddrs`,
+`.rodata` hull (the first of the image's `readOnly` ranges when there
+are `.rodata` pieces; its `PT_GNU_RELRO` ranges, `Linked.relro`, may lie
+in a writable segment, which the loader makes read-only after
+relocation: `relroMapProblems` asks only that their pages be mapped, and
+`dynamicProblems` what they may meet), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
@@ -653,9 +654,12 @@ def segmentProblems (f : Elf.File) (L : Linked) : List Problem :=
 /-- **The loader's mappings in the read-only data range**: no loadable
 segment that is writable or executable meets the range the model maps
 read-only as `.rodata` (`Linked.hull .rodata`, the first of the image's
-`readOnly` ranges; its `PT_GNU_RELRO` ranges, `Linked.relro`, are in a
-writable segment until the loader protects them), at page
-granularity. A segment holding no section, between two read-only
+`readOnly` ranges when there are `.rodata` pieces), at page
+granularity. It says nothing of the `PT_GNU_RELRO` ranges
+(`Linked.relro`, the rest of `readOnly`): `relroMapProblems` asks only
+that a loadable segment map each of their pages (`relroCovered`, in one
+segment or across several, writable or not), and `relroExecProblems`
+that none be executable. A segment holding no section, between two read-only
 sections, is mapped all the same, with its own permissions (PR 18's
 third review). -/
 def roSegmentProblems (f : Elf.File) (L : Linked) : List Problem :=
@@ -986,8 +990,11 @@ the file's once loaded; no dynamic symbol the executable defines lies in
 our pieces (a shared library binding to a definition of ours is not
 modelled); the dynamic section, whose `DT_DEBUG` value the loader
 writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
-review); and, when a dynamic loader runs (a `PT_INTERP`; PR 21's fourth
-review: a static file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
+review); and, when a dynamic loader runs (`relroRanges`: a `PT_INTERP`,
+or an `ET_DYN` shared object, a case only the helpers see until the
+reader accepts shared objects, since `Elf.File.toRawImage` still refuses
+an `ET_DYN` file without a `PT_INTERP`; PR 21's fourth review: a static
+file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
 the range the loader makes read-only after relocation
 (`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
 model maps read-only too, `Linked.relro`) meets none of our pieces, no code (a `.text` piece

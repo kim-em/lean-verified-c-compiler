@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Machine
 import X86Asm.Link.Relocs
+import Std.Data.TreeMap
 
 /-!
 # Linked programs (milestone 3: non-PIC static linking)
@@ -640,74 +641,51 @@ def toImage (st : Stack) : Image where
 
 end Linked
 
-/-- The address of each label of `ls` at its directives among `ds` laid
-out from `a`, in order, after `acc` reversed (those found so far, newest
-first): one pass over the directives, by tail recursion
-(`labelsIn_find`). -/
-def Linked.labelsIn (ls : List Label) (acc : List (Label × Int64)) : Int64 → List SDir → List (Label × Int64)
-  | _, [] => acc.reverse
-  | a, d :: ds => Linked.labelsIn ls
+/-- The first address of every label among the directives `ds` laid out
+from `a`, added to `m` (a label already in `m` keeps its address): one
+pass over the directives, by tail recursion, into a search tree
+(`labelIndex_get`; an ordered map, which the kernel evaluates, as the
+tests' `decide` needs). -/
+def Linked.labelIndex (m : Std.TreeMap Label Int64) : Int64 → List SDir → Std.TreeMap Label Int64
+  | _, [] => m
+  | a, d :: ds => Linked.labelIndex
       (match d.directive with
-        | .label l => if ls.contains l then (l, a) :: acc else acc
-        | _ => acc)
+        | .label l => m.insertIfNew l a
+        | _ => m)
       (a + Int64.ofNat d.size) ds
 
-theorem Linked.labelsIn_acc (ls : List Label) : ∀ (ds : List SDir) (a : Int64) (acc : List (Label × Int64)),
-    Linked.labelsIn ls acc a ds = acc.reverse ++ Linked.labelsIn ls [] a ds
-  | [], _, _ => by simp [Linked.labelsIn]
-  | d :: ds, a, acc => by
-    rw [Linked.labelsIn, Linked.labelsIn, Linked.labelsIn_acc ls ds _ (match d.directive with
-        | .label l => if ls.contains l then (l, a) :: acc else acc
-        | _ => acc),
-      Linked.labelsIn_acc ls ds _ (match d.directive with
-        | .label l => if ls.contains l then [(l, a)] else []
-        | _ => [])]
-    cases d.directive <;> try simp
-    split <;> simp
-
-/-- The first address `labelsIn` finds for a label of `ls` is its
-address in the layout (`Linked.labelFrom`). -/
-theorem Linked.labelsIn_find {ls : List Label} {l : Label} (hl : l ∈ ls) :
-    ∀ (ds : List SDir) (a : Int64),
-      ((Linked.labelsIn ls [] a ds).find? (·.1 == l)).map (·.2) = Linked.labelFrom l a ds
-  | [], _ => rfl
-  | d :: ds, a => by
-    have ih := Linked.labelsIn_find hl ds (a + Int64.ofNat d.size)
-    rw [Linked.labelsIn, Linked.labelsIn_acc, Linked.labelFrom]
+theorem Linked.labelIndex_get (l : Label) :
+    ∀ (ds : List SDir) (m : Std.TreeMap Label Int64) (a : Int64),
+      (Linked.labelIndex m a ds)[l]? = (m[l]?).or (Linked.labelFrom l a ds)
+  | [], m, _ => by simp [Linked.labelIndex, Linked.labelFrom]
+  | d :: ds, m, a => by
+    rw [Linked.labelIndex, Linked.labelIndex_get l ds, Linked.labelFrom]
     cases hd : d.directive with
     | label l' =>
+      simp only [Std.TreeMap.getElem?_insertIfNew, Kraken.Directive.isLabel]
       by_cases h : l' = l
-      · subst h; simp [hl, Kraken.Directive.isLabel]
-      · by_cases hc : l' ∈ ls <;> simpa [hc, h, Kraken.Directive.isLabel] using ih
-    | _ => simpa [Kraken.Directive.isLabel] using ih
-
-theorem Linked.filterMap_congr_mem {α β : Type} {f g : α → Option β} :
-    ∀ (xs : List α), (∀ x ∈ xs, f x = g x) → xs.filterMap f = xs.filterMap g
-  | [], _ => rfl
-  | x :: xs, h => by
-    rw [List.filterMap_cons, List.filterMap_cons, h x (by simp),
-      Linked.filterMap_congr_mem xs fun y hy => h y (by simp [hy])]
+      · subst h
+        by_cases hm : l' ∈ m <;> simp [hm]
+      · simp [h]
+    | _ => simp [Kraken.Directive.isLabel]
 
 /-- The extents `[a, a + n)` in `L` of the objects our units may modify
 (`Component.writable`), those with an address (`Linked.addr`, read off
-one pass over one layout of `L.exe`, `labelsIn`; `writableExtents_eq`). -/
+one index of one layout of `L.exe`, `labelIndex`; `writableExtents_eq`). -/
 def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
-  let ws := (cs.filter (!·.foreign)).flatMap Component.writable
   let e := L.exe
-  let found := Linked.labelsIn (ws.map (·.1)) [] e.startAddr e.program
-  ws.filterMap fun (l, n) =>
-    ((found.find? (·.1 == l)).map (·.2)).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+  let idx := Linked.labelIndex ∅ e.startAddr e.program
+  ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+    idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
 
 theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := by
   unfold Linked.writableExtents
-  apply Linked.filterMap_congr_mem
-  rintro ⟨l, n⟩ hx
-  have hl : l ∈ ((cs.filter (!·.foreign)).flatMap Component.writable).map (fun x => x.1) :=
-    List.mem_map.mpr ⟨(l, n), hx, rfl⟩
-  simp only []
-  rw [Linked.labelsIn_find hl]
+  dsimp only
+  congr 1
+  funext ⟨l, n⟩
+  simp only [Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
   rfl
 
 /-- Each component's nonempty ranges (`Component.relro`) that meet no
