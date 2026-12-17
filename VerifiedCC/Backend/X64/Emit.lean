@@ -132,7 +132,7 @@ def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assign
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term
     (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
-  aliasCode o fi f ++ ([.label (symLabel o f.name)] ++ prologue c.toFCtx f.params ++
+  entryLabels o fi f ++ (prologue c.toFCtx f.params ++
     jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
 
 /-! ### Data -/
@@ -501,9 +501,9 @@ theorem secAlign_eq (o : Opts) (u : Mx.Unit) (k : Link.SecKind) (bss : Bool) :
 
 theorem emitFunc_shape (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     ∃ X, emitFunc o fns fi f a = aliasCode o fi f ++ (.label (symLabel o f.name) :: X ++ [.label (endLabel o fi)]) := by
-  unfold emitFunc
+  unfold emitFunc entryLabels
   dsimp only
-  exact ⟨_, rfl⟩
+  exact ⟨_, List.append_assoc _ _ _⟩
 
 theorem lower_ofCode_snd : ∀ (pos : Nat) (c : Code),
     (EItem.lower pos (EItem.ofCode c)).2 = c.map fun d => ⟨d, dirSize d⟩

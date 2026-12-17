@@ -61,8 +61,9 @@ def body (ls : List String) (l : String) : List String :=
   else if !r.any (·.endsWith "_end:") then ["\tcall <no end label>"]
   else r.takeWhile (fun x => !x.endsWith "_end:")
 
-/-- Whether `l` (with or without its colon) is an alias label of the unit
-tagged `tag`: `.Lv<encTag tag>_<n>_a` for a function index `n`. -/
+/-- Whether `l` (with or without its colon) has the shape of an alias
+label of the unit tagged `tag`: `.Lv<encTag tag>_`, a nonempty string of
+decimal digits, then `_a` (the exact spellings are tested apart). -/
 def isAliasOf (tag l : String) : Bool :=
   let cs := l.toList
   let cs := if cs.getLast? == some ':' then cs.dropLast else cs
@@ -114,6 +115,19 @@ int a(int x) { if (x) return b(x - 1); return 1; }
 #guard callsOf (asmOf .pic "u1" srcFwd) "a:" == ["\tcall .Lvu1_1_a"]
 #guard callsOf (asmOf .pic "u1" srcFwd) "b:" == ["\tcall .Lvu1_0_a"]
 #guard !(asmOf .pic "u1" srcFwd).contains "\tcall a" && !(asmOf .pic "u1" srcFwd).contains "\tcall b"
+
+/-- Internal linkage inherited from an earlier `static` declaration
+(C17 6.2.2p4-5): `h` gets no alias, and `f` calls it by its unit-qualified
+label. -/
+def srcInherit : String := "
+static int h(void);
+int h(void) { return 1; }
+int f(void) { return h(); }
+"
+
+#guard (labels (asmOf .pic "u1" srcInherit)).filter (isAliasOf "u1") == [".Lvu1_1_a:"]
+#guard (labels (asmOf .pic "u1" srcInherit)).contains "u1.h:"
+#guard callsOf (asmOf .pic "u1" srcInherit) "f:" == ["\tcall u1.h"]
 
 /-- Units with no function that gets an alias: data only, a static
 function only, and a declaration only. -/

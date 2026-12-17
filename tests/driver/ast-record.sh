@@ -274,6 +274,14 @@ for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
 done
 # The PIE level missing from codegen: refused, not defaulted.
 refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
+# A negative or null level is not taken for 0.
+refused_by "PIE level -1 in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = -1'
+refused_by "PIE level null in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = None'
+# The level is checked before the assembly digest.
+refused_by "PIE level 3 and another assembly digest" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = 3; r["object"]["asmSha256"] = "0" * 64'
+# source.pie alone changed (to another valid level): the object's unit
+# record differs.
+refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
 # Another supported level in codegen with the same code model and
 # assembly (the -fpie record above, its level 1 made 2): check 7 refuses it.
 refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'

@@ -134,7 +134,7 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
     simp only [text, hAB, List.flatMap_append, List.flatMap_cons, EItem.ofCode, List.map_append, List.map_flatMap,
       List.append_assoc]
   have hne : text ≠ [] := by
-    rw [htext]; unfold emitFunc; simp [EItem.ofCode]
+    rw [htext]; unfold emitFunc entryLabels; simp [EItem.ofCode]
   have hdirs : (EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)).2 =
       ⟨.label (startLabel o .text), 0⟩ :: sized (A.flatMap fun (x : Mx.Func × Code) => x.2) ++
         sized (emitFunc o (funcNames u) fi f (alloc f)) ++ sized (B.flatMap fun (x : Mx.Func × Code) => x.2) := by
@@ -445,7 +445,7 @@ theorem funcAt_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf
   · have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
         ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: ⟨.label (symLabel (optsOf os u) f.name), 0⟩ ::
           sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 2) := by
-      unfold emitFunc aliasCode; simp [sized, dirSize, ha]
+      unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
     have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
         [⟨.label (aliasLabel (optsOf os u) fi), 0⟩]) ++ ⟨.label (symLabel (optsOf os u) f.name), 0⟩ ::
           (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 2) ++ post) := by
@@ -457,7 +457,7 @@ theorem funcAt_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf
     simp [sizeOf_append, sizeOf_cons, sizeOf]
   · have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
         ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) := by
-      unfold emitFunc aliasCode; simp [sized, dirSize, ha]
+      unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
     have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
         ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) ++ post) := by
       rw [hd, hcode]; simp
@@ -475,7 +475,7 @@ theorem funcAt_alias {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf
   have hk : 1 + pre.length ≤ p.dirs.length := by rw [hd]; simp; omega
   have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
       ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) := by
-    unfold emitFunc aliasCode; simp [sized, dirSize, ha]
+    unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
   have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
       ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) ++ post) := by
     rw [hd, hcode]; simp

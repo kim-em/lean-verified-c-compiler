@@ -150,7 +150,7 @@ theorem perm_sortBy {α : Type} (key : α → Nat) : ∀ l : List α, (Link.sort
 /-- A function's code defines its symbol's label. -/
 theorem symLabel_mem_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     (.label (symLabel o f.name) : Directive) ∈ emitFunc o fns fi f a := by
-  unfold emitFunc; simp
+  unfold emitFunc entryLabels; simp
 
 theorem sublist_map_flatMap {α β : Type} (h : α → β) (F : α → List β) :
     ∀ l : List α, (∀ x ∈ l, h x ∈ F x) → (l.map h).Sublist (l.flatMap F)

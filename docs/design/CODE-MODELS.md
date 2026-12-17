@@ -1805,7 +1805,11 @@ Each PR is reported before it starts.
    aliases; for the replays (`compileRecorded`, `checkWith`), the
    fixture is an alias-bearing compile, checked so on its own, and the
    test asserts the replay's result (its assembly hash, the image check
-   or the record check), which a replay under another model fails. Tests compile a unit
+   or the record check), which a replay under another model fails. For
+   `checkWith`, that needs the AST record to name the PIC kind too: its
+   `config.codegen` gets the code-model kind beside the level, the proof
+   identity and the writer take `pic` from it, and the checker replays
+   under it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

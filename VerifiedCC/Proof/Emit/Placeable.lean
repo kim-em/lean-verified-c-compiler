@@ -515,7 +515,7 @@ abbrev fnCtx (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Ass
 
 theorem enc_emitFunc (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     Enc (emitFunc o fns fi f a) := by
-  unfold emitFunc
+  unfold emitFunc entryLabels
   have hs := saves_ne f a
   have hb := enc_blocks (fnCtx o fns fi f a) hs o fi f.blocks ([], [], 0) Enc.nil Enc.nil
   have he : Enc (aliasCode o fi f) := by
@@ -523,9 +523,8 @@ theorem enc_emitFunc (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) 
     split
     · exact Enc.one (Enc.label _)
     · exact Enc.nil
-  refine he.append ?_
-  exact (((((Enc.one (Enc.label _)).append (enc_prologue _ _)).append (enc_jumpTo _)).append hb.1).append
-    hb.2).append (Enc.one (Enc.label _))
+  refine (he.append (Enc.one (Enc.label _))).append ?_
+  exact ((((enc_prologue _ _).append (enc_jumpTo _)).append hb.1).append hb.2).append (Enc.one (Enc.label _))
 
 /-! ## Sections -/
 
