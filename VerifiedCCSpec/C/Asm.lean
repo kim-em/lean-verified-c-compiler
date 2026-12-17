@@ -247,8 +247,7 @@ def asmOutType (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isSome
   | _ => false
 
-/-- The operand check of `Step.asmEnter`, `Step.asmUB` and
-`Step.asmPlaceUB` (see `asmOutType` and `asmAbiType`). -/
+/-- The `asm` operand check (see `asmOutType` and `asmAbiType`). -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
     (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧

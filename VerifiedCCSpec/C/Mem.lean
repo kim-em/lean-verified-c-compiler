@@ -636,7 +636,7 @@ def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
   ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
 
 /-- A premise of `EnvPlaceFail.readExpose` (issue #309; pinned by
-`SemTestsDeep.read_frag_covered`, `SemTestsDeep.byteMayRead_of_bounded`
+`SemTestsDeep.read_frag_classified`, `SemTestsDeep.byteMayRead_of_bounded`
 and `SemTestsDeep.mFrC_no_read`). -/
 def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
   | .frag p i, v => ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧

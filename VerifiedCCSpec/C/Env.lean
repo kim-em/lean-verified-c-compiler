@@ -155,9 +155,8 @@ inductive Event where
 
 namespace Mem
 
-/-- The environment's operations, applied in order, each in the memory
-the earlier ones left (the spike's `EnvAccesses`, with allocation), for
-the image's area `A` (`EnvSpec.imageArea`): see the constructors. An
+/-- The environment's permitted operations, for the image's area `A`
+(`EnvSpec.imageArea`): see the constructors. An
 allocated object is not volatile: allocated storage has no declared
 type, so it is no object defined with a volatile type (C17 6.7.3p6,
 6.5p6). -/
