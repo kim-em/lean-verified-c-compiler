@@ -35,9 +35,12 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `Driver/Main.lean`). `FILE` may not be a file the build writes (the
   object; `build`'s `deferredUnread` writes, checked against the build's
   writes, not its reads, so that an earlier record does not make the
-  host's dependency scan a condition of the build). And both destinations, the object and `FILE`, must be absent
-  or regular files, not symbolic links or devices (`-o /dev/null` is
-  refused), and an existing `FILE` must already be an AST record
+  host's dependency scan a condition of the build). And both
+  destinations, the object and `FILE`, must be absent or regular files,
+  not symbolic links or devices (`-o /dev/null` is refused), and an
+  existing `FILE` must already be an AST record as lean-cc writes one: it
+  must begin with the bytes `{"format":"vcc-ast-record"` (a record
+  re-serialized otherwise, which the check may accept, is not replaced)
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). So the record never replaces another file,
   such as a header that lean-c-frontend's preprocessing read but the host
@@ -138,7 +141,8 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
    `executableSha256`, `toolchain` and `pins` (a comparison of values,
    not an authentication of who wrote the record);
 3. the object's bytes, read once, have the record's `object.sha256` and
-   `size`, and are an ELF64 relocatable object (`ET_REL`, not an archive);
+   `size`, and are an ELF64 little-endian x86-64 relocatable object
+   (`EM_X86_64`, `ET_REL`, not an archive);
 4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
@@ -176,8 +180,12 @@ What this does and does not establish:
   as for every `lean-cc -c` object (docs/TRUST.md). The linked-image
   check (`--check-image`, docs/DRIVER.md) compares the linked bytes with
   the compiled model directly.
-- The record is not trusted for soundness: everything the check
-  accepts, it recomputed. A consumer that wants the guarantee about its
+- The record is not trusted for soundness: the check recomputes what
+  the object and the record's ASTs determine (the pruning by the
+  recorded system files, the compilation, the object's digest and
+  note). It takes the system-file list itself from the record, without
+  recovering the preprocessor's classification, and it accepts the
+  informational code-generation settings by their types only. A consumer that wants the guarantee about its
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only

@@ -248,7 +248,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
       (field j ["object", "size"]).toOption == some (num obj.size))
     "the object is not the one the record names (its SHA-256 or size differs)"
-  ensure (isRelocatable obj) "the object is not an ELF64 relocatable object"
+  ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
   let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
   -- The unit: its digest, its canonical encoding, the checks the driver
   -- makes of it, and its compilation.

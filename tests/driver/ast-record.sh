@@ -83,6 +83,18 @@ assert r["ast"]["sha256"] == r["unit"]["sha256"]
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
   && pass "check: the record matches the AST given" || fail "check: rejects its AST ($(tail -2 k2.log))"
+# Non-default dialect and preprocessing: recorded, and the pair checks.
+cat > opts.c <<'C'
+#ifndef WORD_MUL
+#error WORD_MUL undefined
+#endif
+unsigned long long scaled(unsigned long long w) { return w * WORD_MUL; }
+C
+if "$cc" -std=c17 -DWORD_MUL=7 -c opts.c -o opts.o -fvcc-ast-record=opts.rec > r.log 2>&1 \
+   && py 'import json; r = json.load(open("opts.rec")); s = r["source"]; assert s["std"] == "c17", s; assert "-DWORD_MUL=7" in s["cppArgs"], s' \
+   && "$cc" --check-ast-record=opts.rec opts.o > k.log 2>&1 && has "matches opts.o" < k.log; then
+  pass "check: -std=c17 with -D, recorded in source and checked"
+else fail "check: -std=c17 with -D ($(tail -2 r.log k.log))"; fi
 # The same AST, pretty-printed: the check compares canonical encodings.
 py 'import json; open("fnv1a.ast.pretty.json","w").write(json.dumps(json.loads(json.load(open("fnv1a.rec"))["ast"]["document"]), indent=2, ensure_ascii=False))'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.pretty.json > r.log 2>&1 && has "and the AST given" < r.log \
@@ -283,7 +295,7 @@ else fail "record: mode $(stat -c %a perm.rec) ($(tail -2 r.log))"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.
 cp fnv1a.rec lim.rec
-lim=$(( $(stat -c %s fnv1a.rec) / 1024 ))
+lim=$(( ($(stat -c %s fnv1a.rec) - 1) / 1024 ))
 if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then
   fail "record: a short write accepted"
 elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
