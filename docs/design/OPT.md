@@ -765,8 +765,7 @@ C source, made only to estimate, and each output was checked against
 
 * **Direct branches**: rewriting each `lea; jmp *r11` to `jmp l`, and
   each `cmov`-selected target to `jcc l_false; jmp l_true`, takes the
-  geometric mean from 8.79 (this experiment's own baseline run; the table's
-  run gave 8.70) to **6.31** (−28 %). These are bare label
+  geometric mean from 8.79 to **6.31** (−28 %). These are bare label
   branches, which GNU `as` may relax to short forms; B2 forces near
   forms, so its code is larger than the experiment's and its benefit may
   be slightly smaller. Also dropping the jumps
