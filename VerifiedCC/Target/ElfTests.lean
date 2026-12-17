@@ -1076,9 +1076,16 @@ def relroTwoF : Elf.File :=
   { relroF 0x1000 with segments := (relroF 0x1000).segments ++
       [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 8, memsz := 8, align := 1 }] }
 
+/-- `relroTwoF` without its `PT_INTERP`, an `ET_EXEC` file: static, so
+its two headers are inert. -/
+def relroTwoStaticF : Elf.File :=
+  { relroTwoF with segments := relroTwoF.segments.filter (·.type != Elf.PT_INTERP) }
+
 /-- **One `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
 docs/design/CODE-MODELS.md, D5): glibc keeps only the last one, so a file
-with two is refused, by the loader's view as by `dynamicProblems`. -/
+with two is refused, by the loader's view as by `dynamicProblems`; a
+static file's headers are inert (no loader applies them), so two there
+pass. -/
 theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems (relroF 0x1000)) []
   run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
@@ -1086,6 +1093,8 @@ theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.loaderFileProblems relroTwoF { sections := [], symbols := [] } none) [.relroMultiple 2]
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoF LinkTests.fixtureL).contains (.relroMultiple 2)) true
   run_tac expectEq ((ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (ImageCheck.relroCountProblems relroTwoStaticF) []
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   trivial
 
 /-- `relroF 0x1000` of ELF type `type`, without its `PT_INTERP`. -/

@@ -709,18 +709,18 @@ whose `PT_GNU_RELRO` would be dropped (`ImageCheck.dynamicProblems`:
 it meets our pieces or an object's extent; and `ImageCheck.modelWith`,
 `relroDropped`, compares the kept ranges with the file's), so for a
 checked image nothing is dropped. A piece of no bytes (a label only)
-meets no range. The objects' extents are computed only when a candidate
+meets no range, nor does an object of size 0. The objects' extents are computed only when a candidate
 range remains (`Linked.relroCandidates`), and once (`relroKept_eq`). -/
 def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
   match Linked.relroCandidates cs with
   | [] => []
   | rs =>
     let ws := L.writableExtents cs
-    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ lo || hi ≤ a
+    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
 theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
     Linked.relroKept cs L =
-      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a := by
+      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by
   unfold Linked.relroKept
   split <;> simp_all
 
