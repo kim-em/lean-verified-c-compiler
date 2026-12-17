@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (c) 2026 Lean FRO, LLC. */
+/*
+ * scripts/tracker/packages/linux/driver.c: the tracker's driver for the
+ * Linux lib/ files of the [linux-lib] record (lib/sort.c,
+ * lib/list_sort.c, lib/crc32.c and lib/zlib_inflate/), compiled
+ * freestanding of the kernel with the stand-in headers of include/
+ * (docs/TRACKER.md). It is written from those files' interfaces (the
+ * prototypes of include/linux/sort.h, list_sort.h, crc32.h and zlib.h,
+ * and what they document), not from their code: nothing was copied from
+ * the kernel. It prints what each computes, so that every compiler's
+ * build is checked against gcc -O1's output.
+ */
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <linux/crc32.h>
+#include <linux/list_sort.h>
+#include <linux/sort.h>
+#include <linux/types.h>
+#include <linux/zlib.h>
+
+#include "inflate-data.h"
+
+/* A linear congruential generator, for reproducible inputs. */
+static unsigned long lcg_state = 1;
+static unsigned long lcg(void)
+{
+	lcg_state = (lcg_state * 1103515245UL + 12345UL) % 2147483648UL;
+	return lcg_state;
+}
+
+/* A running checksum of what was printed less verbosely. */
+static unsigned long mix(unsigned long h, unsigned long v)
+{
+	return (h * 31UL + v) % 4294967291UL;
+}
+
+/* --- sort and sort_r ---------------------------------------------- */
+
+static int cmp_int(const void *a, const void *b)
+{
+	int x = *(const int *)a, y = *(const int *)b;
+	return (x > y) - (x < y);
+}
+
+/* An element of 12 bytes: neither 4- nor 8-byte words alone. */
+struct rec {
+	int key;
+	int seq;
+	int pad;
+};
+
+static int cmp_rec_r(const void *a, const void *b, const void *priv)
+{
+	const struct rec *x = a, *y = b;
+	int dir = *(const int *)priv;
+	if (x->key != y->key)
+		return dir * ((x->key > y->key) - (x->key < y->key));
+	return (x->seq > y->seq) - (x->seq < y->seq);
+}
+
+static void test_sort(void)
+{
+	enum { N = 2000, M = 700 };
+	static int a[N];
+	static struct rec r[M];
+	unsigned long h = 0;
+	int i, ok = 1, dir = -1;
+
+	for (i = 0; i < N; i++)
+		a[i] = (int)(lcg() % 1000) - 500;
+	sort(a, N, sizeof a[0], cmp_int, NULL);
+	for (i = 0; i < N; i++) {
+		if (i > 0 && a[i - 1] > a[i])
+			ok = 0;
+		h = mix(h, (unsigned long)(a[i] + 500));
+	}
+	printf("sort: %d ints, ordered %d, min %d, max %d, checksum %lu\n", N, ok, a[0], a[N - 1], h);
+
+	for (i = 0; i < M; i++) {
+		r[i].key = (int)(lcg() % 50);
+		r[i].seq = i;
+		r[i].pad = 0;
+	}
+	sort_r(r, M, sizeof r[0], cmp_rec_r, NULL, &dir);
+	h = 0;
+	ok = 1;
+	for (i = 0; i < M; i++) {
+		if (i > 0 && (r[i - 1].key < r[i].key ||
+			      (r[i - 1].key == r[i].key && r[i - 1].seq > r[i].seq)))
+			ok = 0;
+		h = mix(h, (unsigned long)r[i].key * 1000UL + (unsigned long)r[i].seq);
+	}
+	printf("sort_r: %d 12-byte records, descending, ordered %d, first (%d, %d), checksum %lu\n",
+	       M, ok, r[0].key, r[0].seq, h);
+}
+
+/* --- list_sort ------------------------------------------------------ */
+
+struct item {
+	int key;
+	int seq;
+	struct list_head node;
+};
+
+#define ITEM_OF(p) ((struct item *)((char *)(p) - offsetof(struct item, node)))
+
+static int cmp_item(void *priv, const struct list_head *a, const struct list_head *b)
+{
+	(void)priv;
+	/* Positive when A goes after B; equal keys keep their order (the
+	 * sort is stable). */
+	return ITEM_OF(a)->key > ITEM_OF(b)->key;
+}
+
+static void test_list_sort(void)
+{
+	enum { N = 1500 };
+	static struct item items[N];
+	struct list_head head, *p;
+	unsigned long h = 0;
+	int i, n = 0, ok = 1, prev_key = -1, prev_seq = -1, back = 1;
+
+	head.next = head.prev = &head;
+	for (i = 0; i < N; i++) {
+		items[i].key = (int)(lcg() % 97);
+		items[i].seq = i;
+		/* Append at the tail. */
+		items[i].node.prev = head.prev;
+		items[i].node.next = &head;
+		head.prev->next = &items[i].node;
+		head.prev = &items[i].node;
+	}
+	list_sort(NULL, &head, cmp_item);
+	for (p = head.next; p != &head; p = p->next) {
+		struct item *it = ITEM_OF(p);
+		if (it->key < prev_key || (it->key == prev_key && it->seq < prev_seq))
+			ok = 0;
+		if (p->next->prev != p)
+			back = 0;
+		prev_key = it->key;
+		prev_seq = it->seq;
+		h = mix(h, (unsigned long)it->seq);
+		n++;
+	}
+	printf("list_sort: %d of %d nodes, stable order %d, prev links %d, checksum %lu\n", n, N, ok, back, h);
+}
+
+/* --- crc32 ---------------------------------------------------------- */
+
+static void test_crc32(void)
+{
+	static unsigned char buf[10007];
+	static const unsigned char check[] = "123456789";
+	size_t i;
+
+	for (i = 0; i < sizeof buf; i++)
+		buf[i] = (unsigned char)(lcg() >> 16);
+	/* The standard check values over "123456789": CRC-32 0xcbf43926,
+	 * CRC-32C 0xe3069283, CRC-32/BZIP2 0xfc891918. */
+	printf("crc32_le check: %08lx\n", (unsigned long)(crc32_le(~0u, check, 9) ^ ~0u));
+	printf("crc32c_le check: %08lx\n", (unsigned long)(__crc32c_le(~0u, check, 9) ^ ~0u));
+	printf("crc32_be check: %08lx\n", (unsigned long)(crc32_be(~0u, check, 9) ^ ~0u));
+	/* Every starting offset modulo 8, and lengths that are not multiples
+	 * of the table width. */
+	for (i = 0; i < 8; i++)
+		printf("crc32 at %lu: le %08lx be %08lx c %08lx\n", (unsigned long)i,
+		       (unsigned long)crc32_le(0u, buf + i, sizeof buf - 2 * i),
+		       (unsigned long)crc32_be(0u, buf + i, sizeof buf - 2 * i),
+		       (unsigned long)__crc32c_le(~0u, buf + i, sizeof buf - 3 * i));
+}
+
+/* --- zlib_inflate --------------------------------------------------- */
+
+static void test_inflate(void)
+{
+	static unsigned char out[INFLATED_LEN + 16];
+	static unsigned char chunked[INFLATED_LEN + 64];
+	z_stream strm;
+	size_t got = 0;
+	int n, rc, calls = 0;
+
+	n = zlib_inflate_blob(out, sizeof out, raw_deflate, sizeof raw_deflate);
+	printf("zlib_inflate_blob: %d bytes (expected %d), crc32 %08lx (expected %08lx)\n", n, INFLATED_LEN,
+	       n > 0 ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL,
+	       (unsigned long)INFLATED_CRC32);
+	if (n > 20)
+		printf("first line: %.*s", (int)(strchr((char *)out, '\n') - (char *)out + 1), (char *)out);
+
+	/* The zlib-wrapped stream, a little input and output at a time. */
+	memset(&strm, 0, sizeof strm);
+	strm.workspace = malloc((size_t)zlib_inflate_workspacesize());
+	if (strm.workspace == NULL || zlib_inflateInit2(&strm, MAX_WBITS) != Z_OK) {
+		printf("zlib_inflateInit2 failed\n");
+		return;
+	}
+	strm.next_in = zlib_stream;
+	strm.avail_in = 0;
+	do {
+		size_t used = (size_t)(strm.next_in - zlib_stream);
+		size_t left = sizeof zlib_stream - used;
+		strm.avail_in = left < 37 ? (unsigned)left : 37u;
+		strm.next_out = chunked + got;
+		strm.avail_out = 61u;
+		rc = zlib_inflate(&strm, Z_SYNC_FLUSH);
+		got = (size_t)(strm.next_out - chunked);
+		calls++;
+	} while (rc == Z_OK && calls < 1000);
+	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu\n",
+	       rc, calls, (unsigned long)got, n > 0 && got == (size_t)n && memcmp(out, chunked, got) == 0,
+	       (unsigned long)strm.total_out);
+	zlib_inflateEnd(&strm);
+	free(strm.workspace);
+}
+
+int main(void)
+{
+	test_sort();
+	test_list_sort();
+	test_crc32();
+	test_inflate();
+	return 0;
+}

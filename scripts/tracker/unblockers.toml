@@ -277,6 +277,16 @@ issues = []
 # --- Outside the plan -------------------------------------------------------
 
 [[unblocker]]
+id = "common"
+title = "Tentative definitions shared across units (-fcommon)"
+order = 89
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program that defines one variable in several units (C17 6.9.2, J.5.11) links only with it."
+
+[[unblocker]]
 id = "unsupported"
 title = "Not supported (long double, _BitInt, __int128, other targets)"
 order = 90
@@ -285,6 +295,50 @@ milestone = ""
 prs = []
 issues = []
 note = "PLAN.md, Language scope, Not supported: rejected by design."
+
+# lean-c-frontend's own refusals, each with its issue there (ledger
+# decision 76).
+
+[[unblocker]]
+id = "computed-goto"
+title = "Computed goto and label addresses (goto *p, &&label)"
+order = 91
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [229]
+
+[[unblocker]]
+id = "flexible-init"
+title = "Initialisers of flexible array members"
+order = 92
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [214]
+
+[[unblocker]]
+id = "math-builtins"
+title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign)"
+order = 93
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [230]
+
+[[unblocker]]
+id = "return-void-expr"
+title = "return with a value in a function returning void"
+order = 94
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+decisions = [77]
+note = "The plan awaits Kim (ledger decision 77); the lean-c-frontend issue is to be filed."
 
 [[unblocker]]
 id = "frontend"
@@ -543,6 +597,16 @@ unblocker = "unsupported"
 code = "driver.refusal"
 unblocker = "driver"
 
+# The driver's refusal of an option it rejects by design (Driver/Flags.lean).
+[[rule]]
+code = "driver.option"
+match = "^'-fcommon' "
+unblocker = "common"
+
+[[rule]]
+code = "driver.option"
+unblocker = "unsupported"
+
 [[rule]]
 code = "names.*"
 unblocker = "names"
@@ -617,6 +681,27 @@ unblocker = "floats"
 [[rule]]
 code = "profile.*"
 unblocker = "gnu-ext"
+
+[[rule]]
+code = "unsupported.computed-goto"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "unsupported.label-address"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "unsupported.flexible-init"
+unblocker = "flexible-init"
+
+[[rule]]
+code = "unsupported.builtin"
+match = "'__builtin_(floor|ceil|copysign)'"
+unblocker = "math-builtins"
+
+[[rule]]
+code = "stmt.return-value"
+unblocker = "return-void-expr"
 
 [[rule]]
 code = "*"

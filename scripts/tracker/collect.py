@@ -422,6 +422,13 @@ def join_refusals(lines, src=None):
 # The driver's own refusals without a diagnostic code are recorded with
 # this code, so that they are classified like the others.
 DRIVER_CODE = "driver.refusal"
+# The driver's refusal of an option it rejects by design (Driver/Flags.lean:
+# `lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# the program's build needs it, so the unit is refused, with this code.
+# (scripts/codegen-baseline.sh, which passes no such option, has no such
+# case.)
+OPTION_REFUSAL = re.compile(r"^lean-cc: '-[^'\s]+' is not supported: [^\n]+$")
+OPTION_CODE = "driver.option"
 
 
 def load_bench_run():
@@ -677,14 +684,20 @@ class Program:
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
             self.link, self.run, self.args, self.stdin = True, False, [], None
+            self.gen, self.gen_srcs = [], []
             self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache
             root = os.path.join(base, spec["root"])
-            self.srcs = [os.path.join(root, s) for s in spec["srcs"]]
+            self.root = root
+            # The record's sources, then this repository's (a driver, glue).
+            self.srcs = ([os.path.join(root, s) for s in spec.get("srcs", [])] +
+                         [os.path.join(REPO, s) for s in spec.get("repo_srcs", [])])
             self.incs = ([os.path.join(REPO, i) for i in spec.get("repo_incs", [])] +
                          [os.path.join(root, i) for i in spec.get("incs", [])])
+            self.gen = list(spec.get("gen", []))
+            self.gen_srcs = list(spec.get("gen_srcs", []))
             self.defs = list(spec.get("defs", []))
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
@@ -694,6 +707,38 @@ class Program:
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
+
+    def generate(self, tmp, gcc):
+        """Run the program's generation step, if it has one (`gen`: a
+        script of this repository and its arguments), as
+        `bash SCRIPT ROOT GENDIR ARGS...` from the repository, with CC set
+        to the host gcc: it writes into GENDIR, a fresh directory, the
+        sources `gen_srcs` names, any headers the units include (GENDIR is
+        searched after repo_incs) and, optionally, `link-args`, link
+        arguments one per line. The same generated files serve every
+        compiler. None, or why it failed."""
+        if not self.gen:
+            return None
+        gendir = os.path.join(tmp, self.name + "-generated")
+        os.makedirs(gendir)
+        env = dict(os.environ, CC=gcc)
+        cmd = ["bash", os.path.join(REPO, self.gen[0]), self.root, gendir] + self.gen[1:]
+        try:
+            p = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"{self.gen[0]}: {type(e).__name__}"
+        if p.returncode != 0:
+            sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
+            return f"{self.gen[0]} exited with status {p.returncode}"
+        self.incs.insert(len(self.spec.get("repo_incs", [])), gendir)
+        self.srcs += [os.path.join(gendir, s) for s in self.gen_srcs]
+        la = os.path.join(gendir, "link-args")
+        if os.path.isfile(la):
+            with open(la, encoding="utf-8") as f:
+                self.libs += [x for x in f.read().split("\n") if x]
+        self.roots.insert(0, (gendir, "generated"))
+        return None
 
     def compile_cmd(self, cc, level, src, obj, cc_flags=()):
         cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
@@ -733,13 +778,15 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # driver's rejections, with no failure; anything else that fails is
         # an error.
         last = [x for x in lines if x.strip()][-1:]
-        rejected = bool(last) and bool(REJECTED.search(last[0]))
+        rejected = bool(last) and bool(REJECTED.search(last[0]) or OPTION_REFUSAL.match(last[0]))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
-            o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
+                elif OPTION_REFUSAL.match(x):
+                    d.append(dict(code=OPTION_CODE, message=x[len("lean-cc: "):]))
+            o = [x for x in o if not ((REJECTED.search(x) and not SUMMARY.match(x)) or OPTION_REFUSAL.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
         if rc != 0 or failed:
@@ -945,6 +992,13 @@ def main(argv=None):
                 out["programs"].append(entry)
                 print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
                 continue
+            why = prog.generate(tmp, gcc)
+            if why:
+                entry["missing"] = [f"generated inputs ({why})"]
+                out["programs"].append(entry)
+                print(f"  generation failed: {why}", flush=True)
+                continue
+            entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
