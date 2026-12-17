@@ -541,6 +541,7 @@ def check(root, checkouts=True, tests_dir=False):
         problems.append(f"the packagesDir is {pkgs_dir!r}: the tests read the dependencies from .lake/packages")
     by_name = {}
     dirs_seen, real_seen = set(), set()
+    known = {lean_name(p["name"]) for p in pkgs}  # the lockfile's packages, for the dependencies' requirements
     # Settings git reads from where it runs, or that change which commit a
     # hash names: this check's probes could not reproduce them.
     # This check drops the variables that select a repository; Lake's git
@@ -671,9 +672,14 @@ def check(root, checkouts=True, tests_dir=False):
                         # At the pin the checkout's bytes are compared with the
                         # blobs; before Lake's checkout, attributes could change them.
                         problems += pin_tree_problems(name, pin_tree, cfg, read if at_pin else
-                                                      lambda oid: read(oid) or b"", before_checkout=not at_pin)
+                                                      lambda oid: read(oid) or b"", before_checkout=not at_pin, known=known)
                     if not at_pin:
                         problems += attribute_source_problems(name, d)
+                        # Any .gitattributes in the working tree, ignored ones
+                        # included: git applies it while checking out the pin.
+                        local = local_attributes(d)
+                        if local:
+                            problems.append(f"{name}: the checkout has a {local!r}, which git would apply while checking out the pin")
                     for cand in [sel] if ext or at_pin else [cfg + ".lean", cfg + ".toml"]:
                         if os.path.lexists(os.path.join(d, cand)) and os.fsencode(os.path.normpath(cand)) not in tracked:
                             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r}: the checkout has a local "
@@ -756,7 +762,7 @@ def check(root, checkouts=True, tests_dir=False):
             if not os.path.isfile(os.path.join(d, sel)) or real != rel or os.fsencode(rel) not in tracked:
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
             else:
-                problems += inputs_problems(name, sel, blob_reader(d)(tracked[os.fsencode(rel)][1]), tracked)
+                problems += inputs_problems(name, sel, blob_reader(d)(tracked[os.fsencode(rel)][1]), tracked, known)
         problems += check_checkout(name, d, rev, url)
     if requires is not None:
         # A direct entry of the manifest with no requirement left: Lake
@@ -799,13 +805,16 @@ def check(root, checkouts=True, tests_dir=False):
     return problems
 
 
-def inputs_problems(name, sel, text, tree):
+def inputs_problems(name, sel, text, tree, known=None):
     """The inputs the configuration SEL (its bytes TEXT, from the pinned
-    commit, whose TREE is {path: (mode, oid)}) gives Lake: source
-    directories (srcDir of the package and of each target) and input
-    files and directories, inside the checkout, not under .lake (files
-    there are not pinned), and an input file or directory in the tree.
-    Only TOML is read: a Lean configuration can read anything."""
+    commit, whose TREE is {path: (mode, oid)}) gives Lake: its module
+    files (srcDir of the package and of each target, joined with each
+    root's and glob's name components, as Lean's modToFilePath does)
+    inside the checkout and not under .lake, whose files are not pinned;
+    an input_file a file of the tree, named by an explicit path; no
+    input_dir (its files cannot be pinned); and each requirement a
+    package of the lockfile (KNOWN: its packages' names). Only TOML is
+    read: a Lean configuration can read anything."""
     if text is None:
         return [f"{name}: the pinned configuration {sel!r} cannot be read"]
     if lean_ext(sel) != ".toml":
@@ -816,32 +825,65 @@ def inputs_problems(name, sel, text, tree):
         conf = tomllib.loads(text.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         return [f"{name}: the pinned configuration {sel!r} is not readable TOML ({e})"]
+    where = f"{name}: the pinned configuration {sel!r}"
 
     def parts(x):
-        if not isinstance(x, str) or x.startswith("/"):
+        """X's components, as Lake joins them on Linux (a backslash is a
+        file name character, refused here), or None when X leaves the
+        pinned files."""
+        if not isinstance(x, str) or x.startswith("/") or "\\" in x:
             return None
-        ps = [c for c in x.replace("\\", "/").split("/") if c not in ("", ".")]
+        ps = [c for c in x.split("/") if c not in ("", ".")]
         return None if ".." in ps or (ps and ps[0] == ".lake") else ps
-    dirs, files, idirs = [conf.get("srcDir")], [], []
-    for key in ("lean_lib", "lean_exe", "input_file", "input_dir"):
+
+    def mod_parts(m):
+        """A module name's path components, or None for one that is not a
+        plain relative path."""
+        n = lean_name(m) if isinstance(m, str) else None
+        if n is None:
+            return None
+        comps = [str(c) for c in n]
+        return None if any(c in ("", ".", "..") or "/" in c or "\\" in c for c in comps) else comps
+    pkg_src = parts(conf.get("srcDir", "."))
+    if pkg_src is None:
+        return [f"{where} gives the input path {conf.get('srcDir')!r}, outside the pinned files"]
+    for key in ("lean_lib", "lean_exe"):
         tables = conf.get(key)
         for t in tables if isinstance(tables, list) else []:
-            if isinstance(t, dict):
-                dirs.append(t.get("srcDir"))
-                if key == "input_file":
-                    files.append(t.get("path", t.get("name")))
-                elif key == "input_dir":
-                    idirs.append(t.get("path", t.get("name")))
-    for x in [x for x in dirs if x is not None] + files + idirs:
-        if parts(x) is None:
-            return [f"{name}: the pinned configuration {sel!r} gives the input path {x!r}, outside the pinned files"]
-    for x in files:
-        if tree.get("/".join(parts(x)).encode(), ("",))[0] not in ("100644", "100755"):
-            return [f"{name}: the pinned configuration's input file {x!r} is not a file of the pinned commit"]
-    for x in idirs:
-        pre = "/".join(parts(x)).encode() + b"/"
-        if parts(x) and not any(k.startswith(pre) for k in tree):
-            return [f"{name}: the pinned configuration's input directory {x!r} is not a directory of the pinned commit"]
+            if not isinstance(t, dict):
+                continue
+            src = parts(t.get("srcDir", "."))
+            if src is None:
+                return [f"{where} gives the input path {t.get('srcDir')!r}, outside the pinned files"]
+            if key == "lean_lib":
+                mods = t.get("roots", [t.get("name")])
+                globs = t.get("globs", [])
+                if not isinstance(mods, list) or not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
+                    return [f"{where} gives a lean_lib's roots or globs this check cannot read"]
+                mods = mods + [g[:-2] if g.endswith((".+", ".*")) else g for g in globs]
+            else:
+                mods = [t.get("root", t.get("name"))]
+            for m in mods:
+                mp = mod_parts(m)
+                if mp is None:
+                    return [f"{where} names the module {m!r}, which is not a plain path"]
+                full = pkg_src + src + mp
+                if full and full[0] == ".lake":
+                    return [f"{where} takes the module {m!r} from under .lake, whose files are not pinned"]
+    if conf.get("input_dir"):
+        return [f"{where} has an input_dir, whose files this check cannot pin"]
+    for t in conf.get("input_file") or []:
+        ps = parts(t.get("path")) if isinstance(t, dict) and "path" in t else None
+        if ps is None:
+            return [f"{where} gives the input path {t.get('path') if isinstance(t, dict) else t!r}, outside the pinned files "
+                    "(an input_file needs an explicit relative path)"]
+        if tree.get("/".join(ps).encode(), ("",))[0] not in ("100644", "100755"):
+            return [f"{name}: the pinned configuration's input file {t.get('path')!r} is not a file of the pinned commit"]
+    if known is not None:
+        for r in conf.get("require") or []:
+            rn = r.get("name") if isinstance(r, dict) else None
+            if not isinstance(rn, str) or require_name(rn) not in known:
+                return [f"{where} requires {rn!r}, which lake-manifest.json does not lock (run lake update)"]
     return []
 
 
@@ -855,23 +897,40 @@ def attributes_problems(name, tree):
     return []
 
 
+def local_attributes(d):
+    """The first .gitattributes in checkout D's working tree (outside .git
+    and .lake/build), tracked or not, or None."""
+    for top, dirs, files in os.walk(d):
+        if top == d:
+            dirs[:] = [x for x in dirs if x != ".git"]
+        elif top == os.path.join(d, ".lake"):
+            dirs[:] = [x for x in dirs if x != "build"]
+        if ".gitattributes" in files:
+            return os.path.relpath(os.path.join(top, ".gitattributes"), d)
+    return None
+
+
 def attribute_source_problems(name, d):
     """Attribute sources outside the tree, and conversion without any, in
     the git configuration Lake checks out with (in D)."""
     rc, af = git(d, "config", "--path", "--get", "core.attributesFile")
     xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     rc2, info = git(d, "rev-parse", "--git-path", "info/attributes")
+    # The system file, where git has one (git var knows it from 2.42).
+    rc3, system = git(d, "var", "GIT_ATTR_SYSTEM")
+    system = system if rc3 == 0 and system else "/etc/gitattributes"
     if rc == 0 and af or os.path.lexists(os.path.join(xdg, "git", "attributes")) \
-            or rc2 == 0 and os.path.lexists(os.path.join(d, info)):
-        return [f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes or info/attributes), "
-                "which could change the bytes a checkout writes"]
+            or rc2 == 0 and os.path.lexists(os.path.join(d, info)) \
+            or not os.environ.get("GIT_ATTR_NOSYSTEM") and os.path.lexists(system):
+        return [f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes, info/attributes "
+                "or the system gitattributes), which could change the bytes a checkout writes"]
     rc, crlf = git(d, "config", "--type=bool", "--get", "core.autocrlf")
     if rc == 0 and crlf == "true":
         return [f"{name}: core.autocrlf is true, so a checkout would convert line endings"]
     return []
 
 
-def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True):
+def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True, known=None):
     """The pinned commit's TREE ({path: (mode, oid)}), as Lake will load
     it: no symlink or submodule, and the configuration it selects for CFG
     a regular file, whose source directories are pinned (READ: an
@@ -888,7 +947,7 @@ def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True):
     if mode not in ("100644", "100755"):
         problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
     elif read is not None:
-        problems += inputs_problems(name, sel, read(oid), tree)
+        problems += inputs_problems(name, sel, read(oid), tree, known)
     if before_checkout:
         problems += attributes_problems(name, tree)
     return problems
@@ -952,7 +1011,7 @@ def public_problems(root, protocols="https"):
                 b = subprocess.run(["git", "cat-file", "blob", oid], cwd=home, env={**env, "GIT_NO_LAZY_FETCH": "1"},
                                    capture_output=True)
                 return b.stdout if b.returncode == 0 else None
-            problems += pin_tree_problems(name, tree, cfg, read)
+            problems += pin_tree_problems(name, tree, cfg, read, known={lean_name(q.get("name")) for q in pkgs if isinstance(q.get("name"), str)})
     return problems
 
 
@@ -993,7 +1052,7 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH", "GIT_ATTR_NOSYSTEM") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
     saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in isolated}
     for k in saved:
         del os.environ[k]
@@ -1669,8 +1728,13 @@ def selftest_cases():
         for desc, extra_toml, want in (
                 ("an absolute input_file path", "[[input_file]]\nname = \"i\"\npath = \"/etc/hosts\"\n", "gives the input path '/etc/hosts'"),
                 ("an input_file the pinned commit lacks", "[[input_file]]\nname = \"i\"\npath = \"data/missing.txt\"\n", "input file 'data/missing.txt' is not a file"),
-                ("an input_file named only, with no such file", "[[input_file]]\nname = \"gen.txt\"\n", "input file 'gen.txt' is not a file"),
-                ("an input_dir the pinned commit lacks", "[[input_dir]]\nname = \"d\"\npath = \"nodir\"\n", "input directory 'nodir'")):
+                ("an input_file with no explicit path", "[[input_file]]\nname = \"gen.txt\"\n", "needs an explicit relative path"),
+                ("an input_file path with a backslash", "[[input_file]]\nname = \"i\"\npath = 'data\\\\A.lean'\n", "outside the pinned files"),
+                ("an input_dir", "[[input_dir]]\nname = \"d\"\npath = \".\"\n", "has an input_dir"),
+                ("a lean_lib root under .lake through a quoted module name", "[[lean_lib]]\nname = \"L\"\nroots = [\"«.lake».build.X\"]\n", "takes the module '«.lake».build.X' from under .lake"),
+                ("a lean_lib glob with a path in a component", "[[lean_lib]]\nname = \"L\"\nglobs = [\"«a/b».+\"]\n", "which is not a plain path"),
+                ("a lean_exe root under .lake", "[[lean_exe]]\nname = \"E\"\nroot = \"«.lake».Main\"\n", "from under .lake"),
+                ("a requirement the lockfile lacks", "[[require]]\nname = \"Missing\"\ngit = \"https://github.com/t/missing\"\nrev = \"main\"\n", "requires 'Missing', which lake-manifest.json does not lock")):
             g("reset", "-q", "--hard", new)
             with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
                 fh.write(extra_toml)
@@ -1679,10 +1743,11 @@ def selftest_cases():
             expect(f"{desc} fails", root, want, toml=True)
         g("reset", "-q", "--hard", new)
         with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
-            fh.write('[[input_file]]\nname = "i"\npath = "A.lean"\n[[input_dir]]\nname = "d"\npath = "."\n')
+            fh.write('[[input_file]]\nname = "i"\npath = "A.lean"\n[[lean_lib]]\nname = "L"\nroots = ["A"]\nglobs = ["A.+"]\n'
+                     '[[require]]\nname = "Dep"\ngit = "https://github.com/t/dep"\nrev = "main"\n')
         g("commit", "-qam", "inputs inside")
         write(git(pkg, "rev-parse", "HEAD")[1])
-        expect("an input_file and input_dir of the pinned commit pass", root, None, toml=True)
+        expect("an input_file, module roots and a locked requirement of the pinned commit pass", root, None, toml=True)
         g("reset", "-q", "--hard", new)
         with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
             fh.write('srcDir = "Src"\n[[lean_lib]]\nname = "L"\nsrcDir = "."\n')
@@ -1925,6 +1990,38 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a user attributes file" + ("" if ok else f" (got {got})"))
         fails += not ok
         subprocess.run(["rm", "-rf", os.path.join(os.environ["XDG_CONFIG_HOME"], "git")], check=True)
+        with open(os.path.join(pkg, ".lake", "build", ".gitattributes"), "w") as fh:
+            fh.write("* eol=crlf\n")
+        ok = check(root, checkouts=False) == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only ignores a .gitattributes under .lake/build")
+        fails += not ok
+        os.remove(os.path.join(pkg, ".lake", "build", ".gitattributes"))
+        os.makedirs(os.path.join(pkg, "Deep2"))
+        with open(os.path.join(pkg, "Deep2", ".gitattributes"), "w") as fh:
+            fh.write("* eol=crlf\n")
+        got = check(root, checkouts=False)
+        ok = any("has a 'Deep2/.gitattributes'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a local .gitattributes in a cached checkout Lake will move" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "Deep2")], check=True)
+        # The system attributes file, where git var says it is (a stand-in
+        # here: the real one is fixed when git is built).
+        sysattr = os.path.join(root, "system-gitattributes")
+        with open(sysattr, "w") as fh:
+            fh.write("* eol=crlf\n")
+        real_git = globals()["git"]
+        globals()["git"] = lambda path, *a, **k: (0, sysattr) if a == ("var", "GIT_ATTR_SYSTEM") else real_git(path, *a, **k)
+        try:
+            got = check(root, checkouts=False)
+            ok = any("system gitattributes" in x for x in got)
+            os.environ["GIT_ATTR_NOSYSTEM"] = "1"
+            ok = ok and check(root, checkouts=False) == []
+        finally:
+            globals()["git"] = real_git
+            os.environ.pop("GIT_ATTR_NOSYSTEM", None)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a system attributes file, unless GIT_ATTR_NOSYSTEM" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.remove(sysattr)
         g("config", "core.autocrlf", "true")
         got = check(root, checkouts=False)
         ok = any("core.autocrlf is true" in x for x in got)
