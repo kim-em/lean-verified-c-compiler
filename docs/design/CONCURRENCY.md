@@ -408,17 +408,12 @@ anyway; section 5.3 and 7.2 give the argument.
     and `env` for an environment-owned allocation that foreign code
     frees on its own account (`EnvOps.free`), or the `threadEnd` of a
     foreign worker that exits on its own account (its thread-local
-    objects' retirement), so an unordered unit access to it is the
-    environment's violation (`envWrong`), not the program's. So another
-    thread's access to a local, a thread-local or a heap object must
-    happen before the object dies. If the two are unordered, the step
-    goes `wrong` when the end and the access both have origin `prog`, and
-    `envWrong` when either has origin `env` (3.3's rule, with its
-    precedence over the step's violations); an access ordered after the
-    end is a use after the lifetime (6.2.4p2), charged by the access's
-    own origin (R12, 4.2): a foreign worker's write still buffered or
-    unordered when a unit frees the object is `envWrong`, although the
-    free is `prog`. C17 does not say how a lifetime's end is ordered
+    objects' retirement). So another thread's access to a local, a
+    thread-local or a heap object must happen before the object dies: an
+    unordered pair is a lifetime violation, and an access ordered after
+    the end is the access's own failure (6.2.4p2), both charged by 3.3's
+    attribution rule (a foreign worker's write still buffered when a unit
+    frees the object is the environment's). C17 does not say how a lifetime's end is ordered
     with other threads, so this is a documented restriction. x86-64
     needs it: a store still in another thread's buffer when the object
     dies could drain into whatever reuses the storage, a later frame, a
@@ -764,8 +759,8 @@ implementation PRs (C4a–c) do not need. Each is one refusal, and no
 rule of this note specifies them. `Intake` refuses what it can see,
 with a diagnostic naming the refusal. What only an execution shows is
 excluded from the C17 corollary by a stated hypothesis (3.1, 6.2), and
-the step that reaches it goes `wrong`, or `envWrong` when an access of
-origin `env` takes part (3.3's precedence): *less defined than C17,
+the step that reaches it has the failing access's own failure, charged
+by 3.3's attribution rule: *less defined than C17,
 blocking* the follow-up that lifts the refusal.
 - **N1. `volatile` atomics**: every `volatile`-qualified `_Atomic` type
   and `volatile atomic_flag`, wherever it appears in a unit, and every
@@ -1017,11 +1012,11 @@ with its footprint, identity and original clock but no new value, so it certifie
 the race pair (p35). **Pair-level
 claims are over the complete access execution**: the machine's per-byte
 records keep only what its runtime check needs (the existence of a
-violation and the precedence of 3.3), so the validation proof works over
+violation and 3.3's attribution), so the validation proof works over
 a replay record of every access of the execution, not over the
 compressed records, and proves separately that the compressed check
-finds a violation exactly when the replay has one and computes the same
-precedence. The edge-removal comparison below is over that replay.
+finds a violation exactly when the replay has one and gives the same
+verdict. The edge-removal comparison below is over that replay.
 **Channels are in scope only where they implement a C17 edge.** An
 arbitrary contract can perform `syncRel` and `syncAcq` on any key, and
 so order a plain write and read that no C17 synchronisation orders. The
@@ -1331,8 +1326,8 @@ in the access journal (4.1). The concurrent rule then:
    acquire load that reads a release store is ordered after everything
    that happens before the store, including a non-atomic initialisation
    of the same object by the storing thread (5.1.2.4p11, p18, p35), so
-   that pair does not race. A race takes the step to `wrong`, or to
-   `envWrong` (3.3, below). The granularity is the byte (strengthening
+   that pair does not race. The attribution rule (below) gives a race's
+   verdict. The granularity is the byte (strengthening
    1.2.11), except that a bit-field access's footprint is the bytes that
    its run of bit-fields occupies (3.14; 4.4, R9). The access is then
    recorded under its thread and kind;
@@ -1379,8 +1374,7 @@ are `extRet`, `envStep`, `callIn` and `threadEnd`, and also `exit`,
 or inspects one (`callInVol`, `callInUB`, `extRetNoreturnUB`,
 `asmStoreUB`, `asmRetVolUB`, and the `EnvViolation` cases): the
 operations before the failing point are applied with the race checks,
-and the step's verdict combines theirs with the failure's under 3.3's
-precedence. Each applies its operations as
+and the attribution rule (below) combines them with the failure. Each applies its operations as
 now, one after another, with the race checks, the history updates for
 the atomic operations of 2.6 and the channel updates of 2.2. So the
 operations an `exit` lists are race-checked against live workers before
@@ -1418,9 +1412,8 @@ read event and then goes `wrong` at the overflow. **The checks run at
 each event, against the memory then**: an event's own validity checks
 and provenance effects (`VolAbi.ptr` for a pointer value written, the
 access's liveness and permissions) are made when it is emitted, not
-precomputed at the silent step, so a later event that fails them goes
-`wrong` (or `envWrong`, by the origins of what made it fail) at that
-event. That fits a `volatile` read-modify-write of a non-atomic object,
+precomputed at the silent step, so a later event that fails them gets
+the attribution rule's verdict (below) at that event. That fits a `volatile` read-modify-write of a non-atomic object,
 which the target performs as two instructions, a read and a write, each
 with its own event (5.2), with other threads free to run between them.
 **The accesses are split with the events**: the wrapper applies and
@@ -1432,39 +1425,39 @@ on memory, with the write's event, deferred like `Red.defer`'s store
 the first then calls `_Exit` before the store, no write is recorded and
 there is no race, as in the target trace, which has two reads.
 
-**Who a race is charged to does not depend on which access comes
-second.** Every record keeps its origin (`Origin`, 3.2). A race between
-two accesses of origin `prog` goes to `wrong`; a race in which either
-access has origin `env` goes to `envWrong`. **When one step races with
-several records**, `wrong` takes precedence: if any of the conflicting
-pairs is `prog` with `prog`, the verdict is `wrong`, since an
-independent race of the program is not excused by the environment's.
-**The precedence is per step**: the machine collects the violations of
-every access the one indivisible step performs (a `memcpy` step's reads
-of its source and writes of its destination, a list's operations) before
-it chooses the verdict, and a separately scheduled phase (a pending
-write, a later event) is its own step, so a prefix that stops before it
-does not count it. **The precedence spans every check of the access**,
-not only the race check: the race check, the narrowing checks (1.4, N2, N3, N4, N6 and N7) and the lifetime check of the step are all evaluated
-before the verdict is chosen, and any `prog`-with-`prog` violation among
-them gives `wrong`. **A failure that is not a pair** (a lifetime or
-narrowing violation of one access, an undefined operation of the unit)
-counts as the origin of the access or operation that fails: a `prog`
-one gives `wrong` whatever else the step finds, an `env` one
-`envWrong` unless a `prog` failure or a `prog`-with-`prog` pair is also
-found. A failure **computed from a value** that a raced read returned
-(`g += 1` after an unordered foreign write of `INT_MAX`, R12) is not
-independent of that race: the race decides the verdict. **Races do not stop the checks**: the race findings of every access
-the step reaches accumulate, so a later, disjoint access's
-`prog`-with-`prog` race gives `wrong` even after an earlier access's
-race with an `env` write (5.1.2.4p35, 7.1.4p5). Only a failure that
-prevents a later access (an operand that does not resolve, an undefined
-evaluation) stops the step: accesses after it are not made and not
-checked.
-The check looks at the records of both
-origins, so a unit's read that races with an earlier write the
-environment made on its own account is `envWrong`, as the reverse order
-is. 2.6 says which environment accesses have which origin. The
+**The attribution rule.** This is the one place a verdict's side is
+decided; every other section only journals. Each mechanism journals the
+accesses its step makes or attempts, on a live block or a dead one,
+each with its **origin** (`Origin`, 3.2), footprint, clock and **kind**:
+an access, a lifetime end (`Access.kill`, 1.2.10), or the access's **own
+failure** (it does not resolve; it is outside the object, misaligned or
+not permitted by the block's recorded extent and permissions, live or
+dead; it follows an end that happens before it, 6.2.4p2; it reaches a
+narrowing verdict, 1.4; its operation is undefined). Then:
+- a **pair** is an access of the step and another thread's record that
+  conflict (one writes or is a lifetime end) and are not ordered by
+  happens-before, at least one non-atomic unless one is a lifetime end:
+  a **lifetime violation** if one is a lifetime end, otherwise a
+  **race** (5.1.2.4p4, p35). It is the program's when both have origin
+  `prog` and the environment's when either has origin `env`, whichever
+  comes second;
+- an **own failure** is charged to its access's or operation's origin,
+  except that one **computed from a value** a raced read returned is
+  not independent of that race, whose charge decides (`g += 1` after an
+  unordered foreign write of `INT_MAX` is `envWrong`);
+- the step goes `wrong` if any of its pairs or failures is the
+  program's (an independent violation of the program is not excused by
+  the environment's), otherwise `envWrong` if any is the environment's.
+
+The verdict is **per step**: the machine collects every pair and failure
+of every access the one indivisible step makes (a `memcpy`'s reads and
+writes, a list's operations) before it chooses. Races do not stop the
+checks (5.1.2.4p35, 7.1.4p5); only a failure that prevents a later
+access (an operand that does not resolve, an undefined evaluation) stops
+the step, and the accesses after it are not made. A separately
+scheduled phase (a pending write, a later event) is its own step, so a
+prefix that stops before it does not count it.
+2.6 says which environment accesses have which origin. The
 interleaving is free: any thread that can step may step. There is no
 fairness assumption, and **no eventual visibility either**: 7.17.3p16
 recommends that atomic stores become visible to atomic loads within a
@@ -1789,8 +1782,8 @@ keeps the comma's sequencing, 6.5.2.2p10, 1.2.8).
   peer's free of `expected` between the comparison and the write-back
   conflicts with the first phase's read of `*expected`, which no edge
   can order before the free while the call is inside its phases, so the
-  free's step has already gone `wrong` or `envWrong` by both origins
-  (1.2.10); the revalidation is the fail-closed check that no store
+  free's step already has that lifetime pair (1.2.10, 3.3's attribution
+  rule); the revalidation is the fail-closed check that no store
   reaches a dead block or a reused address. **The `desired`-value guard
   holds on both outcomes**: the sequential rule requires `d ≠ .void`
   even on failure (a `desired` from a non-void function that falls off
@@ -1855,10 +1848,8 @@ well. **The undefined-behaviour rules keep the accesses made before the
 failure**: `Step.exprUB` and `Step.exprUBSome` go to `wrong` with no
 output memory, so C3 gives them the journal of the accesses the
 expression made before it failed, and the concurrent step race-checks
-those first, as R12 does for atomics (4.2). So if foreign code writes
-`INT_MAX` to a shared `int g` with no ordering and a unit then evaluates
-`g += 1`, the read of `g` races with the environment's write and the
-verdict is `envWrong`, not the overflow's `wrong`. **`Step.volRMWUB` is
+those first, as R12 does for atomics (4.2), under 3.3's attribution rule
+(its `g += 1` case). **`Step.volRMWUB` is
 covered too**: it derives the `volatile` compound's read separately
 (`VolRMWReadEvs`), emits the read's event and discards the memory, so C3
 gives it the journal of that read, and the concurrent step race-checks
@@ -1886,12 +1877,11 @@ of it. Otherwise a held read that replaces an earlier committed read and
 is then dropped would drop that read's conflicts too. A conflict that
 the held read takes part in, whether against an earlier write or a later
 one, is noted against it and is not yet a verdict. Each note keeps the
-conflicting access's identity, origin and kind (a race, or a lifetime
-violation when the other access is a lifetime end, 1.2.10), and the
-commit gives each note 3.3's verdict for its kind. **A held read becomes irrevocable as soon
+conflicting access's identity, origin and kind, and at the commit the
+notes join that step's journal (3.3's attribution rule). **A held read becomes irrevocable as soon
 as it can no longer be dropped.** If its right operand has no call left
 to make, no `compoundDrop` can follow, so the read is committed at once
-and its notes become verdicts at that step. **The step that makes that
+and its notes join that step's journal. **The step that makes that
 so is a commit point**, whatever it is: in `g += c ? f() : y * 2`, the
 step that resolves the conditional to the call-free branch commits the
 read, not the later `compoundHeld`. A read whose operand still has a
@@ -1907,16 +1897,15 @@ with the held bytes, so a journalled `Mem.Load` would record a read at
 the compound step. The wrapper keeps the original record from
 `compoundRead`, with its tick, and filters out that replayed load.
 Otherwise, the read is committed at the first commit point (the branch
-resolution above, or `compoundHeld` if none comes earlier), and each
-noted conflict then gets 3.3's verdict for its kind and origins. `compoundDrop` discards the
+resolution above, or `compoundHeld` if none comes earlier), and its
+notes join that step's journal (3.3's attribution rule). `compoundDrop` discards the
 read and its notes. Deferred stores are likewise committed when the
 store is made, not when it is deferred. `Red.defer` derives a store step
 and then restores the original bytes, so the wrapper drops only the
 write records of that step's journal and records the write at
 `pendFire`. If `pendFire` fails because the block is dead, the
-wrapper records the attempted write from the saved block, offset and
-width and gives it R12's lifetime and precedence checks, so an
-unordered foreign free gives `envWrong`. The step's reads stay where
+wrapper journals the attempted write from the saved block, offset and
+width, with its origin (3.3's attribution rule). The step's reads stay where
 they happened: `g++` loads `g`
 for the expression's value before the store is deferred (`Red.incDec`).
 So an unordered peer write of `g` made after the read goes `wrong` at
@@ -1933,9 +1922,8 @@ which the scope exits, the return rule and `free`'s contract all go
 through), and the concurrent wrapper checks it as a conflicting write on
 the whole block (1.2.10). It is recorded in `Access.kill`, not
 `naWrite`, so it neither replaces an earlier ordinary write's record
-nor is later classified as one: a conflict with a `kill` entry is a
-lifetime verdict, a conflict with the other four a race, and 3.3's
-precedence combines them.
+nor is later classified as one: a conflict with it is a lifetime pair
+(3.3's attribution rule).
 
 **Atomic accesses are also in the journal**, since `AtomicStep`
 implements them with `Mem.Load` and `Mem.Store`. The machine does not
@@ -2056,34 +2044,20 @@ One requirement is new:
   entry; the label names only the operation and its address
   (`AtomicUB.access o a n`), and the concurrent rule checks them against
   the view memory's blocks and permissions, as the sequential rule does
-  today. **A dead operand is still race-checked against its lifetime
-  end**, for an atomic access here and equally for an ordinary or
-  `volatile` one (4.1: when `Mem.Resolve` fails on a pointer to a dead
-  block, C3 journals the span the pointer would have named, from its
-  block, offset and the access's size, and the concurrent step checks it
-  before the `wrong`): an operand that identifies a block whose lifetime
-  has ended is checked, as an access of its range, against the block's
-  lifetime-end record (1.2.10) and the range's other access records
-  before the failure, and against the dead block's recorded extent,
-  placement and permissions, so an access that was outside the object,
-  misaligned or not writable while it was live is a failure of the access's own origin that a
-  foreign end does not mask; 3.3's per-step precedence decides the verdict
-  (an unordered earlier write of origin `prog` that races with the
-  access, at least one of the two non-atomic, 5.1.2.4p35, makes it
-  `wrong` even when the end has origin `env`; two atomic accesses do not
-  race, so an earlier atomic store leaves the foreign end's
-  `envWrong`). If the end has origin
-  `env` and is unordered with the access, the verdict is `envWrong`, as
-  when the access comes first (3.3: the attribution does not depend on
-  the order). If the end happens before the access, or has origin
-  `prog`, it is a use after the lifetime, charged by the access's
-  origin: `wrong` for an access of origin `prog`, `envWrong` for one of
-  origin `env`. **The
-  accesses that precede the failure are still made and race-checked
-  first**, in 4.1's order: an inline compare-exchange reads `*expected`
-  before its `lock cmpxchg`, so if a foreign thread wrote `*expected`
-  with no ordering and the atomic operand is read-only, the verdict is
-  `envWrong`, not `wrong`. (ii) *Value-dependent* undefined behaviour:
+  today. **A dead operand is still journalled**, for an atomic access here and
+  equally for an ordinary or `volatile` one (4.1: when `Mem.Resolve`
+  fails on a pointer to a dead block, C3 journals the span the pointer
+  would have named, from its block, offset and the access's size, with
+  the dead block's recorded extent, placement and permissions), and 3.3's
+  attribution rule gives the verdict: against the block's lifetime-end
+  record (1.2.10) and the range's other records, an access that was
+  outside the object, misaligned or not writable while it was live is
+  its own failure, which a foreign end does not mask. **The accesses
+  that precede the failure are still made and journalled first**, in
+  4.1's order: an inline compare-exchange reads `*expected` before its
+  `lock cmpxchg`, so a foreign thread's unordered write of `*expected`
+  is a pair of the step even when the atomic operand then fails (that
+  failure is the program's own, so the step is `wrong`). (ii) *Value-dependent* undefined behaviour:
   an overflow in the update of an RMW, entry bytes that do not decode at
   the access's type (an invalid representation), and **a
   compare-exchange's write-back to `*expected` when that object is not
@@ -2107,9 +2081,8 @@ One requirement is new:
   read), plugs the entry's bytes into the view memory as for a load
   (R3), **race-checks the accesses that precede the failure first**, in
   the order 4.1 gives them (on the inline compare-exchange path the
-  ordinary read of `*expected`, then the atomic read), each by its
-  footprint and origin (a race with an environment write is `envWrong`,
-  3.3), and only then goes to `wrong` when the operation is undefined
+  ordinary read of `*expected`, then the atomic read), each journalled
+  with its footprint and origin (3.3's attribution rule), and only then goes to `wrong` when the operation is undefined
   for that entry. Since undefined behaviour of one execution is enough
   (4p2), the source goes `wrong` if any eligible entry makes the
   operation undefined. This goes to the coordinator for the `atomics`
@@ -2152,8 +2125,8 @@ One requirement is new:
   it: it loads `*expected` into `rax` before `lock cmpxchg`, so the new
   order is GCC's. Definedness does not narrow (decision 72): with one
   thread the order is not observable, an invalid operand makes the step
-  `wrong` in either order, and the cross-check precedence (3.3) decides
-  which `wrong` comes first. The same follow-up updates
+  `wrong` in either order, and 3.3's attribution rule gives the
+  verdict. The same follow-up updates
   `docs/C-SEMANTICS.md`'s access-order entry for the compare-exchange
   labels (*Atomics*, the `casFail` and `casOk` orders), which now reads
   atomic first.
@@ -2518,8 +2491,7 @@ SDM 11.2.2).
     (a foreign component's own `calloc` zeroes with origin `env`): it is the
     initialisation of the program's new object that 7.22.3.2p2 makes
     part of the allocation, not memory the environment reaches on its
-    own, so a read of the zeros by another thread that is not ordered
-    after the `calloc` is the program's race (`wrong`), not `envWrong`.
+    own (3.3's attribution rule charges a race with it).
     A reuse by another thread acquires the free's buffered release
     markers, so it comes after they, and the stores before them, have
     drained;
@@ -2640,10 +2612,9 @@ The source never needs to place a store before a published entry.
   (11.1.2). An access split across cache lines, or a wider plain access
   (SSE, `rep movs`), may be split on the hardware, and the split is observable only to a
   concurrent conflicting access. Such an access corresponds to a source race,
-  charged by the origins of the two accesses (3.3): `wrong` when both
-  have origin `prog` (a unit's access, or a library `memcpy` into a
-  caller's buffer, 2.6), so the theorem already permits anything there,
-  and `envWrong`, the environment's race, when either has origin `env`. The difference is recorded in
+  which 3.3's attribution rule charges (a library `memcpy` into a
+  caller's buffer has origin `prog`, 2.6), so the guarantee does not
+  depend on the split. The difference is recorded in
   `docs/TRUST.md` as a premise of the model. The alternative is to split
   such accesses into byte accesses in the model.
 - **Interrupts, signals and context switches** are not modelled. The
@@ -2731,8 +2702,8 @@ the target mapping are kept apart**:
   before the deallocation: on x86-TSO a store that happens before an
   operation of another thread has reached memory by then (C7a,
   `Tso.hb_drained`). The deallocation is an access to the whole region
-  (2.6), so the source has already gone `wrong` there when both have
-  origin `prog`, and `envWrong` when either has origin `env` (1.2.10).
+  (2.6), so the source already has that pair (1.2.10, 3.3's attribution
+  rule).
   The same holds for every end of a lifetime (1.2.10): a return or block
   exit, and `threadEnd`, after which its stack and TLS area may be given
   to a new thread;
@@ -2841,8 +2812,7 @@ divisor, `idiv` can fault on `INT_MIN / -1` after another thread has
 already replaced the sampled value: there is no successful `cmpxchg` to
 match, and the sampled entry may no longer be eligible at the fault. The
 proof matches such a fault to the source's undefined behaviour **at the
-sample**, with the verdict R12 gives there (`wrong`, or `envWrong`
-when the sample's read races with a write of origin `env`, 3.3): when
+sample**, with the verdict 3.3's attribution rule gives there: when
 the loop's `mov` read the value, that entry was the
 latest the RMW could read (an RMW reads the entry just before its own,
 3.4), so the source can take the RMW's value-dependent `wrong` step
