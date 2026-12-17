@@ -193,14 +193,18 @@ stays refused, and so does the alignment of an aligned typedef.
 * Two pointer conversions change only the pointee's qualifiers, and
   both are the frontend's `pointerToPointer` between types with one
   slice type, which `checkConv` already admitted (`identityConv`); the
-  semantics' `Conv.ptrToPtr` leaves the value unchanged:
+  value is unchanged:
   * adding `const` to the pointee, the qualification conversion of
     6.3.2.3p2 (`char *` to `const char *`): implicit, as an argument,
-    by assignment and in `?:`, or by a cast;
-  * removing it, only by an explicit cast (`(char *)p` for a
-    `const char *p`; 6.5.4p3 with 6.3.2.3p7). Assignment and argument
-    passing cannot discard a qualifier (6.5.16.1p1): the frontend
-    refuses `char *q = p;` (`[conv.discards-qualifiers]`). A write
+    by assignment and in `?:`, or by a cast (`Conv.ptrToPtr`);
+  * removing it, by an explicit cast (`(char *)p` for a
+    `const char *p`; 6.5.4p3 with 6.3.2.3p7; `Conv.ptrToPtr`), or
+    implicitly only as a comparison's operand conversion (`p == q` for
+    `char *p` and `const char *q`; `Red.convQualImplicit`, with no
+    alignment check). Assignment, initialisation and argument
+    passing cannot discard a qualifier (6.5.16.1p1; 6.7.9p11,
+    6.5.2.2p2): the frontend refuses `char *q = p;`
+    (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not
     defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
   included) stays refused.
