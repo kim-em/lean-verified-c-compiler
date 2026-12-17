@@ -283,4 +283,17 @@ def dxAllocAsm : Except String String := do
 
 #guard dxAsm.toOption.isSome && dxAllocAsm.toOption.isSome
 
+/-- A call whose result is discarded (a width and no register) emits no
+result move: its code is that of a call with no result. -/
+theorem call_discarded_no_move (c : SCtx) (f : SymRef) (args : List Mx.Arg) :
+    c.instr (.call f args (some (.b32, none))) = c.instr (.call f args none) := rfl
+
+theorem callInd_discarded_no_move (c : SCtx) (f : Mx.VReg) (args : List Mx.Arg) :
+    c.instr (.callInd f args (some (.b32, none))) = c.instr (.callInd f args none) := rfl
+
+/-- A kept result does move: the code differs from a discarded one's. -/
+theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VReg) :
+    c.instr (.call f args (some (.b32, some v))) ≠ c.instr (.call f args none) := by
+  simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
+
 end VerifiedCC.Backend.X64.DestructTests

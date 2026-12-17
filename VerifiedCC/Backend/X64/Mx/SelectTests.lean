@@ -657,6 +657,18 @@ theorem call_args_signedness :
     some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
       none) := by decide +kernel
 
+/-- A call whose `int` result is discarded (`dst = none`) keeps the
+result's width, so the machine's return still matches the C one, and
+selects no result move: the call is the last instruction, directly and
+through a pointer. -/
+theorem call_discarded_keeps_width :
+    (selInstr [] (.call none (.direct { name := "f" }) { params := [], ret := some .cint } []) 0).1.getLast? =
+      some (.call { name := "f" } [] (some (.b32, none))) := by decide +kernel
+
+theorem callInd_discarded_keeps_width :
+    (selInstr [] (.call none (.indirect (.temp pt)) { params := [], ret := some .cint } []) 0).1.getLast? =
+      some (.callInd (tempReg pt) [] (some (.b32, none))) := by decide +kernel
+
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
     tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide +kernel
 
