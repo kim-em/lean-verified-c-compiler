@@ -1444,8 +1444,10 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      `cnd_init`, `cnd_wait`, `cnd_signal`,
      `cnd_broadcast`, `cnd_destroy`, `call_once`) makes one
      **synchronisation-object access** `EnvOp.objAcc a n k` over the
-     object's whole size `n`, on each object it acts on, in each of its
-     steps (`cnd_wait` acts on the condition variable and the mutex, in
+     object's whole size `n` (7.1.4p5 lets the call access the object it
+     is passed, and C17 does not fix which of its bytes the library
+     modifies, so a conflict with any byte is C17's reading), on each
+     object it acts on, in each of its steps (`cnd_wait` acts on the condition variable and the mutex, in
      two steps, below). Its kind `k` is a read where the call
      changes nothing (`call_once` on a completed flag, and `cnd_signal`
      or `cnd_broadcast` with no waiter, which 7.26.3.4p2 and 7.26.3.1p2
