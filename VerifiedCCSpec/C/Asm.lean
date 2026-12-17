@@ -249,8 +249,7 @@ def asmOutType (T : Target) : CType → Bool
 
 /-- The operands can be given a meaning (see `asmOutType` and
 `asmAbiType`). For other operands, see `Step.asmEnter`, `Step.asmUB` and
-`Step.asmPlaceUB`; for an output that touches a volatile object, see
-`Step.asmVolUB` and `Step.asmRetVolUB`. Why the others are not
+`Step.asmPlaceUB`. Why the others are not
 admitted: a register output of a volatile-qualified type would be a
 volatile store made by the block's end; a register operand of another
 type is refused by `asmOutType` and

@@ -346,8 +346,7 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
 
-/-- The bound of the address space: `2 ^ 47`, the lower canonical half
-of x86-64, the only memory a loaded image maps (`Target.X64.Canonical`);
+/-- The bound of the address space: `2 ^ 47` (see `Target.X64.Canonical`);
 `2 ^ 47 ≤ 2 ^ 63 - 1`, so a `long` represents every address below it
 (C17 6.3.2.3p6). For where a block may lie, see `Block.Fits`,
 `Consistent` and `ValidAddr` (issue #309, docs/design/RESOURCE-FAULT.md). -/
@@ -638,9 +637,10 @@ def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
 
 /-- A premise of `EnvPlaceFail.readExpose` (issue #309). -/
 def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
-  | .frag p i, v => ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
-      pl b + blk.size ≤ addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
-      (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+  | .frag p i, v => (∃ pl, Consistent m pl ∧ (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v) ∧
+      ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
+        pl b + blk.size ≤ addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
+        (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
   | _, _ => True
 
 inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
