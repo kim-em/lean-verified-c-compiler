@@ -980,6 +980,10 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a string literal subscripted by anything but an integer constant under sizeof is refused (round 33)",
+      bool(check_slice.check("char s[] = \"a\";\nint f(void) { return sizeof \"x\"[s]; }\n", ("strinit",)))
+      and bool(check_slice.check("int f(int i) { return sizeof \"x\"[i]; }\n", ("strinit",)))
+      and not check_slice.check("int f(void) { return sizeof \"x\"[0x1]; }\n", ("strinit",)))
     t("lexical slice check: a conditional with an arm of unknown type has an unknown value (round 32)",
       bool(check_slice.check("int f(void) { char a[((1 ? -1 : sizeof \"x\") < 0) ? 1 : (1, 2)]; return 0; }\n", ("strinit",)))
       and not check_slice.check("int a[1 ? 2 : (1, 1)] = {1, 2};\n", ()))

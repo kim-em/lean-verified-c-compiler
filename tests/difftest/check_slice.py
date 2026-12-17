@@ -346,6 +346,13 @@ def str_context_ok(toks, i, starts=None, block=None):
         if q < len(toks) and toks[q][2] in ("++", "--", "("):
             return False
         if q < len(toks) and toks[q][2] == "[":
+            # Only an integer constant index is classified: an index of any
+            # other type may be a pointer, which 6.5.2.1p1 forbids with the
+            # array (`sizeof "x"[s]`, `s` an array), so the subscript is
+            # refused unless it is one integer constant token.
+            if not (q + 2 < len(toks) and toks[q + 2][2] == "]"
+                    and int_value(toks[q + 1][2]) is not None):
+                return False
             # One subscript gives a `char`: at most one `++` or `--` may
             # follow (`sizeof "x"[0][0]`, `sizeof "x"[0]()` and `sizeof
             # "x"[0]++++` are refused).

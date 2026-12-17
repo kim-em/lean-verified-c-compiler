@@ -258,9 +258,11 @@ letters, digits, spaces, three-digit octal escapes and two-digit hex
 escapes (each followed by `""`, which ends the token, so the text after
 it starts the next adjacent literal: `"\x41""z"`, or `"\x41"""` at the
 end). The arrays are only
-read, through `dt_idx`, so every read is in bounds; each local array's
-elements (all of them up to 16, else the first and last eight) are
-passed to `dt_out` right after its declaration, and each global one's at
+read. The reads in generated expressions go through `dt_idx`, which
+keeps their random indices in bounds. The observation reads use
+constant subscripts, chosen in range from the array's length: each local
+array's elements (all of them up to 16, else the first and last eight)
+are passed to `dt_out` right after its declaration, and each global one's at
 the end of `main`, whenever the run reaches the declaration (for a
 local) or the end of `main`. `dt_out` folds every value into the
 checksum but prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c): a
