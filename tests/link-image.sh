@@ -612,6 +612,57 @@ else
 fi
 if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
 else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
+# Foreign thread-local storage (issue #290, item 2; Target/Elf.lean,
+# *Foreign thread-local storage*): addr-data's units linked with gcc's
+# tls.c, whose _Thread_local objects give the image a PT_TLS, a .tdata
+# (with a relative relocation) and a .tbss whose addresses ld gives to
+# the next section too. As a PIE, as a non-PIE and through the driver,
+# the image passes and runs; each malformed PT_TLS, and each of our
+# pieces or symbols made thread-local, is refused for its reason.
+# lean-cc's own units still refuse _Thread_local.
+gcc -c -O2 -fpie "$src/tls.c" -o "$out/tls.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlspie" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlsnopie" \
+  || fail "link the foreign-TLS images"
+LC_ALL=C readelf -lW "$out/tlspie" > "$out/tls.l" 2>&1
+LC_ALL=C readelf -SW "$out/tlspie" 2>&1 | sed -n 's/^ *\[ *[0-9]*\] //p' > "$out/tls.s"
+# .tbss's address and size, and the address of the section after it.
+read -r tba tbs < <(awk '$1 == ".tbss" { print $3, $5 }' "$out/tls.s")
+tna=$(awk 'f { print $3; exit } $1 == ".tbss" { f = 1 }' "$out/tls.s")
+if [ "$(grep -c '^ *TLS ' "$out/tls.l")" -ne 1 ] || [ -z "$tba" ] || [ -z "$tna" ] \
+  || (( 16#$tna >= 16#$tba + 16#$tbs )); then
+  fail "tls.c's PIE must have one PT_TLS and a .tbss overlapping the next section's addresses"
+elif checka "$out/tlspie" 2>"$out/err"; then pass "a PIE with a foreign object's thread-local storage passes"
+else fail "the foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "the foreign-TLS PIE" "$out/tlspie" ad_ok
+if checka "$out/tlsnopie" 2>"$out/err" && runad "$out/tlsnopie"; then
+  pass "a non-PIE with a foreign object's thread-local storage passes (and runs)"
+else fail "the foreign-TLS non-PIE must pass and run: $(head -5 "$out/err")"; fi
+if "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv" 2>"$out/err" && runad "$out/tlsdrv"; then
+  pass "-fvcc-require-image-check: a link with a foreign object's thread-local storage is checked (and runs)"
+else fail "the driver's foreign-TLS link must be checked and run: $(head -5 "$out/err")"; fi
+corrupt_from tlspie tls-dup tlsdup \
+  && reject "a second PT_TLS" "a second PT_TLS (the first is program header" checka "$out/tls-dup"
+corrupt_from tlspie tls-pow2 tls align 1 \
+  && reject "PT_TLS's p_align not a power of two" "PT_TLS: p_align 17 is not a power of two" checka "$out/tls-pow2"
+corrupt_from tlspie tls-mis0 tls vaddr 8 && corrupt_from tls-mis0 tls-mis tls offset 8 \
+  && reject "PT_TLS's p_vaddr misaligned" "is not a multiple of p_align 16" checka "$out/tls-mis"
+corrupt_from tlspie tls-fsz tls filesz 0x3000 \
+  && reject "PT_TLS's p_filesz above its p_memsz" "PT_TLS: p_filesz exceeds p_memsz" checka "$out/tls-fsz"
+corrupt_from tlspie tls-off tls offset 0x10 \
+  && reject "PT_TLS's initialization image at another file offset" "is not mapped from the file, readable, at p_vaddr" checka "$out/tls-off"
+corrupt_from tlspie tls-data tlsat .data \
+  && reject "PT_TLS moved onto our .data" "thread-local section .tdata is not inside PT_TLS's initialization image" checka "$out/tls-data"
+corrupt_from tlspie tls-meet allocdup .comment .tdata \
+  && reject "a section that is not thread-local over the initialization image" "section .comment meets PT_TLS's initialization image" checka "$out/tls-meet"
+tlsanc=$(nm "$out/tlspie" | awk '$3 ~ /^__vcc_data\.Lva/ { print $3; exit }')
+[ -n "$tlsanc" ] || fail "the foreign-TLS PIE has no anchor of a.c's .data"
+corrupt_from tlspie tls-anchor symsec "$tlsanc" .tdata \
+  && reject "an anchor of ours in .tdata" "is in the thread-local section .tdata" checka "$out/tls-anchor"
+corrupt_from tlspie tls-sym symtype table 6 \
+  && reject "our symbol table made STT_TLS (an offset, not an address)" 'ImageError.symbol "table"' checka "$out/tls-sym"
+printf '_Thread_local int own;\nint main(void) { return own; }\n' > "$out/owntls.c"
+reject "_Thread_local in a unit of ours" "thread-local storage is a later slice" "$cc" -c "$out/owntls.c" -o "$out/owntls.o"
 # Without --emit-relocs (#169's third review): no retained relocations,
 # so the check reads our address words from the bytes and the relative
 # relocations alone; it passes silently and runs, and a changed addend

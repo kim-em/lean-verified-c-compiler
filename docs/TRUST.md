@@ -1670,6 +1670,48 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
+### Foreign thread-local storage (issue #290, item 2)
+
+Our units have no thread-local storage: lean-cc refuses `_Thread_local`
+at intake (`slice.global`; milestone 9). Another object of the link may
+have it, and a Lake executable always does (the Lean runtime's), so the
+image has a `PT_TLS` segment, its initialization image `.tdata` and its
+zero-filled tail `.tbss`. Such an image passes the check when the reader
+accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage* in
+`Target/Elf.lean`): at most one `PT_TLS`, with `p_filesz ≤ p_memsz` and
+`p_vaddr` a multiple of `p_align`, a power of two; its initialization
+image `[p_vaddr, p_vaddr + p_filesz)` mapped from the file, readable, at
+`p_vaddr` by one loadable segment; every thread-local section inside it
+(`.tdata` in the image, `.tbss` in the tail), none without it; and no
+other allocated section meeting the image. `.tdata` is then a foreign
+section of the reader's view like any other, its contents opaque to the
+model (`ImageCheck.foreignPieces`), `.tbss` is left out of the view (its
+addresses are offsets in a TLS block, which `ld` also gives to the
+sections after it), a thread-local symbol is no symbol of the view
+(its value is an offset, not an address; `Elf.File.definedSymbols`),
+and the check refuses a piece of ours anchored in a thread-local
+section (`ImageCheck.place`, `.anchorTls`). So no byte the check
+relies on is a byte of the initialization image, and no proof reads
+its contents. Trusted, beyond the cases above:
+
+- **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
+- **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
+  each thread, which it allocates outside the image (as it allocates the
+  thread control block of every process, `PT_TLS` or not); before
+  `e_entry` it applies the dynamic relocations, among them any in
+  `.tdata` (checked as every other: foreign, outside our pieces), and
+  then copies the initialization image from the image's memory into the
+  main thread's block, zero-filling the tail. It reads the image's
+  bytes there and writes none of them; nor does any later thread
+  creation. `%fs` and the TLS blocks are the environment's: our code
+  never uses them.
+- **Restrictions** (refused, not assumed): a thread-local dynamic symbol
+  (`Elf.File.dynamicErrors`) and the TLS dynamic relocations
+  (`R_X86_64_DTPMOD64`, `DTPOFF64`, `TPOFF64`: `Elf.File.dynRelocErrors`
+  accepts none), so a TLS block a shared library defines or binds to is
+  not covered; a static glibc, which sets TLS up itself, stays outside
+  the check's scope as before.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):
@@ -1878,7 +1920,8 @@ None of them is used by `spike_correct`:
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;
-- the remaining linker and loader facts: TLS, position-independent code,
+- the remaining linker and loader facts: TLS (but another object's
+  `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
   lazy binding and shared objects (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,

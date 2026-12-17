@@ -311,6 +311,19 @@ theorem place_weak_anchor : True := by
   run_tac expectEq weakAnchorRefused true
   trivial
 
+/-- An anchor in a thread-local section (`SHF_TLS`, another object's TLS:
+*Foreign thread-local storage* in `Target/Elf.lean`) is refused: `aux`'s
+`.data` piece placed in `.data` made thread-local. -/
+def tlsAnchorRefused : Bool :=
+  match place (placeSecs.map fun s => if s.index == 2 then { s with flags := 0x403 } else s)
+      [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] ImageUnits.aux with
+  | .error (.anchorTls "aux" "aux_data" ".data") => true
+  | _ => false
+
+theorem place_tls : True := by
+  run_tac expectEq tlsAnchorRefused true
+  trivial
+
 /-! ### Our symbols' ELF types -/
 
 def auxPlaced (syms : List Elf.Symbol) : List Component :=

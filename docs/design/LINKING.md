@@ -250,8 +250,11 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
-  section or symbol, or `STT_GNU_IFUNC`;
+  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  only another object's (at most one `PT_TLS`, its initialization image
+  `.tdata` a foreign section that no other section meets, `.tbss` and
+  the thread-local symbols left out: *Foreign thread-local storage* in
+  `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file

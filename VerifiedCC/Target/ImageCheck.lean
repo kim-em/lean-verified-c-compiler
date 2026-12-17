@@ -148,6 +148,11 @@ inductive Problem where
   /-- The anchor's piece is not inside the allocated section its symbol's
   section index names. -/
   | anchorSection (unit : String) (l : Label)
+  /-- The anchor's symbol names a thread-local section (`SHF_TLS`, another
+  object's TLS: `Elf.File.tlsErrors`): our units have no thread-local
+  storage, and a piece there would be bytes of the TLS initialization
+  image, or no memory of the image at all (`.tbss`). -/
+  | anchorTls (unit : String) (l : Label) (sec : String)
   /-- One of our units refers to a foreign label in code with no declared
   contract (`ForeignFn`): the boundary could not intercept a call to it. -/
   | noContract (name : Label)
@@ -269,6 +274,7 @@ instance : ToString Problem where
     | .envRetMissing l => s!"the environment's return label {l} is not a symbol of the image"
     | .anchorWeak u l => s!"unit {u}: the label {l} that places a piece is a weak symbol of the unit"
     | .anchorSection u l => s!"unit {u}: the piece placed by {l} is not inside the section its symbol names"
+    | .anchorTls u l sec => s!"unit {u}: the piece placed by {l} is in the thread-local section {sec} (another object's TLS; our units have none)"
     | .noContract n => s!"our code refers to the foreign code label {n}, which has no declared contract (--foreign)"
     | .callTarget a ns d =>
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
@@ -319,7 +325,9 @@ preemptible: it is a local label of the unit, matched with a local
 symbol, or one of its strong symbols, matched with a global one; a weak
 symbol of the unit is no anchor (if it loses resolution, its symbol is the
 winner's; PR 18's first review). The symbol is in a section (not
-`SHN_ABS`). -/
+`SHN_ABS`) that is not thread-local (*Foreign thread-local storage* in
+`Target/Elf.lean`: the TLS initialization image meets no other section,
+so no piece of ours is a byte of it). -/
 def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Component := do
   let pieces ← u.pieces.zipIdx.mapM fun (p, i) => do
     let some l := p.anchor? | throw (.noAnchor u.name i)
@@ -333,6 +341,7 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
       let size := (p.dirs.map (·.size)).sum
       match secs[s.shndx]? with
       | some t =>
+        if t.tls then throw (.anchorTls u.name l t.name)
         if t.alloc && t.addr ≤ s.value && s.value + size ≤ t.addr + t.size then
           pure ({ foreign := false, kind := p.kind, base := s.value, dirs := p.dirs } : Piece)
         else throw (.anchorSection u.name l)

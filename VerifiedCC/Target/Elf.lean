@@ -26,8 +26,11 @@ used.
   linked executables* below, `dynamicErrors`), or a dynamically linked
   position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
   bias 0; *Position-independent executables* below); no shared objects
-  (milestone 6's PIC slice), no `PT_TLS`, no thread-local or
-  indirect-function (`STT_GNU_IFUNC`) symbols (TLS is milestone 9);
+  (milestone 6's PIC slice), no indirect-function (`STT_GNU_IFUNC`)
+  symbols; thread-local storage only another object's, at most one
+  `PT_TLS` whose initialization image meets no other section, its
+  `.tbss` and thread-local symbols left out (*Foreign thread-local
+  storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
   table, as the loader's zero-filling assumes, and do not overlap, even
   at page granularity (the loader maps whole 4 KiB pages, so two
@@ -290,6 +293,14 @@ def alloc (s : Section) : Bool := s.flags &&& SHF_ALLOC != 0
 def write (s : Section) : Bool := s.flags &&& SHF_WRITE != 0
 def exec (s : Section) : Bool := s.flags &&& SHF_EXECINSTR != 0
 def nobits (s : Section) : Bool := s.type == SHT_NOBITS
+/-- An allocated thread-local section (`SHF_TLS`): `.tdata`, part of the
+TLS initialization image, or `.tbss`, which takes no address in the
+image (see *Foreign thread-local storage*). -/
+def tls (s : Section) : Bool := s.alloc && s.flags &&& SHF_TLS != 0
+/-- A `.tbss`: a thread-local `SHT_NOBITS` section, which takes no
+address in the image (*Foreign thread-local storage*; `File.tlsErrors`
+checks that it lies in `PT_TLS`'s zero-filled tail). -/
+def tbss (s : Section) : Bool := s.tls && s.nobits
 end Section
 
 /-- A symbol-table entry. -/
@@ -608,10 +619,85 @@ variable (f : File)
 
 def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 
+/-! ### Foreign thread-local storage
+
+Our units have no thread-local objects: lean-cc refuses `_Thread_local`
+at intake (`slice.global`; TLS in our units is milestone 9). Another
+object of the link may have them, and a Lake executable always does
+(the Lean runtime's), so the file has a `PT_TLS` segment, its
+initialization image `.tdata` and its zero-filled tail `.tbss` (gABI,
+*Thread-Local Storage*; docs/TRUST.md, *Foreign thread-local storage*).
+The kernel ignores `PT_TLS`. The dynamic loader reads it to lay out each
+thread's TLS block, which it allocates outside the image, as it
+allocates the thread control block of every process, and copies the
+initialization image `[p_vaddr, p_vaddr + p_filesz)` into each block,
+reading the image's memory there and writing nothing in the image
+(trusted). So `PT_TLS` maps nothing: the initialization image is bytes
+of a loadable segment, and `.tdata` is a foreign section like any other,
+its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
+memory of the image (`ld` gives it the addresses of the sections that
+follow it: they are only offsets in the TLS block) and is left out. A
+thread-local symbol's value is an offset in the TLS block, not an
+address: it labels no byte of the image (`definedSymbols`). The reader
+asks (`tlsErrors`; each refusal names its program or section header):
+
+* at most one `PT_TLS`;
+* `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included) of
+  which `p_vaddr` is a multiple;
+* the initialization image, if not empty, mapped from the file, readable,
+  at `p_vaddr` by one loadable segment (`p_offset` the file offset that
+  segment maps there), so its bytes are the image's;
+* every thread-local section inside `PT_TLS`: one with contents
+  (`.tdata`) in the initialization image, a `SHT_NOBITS` one (`.tbss`)
+  in the zero-filled tail `[p_vaddr + p_filesz, p_vaddr + p_memsz)`; no
+  thread-local section without a `PT_TLS`;
+* no other allocated section meeting the initialization image, so that
+  no byte the check relies on (our pieces, which `ImageCheck.place`
+  refuses in a thread-local section, the loader's metadata, the other
+  sections) is a byte of it.
+
+Thread-local dynamic symbols stay refused (`dynamicErrors`), and so do
+the TLS dynamic relocations (`dynRelocErrors`): a TLS block a shared
+library defines or binds to is not covered. -/
+
+/-- The `PT_TLS` program headers. -/
+def tlsSegs : List Segment := f.segments.filter (·.type == PT_TLS)
+
+/-- **Foreign thread-local storage** (see the section documentation). -/
+def tlsErrors : R Unit := do
+  match f.tlsSegs with
+  | [] =>
+    for s in f.sections do
+      if s.tls then throw (.badSection s.index s!"thread-local section {s.name} without a PT_TLS segment")
+  | [g] =>
+    if g.filesz > g.memsz then throw (.badSegment g.index "PT_TLS: p_filesz exceeds p_memsz")
+    if g.align == 0 || g.align &&& (g.align - 1) != 0 then
+      throw (.badSegment g.index s!"PT_TLS: p_align {g.align} is not a power of two")
+    if g.vaddr % g.align != 0 then
+      throw (.badSegment g.index s!"PT_TLS: p_vaddr {hex g.vaddr} is not a multiple of p_align {g.align}")
+    let lo := g.vaddr
+    let mid := g.vaddr + g.filesz
+    let hi := g.vaddr + g.memsz
+    if g.filesz > 0 then
+      unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
+          g.offset == l.offset + (lo - l.vaddr)) do
+        throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
+    for s in f.sections do
+      if s.tls then
+        if s.nobits then
+          unless mid ≤ s.addr && s.addr + s.size ≤ hi do
+            throw (.badSection s.index s!"thread-local SHT_NOBITS section {s.name} is not inside PT_TLS's zero-filled tail [{hex mid}, {hex hi})")
+        else
+          unless lo ≤ s.addr && s.addr + s.size ≤ mid do
+            throw (.badSection s.index s!"thread-local section {s.name} is not inside PT_TLS's initialization image [{hex lo}, {hex mid})")
+      else if s.alloc && s.size > 0 && s.addr < mid && lo < s.addr + s.size then
+        throw (.badSection s.index s!"section {s.name} meets PT_TLS's initialization image [{hex lo}, {hex mid})")
+  | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
+
 /-- The checks of a static non-PIC executable's segments: a program-header
 table Linux loads (one to 73 entries, counted by `e_phnum` itself, not
-`PN_XNUM`), no interpreter, no dynamic
-section, no TLS segment, loadable segments in ascending `p_vaddr`
+`PN_XNUM`), no interpreter, no dynamic section, at most one TLS segment,
+another object's (`tlsErrors`), loadable segments in ascending `p_vaddr`
 order and disjoint at page granularity. -/
 def staticErrors : R Unit := do
   -- Linux reads the program-header table into one buffer: it refuses an
@@ -627,7 +713,8 @@ def staticErrors : R Unit := do
   if 56 * f.header.phnum > 4096 then
     throw (.unsupported s!"{f.header.phnum} program headers: Linux loads a table of at most 4096 bytes (73 entries)")
   -- A program interpreter or dynamic section: `dynamicErrors`.
-  if f.segments.any (·.type == PT_TLS) then throw (.unsupported "thread-local storage (PT_TLS)")
+  -- Another object's thread-local storage: `tlsErrors`.
+  f.tlsErrors
   -- Linux zero-fills a segment's tail (`p_memsz > p_filesz`) by clearing
   -- the rest of the last file page, which it does not ensure in a segment
   -- that is not writable, and maps the further pages anonymously: not
@@ -1171,8 +1258,9 @@ def dynRelocErrors : R Unit := do
   -- and eighth reviews).
   let selves := f.selfObjects
   -- The nonempty allocated `@nobits` ranges, once (#169's seventeenth
-  -- review).
-  let nobits := (f.sections.filter fun s => s.alloc && s.nobits && s.size > 0).map fun s => (s.addr, s.addr + s.size)
+  -- review). A `.tbss` takes no address in the image (*Foreign
+  -- thread-local storage*): its range is another section's.
+  let nobits := (f.sections.filter fun s => s.alloc && s.nobits && s.size > 0 && !s.tbss).map fun s => (s.addr, s.addr + s.size)
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
@@ -1187,7 +1275,7 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
       let n := f.dynFieldSize r
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
-      unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
+      unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size && !s.tbss) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
       -- link-time value in (`RawSection.withBias`): not `@nobits` (an
@@ -1732,7 +1820,6 @@ def dynMeta (s : Section) : Bool :=
 
 /-- The segment loading the section, and the section as the check sees it. -/
 def rawSection (s : Section) : R RawSection := do
-  if s.flags &&& SHF_TLS != 0 then throw (.unsupported s!"thread-local section {s.name}")
   let some seg := f.loads.find? fun g => g.vaddr ≤ s.addr && s.addr + s.size ≤ g.vaddr + g.memsz
     | throw (.notLoaded s.name)
   let bytes ← if s.nobits then
@@ -1756,16 +1843,14 @@ are copied, so overlapping sections cannot make the reader copy one range
 of the file again and again (PR 18's third review). `LinkCheck`'s
 `sectionErrors` checks the same of the image. -/
 def sectionOverlapErrors : R Unit := do
-  let ss := Link.sortBy (·.addr) (f.sections.filter fun s => s.alloc && s.size > 0)
+  let ss := Link.sortBy (·.addr) (f.sections.filter fun s => s.alloc && s.size > 0 && !s.tbss)
   for (s, t) in ss.zip ss.tail do
     if t.addr < s.addr + s.size then throw (.sectionsOverlap s.name t.name)
 
 /-- The allocated sections the check sees (see the module documentation). -/
 def rawSections : R (List RawSection) := do
-  for s in f.sections do
-    if s.alloc && s.flags &&& SHF_TLS != 0 then throw (.unsupported s!"thread-local section {s.name}")
   f.sectionOverlapErrors
-  let ss ← (f.sections.filter fun s => s.alloc && s.size > 0).mapM fun s => do
+  let ss ← (f.sections.filter fun s => s.alloc && s.size > 0 && !s.tbss).mapM fun s => do
     pure (s, ← f.rawSection s)
   let kept := ss.filterMap fun (s, r) =>
     if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none else some r
@@ -1777,9 +1862,11 @@ def rawSections : R (List RawSection) := do
   pure kept
 
 /-- Every defined symbol, local ones included, except section and file
-symbols. -/
+symbols, and thread-local ones, whose value is an offset in a TLS block,
+not an address (*Foreign thread-local storage*). -/
 def definedSymbols : List Symbol :=
-  f.symbols.filter fun s => s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE
+  f.symbols.filter fun s =>
+    s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE && s.type != STT_TLS
 
 /-- **The extent of `__dso_handle`** (milestone 6): GCC's `crtstuff.c`
 defines it as one pointer (`void *__dso_handle = &__dso_handle;`, in
@@ -1792,7 +1879,7 @@ announce that storage, read-only once the loader has protected
 `st_size`. -/
 def dsoHandleSize (s : Symbol) : Nat :=
   if s.name == "__dso_handle" && s.size == 0 &&
-      f.sections.any (fun t => t.alloc && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
+      f.sections.any (fun t => t.alloc && !t.tbss && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
   else s.size
 
 /-- The global and weak symbols the check sees. -/
@@ -1805,7 +1892,6 @@ def rawSymbols : R (List RawSym) := do
   let mut seen : Std.HashSet String := {}
   let mut out : Array RawSym := #[]
   for s in gs do
-    if s.type == STT_TLS then throw (.unsupported s!"thread-local symbol {s.name}")
     if s.type == STT_GNU_IFUNC then throw (.unsupported s!"indirect function {s.name} (STT_GNU_IFUNC)")
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name

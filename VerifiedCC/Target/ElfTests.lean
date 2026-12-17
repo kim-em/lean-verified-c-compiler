@@ -78,6 +78,12 @@ section-name table, a symbol table with a local and two global symbols.
   executable page under `PT_GNU_RELRO`, in the loader's view too).
 * PR 21's eleventh review: `dyn_verneed_file` (a version requirement
   names one of the `DT_NEEDED` dependencies).
+* Foreign thread-local storage (issue #290, item 2; `tlsF`): `tls_ok`
+  (another object's `PT_TLS`: `.tdata` a section of the view, `.tbss`
+  and the thread-local symbols left out), `tls_two`, `tls_filesz`,
+  `tls_align`, `tls_mapped`, `tls_inside`, `tls_meets` (each malformed
+  case refused, naming its header) and `tls_tbss_relocs` (a `.tbss` is
+  no memory for the dynamic relocations).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -1861,6 +1867,107 @@ theorem pie_data_at_bias : True := by
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403008)) (some 7)
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB 0x403008) none
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
+  trivial
+
+/-! ### Foreign thread-local storage
+
+`tlsF`: the small static executable (`elf`) as a link with another
+object's TLS: `.data` is `.tdata` (`SHF_TLS`), the initialization image
+of a `PT_TLS` (program header 2, `[0x401200, 0x401208)` from file offset
+`0x200`, `p_memsz` 16, `p_align` 8); `.tbss` (section 7, 8 bytes) at
+`0x401208` in its zero-filled tail, where `ld` also puts the next
+section, here `.bss`; `x` is a thread-local symbol (its value 4, an
+offset in the TLS block). -/
+
+def tlsSeg : Elf.Segment :=
+  { index := 2, type := 7, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8, memsz := 16, align := 8 }
+
+def tbssSec : Elf.Section :=
+  { ImageTests.sec0 with index := 7, name := ".tbss", type := 8, flags := 0x403, addr := 0x401208, offset := 0x208, size := 8 }
+
+def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List Elf.Segment := [])
+    (tbss : Elf.Section → Elf.Section := id) : Elf.File :=
+  match Elf.parse (elf {}) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := 3 + extra.length }
+      segments := f.segments ++ [g] ++ extra
+      sections := f.sections.map (fun s => if s.index == 2 then { s with name := ".tdata", flags := tdataFlags } else s) ++
+        [tbss tbssSec]
+      symbols := f.symbols.map fun y => if y.name == "x" then { y with type := 6, value := 4 } else y }
+  | .error _ => dynF
+
+def tlsView (f : Elf.File) : Except Elf.Error (List (String × Nat × Nat × Bool × Bool × Bool) × List RawSym) := do
+  let R ← f.toRawImage
+  pure (R.sections.map (fun s => (s.name, s.addr, s.size, s.write, s.exec, s.nobits)), R.symbols)
+
+def tlsErr (f : Elf.File) : Option Elf.Error :=
+  match tlsView f with | .error e => some e | .ok _ => none
+
+/-- The loader's view of `tlsF`: `.tdata` a section like `.data` was,
+`.tbss` left out (so its addresses, `.bss`'s, are no overlap), the
+thread-local `x` no symbol (its value is no address). -/
+theorem tls_ok : True := by
+  run_tac (expectEq ((tlsView (tlsF)).toOption)
+    (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
+      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
+  -- An empty initialization image, and `p_align` 1.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x208, align := 1 } (tdataFlags := 3))) none
+  trivial
+
+/-- At most one `PT_TLS`. -/
+theorem tls_two : True := by
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3 }]))) (some (.badSegment 3 "a second PT_TLS (the first is program header 2)"))
+  trivial
+
+theorem tls_filesz : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 4 })) (some (.badSegment 2 "PT_TLS: p_filesz exceeds p_memsz"))
+  trivial
+
+/-- `p_align` not a power of two (0 included), or not dividing `p_vaddr`. -/
+theorem tls_align : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 24 })) (some (.badSegment 2 "PT_TLS: p_align 24 is not a power of two"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0 })) (some (.badSegment 2 "PT_TLS: p_align 0 is not a power of two"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 is not a multiple of p_align 4096"))
+  trivial
+
+/-- The initialization image is the file's bytes a readable loadable
+segment maps at `p_vaddr`: not at another file offset, nor past the
+segment's file part (into `.bss`), nor in an unreadable segment. -/
+theorem tls_mapped : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x208 })) (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) is not mapped from the file, readable, at p_vaddr by one loadable segment"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 16 })) (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401210) is not mapped from the file, readable, at p_vaddr by one loadable segment"))
+  run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.map fun g => if g.index == 1 then { g with flags := 2 } else g }))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) is not mapped from the file, readable, at p_vaddr by one loadable segment")))
+  trivial
+
+/-- Every thread-local section inside `PT_TLS`: `.tdata` in the
+initialization image, `.tbss` in the zero-filled tail; none without a
+`PT_TLS`. -/
+theorem tls_inside : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 4 })) (some (.badSection 2 "thread-local section .tdata is not inside PT_TLS's initialization image [0x401200, 0x401204)"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 12 })) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x40120c)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x401200 }))) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x401210)"))
+  run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.filter (·.type != 7), header := { f.header with phnum := 2 } }))
+    (some (.badSection 2 "thread-local section .tdata without a PT_TLS segment")))
+  trivial
+
+/-- No other section meets the initialization image: `.tdata` without
+`SHF_TLS`, or a section without it (`.tbss` with its flag cleared) at
+its last 4 bytes. -/
+theorem tls_meets : True := by
+  run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
+  trivial
+
+/-- A `.tbss` is no memory of the image: a dynamic relocation's field in
+it is in no writable section (`File.dynRelocErrors`), and a bias
+relocation's field in `.dynbss`, whose addresses `.tbss` shares, is not
+in a `@nobits` section. -/
+theorem tls_tbss_relocs : True := by
+  run_tac (expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400300 }) (sections := dynSections ++ [dsec 10 ".tbss" 8 0x403 0x400300 16])))
+    (some (.dynReloc 8 0 "its field at 0x400300 is not inside one writable section that is not executable")))
+  run_tac expectEq (dynErr (let f := pieF (dynRel := rel8); { f with sections := f.sections ++ [dsec 10 ".tbss" 8 0x403 0x400180 8] })) none
   trivial
 
 end VerifiedCC.Target.ElfTests

@@ -473,6 +473,21 @@ otherwise `lean-cc` fails listing every problem:
   is refused in a PIE, where the loader would bind it at run time, and
   passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
   PIE-default host such a program links checked with `-no-pie`.
+* in either link, another object's thread-local storage is accepted
+  (issue #290, item 2): a foreign object compiled with `_Thread_local`
+  data (gcc's, or the Lean runtime's in a Lake executable) gives the
+  image one `PT_TLS` segment, `.tdata` and `.tbss`, and the check passes
+  if the TLS initialization image is bytes of one readable loadable
+  segment that no other section meets, `PT_TLS` is aligned, and no piece
+  of our units lies in a thread-local section (*Foreign thread-local
+  storage* in `VerifiedCC/Target/Elf.lean`; docs/TRUST.md). Two
+  `PT_TLS` segments, a misaligned one, one whose image is not mapped
+  from the file or meets another section, and a thread-local section
+  outside it are refused, each naming its program or section header.
+  Thread-local dynamic symbols and TLS dynamic relocations (a TLS block
+  a shared library defines or binds to) stay refused, and so does
+  `_Thread_local` in a unit lean-cc compiles (`slice.global`; milestone
+  9).
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
