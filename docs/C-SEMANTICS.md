@@ -8114,6 +8114,11 @@ second value comes with the rules that read it. The profile is per unit,
 as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
 which the driver sets from the flags (docs/DRIVER.md, *The profile*).
+The options also carry the unit's optimisation level (`Opts.optLevel`,
+an `OptLevel`, from `-O0` … `-Og`), which changes the code the compiler
+emits but not the semantics: the theorems hold at every level, and for
+a link of units compiled at different levels, each unit's semantics
+being the one its profile gives.
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition

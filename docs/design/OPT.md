@@ -1267,7 +1267,9 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
    into 1a (framework, with an empty pass list) and 1b (M1) if the first
-   grows past review size. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   grows past review size. (2026-12-17: PR 1 splits three ways instead: 1a the level, with
+   selection per unit, the records, the audit equations and the micro suite;
+   1b the framework; 1c M1.) 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predates

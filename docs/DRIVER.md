@@ -363,7 +363,7 @@ asks of the backend:
 
 | Field | The backend must |
 |---|---|
-| `optLevel` | run no optional pass at `O0` |
+| `optLevel` | run no optional pass at `O0` (the verified backend: `Opts.optLevel`; at `O0` instruction selection uses no optional rule, `X64.rulesFor`) |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | nothing: the level (`some 0`, `1` or `2`, from `-fno-pie`, `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects only the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, as the backend's code is position-independent at every level (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
@@ -382,8 +382,13 @@ every input it compiles (`build`'s `compile` function). A backend also
 states which settings it cannot carry out yet (`build`'s `refusal`
 function); a request for one of them is refused, naming the flag, before
 anything runs, so that no setting is accepted without being carried out.
-The settings that no backend has to act on are `optLevel` (no backend
-runs an optional pass) and `tuning`.
+The setting that no backend has to act on is `tuning`. The verified
+backend receives `optLevel` in each unit's `Compile.Opts`
+(`Opts.optLevel`): at `-O0` it runs no optional pass (instruction
+selection uses no optional rule, `X64.rulesFor`); at every other level
+it applies the optional selection rules (`Rules.opt`). The correctness
+theorems hold at every level, and for links of units compiled at
+different levels.
 
 The verified backend (`Compile.compileUnit`, which compiles every C
 input) addresses code and data PC-relatively and calls directly, so its
@@ -534,10 +539,14 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
-`--emit-c-unit=FILE.c [-o OUT]` too, whose `-fpie`, `-fPIE` or
+`--emit-c-unit=FILE.c [-O<level>] [-o OUT]` too, whose `-fpie`, `-fPIE` or
 `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
 default, so that a unit compiled at another PIE level gives its
-assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
+assembly; #187's first and tenth reviews; an optimisation level, `-O`,
+`-O0` … `-Og`, applies to every `--c-unit` after it up to the next
+level, so that the units of one image may be checked each at the level
+it was compiled at, `-O0` when none is given; a level with no
+`--c-unit` after it is refused), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like
@@ -953,8 +962,8 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-3`; a record of another format, such as an
-  older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
+* a format word (`vcc-unit-4`; a record of another format, such as an
+  older lean-cc's `vcc-unit-3`, which has no level, is refused by name, and the objects and
   archives holding it must be rebuilt: there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
@@ -970,6 +979,9 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
   then), which the replay predefines again, whatever the host's default
   at the check (#187's first review);
+* the optimisation level the unit was compiled at (`O0` … `Og`, as
+  `Codegen.optLevel` names it), at which the replay recompiles it: a
+  unit replayed at another level could compile to other code;
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment

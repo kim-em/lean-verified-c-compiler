@@ -22,8 +22,8 @@ shipped before it.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
-  the test corpus*). The script runs at the driver's default level, `-O0`,
-  until PR 1 gives it a level option; every code-changing row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
+  the test corpus*). The script takes the level as `--level` (default
+  `O0`, the driver's default, from PR 1a); every code-changing row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
   and S1's historical row, measured at `-O0` before the compiler acted on
   the level.
@@ -36,11 +36,29 @@ Nothing below is protocol-grade yet.
 
 ## The base line
 
-commit `892236cc0` (after milestone 7's PR 7c, before SSA.md's PR 6c, #292, added the optional selection rules; PR 1 re-measures this base line on its own base commit),
-`lean-cc -O1` against `gcc -O1` (GCC 11.5.0). The host is the shared
-development host (AMD EPYC 9R14, 192 CPUs, load average 45–95,
-unpinned), so this is **not protocol-grade**. The programs are those PR 1
-commits as `bench/micro/`.
+Re-measured by PR 1a on its base commit `637682983` (after #292's
+optional selection rules, which then ran at every level), with
+`bench/micro/measure.sh` (`base-O1` against `gcc-O1`, GCC 11.5.0), on the
+shared development host (AMD EPYC 9R14, 192 CPUs, load average 78–115,
+unpinned), so **not protocol-grade**; wall times are indicative only.
+These are `bench/micro/`'s programs, written for PR 1a: the programs of
+the earlier measurement below were not kept, so the two tables are not
+of the same sources.
+
+| Program | `gcc -O0` time / `gcc -O1` | `lean-cc -O1` time / `gcc -O1` | `lean-cc -O1` instructions / `gcc -O1` |
+|---|---|---|---|
+| `fib` | 1.22× | 4.16× | 5.56× |
+| `sieve` | 1.64× | 4.76× | 12.86× |
+| `matmul` | 1.83× | 7.48× | 18.09× |
+| `collatz` | 1.17× | 7.27× | 12.71× |
+| `interp` | 1.90× | 9.49× | 13.41× |
+| `isort` | 3.47× | 16.38× | 13.77× |
+| geometric mean | 1.75× | **7.43×** | **12.03×** |
+
+The earlier measurement, at commit `892236cc0` (after milestone 7's PR
+7c, before #292), of six programs of the same names and kinds (not
+kept), `lean-cc -O1` against `gcc -O1` (GCC 11.5.0), on the same host
+(load average 45–95, unpinned), also **not protocol-grade**:
 
 | Program | `gcc -O0` time / `gcc -O1` | `lean-cc -O1` time / `gcc -O1` | `lean-cc -O1` instructions, with direct branches substituted / `gcc -O1` |
 |---|---|---|---|
@@ -65,6 +83,7 @@ Every enabled optimisation owes PLAN.md's concurrent refinement
 | # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation beyond concurrent refinement |
 |---|---|---|---|---|---|---|---|
 | S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (`lean-cc` at `add90634` against `786efb64`, shared host, not protocol-grade); `compileUnit` 6.04 s → 6.28 s (+3.9 %, not separable from the host's noise) (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
+| F3 | `-O0` runs no optional rule: `Rules.opt` off at `-O0` (`X64.rulesFor`; docs/design/OPT.md, F3) | optional rules | 1a | shipped | none wanted: `-O0` is the baseline selection (OPT.md, F3); a cost of S1's benefit at `-O0` only | micro suite at `-O0` (`lean-cc-O0` against `base-O0`, base `637682983`, shared host, load average 78–115, not protocol-grade): instructions +4.71 % (geometric mean; `fib` and `collatz` unchanged, `sieve` +6.9 %, `matmul` +6.2 %, `interp` +5.8 %, `isort` +9.7 %), `.text` +38 to +470 bytes per program, wall time indicative only; `-O1` code unchanged (every program's instructions and `.text` equal the base's). CORPUS | none |
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
 | B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, in a separate run, dropping the 32-bit `movq; movl %eax, %eax; movq` pattern (identity conversions and same-width copies whose operand and result share a register) took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31× (one-off measurement; revision unrecorded, raw results not kept). The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |

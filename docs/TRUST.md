@@ -68,10 +68,12 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof } p)`: the profile the
-  driver's flags select, `Codegen.profile`, reaches the `Opts` of the
-  statements unchanged), with the standard axioms only,
+  (`compileProgram path tag prof lvl p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p)`:
+  the profile and the optimisation level `compileProgram` receives reach
+  the `Opts` of the statements unchanged; that they are the ones the
+  driver's flags select, `Codegen.profile` and `Codegen.optLevel`, is
+  trusted driver behaviour, *The optimisation level* below), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -154,6 +156,34 @@ to the image check with each unit's source. That an object's tag is
 the `unitTag` it was compiled with is proved (`Proof.Emit.emit_tag`,
 used by `Main/Start.lean`), so the driver's tag and the label prefix of
 the object it links agree.
+
+**The optimisation level.** The statements quantify over the `Opts` of
+each unit, its optimisation level (`Opts.optLevel`) included, so they
+hold for units compiled at any level and for links of units compiled
+at different levels. What the driver is trusted for, and not proved, is
+which level reaches `compileProgram`:
+- that `compileToAsm` passes the level the command line selects
+  (`Codegen.optLevel`); the equations of `main-compiler.txt` cover
+  compiler calls after the level is chosen, as with the tag;
+- the unit records' level: that the record writer (`CUnit.recordOf`)
+  stores the level the unit was compiled at, that the replay reader
+  (`UnitRecord.decode`, `CUnit.compileRecorded`) recompiles at the level
+  it reads, and that the explicit-source image check (`--check-image
+  … -O<level> --c-unit=FILE.c`) associates each source with the level
+  given before it. The audit equations do not cover the level a record
+  writer stores;
+- the AST record (`Driver/AstRecord.lean`, docs/LVCC-COMPILE.md): that
+  its proof identity's level is the one passed to `Compile.Opts`, that
+  its checker recompiles at the identity's level and checks that level
+  against the object's unit note (a consumer's premise names the
+  identity's `Compile.Opts`). It keeps the asm library's printer and
+  host-assembler assumptions, and the record writer's association of
+  the unit note with the assembler's output, for the object's bytes.
+The linked-image check (section 4) compares the checked units' linked
+code and data with their verified compilation, each unit at its own
+level, so a level mismatch in the records or the driver is caught for
+the links in its scope; it covers the checked units' linked code and
+data, not the C library's, and record contents stay untrusted.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these

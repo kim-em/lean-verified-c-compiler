@@ -35,10 +35,10 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | [-O<level>] --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
-lean-cc --emit-c-unit=FILE.c [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-O<level>] [-o FILE]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
@@ -51,6 +51,11 @@ driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `pieArgs`, wherever they appear; without a code-model flag, the host
 gcc's default) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
+An optimisation level (`levelArgs`: `-O`, `-O0`, `-O1`, `-O2`, `-O3`,
+`-Os`, `-Og`) applies to every `--c-unit` after it, up to the next level
+(the units of one image may be compiled at different levels, and each is
+recompiled at its own); without one, a unit is compiled at `-O0`, the
+driver's default, and a level with no `--c-unit` after it is refused.
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
@@ -373,7 +378,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
   let mut cOpts : Array String := #[]
   -- The level of the `--c-unit`s that follow (`levelArgs`).
   let mut level : OptLevel := .O0
-  let mut levelGiven := false
+  -- A level not yet followed by a `--c-unit` (refused at the end).
+  let mut levelPending := false
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -384,8 +390,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level)
-    else if levelArgs.contains a then level := levelOf a; levelGiven := true
+    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level); levelPending := false
+    else if levelArgs.contains a then level := levelOf a; levelPending := true
     else if frontendSeparate.contains a && !rest.isEmpty then
       cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
     else if frontendArg a then cOpts := cOpts.push a
@@ -406,7 +412,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
     return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
-  if levelGiven && cUnits.isEmpty then
+  if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with

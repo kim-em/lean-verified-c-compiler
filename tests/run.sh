@@ -894,6 +894,43 @@ readelf -SW "$sl/a.o" 2>/dev/null | has "\.note\.vcc\.unit *NOTE" \
 sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o" "$sl/b.o"
 "$cc" --check-image="$sl/app" 2>"$out/stage.err" \
   && pass "separate link: --check-image=FILE alone checks the image against its records" || fail "--check-image from records: $(head -3 "$out/stage.err")"
+#     The optimisation level (docs/DRIVER.md, *Code-generation settings*;
+#     docs/design/OPT.md, *Separate links replay the level*): at -O0 the
+#     scaled index of p[i] is an imul and an add, at -O1 one indexed lea
+#     (`Rules.opt`'s ptrAddLea). Units compiled at different levels link,
+#     the link is checked from records that replay each unit at its own
+#     level, and --check-image takes a level per --c-unit.
+lv="$out/stage/lvl"; mkdir -p "$lv"
+printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/a.c"
+printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) { return at_a(v, 1) + at_b(v, 2) == 5 ? 0 : 1; }\n' > "$lv/b.c"
+idx='lea (%[a-z0-9]*,%[a-z0-9]*,8)'
+if "$cc" -O0 -S "$lv/a.c" -o "$lv/a0.s" && "$cc" -O1 -S "$lv/a.c" -o "$lv/a1.s" \
+   && grep -q imulq "$lv/a0.s" && ! grep -q "$idx" "$lv/a0.s" \
+   && grep -q "$idx" "$lv/a1.s" && ! grep -q imulq "$lv/a1.s"; then
+  pass "level: -O0 selects no optional rule (imul and add), -O1 the indexed lea"
+else fail "level: -O0 and -O1 of p[i] do not differ as expected"; fi
+"$cc" -O1 -S "$lv/a.c" -o "$lv/a1b.s" && "$cc" -O -S "$lv/a.c" -o "$lv/a1c.s" && "$cc" -S "$lv/a.c" -o "$lv/a0b.s" \
+  && cmp -s "$lv/a1.s" "$lv/a1b.s" && cmp -s "$lv/a1.s" "$lv/a1c.s" && cmp -s "$lv/a0.s" "$lv/a0b.s" \
+  && pass "level: -O is -O1, and no level is -O0" || fail "level: -O or the default level"
+if "$cc" -O0 -c "$lv/a.c" -o "$lv/a.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b.o" 2>>"$out/stage.err"; then
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$lv/a.o" "$lv/b.o" -o "$lv/app" 2>"$out/stage.err"; then
+    fail "level: a mixed-level separate link: the check did not run"
+  elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$lv/app" ] \
+     && "$cc" -fvcc-require-image-check "$lv/a.o" "$lv/b.o" -o "$lv/app" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
+     && "$lv/app"; then
+    pass "level: an -O0 object and an -O1 object link, checked from records replayed at each unit's level"
+  else fail "level: mixed-level separate link: $(head -3 "$out/stage.err")"; fi
+  "$cc" --check-image="$lv/app" 2>"$out/stage.err" \
+    && pass "level: --check-image=FILE alone replays each record at its level" || fail "level: --check-image from records: $(head -3 "$out/stage.err")"
+  "$cc" --check-image="$lv/app" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c" 2>"$out/stage.err" \
+    && pass "level: --check-image takes a level per --c-unit" || fail "level: --check-image -O0 a.c -O1 b.c: $(head -3 "$out/stage.err")"
+  if "$cc" --check-image="$lv/app" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c" 2>/dev/null; then
+    fail "level: --check-image at the other units' levels must fail"
+  else pass "level: --check-image at levels the units were not compiled at fails"; fi
+  "$cc" --check-image="$lv/app" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
+    || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
+      || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
+else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
 #     The replay enters each record's directory and returns (CUnit.withRecordedCwd):
 #     a link whose output path is relative, and a --check-image of it from a
 #     third directory by a relative path, both still find the output and the
