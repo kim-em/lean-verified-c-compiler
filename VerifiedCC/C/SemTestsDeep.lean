@@ -202,4 +202,110 @@ theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List CFro
     simp [fullBlk, Mem.setBytes, Mem.addrBound] at h1 this
     omega
 
+/-! ### The other fallbacks of a failed placement (issue #309)
+
+Each new rule fires beside revealed blocks that fill the space below the
+bound. -/
+
+/-- No more addresses can be revealed in `mFullR`: every reveal is of
+`fullBlk`, which has its address. -/
+theorem revealMore_full {m₀ : Mem} : Mem.RevealMore mFullR m₀ → m₀ = mFullR := by
+  suffices ∀ m m₀, Mem.RevealMore m m₀ → m = mFullR → m₀ = mFullR from fun h => this _ _ h rfl
+  intro m m₀ h
+  induction h with
+  | refl => exact id
+  | @step _ _ _ b _ hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | known => rfl
+    | fresh hb hal hn hv =>
+      rcases b with _ | _ | b
+      · simp [mFullR] at hb; subst hb; cases hn
+      · exact absurd ⟨_, _, .fresh hb hal hn hv⟩ reveal_full_none.2
+      · simp [mFullR] at hb
+
+/-- And `mFullR` is never completely placed: `oneBlk` has no address. -/
+theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPlaced := by
+  rintro ⟨m₀, hr, hp⟩
+  rw [revealMore_full hr] at hp
+  have := hp 1 oneBlk rfl rfl
+  simp [oneBlk] at this
+
+/-- **An `asm` statement without operands with no complete placement is
+undefined** (`Step.asmS0PlaceUB`, restriction 1 (b), issue #309). -/
+theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
+    (k : Cont) (a : Act) (stk : List Frame) :
+    Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
+  .asmS0PlaceUB rfl full_not_placed
+
+/-- **An `asm` statement whose operands are evaluated, with no complete
+placement, is undefined** (`Step.asmPlaceUB`, restriction 1 (b), issue
+#309), whatever its operands. -/
+theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
+    (outs ins : Array CFrontend.Ast.Expr) (k : Cont) (a : Act)
+    (stk : List Frame) :
+    Step L E log (.expr (.loc (.blk 0 0) []) (.asmOp info outs ins [none] 0) k a stk mFullR) none .wrong :=
+  .asmPlaceUB (rs := [.loc (.blk 0 0) []]) rfl rfl full_not_placed
+
+/-- A revealed block filling `[1, 2 ^ 47 - 8)`, shared. -/
+def bigSh : Block :=
+  { size := Mem.addrBound - 9, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+    exposed := true, born := 0, died := none, volatile := [], shared := true }
+
+/-- A shared eight-byte object at `2 ^ 47 - 8` holding a pointer to block
+2, stored whole. -/
+def ptrSh : Block :=
+  { size := 8, align := 8, contents := fun i => .frag (.blk 2 0) i, alive := true, addr := some (Mem.addrBound - 8),
+    exposed := true, born := 0, died := none, volatile := [], shared := true }
+
+/-- `bigSh`, `ptrSh`, and the one-byte object they point to (block 2), not
+revealed and not shared. -/
+def mSh : Mem :=
+  { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some ptrSh else if b = 2 then some oneBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem mSh_no_reveal : ¬ ∃ m' a, mSh.Reveal 2 m' a := by
+  rintro ⟨m', a, h⟩
+  cases h with
+  | known hb _ ha => simp [mSh] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [mSh] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have e0 := hd 0 bigSh 1 (by decide) rfl rfl trivial
+    have e1 := hd 1 ptrSh (Mem.addrBound - 8) (by decide) rfl rfl trivial
+    simp [bigSh, ptrSh, oneBlk, Mem.addrBound] at h1 e0 e1
+    omega
+
+/-- The object is reachable through the pointer stored whole in `ptrSh`. -/
+theorem mSh_reach (roots : List Val) : mSh.Reachable roots 2 :=
+  ⟨⟨oneBlk, rfl, rfl⟩, .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+
+/-- So what the environment can reach cannot all be shared. -/
+theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots m₃ := by
+  rintro ⟨m₃, h⟩
+  cases h with
+  | done h => have := h 2 oneBlk (mSh_reach roots) rfl; simp [oneBlk] at this
+  | step hs _ =>
+    cases hs with
+    | @mk b _ _ _ hb hsh hshare =>
+      cases hshare with
+      | mk hr _ =>
+        rcases b with _ | _ | _ | b
+        · simp [mSh] at hb; subst hb; simp [bigSh] at hsh
+        · simp [mSh] at hb; subst hb; simp [ptrSh] at hsh
+        · exact mSh_no_reveal ⟨_, _, hr⟩
+        · simp [mSh] at hb
+
+/-- **Returning to the environment when what it can reach cannot be
+shared is undefined** (`Step.retOutShareUB`, restriction 1 (b), issue
+#309): `main` returns 0, which converts, but the object `ptrSh` points
+to has no address left. -/
+theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
+    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
+  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
+
 end VerifiedCC.C.SemTestsDeep

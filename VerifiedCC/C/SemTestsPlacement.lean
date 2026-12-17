@@ -353,6 +353,53 @@ theorem argv_keeps_bound : ¬ ∃ m' b, ArgsMem mF [] m' b := by
     (by simp [Mem.allocArg, Mem.update, mF, memOf]) (by simp [Mem.allocArg, Mem.update, mF, memOf]) h3
     (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl ⟨pl', hc', hb'⟩
 
+/-! #### Beyond a bounded memory, every consistent placement counts
+
+In `mU`, which has no bounded placement, `Placement` is `Consistent`: a
+reveal, a comparison and an alignment check range over placements above
+the bound too. -/
+
+def plU (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 8 else 2 ^ 47 + 8
+
+theorem mU_consistent : Mem.Consistent mU plU := by unfold mU plU; mem_cases
+
+theorem mU_unbounded : ¬ ∃ pl, Mem.Consistent mU pl ∧ Mem.Bounded mU pl :=
+  one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide) (by decide) (by decide) (by decide) (by decide)
+    rfl rfl rfl rfl
+
+/-- **A reveal in a memory with no bounded placement** (`ValidAddr`, issue
+#309): `x` is revealed at 8, the other local going above the bound. -/
+theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
+  ⟨_, .fresh (blk := ublk 8 8) rfl rfl rfl ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => by
+    rcases b' with _ | _ | _ | _ | b' <;> simp [mU, memOf] at hb' hne <;> subst hb' <;>
+      simp [rblk, ublk] at ha' <;> subst ha' <;> simp [rblk, ublk],
+    plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, rfl⟩⟩
+
+/-- **A comparison true only above the bound** (`PlaceWith`, issue #309):
+the second local (block 3) may be at `2 ^ 47 + 8`, so `&y == (char
+*)(2 ^ 47 + 8)` may be true. -/
+theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
+  .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
+    ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
+    ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
+
+/-- `mU` with `x` aligned to 4 only. -/
+def mU4 : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 4, ublk 8 8]
+
+def plU4 (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 2 ^ 47 + 4 else 2 ^ 47 + 16
+
+theorem mU4_consistent : Mem.Consistent mU4 plU4 := by unfold mU4 plU4; mem_cases
+
+/-- **An alignment check refuted above the bound** (`Aligned`, issue #309):
+with no bounded placement, `x` may be at `2 ^ 47 + 4`, so an
+eight-byte-aligned access to it is not aligned in every placement that
+counts. -/
+theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0) 8 := by
+  intro h
+  have := h plU4 ⟨mU4_consistent, fun hb => absurd hb (one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide)
+    (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl)⟩
+  simp [Mem.locOf, plU4] at this
+
 /-! #### An over-aligned access that the bound forces -/
 
 /-- Revealed blocks fill `[1, 8)` and `[16, 2 ^ 47)`; `x` (block 2, eight
