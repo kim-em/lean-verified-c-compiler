@@ -25,7 +25,8 @@ shipped before it.
   until PR 1 gives it a level option; every row here is measured at `-O1`,
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
   and S1's historical row, measured at `-O0` before the compiler acted on
-  the level.
+  the level; a change that affects other levels (B2, B5 at `-O0`) also
+  has labelled rows there for the compile-time caps.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 

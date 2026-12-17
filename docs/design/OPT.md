@@ -125,7 +125,7 @@ but a rewrite that is exact only below it is simplest to prove there.
   passes' preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
-  `-O1` and `-O2` (docs/DRIVER.md, the `optLevel` row). The driver already
+  `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). The driver already
   records the level (`Driver/Flags.lean`, `Codegen.optLevel`, `O0` by
   default as in GCC), but the compiler cannot see it.
   `Compile.compileUnit` is the function the theorems are about, so a
@@ -536,10 +536,11 @@ it, the x86-64 pipeline's application of the pass makes that check on
 the whole transformed unit and keeps the input unit on failure, counting
 its changed functions as fallbacks. That application is again one of
 `Some`'s choices, so `correct` covers it unchanged, and another back end
-is not affected. `P.x64 g` is that application: `P.unit g` if it keeps
-`ShapeExtra` and `progExtra`, and `g` otherwise, so `X64Keeps` holds of
-it by construction, and a pass that proves the facts outright never
-takes the second branch. A residual shape check, where a
+is not affected. `P.x64 g` is that application: for a pass that proves
+`X64Keeps` outright it is `P.unit g`, with no runtime check; for a pass
+that needs one it is `P.unit g` if that keeps `ShapeExtra` and
+`progExtra`, and `g` otherwise. `checkLinearised` still runs once after
+the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
@@ -637,7 +638,10 @@ needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
 end and selection take, `refs` carries emission's body-dependent facts,
-and placeability is re-derived for the output (section 2.1). A pass that cannot keep `Pre` for some
+and placeability is re-derived for the output (section 2.1). PR 1 also
+re-proves `TotalStatement`'s linked part (`Main.Links`, today through
+`mOf`, which selects with `Rules.opt`) for the objects emitted with each
+unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
 input falls back to that input, and `ShapeExtra` is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
@@ -690,7 +694,8 @@ instructions are register-to-register moves, 8 % compute a slot's
 address with `lea`, 7 % are 32-bit zero-extensions (`movl %eax, %eax`),
 7 % load a constant into a register, and every jump is `lea r11; jmp
 *r11`. A conditional branch is `lea; lea; cmp; cmov; jmp *r11` after a
-`setcc` and a compare with zero. Five experiments on the same programs
+`setcc` when the branch is fed by a materialised comparison (the `cmp`
+is the branch's compare with zero). Five experiments on the same programs
 separate the causes. Each is a rewrite of the emitted assembly or of the
 C source, made only to estimate, and each output was checked against
 `gcc -O1`. Geometric means are of the time ratio to `gcc -O1`:
@@ -763,7 +768,7 @@ pass owes (section 6).
 | Order | # | Intent | Kind | Expected benefit | Cost | Milestone-10 obligation beyond refinement |
 |---|---|---|---|---|---|---|
 | 1 | M1 | Fold constant subexpressions (with the framework, PR 1) | proved | about 1 % of instructions; its value is the framework | low | none |
-| 2a | B1 | Select identity conversions and same-width copies as 64-bit copies | rule | 12 % less time | low | none |
+| 2a | B1 | Select identity conversions and same-width copies as 64-bit copies | rule | 12 % less time, with direct branches | low | none |
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
 | 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proved | none by itself; enables M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
@@ -915,9 +920,10 @@ optimisation is measured on:
    one directory on the corpus pinned at `8460710b`, by the convention of
    milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
    default level, `-O0`, so PR 1 gives it a level option and each pass's
-   row is measured at `-O1`. The one exception is PR 1's row for
-   turning `Rules.opt` off at `-O0` (F3), measured at `-O0`. Each PR adds
-   a row to that table.
+   row is measured at `-O1`, plus a labelled row at every other level a
+   compile-time cap needs (section 5; B2 and B5 also at `-O0`). PR 1's row
+   for turning `Rules.opt` off at `-O0` (F3) is measured at `-O0`. Each PR
+   adds a row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
@@ -1010,7 +1016,8 @@ recomputed when `sqlite3.c` compiles:
 
 * **All passes together** (analyses, transformations and validators), in
   each distinct shipped pipeline, add at most 20 % to the whole `-O0`
-  invocation's time (frontend,
+  invocation's time of PR 1's base commit (fixed, so baseline emission
+  changes at `-O0`, B2 and B5, count against it too) (frontend,
   `compileUnit`, assembler) on the test corpus and on the generated
   programs. This is measured as the change in the whole invocation, not
   the passes alone: a pass that shrinks the code makes selection,
