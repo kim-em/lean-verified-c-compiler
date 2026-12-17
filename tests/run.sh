@@ -2466,7 +2466,20 @@ if plt=$(mktemp -d); then
   printf 'echo x |\n' > "$plt/eofpipe.sh"
   printf 'if true; then :\n' > "$plt/eofif.sh"
   for f in kwbi.sh unsetexp.sh testsplit.sh oldarith.sh substr.sh promptx.sh indir.sh; do outside_cannot "$f"; done
-  for f in eofpipe.sh eofif.sh; do
+  # Codex round 40 on PR #206.
+  printf 'val="${x#\047}"\047}"\nyes x | grep -q x\nval="${x#\047}"\047}"\n' > "$plt/trimq.sh"
+  printf 'mode=set; "$mode" -k\n' > "$plt/kwexp.sh"
+  printf 'seq 100000 | { n=$(("v"+1)); cat; }\n' > "$plt/arithq.sh"
+  printf 'printf "%%s\\n" "$(( $[1+2] + 3 ))"\n' > "$plt/arithold.sh"
+  for f in trimq.sh kwexp.sh arithq.sh arithold.sh; do outside_cannot "$f"; done
+  printf 'yes x | { grep -q x ignored=1; }\n' > "$plt/kwarg.sh"
+  if bash "$root/scripts/pipefail-lint.sh" "$plt/kwarg.sh" > "$out/plt.out" 2>&1; then fail "pipefail-lint: grep with an assignment-shaped operand in a piped group must be reported"
+  else grep -q "kwarg.sh:1:" "$out/plt.out" && pass "pipefail-lint: an assignment-shaped grep word is no file operand (keyword mode may remove it)" || fail "pipefail-lint: kwarg.sh: $(head -2 "$out/plt.out")"; fi
+  printf 'case x in x) : ;; y) : ; esac\n' > "$plt/caseesac.sh"
+  if bash "$root/scripts/pipefail-lint.sh" "$plt/caseesac.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: a last case arm ending at esac is in the subset"
+  else fail "pipefail-lint: caseesac.sh: $(head -2 "$out/plt.out")"; fi
+  printf 'f()\n# body to come\n' > "$plt/eoffn.sh"
+  for f in eofpipe.sh eofif.sh eoffn.sh; do
     eofmsg=$("$root/scripts/pipefail-lint.sh" "$plt/$f" < /dev/null 2>&1 > /dev/null); eofr=$?
     case $eofmsg in *"cannot scan: an unfinished"*) ;; *) eofr=99 ;; esac
     [ "$eofr" -eq 2 ] && pass "pipefail-lint: $f, which ends inside a pipeline or compound, cannot be scanned" \
@@ -2882,7 +2895,13 @@ fs = fs[:-1]
 assert fs[0] == b"vcc-unit-3", fs[:1]
 assert fs[1].endswith(b"/accept/control.c"), fs[1]
 assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
-' "$out/emitS.note"; then
+# Field 5 is the FNV-1a 64 hash of the text before the note, the
+# standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
+h = 0xcbf29ce484222325
+for b in open(sys.argv[2], "rb").read():
+    h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
+' "$out/emitS.note" "$out/emitU.s"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 else fail "-S / --emit-c-unit of control.c"; fi

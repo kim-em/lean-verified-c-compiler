@@ -57,8 +57,8 @@
 #   ! (negation);
 # - if, while, for NAME in ... / for NAME; (NAME a name, no reserved
 #   word), case WORD in with patterns of plain or quoted words ending in
-#   ;; (no ( before a pattern, no reserved word as one but the esac that
-#   ends the case); { ...; } (a group); ( ... ) (a subshell), not in a
+#   ;; or, for the last, at esac (no ( before a pattern, no reserved word
+#   as one but the esac that ends the case); { ...; } (a group); ( ... ) (a subshell), not in a
 #   pipeline; NAME() { ...; } (a function); ((...)) as a command, not in
 #   a pipeline; [[ ... ]] on one line, its operands joined by && or ||,
 #   with no (, ), |, < or > inside (put a regex in a variable);
@@ -101,8 +101,11 @@
 # with a subscript or an expansion, and a parameter expansion other than
 # ${NAME}, ${#NAME} or ${NAME OP WORD} with OP one of :- - := = :+ + :?
 # ? # % / ^ , (a substring offset is arithmetic, ${x@P} a prompt expansion,
-# ${!x} an indirection); $[...]; a file that ends inside a pipeline, list
-# or compound command; a tilde as a
+# ${!x} an indirection); $[...] (in arithmetic too); in a frame that
+# reads a pipe, a quote in arithmetic; an apostrophe in a double-quoted
+# parameter expansion but in the WORD of ${NAME:-WORD} and the like (in
+# a trimming pattern Bash honours it); a file that ends inside a
+# pipeline, list, compound command or function definition; a tilde as a
 # redirection target; ${ command; } and ${| command; } (Bash 5.3); for NAME
 # do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
@@ -284,6 +287,10 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   for (x = j; x <= NW[k]; x++) if (WG[k, x]) GX = 1
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
+    # A word shaped as an assignment is no operand: keyword mode, which an
+    # expanded command may turn on ("$mode" -k), takes it out of the
+    # arguments (Codex round 40 on PR #206).
+    if (w ~ /^[A-Za-z_][A-Za-z_0-9]*\+?=/) continue
     if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; continue }
     if (w == "--") { endop = 1; continue }
     # An option word with an expansion may be any option ("-$opt" is -q
@@ -492,6 +499,9 @@ function endcmd(k,   i, j, m) {
       # (An option group ending in o takes the next word: set -euo pipefail
       # -k; Codex round 38 on PR #206.)
       if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+][A-Za-z]*o$/) break }
+    # (A command named by an expansion may be set: "$mode" -k; Codex round
+    # 40 on PR #206.)
+    if (WD[k, i] ~ /[\001\005]/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^[-+][abefhkmnptuvxBCEHPT]*k[abefhkmnptuvxBCEHPT]*$/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
     if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe")
     # A nameref ("$ref" may give several words) anywhere, or options of
     # declare that may be one (Codex round 36 on PR #206).
@@ -535,6 +545,10 @@ function csubred(   k) { k = owner(); if (GD[k] && GDP[k] && RED[k] != "") outsi
 # ${x@P} a prompt expansion and ${!x} an indirection, which may evaluate a
 # subscript (Codex round 39 on PR #206): those are outside.
 function paramok(s) { return s ~ /^#?([A-Za-z_][A-Za-z_0-9]*|[0-9]+|[@*#?$!-])([}#%\/^,]|:?[-=+?])/ }
+# Whether the parameter expansion being read is ${NAME OP WORD} with OP
+# one of :- - := = :+ + :? ?, whose WORD takes an apostrophe as a
+# character in double quotes (a trimming pattern does not; Codex round 40).
+function paramdefault(   w) { w = W[owner()]; sub(/.*\001\003/, "", w); return w ~ /^([A-Za-z_][A-Za-z_0-9]*|[0-9]+|[@*#?$!-]):?[-=+?]/ }
 # Whether the parameter-expansion frame d is in double quotes.
 function paramindq(   j) { j = d - 1; while (j > 0 && T[j] == "param") j--; return T[j] == "dq" }
 function closekw(k) {
@@ -807,6 +821,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
       if (c ~ /[A-Za-z_$]/ && pipedarith()) outside("a name or expansion in arithmetic in a frame that reads a pipe")
+      # (A quote there hides a name from that check, $(("v"+1)), and $[
+      # is outside in arithmetic too: Codex round 40 on PR #206.)
+      if ((c == "\"" || c == "\047") && pipedarith()) outside("a quote in arithmetic in a frame that reads a pipe")
+      if (two == "$[") outside("a $[...] arithmetic expansion")
       if (three == "$((") { push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
@@ -838,7 +856,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # nothing ("${x:-\047$(...)\047}" runs the substitution: it is read
       # as a character), and a process substitution in one runs too (Codex
       # round 34 on PR #206).
-      if (t == "param" && c == "\047" && paramindq()) { addc(c); i++; continue }
+      # (But in a trimming pattern, ${x#\047}\047}, Bash honours it: outside
+      # the subset either way; Codex round 40.)
+      if (t == "param" && c == "\047" && paramindq()) { if (!paramdefault()) outside("an apostrophe in a parameter expansion in double quotes, but in the word of ${NAME:-WORD} and the like"); addc(c); i++; continue }
       if (t == "param" && (two == "<(" || two == ">(")) outside("a process substitution in a parameter expansion")
       if (t == "param" && c == "[" && pipedarith()) outside("an array subscript in a frame that reads a pipe")
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
@@ -1075,7 +1095,7 @@ function endfile(   i, l, ex) {
   if (!inhd) scanline("")
   # A pipeline or list that an operator leaves open, or a compound command
   # with no end (Codex round 39 on PR #206).
-  if (d == 0 && !inhd && (CONT[0] || KW[0] > 0)) { printf "pipefail-lint: %s: cannot scan: an unfinished %s at the end of the file\n", fname, (KW[0] > 0 ? "compound command" : "pipeline or list") > "/dev/stderr"; bad = 1 }
+  if (d == 0 && !inhd && (CONT[0] || KW[0] > 0 || FNB[0])) { printf "pipefail-lint: %s: cannot scan: an unfinished %s at the end of the file\n", fname, (FNB[0] ? "function definition" : KW[0] > 0 ? "compound command" : "pipeline or list") > "/dev/stderr"; bad = 1 }
   if (d == 0 && !inhd) { endword(); sep("\n") }
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
