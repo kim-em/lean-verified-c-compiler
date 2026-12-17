@@ -78,7 +78,7 @@ Every enabled optimisation owes PLAN.md's concurrent refinement
 | B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
 | B4c | 64-bit division and remainder by constants | optional rules, and an `Mx` operation whose emission is proved in `Emit.correct` | 8 | planned | as B4b, for 64-bit code | — | none |
 | B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
-| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated pure arithmetic (pointer arithmetic is outside the first scope) | — | none until it covers loads |
+| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated pure arithmetic (pointer instructions are outside the first scope) | — | none until it covers loads |
 | M7a | Loop-invariant code motion of pure expressions (no loads) | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | none (pure expressions only; hoisting loads would be a separate optimisation with its own obligation) |
 | M7b | Induction-variable simplification | `Cfg` pass | 11 | planned | medium on array loops | — | none (no access is moved) |
 | B6a | Caller-saved registers for values not live across calls | allocator, emission (inside their existing links) | 12 | planned | medium: fewer saves | — | none |

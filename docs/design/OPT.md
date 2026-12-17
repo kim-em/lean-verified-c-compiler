@@ -388,7 +388,8 @@ turn an accepted link into a `foreignMissing` failure. So every pass
 keeps at least one reference to every foreign symbol its input refers to
 (`imports`, over `Opt.Foreign g`: every symbol the input IR's
 instructions and terminators reference that the unit does not define, decided per unit), one witness
-per symbol. (A reference linearisation already discarded, after a
+per symbol, kept with its reference kind (a direct call stays a direct
+call, as a PLT link needs). (A reference linearisation already discarded, after a
 `return`, is outside it.) It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
@@ -486,7 +487,7 @@ identity and of the unit-note check with the level passed to
 states. The record checker is trusted to recompile at the identity's
 level and to check that level against the note, since a consumer's
 premise names the identity's `Compile.Opts`. The AST-record
-check keeps the host-assembler assumption, and the record writer's
+check keeps the asm library's printer and host-assembler assumptions, and the record writer's
 association of the unit note with the assembler's output, for the
 object's bytes; the
 direct comparison of a linked image with the verified compilation is
@@ -675,7 +676,7 @@ proved outright. Each pass's choice is in section 3.
 **The relations.** PR 1 provides the first relation, **equal states up
 to temporaries** (`Opt.TEq`): equal memories and traces; suspended frames, internal and
 pending, related through corresponding continuations and live
-temporaries (a pending foreign call keeping its callee's name, its arguments, result type
+temporaries other than a pending call's destination (a pending foreign call keeping its callee's name, its arguments, result type
 and history), as the SSA proof's frame relation does
 (`Proof/Ssa/Rel.lean`); activations equal except for temporaries and
 code, with the
@@ -729,7 +730,7 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
-foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
+foreign symbol with its reference kind (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
 admissible `FlatLayout` and initial flat memory on both sides, including
 the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
 escape)
@@ -1076,7 +1077,7 @@ remeasured on the pinned instance when they do not.
 the performance, code-size and compile-time targets are met (PLAN.md,
 milestone 8), but `compare.py --targets` prints the code-size check's
 `FAIL` without failing its exit status, because PLAN.md's *Testing* item 9 calls it
-a soft target. The verdict's builds must also satisfy the zero-fallback
+a soft target. The verdict's `lean-cc` builds must also satisfy the zero-fallback
 rule (section 6); how their outcome reports are collected without
 changing the benchmark's recorded flags is deferred to the exit work's
 PR (section 3.3). So milestone 8's exit needs, besides a passing
@@ -1084,7 +1085,7 @@ verdict, `compare.py`'s soft check on the same protocol results to hold:
 `total loadable size geomean <= 1.25`, the unrounded geometric mean of
 the ratios of `size.exe.load_memsz`, candidate over `gcc -O1`, over the
 workloads' size records, one per distinct build (`build_id`;
-CoreMark's validation build is not one), and evidence that each exit executable passed the
+CoreMark's validation build is not one), and evidence that each `lean-cc` exit executable passed the
 linked-image check (collection deferred with the reports'), with every
 timed workload's output check against an independently established
 expected output (not a `recorded` status from the candidate's own run;
@@ -1234,7 +1235,7 @@ mechanics are PR 1's
 measurement script's (section 3.3). A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
-stage mode (B3, B6, B7) off at every level, and a baseline sequence
+stage mode (B3, B6, B7) off at the levels it was measured for, and a baseline sequence
 change (B2, B5) is not merged.
 
 ## 8. The pull requests, in dependency order
@@ -1324,7 +1325,7 @@ enable its optimisation (section 7).
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes and meets the
    rest of section 4.2's exit criterion (the code-size target, zero
-   fallbacks, checked images and independently established expected
+   fallbacks, checked `lean-cc` images and independently established expected
    outputs for the timed workloads; a failing
    verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
