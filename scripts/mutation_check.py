@@ -6313,12 +6313,13 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
             if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
                 ev["brace"] = 0 if re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
         elif (c == "'" and ev is not None and i and re.match(r"'\\?\"'", line[i:])
-              and (line[i - 1] in "!?" or (line[i - 1] > "\x7f" and not line[i - 1].isalnum()))):
-            # `'"'` after `!`, `?` or a non-ASCII symbol: a character literal
-            # (`!'"'`, `!` a prefix operator) or an identifier's apostrophe
-            # (`get!'`, `f℀'`) before a string; the toggling cannot tell
+              and line[i - 1] not in " \t([{,;=⟨"):
+            # `'"'` after anything but a space or an opening bracket: a
+            # character literal (`!'"'`, `²'"'` after a prefix notation) or
+            # an identifier's apostrophe (`get!'`, `f℀'`, `x'`) before a
+            # string; the toggling cannot tell
             ev["charq"].append(i)
-            if line[i - 1] in "!?":
+            if line[i - 1].isalnum() or line[i - 1] in "_'!?":  # as main toggles it
                 i += 1
                 continue
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
@@ -6339,9 +6340,12 @@ RAW_OPENER = re.compile(r'r#*"')
 
 
 # A word that declares notation or syntax, or may register it (see
-# lex_state), anywhere, a qualified name's component included
-# (`Lean.Parser.parserExtension`).
-SYNTAX_WORD = re.compile(r"(?<![\w'])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
+# lex_state), anywhere, with no left boundary: a word glued to a
+# literal (`0notation`, `'x'syntax`) or a qualified name's component
+# (`Lean.Parser.parserExtension`) counts, as may a longer word
+# (`denotation`: a false alarm costs only a refusal where the scans
+# differ).
+SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
                          r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate|"
                          r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
                          r"(?![\w'!?])")

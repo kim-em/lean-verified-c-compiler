@@ -325,6 +325,17 @@ try:
                 'end A\nnamespace B\ntheorem t : True := trivial\nend B\n')
     check("still: a duplicate declaration is reported before a #411 refusal in its span",
           e is not None and "declared more than once (lines 4 and 8)" in e)
+    # Round 16: a syntax word glued to a literal; a `'"'` after a symbol.
+    for glue in ("0", "'x'"):
+        for ind in ("", "  "):
+            check(f"{'still: an indented' if ind else 'a column-0'} command spelling a notation declared right after {glue!r}: the referee refuses",
+                  tryspan(f'def marker := {glue}notation "deriving" "noncomputable" "instance" => (0 : Nat)\ndef t : Nat :=\n'
+                          + ind + 'deriving noncomputable instance\naxiom o : Nat\n') == 'refused')
+    for sym in ("²", "?1", "§a"):
+        e = refusal(f'local prefix:max "{sym}" => Char.isAlpha\ntheorem t : True := by\n  have h : {sym}\'"\' = false := by decide\n'
+                    f'  trivial /- note\n-/ theorem u : True := trivial\ndef q := {sym}\'"\'\naxiom o : Nat\n')
+        check(f"a `'\"'` after the symbol {sym!r} refuses the file at its line",
+              e is not None and e.startswith("line 3 has a `'\"'`"))
     # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
     for opener in ('"', 's!"{1} '):
         for ind in ("", "  "):

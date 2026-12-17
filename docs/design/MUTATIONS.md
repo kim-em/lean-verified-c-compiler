@@ -168,13 +168,16 @@ the form and its line:
   `-/ theorem u`) or the line began inside a comment or a string (at
   any depth: an inner `/-` in a comment counts). The line-based scan
   would not see a command after it, or would take a constructor named
-  after a keyword for one. A doc comment's opener `/--` or `/-!` is
-  three characters (`/--/` does not close itself). A leading comment,
+  after a keyword for one. Outside a block comment, a doc comment's
+  opener `/--` or `/-!` is three characters (`/--/` does not close
+  itself); inside one, `/--/` is a nested `/-` and its closer, as in
+  Lean. A leading comment,
   alone on its lines, is judged as above;
-* a `'"'` after `!`, `?` or a non-ASCII symbol: it is a character
-  literal after a prefix operator (`!'"'`) but an identifier's
-  apostrophe before a string after an identifier (`get!'`, `f℀'`), and
-  the toggling cannot tell which, so a string may be misplaced;
+* a `'"'` after anything but a space or an opening bracket: it is a
+  character literal after a prefix operator or notation (`!'"'`,
+  `²'"'`) but an identifier's apostrophe before a string after an
+  identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
+  which, so a string may be misplaced;
 * a `/-`, `--`, `r#`, or an `r"` after no identifier character, inside
   the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
   as the toggling reads it (a conservative text trigger, best effort:
@@ -210,15 +213,17 @@ text; and a file may declare syntax that makes a command's spelling a
 term (a notation `deriving noncomputable instance ...`, a
 `@[term_parser]`). So main's parser before #411, kept verbatim in the
 script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
-below), referees. Its refusal of a duplicate
-declaration always stands. In a file that holds a `«`, a `` `( `` or a
+below), referees the files the whole-file refusals above leave (they
+are checked first, so a raw string refuses a file that also declares a
+name twice). Its refusal of a duplicate declaration always stands. In a file that holds a `«`, a `` `( `` or a
 `⟦` (anywhere, comments included), a `{` inside an ordinary string as the
 toggling reads it (not in a comment), or a word that declares syntax
 (`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
 `declare_syntax_cat`, an attribute such as `term_parser` or
 `command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
 `parserExtension` or `Parser`, which may register syntax; anywhere,
-comments and qualified names included: `Lean.Parser.node`), a span other
+with no left boundary: comments, qualified names (`Lean.Parser.node`)
+and a word glued to a literal (`0notation`) included), a span other
 than main's is refused. So the `deriving` rules give a span of their
 own only in files the toggling reads as Lean does, with Lean's own
 syntax; elsewhere the result is main's or a refusal. Syntax a file
