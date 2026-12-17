@@ -34,8 +34,8 @@
 # group or a subshell after `|`, and a command substitution in one, or in
 # the piped command itself), a quiet grep is reported unless it reads a
 # file operand other than `-` or its own redirected standard input. An
-# output process substitution, `>(...)`, reads a pipe too, so a quiet grep
-# in one is reported (by policy). A finding is reported, and exempted, from
+# output process substitution, `>(...)`, is outside the subset (see THE
+# GRAMMAR): the scan fails on one, which cannot be exempted. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
 # included; an exemption inside a substitution exempts only the pipelines
 # inside it. Every file is scanned, whether or not it sets pipefail
@@ -70,14 +70,16 @@
 #   outside but /dev/null, /dev/stdout and /dev/stderr.
 # Not among them, so outside: until, |&, ;& and ;;&, for ((...)), time,
 # >(...), `...`, &>, 1> and 1>&2, NAME () and NAME ( ), a function body
-# other than { ...; }, the function keyword, and
+# other than { ...; }, a command substitution in a redirection after fi,
+# done, esac, } or ), the function keyword, and
 # anything else the scanner does not tag.
 #
 # THE WORD SHAPES (the coordinator on PR #206). In a command that reads
 # a pipe, the command word, and every word of grep, env or command, is a
 # literal word, a \047...\047 string, or a "..." string whose only expansions
 # are $NAME or ${NAME}; anything else (an unquoted expansion, a glob, a
-# $\047...\047 string, $(...), ${x:-y}, "$@") is outside. Before the command
+# $\047...\047 string, $(...), ${x:-y}, "$@", a word starting with ~) is
+# outside. Before the command
 # env runs, its words are literal (an assignment by a literal =).
 #
 # Outside the subset, among others: unquoted, double-quoted and <<-
@@ -332,6 +334,9 @@ function shapeok(k, j,   w) {
   if (WG[k, j] || WA[k, j]) return 0
   w = WD[k, j]
   if (w ~ /\005/) return 0
+  # Nor a tilde expansion (HOME=-q; grep ~: Codex round 32 on PR #206),
+  # a leading tilde quoted or not.
+  if (w ~ /^~/) return 0
   gsub(/\001\003[A-Za-z_][A-Za-z_0-9]*\002/, "", w); gsub(/\001[A-Za-z_][A-Za-z_0-9]*/, "", w)
   return w !~ /[\001\002\003\006\007]/
 }
@@ -423,6 +428,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
   for (j = i + 1; j <= n; j++) {
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")", direct); return }
+    # (Nor a command run by a wrapper that may run grep from a string or
+    # an expansion, env -S \047grep -q\047: Codex round 32 on PR #206.)
+    if (wrap && (WD[k, j] ~ /grep/ || base(WD[k, j]) ~ /^(env|command|eval|sh|bash|dash|ksh|zsh|xargs)$/ || WD[k, j] ~ /[\001\005]/)) { finding(l, e, "unsupported (a command run by " w " that may run grep)", direct); return }
     # (Any -c string, not one that spells grep: g""rep; Codex round 27.)
     if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && (WD[k, j] ~ /grep/ || WD[k, j] ~ /^-[A-Za-z]*c/)) { finding(l, e, "unsupported (a command string run by " w ")", direct); return }
     if (w ~ /\001/ && ((WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
@@ -438,6 +446,10 @@ function endcmd(k,   i) {
 # Close a compound command (fi, done, esac): at the outermost, the
 # first line of the command is that of the compound (KST), so that a pipe after it
 # starts its pipeline there (#104).
+# A command substitution in a redirection of a compound command (fi >
+# "$(...)") runs with the standard input of the compound, which the scan has
+# left by then (Codex round 32 on PR #206): outside the subset.
+function csubred(   k) { k = owner(); if (GD[k] && RED[k] != "") outside("a command substitution in a redirection of a compound command") }
 function closekw(k) {
   GD[k] = 1
   if (KPL[k] && KW[k] <= KPL[k]) {
@@ -727,7 +739,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (t == "param" && c == "(" && index("@?*+!", substr(W[owner()], length(W[owner()]), 1))) outside("an extended (extglob) pattern")
       if (t == "param" && c == "\"") { push("dq"); i++; continue }
       if (three == "$((") { use("$((...))"); addc("\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
-      if (two == "$(") { use("$(...)"); addc("\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "$(") { use("$(...)"); csubred(); addc("\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { use("${...}"); addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (c == "`") { use("`...`"); addc("\001\006"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "$" && substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { use("$NAME"); addc("\001"); i++; continue }
@@ -748,7 +760,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # (Unquoted, an expansion is marked \005 too: maystdin.)
     if (c == "$") {
       if (three == "$((") { use("$((...))"); addc("\005\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
-      if (two == "$(") { use("$(...)"); addc("\005\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "$(") { use("$(...)"); csubred(); addc("\005\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { use("${...}"); addc("\005\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { use("a $\047...\047 string"); addq(); WAQ[owner()] = 1; push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
@@ -789,7 +801,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       use(";"); sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) { use(";; or ;& outside a case"); i++ } continue }
     if (c == "(") {
       if (!INW[k] && NW[k] == 0 && two == "((" && FV[k]) use("for ((...))")
-      if (!INW[k] && NW[k] == 0 && two == "((") { if (!FV[k]) use("a ((...)) command"); if (PIPED[k] || inpipedframe(k)) outside("a ((...)) command in a pipeline"); KAR[k] = 1; FV[k] = 0; push("arith"); AP[d] = 2; ARC[d] = 1; i += 2; continue }
+      if (!INW[k] && NW[k] == 0 && two == "((") { if (FNB[k]) { FNB[k] = 0; outside("a function body other than { ...; }") } if (!FV[k]) use("a ((...)) command"); if (PIPED[k] || inpipedframe(k)) outside("a ((...)) command in a pipeline"); KAR[k] = 1; FV[k] = 0; push("arith"); AP[d] = 2; ARC[d] = 1; i += 2; continue }
       # `in(` opens the first pattern (Codex round 12 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { outside("a ( before a case pattern"); endword(); CP[k, CASE[k]] = 1; i++; continue }
       # `for((` is an arithmetic for (Codex round 18 on PR #206).

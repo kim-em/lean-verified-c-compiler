@@ -2371,6 +2371,15 @@ if plt=$(mktemp -d); then
   for f in expansi.sh forun.sh fnsub.sh fnnl.sh arbt.sh fd12.sh; do outside_cannot "$f"; done
   got=$("$root/scripts/pipefail-lint.sh" "$plt/expgrp.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "expgrp.sh:1 " ] && pass "#104: the lint reports -1q after an expanded command name" || fail "#104: the lint reports '$got' for expgrp.sh"
+  # Codex round 32 on PR #206: a substitution in a redirection after fi, a
+  # tilde word of grep, a wrapped env -S, and an arithmetic function body.
+  printf 'seq 100000 | if true; then :; fi >"$(grep -q 1; printf /dev/null)"\n' > "$plt/fired.sh"
+  printf 'HOME=-q; seq 100000 | grep ~ 1\n' > "$plt/tilde.sh"
+  printf 'seq 100000 | timeout 2 env -S \047grep -q 1\047\n' > "$plt/wrapenv.sh"
+  printf 'f() (( 1 ))\n' > "$plt/fnarith.sh"
+  for f in fired.sh tilde.sh fnarith.sh; do outside_cannot "$f"; done
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/wrapenv.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "wrapenv.sh:1 " ] && pass "#104: the lint reports env -S run by a wrapper" || fail "#104: the lint reports '$got' for wrapenv.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
