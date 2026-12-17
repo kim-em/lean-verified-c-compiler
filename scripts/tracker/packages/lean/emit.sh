@@ -19,9 +19,11 @@
 #                      includes as <lean/lean.h>; GENDIR is on every
 #                      unit's include path
 #   GENDIR/link-args   the link arguments, one per line: the toolchain's
-#                      Lean runtime (libInit, libleanrt, each twice, as
-#                      they refer to each other) and the static libraries
-#                      it needs (its CaDiCaL, then libc++, libc++abi, GMP
+#                      Lean runtime archives by path (libInit.a,
+#                      libleanrt.a, each twice, as they refer to each
+#                      other, then libcadical.a; a missing one is an
+#                      error, never a library found elsewhere) and the
+#                      static libraries it needs (libc++, libc++abi, GMP
 #                      and libuv by path, those the toolchain ships),
 #                      then -lpthread -ldl -lm
 # Every compiler's row uses the same C and the same libraries.
@@ -38,15 +40,24 @@ if [ -z "$want" ] || [ "$have" != "$want" ]; then
   echo "emit.sh: $toolchain's lean is commit '$have', not the [lean4-compile-bench] record's '$want'" >&2
   exit 2
 fi
-"${lean[@]}" --root="$src" -c "$gen/$name.c" "$src/$name.lean" > /dev/null
+# Lean reports an elaboration error on stdout: the collector keeps both
+# streams and shows a failed step's tail.
+"${lean[@]}" --root="$src" -c "$gen/$name.c" "$src/$name.lean"
 prefix=$("${lean[@]}" --print-prefix)
 ln -s "$prefix/include/lean" "$gen/lean"
 lib="$prefix/lib"
+for a in libInit.a libleanrt.a libcadical.a; do
+  if [ ! -f "$lib/lean/$a" ]; then
+    echo "emit.sh: $toolchain has no $a (looked for $lib/lean/$a)" >&2
+    exit 2
+  fi
+done
 # The static libraries the runtime needs, those this toolchain ships
 # (v4.38.0-rc1 ships no libgmp.a).
 extra=()
 for a in libc++.a libc++abi.a libgmp.a libuv.a; do
   [ -f "$lib/$a" ] && extra+=("$lib/$a")
 done
-printf '%s\n' "-L$lib/lean" -lInit -lleanrt -lInit -lleanrt -lcadical \
+rt="$lib/lean"
+printf '%s\n' "$rt/libInit.a" "$rt/libleanrt.a" "$rt/libInit.a" "$rt/libleanrt.a" "$rt/libcadical.a" \
   "${extra[@]}" -lpthread -ldl -lm > "$gen/link-args"

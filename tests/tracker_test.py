@@ -1482,6 +1482,19 @@ try:
               and [d["code"] for d in c_["programs"][0]["diagnostics"]] == ["driver.option"]
               and c_["programs"][0]["other_errors"] == [] for c_ in (c58, c59))
           and not collect.option_refusal(sd_, ["-D", "__STDC_NO_VLA_X", "__STDC_NO_VLA__"]))
+    # The forwarding options with a separate operand are quoted the same
+    # way: '-Xpreprocessor -m32', '-Xassembler --32'.
+    xr_ = {}
+    for xa_ in (["-Xpreprocessor", "-m32"], ["-Xassembler", "--32"]):
+        xm_ = "lean-cc: '" + " ".join(xa_) + "' is not supported: it may change the program"
+        _, xr_[xa_[0]] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", "c60" + xa_[0] + ".json",
+                                     extra=wc_with_(xa_))
+    check("collect: refusals quoting a forwarding option with its separate operand are driver.option refusals",
+          all(c_["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+              and [d["code"] for d in c_["programs"][0]["diagnostics"]] == ["driver.option"]
+              and c_["programs"][0]["other_errors"] == [] for c_ in xr_.values())
+          and collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "--32"])
+          and not collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "-a", "--32"]))
     check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]
@@ -1508,6 +1521,12 @@ try:
     check("collect: the backend's refusal quoting a source path with a newline is a terminal refusal",
           collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "d\na.c"]) == (bkn_, bkn_.split("\n"))
           and collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "e\na.c"]) is None)
+    # The published backend refusal shows the source path whole as
+    # display_path does, a quote, a newline and directories and all.
+    bkq_ = "/srv/with' quote/sensitive\ndir/a.c"
+    bkp_ = collect.publish_option_refusal(bk_.replace("'a.c'", "'" + bkq_ + "'"), ["-ggdb", "-c", bkq_], [])
+    check("collect: the published backend refusal redacts the whole source path, quotes and newlines and all",
+          bkp_ == bk_[len("lean-cc: "):] and "sensitive" not in bkp_ and "quote" not in bkp_)
     # An argument with a newline: the refusal spans as many lines.
     nl_ = "-fprofile-generate=a\nb"
     _, c53 = run_collect("printf '%s\\n' \"lean-cc: '" + nl_ + "' is not supported: instrumentation is not "
@@ -2536,7 +2555,7 @@ lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
 # libraries only libc++.a and libuv.a.
 os.makedirs(os.path.join(lfake_, "prefix", "include", "lean"))
 os.makedirs(os.path.join(lfake_, "prefix", "lib", "lean"))
-for a_ in ("libc++.a", "libuv.a"):
+for a_ in ("libc++.a", "libuv.a", "lean/libInit.a", "lean/libleanrt.a", "lean/libcadical.a"):
     open(os.path.join(lfake_, "prefix", "lib", a_), "w").close()
 with open(os.path.join(lfake_, "lean"), "w") as f:
     f.write('#!/bin/sh\necho decoy >> "' + lfake_ + '/calls"\nexit 7\n')
@@ -2574,8 +2593,30 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
               and open(os.path.join(lgen_, "binarytrees.c")).read().startswith("/* emitted from ")
               and "compile_bench/binarytrees.lean" in open(os.path.join(lgen_, "binarytrees.c")).read()
               and os.path.realpath(os.path.join(lgen_, "lean")) == os.path.realpath(os.path.join(lfake_, "prefix", "include", "lean"))
-              and lla_ == ["-L" + llib_ + "/lean", "-lInit", "-lleanrt", "-lInit", "-lleanrt", "-lcadical",
-                           llib_ + "/libc++.a", llib_ + "/libuv.a", "-lpthread", "-ldl", "-lm"])
+              and lla_ == [llib_ + "/lean/" + a_ for a_ in ("libInit.a", "libleanrt.a", "libInit.a", "libleanrt.a",
+                                                             "libcadical.a")]
+                         + [llib_ + "/libc++.a", llib_ + "/libuv.a", "-lpthread", "-ldl", "-lm"])
+        # Without one of the runtime's archives emit.sh stops, rather
+        # than leave the linker to find a library elsewhere.
+        os.remove(os.path.join(llib_, "lean", "libcadical.a"))
+        lgen2_ = tempfile.mkdtemp(dir=lfake_)
+        lp2_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                               lfake_, lgen2_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
+                              env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        check("packages: emit.sh stops when the toolchain lacks one of the runtime's archives, writing no link-args",
+              lp2_.returncode == 2 and "has no libcadical.a" in lp2_.stderr
+              and not os.path.exists(os.path.join(lgen2_, "link-args")))
+        # Lean reports an elaboration error on stdout: emit.sh lets it
+        # through, so the collector's log of the failed step has the cause.
+        with open(os.path.join(lfake_, "elan"), "w") as f:
+            f.write('#!/bin/sh\ncase "$4" in --githash) echo ' + lh_ + ';;\n'
+                    ' --root=*) echo "binarytrees.lean:3:4: error: unknown identifier \'nope\'"; exit 1;;\n'
+                    ' *) exit 9;; esac\n')
+        lp3_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                               lfake_, tempfile.mkdtemp(dir=lfake_), "binarytrees"], cwd=ROOT, capture_output=True,
+                              text=True, env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        check("packages: emit.sh passes lean's error on stdout through when the emission fails",
+              lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.

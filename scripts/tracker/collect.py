@@ -451,13 +451,16 @@ BACKEND_REFUSAL = re.compile(
 def option_spellings(argv):
     """The ways the driver quotes ARGV's options in a refusal: each
     argument as given, an alias in the one spelling the driver keeps
-    (Driver/Args.lean: `--pedantic-errors` is `-pedantic-errors`), and a
-    separate `-D` or `-U` with its operand as one string (`-D N`,
-    Driver/Frontend.lean, macroArgIn?)."""
+    (Driver/Args.lean: `--pedantic-errors` is `-pedantic-errors`), and an
+    option with a separate operand as one string, the two words joined by
+    a space (`-D N`, Driver/Frontend.lean, macroArgIn?; `-Xpreprocessor
+    -m32`, `-Xassembler --32`, `-Xlinker -r`, Driver/Args.lean). Any
+    option followed by another argument gives that spelling: the refusal
+    still has to quote those two adjacent arguments."""
     out = list(argv)
     alias = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
     out += [alias[a] for a in argv if a in alias]
-    out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a in ("-D", "-U")]
+    out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a.startswith("-")]
     return out
 
 
@@ -641,6 +644,18 @@ def redact_args(text, argv, roots):
         if a.startswith("-") and "/" in a:
             text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
     return text
+
+
+def publish_option_refusal(text, argv, roots):
+    """The driver's refusal TEXT of one of ARGV's options as published,
+    without `lean-cc: `: the verified backend's quoted source path
+    (BACKEND_REFUSAL's, the unit's own, quotes, newlines and all) shown
+    whole as display_path shows it, the options' path operands redacted
+    (redact_args), then any other path (strip_paths)."""
+    m = BACKEND_REFUSAL.fullmatch(text)
+    if m:
+        text = text[:m.start("path")] + display_path(m.group("path"), roots) + text[m.end("path"):]
+    return strip_paths(redact_args(text[len("lean-cc: "):], argv, roots), roots)
 
 
 def strip_paths(text, roots):
@@ -965,8 +980,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
             if opt:
-                d.append(dict(code=OPTION_CODE, message=strip_paths(redact_args(opt[0][len("lean-cc: "):], cmd,
-                                                                        prog.roots), prog.roots)))
+                d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
