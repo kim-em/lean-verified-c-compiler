@@ -212,6 +212,7 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | litEval => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
+  | vlaBoundR => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)
@@ -325,14 +326,14 @@ theorem head_ptrAddLast {fl : Bool} {p i sz sub ty q f₁ j f₂ n n₀ vp o x n
           cases ptrAdd_det hpa hpa'
           exact CUm.red (.ptrAdd hnc hpa') ⟨eval_temp_set, fun z h => by cases h⟩
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-        | _ => simp_all
+        | _ => simp_all [C.vmStride]
       · exact CUm.wrong (inSlice2 rfl rfl trivial) hr
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
     | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-    | _ => simp_all
+    | _ => simp_all [C.vmStride]
 
 /-! ### A head matches its own code -/
 

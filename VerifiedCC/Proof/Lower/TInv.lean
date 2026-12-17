@@ -88,6 +88,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (e : C.RExpr) : C.Expr
   | .switchCond body => Typed.stmt Y ret body fl = true
   | .stmtVal => False
   | .asmOp .. => False
+  -- Variable length arrays are outside the slice: no such context is typed.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-- `TypedCAt` without `floats`. -/
 abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false

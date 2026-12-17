@@ -393,6 +393,8 @@ import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsVla
+import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsAtomics

@@ -1023,8 +1023,8 @@ private def has (id : String) (src : String) : Bool :=
 -- The frontend's dedicated VLA nodes (lean-c-frontend 2ea5ed2):
 -- `vlaBoundExpr` for a VLA type name in an expression, and the
 -- read-modify-writes `vmPtrCompoundAssign` and `vmPtrIncDec` of a pointer
--- to a VLA type, refused under `slice.vla` (the semantics has no rule for
--- them yet).
+-- to a VLA type, refused under `slice.vla`, as every VLA construct (their
+-- rules: `Red.vlaBoundL`, `Red.vmPtrCompound`, `Red.vmPtrIncDec`).
 #guard has "slice.vla" "int f(int n) { return (int)sizeof(int[n]) + 1; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p += 1; return 0; }"
 #guard has "slice.vla" "int f(int n, int (*p)[n]) { p -= 1; return 0; }"
@@ -1038,6 +1038,27 @@ private def has (id : String) (src : String) : Bool :=
   " int y __asm__(\"s\"); int f(void) { return y; }")
 #guard has "slice.asm-shared" ("int g(void) __asm__(\"t\"); int g(void) { return 1; } " ++
   "int h(void) __asm__(\"t\"); int f(void) { return h(); }")
+-- An inline type name whose bound has a side effect, unsequenced with the
+-- other operand (`vlaBoundExpr`, undefined, C17 6.5p2;
+-- SemTestsVla `vla_bound_expr_unseq_ub`): refused, as every VLA construct.
+#guard has "slice.vla" "int f(int i) { return sizeof(int[i++]) + i; }"
+-- A `goto` out of a statement expression in a `return` inside a VLA's
+-- scope, to a label still in it (C-SEMANTICS.md, Not covered, stuck):
+-- refused.
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0]; }"
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; for (;;) { return ({ break; 0; }); } return a[0]; }"
+-- A statement expression of `void` value that allocates a VLA (no result
+-- temporary since lean-c-frontend#173): refused, for the array and the
+-- statement expression.
+#guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
+  some ["slice.type", "slice.expr"]
+-- A `goto` out of a statement expression in an `asm` operand, from a VLA's
+-- scope (wrapped in its `vlaExit` since lean-c-frontend#197): refused, as an
+-- `asm` statement.
+#guard has "slice.asm" "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
+-- An update of a `volatile` pointer to a VLA, one volatile read-modify-write
+-- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a `volatile` type.
+#guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -1213,6 +1234,44 @@ theorem vla_nodes_rejected :
       idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) true) ipQ)])),
       idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
       (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
+  decide +kernel
+
+/-- `return ({ ...; 0; })` in the scope of a VLA (the frontend's `vlaExit`
+around the `return`): refused for itself (`vlaExitRetStmtExpr`), as a jump
+out of the statement expression would free the arrays though it stays in
+their scope (docs/C-SEMANTICS.md, *Not covered, stuck*), besides the
+`vlaExit`'s own refusal, also inside a compound literal's initialiser
+(`return (int){ ({ goto out; 0; }) };`); `return 0;` there has the
+latter only. -/
+def vlaRet (e : Expr) : Program := withP #[.vlaExit #["a"] (.ret (some e))]
+
+theorem vla_ret_stmt_expr_rejected :
+    ((check (vlaRet (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ))).toList.map (·.message),
+      (check (vlaRet (ex (.compoundLit "__lit.0" #[.store #[] (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ)])
+        intQ))).toList.map (·.message),
+      (check (vlaRet i0)).toList.map (·.message)) =
+      (["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
+        "variable length arrays and variably modified types are outside the slice"],
+       ["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
+        "variable length arrays and variably modified types are outside the slice"],
+       ["variable length arrays and variably modified types are outside the slice"]) := by
+  decide +kernel
+
+/-- `p - q` for `Row **p, **q` (`typedef int Row[n]`; the stride is a
+pointer's, so the frontend gives the ordinary `ptrDiff`): refused for
+itself (`vmPtrDiffFixed`), as the semantics does not compare the rows'
+lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is the
+ordinary refusal of pointer subtraction. -/
+def rowQ : QualType := .mk (.array intQ (.variable "n.0")) {} none
+def rowPPQ : QualType := .mk (.pointer (.mk (.pointer rowQ) {} none)) {} none
+def ppQ : QualType := .mk (.pointer ipQ) {} none
+
+theorem vm_ptr_diff_fixed_rejected :
+    (idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) rowPPQ) (ex (.intConst 0) rowPPQ) 8)
+        (.mk (.int .long) {} none))])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) ppQ) (ex (.intConst 0) ppQ) 8)
+        (.mk (.int .long) {} none))]))) =
+      (["slice.vla"], ["slice.expr"]) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an
@@ -1407,3 +1466,4 @@ theorem fenv_pragma_words :
       "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
       [true, true, true, false, false, false, true, true] := by
   decide +kernel
+

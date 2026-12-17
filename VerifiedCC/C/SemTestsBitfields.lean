@@ -1413,6 +1413,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
     ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   have hnc : ¬ ExprConflict uAssign := by
     rintro ⟨n, ty, kids, r', e', hp, hk⟩
+    replace hk := hk.of_unseq
     have none : ∀ ks : List RExpr, (∀ k ∈ ks, k.touched = []) → ¬ KidsConflict ks := by
       rintro ks h ⟨_, _, ki, _, -, hi, -, x, hx, -⟩
       rw [h ki (List.mem_of_getElem? hi)] at hx; simp at hx

@@ -93,7 +93,7 @@ check_lists() {
   # With `probe_lib` (the self-test), the modules are probes compiled
   # there, outside the checkout, and not lake targets.
   if [ -z "${probe_lib-}" ]; then
-    LAKE_ARTIFACT_CACHE=false lake build "${mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
+    LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
   fi
   local modules; modules=$(IFS=,; echo "${mods[*]}")
   lean_run scripts/CheckAxioms.lean "$modules" "${names[@]}" || rc=1

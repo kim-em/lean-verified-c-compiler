@@ -278,8 +278,8 @@ theorem frontend_lit_file_scope : True := by
 dedicated node `vmPtrIncDec` (lean-c-frontend 2ea5ed2, #142), one
 read-modify-write of `*q` scaled by the element size, where it used to
 make a compound literal `(T **){&*q}` and increment through it. The
-intake refuses the node (`slice.vla`) and the semantics has no rule for it
-yet. -/
+intake refuses the node (`slice.vla`); its rule is `Red.vmPtrIncDec`
+(`SemTestsVolRMW`: `vm_ptr_inc`). -/
 theorem frontend_vm_ptr_incdec : True := by
   run_tac do
     let shape : Stmt → Option (Bool × Bool)
@@ -302,7 +302,8 @@ def vlaBoundOf : Ast.Expr → Option String
 dedicated node `vlaBoundExpr` (lean-c-frontend 2ea5ed2, #161), which
 saves the bound and yields its `rest`, where it used to be a `comma`
 whose first operand is a statement expression. The intake refuses the
-node (`slice.vla`) and the semantics has no rule for it yet. -/
+node (`slice.vla`); its rules are `Red.vlaBoundL` and `Red.vlaBoundR`
+(`SemTestsVla`: `vla_bound_expr_value`). -/
 theorem frontend_vla_bound_expr : True := by
   run_tac do
     let shape : Stmt → Option String

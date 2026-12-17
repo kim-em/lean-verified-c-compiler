@@ -74,7 +74,7 @@ theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
   cases hp with
   | here =>
-    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? hi)
+    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? (unseqKids_getElem? hi))
     first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
   | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
 
@@ -120,6 +120,7 @@ theorem seq_sibling_conflict_ub (m : Mem) :
       .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride, plusNode] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)

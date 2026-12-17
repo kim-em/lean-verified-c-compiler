@@ -521,10 +521,11 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | exprAggUB hp _ hn _ _ =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     simp [AggNodeIn, addN] at hn
-  | exprConflictUB hp hk =>
+  | exprConflictUB hx =>
+    obtain ⟨_, _, _, _, _, hp, hk⟩ := hx
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk
-    have := List.mem_of_getElem? hi
+    have := List.mem_of_getElem? (unseqKids_getElem? hi)
     simp only [List.mem_cons, List.not_mem_nil, or_false] at this
     rcases this with rfl | rfl <;> simp [RExpr.touched] at hx
   | call _ hc =>
@@ -550,6 +551,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
+  | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
   | atomicUB hp har | atomicVolUB hp har =>
@@ -802,6 +805,7 @@ def wrConfAfter : RExpr := .op plusN intTy [.val (.int 7) [rd, wr], .val (.int 7
 
 theorem rds_no_conflict : ¬ ExprConflict (.op plusN intTy [.val (.int 7) [rd], .val (.int 7) [rd]]) := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, y, hy, -, hw⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     have hki := List.mem_of_getElem? hi
@@ -828,7 +832,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
 /-- **Then the write conflicts, and the expression is undefined.** -/
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
-  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
 
 /-! ### The lvalue is evaluated once: `*p++ += 3`
@@ -870,6 +874,7 @@ lvalue has touched anything. -/
 theorem onceE_no_conflict (l : RExpr) (hl : ∀ n ty kids r' e', Plug l (.op n ty kids) r' e' → ¬ KidsConflict kids) :
     ¬ ExprConflict (.op addN intTy [l, .val (.int 3) []]) := by
   rintro ⟨n, ty, kids, r', e', hp, hk⟩
+  replace hk := hk.of_unseq
   cases hp with
   | here => exact kids_nil_right rfl hk
   | kid hi hp' =>
@@ -1096,5 +1101,87 @@ theorem vol_ptr_rmw_private (r : RExpr) (hr : r = pinc ∨ r = padd) (evs : List
     | ptrCompound _ _ _ hl hrv ha _ hs _ hb =>
       exact private_volAbi (private_store (private_commitAdd (private_volAbi (private_reveal
         (private_load_ptr memP_private hl) hrv) ha) _ _) hs) hb
+
+/-! ### `p++` and `p += 1` on a pointer to a variable length array
+
+The frontend's `vmPtrIncDec` and `vmPtrCompoundAssign`: the element size
+is an operand evaluated at run time (here 4, `szE`, as if a saved bound
+times `sizeof(int)`), started once the other operands are values
+(`Red.vmCompoundStride`, `Red.vmIncDecStride`), then the update is one
+read-modify-write, as `ptrIncDec` and `ptrCompound` (`Red.vmPtrIncDec`,
+`Red.vmPtrCompound`), or, of a `volatile` pointer, one volatile
+read-modify-write with its two events (`VolRMW.vmPtrIncDec`,
+`VolRMW.vmPtrCompound`). Block 0 is `p`, holding the pointer to block 1,
+`x`. -/
+
+def szE : Ast.Expr := .mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue default
+def vmIncN (pre : Bool) (l : Ast.Expr) : ExprNode := .vmPtrIncDec pre true l szE
+def vmAddN (l : Ast.Expr) : ExprNode := .vmPtrCompoundAssign l (rv intTy) szE false
+
+def rdP : Touch := ⟨false, 0, 0, 8, false, false, false, .plain⟩
+def wrP : Touch := ⟨true, 0, 0, 8, false, false, false, .plain⟩
+
+/-- The element size is started after the operands. -/
+theorem vm_rmw_stride (X : Ctx) (m : Mem) :
+    Red X (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) []]) m
+        (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .src szE]) m ∧
+      Red X (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) []]) m
+        (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src szE]) m :=
+  ⟨.vmCompoundStride rfl rfl, .vmIncDecStride rfl⟩
+
+/-- **`p++` advances `p` by the run-time element size, and its value is
+the pointer read; `++p`'s is the pointer stored.** `p` then holds the
+advanced pointer. -/
+theorem vm_ptr_inc (a : Act) :
+    (∃ m', Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 4) []]) memP
+        (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' ∧ ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4))) ∧
+      ∃ m', Red ⟨L, a⟩ (.op (vmIncN true (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 4) []]) memP
+        (.val (.ptr (.blk 1 4)) [rdP, wrP]) m' :=
+  ⟨⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+    _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩,
+   _, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)⟩
+
+/-- **`p += 1` advances `p` by one run-time element,** and its value is
+the pointer stored. -/
+theorem vm_ptr_add (a : Act) :
+    ∃ m', Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 4) []]) memP
+      (.val (.ptr (.blk 1 4)) [rdP, wrP]) m' :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl
+    (compoundNC_of (noConflict_reads _ (by decide))) memP_load
+    (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)⟩
+
+/-- **Of a `volatile` pointer, `p++` is one volatile read-modify-write**:
+the read's event and the write's, consecutive, and the value is the
+pointer read. -/
+theorem vol_vm_ptr_postinc_events :
+    ∃ m', VolRMW T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 4) []]) memP
+      [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)] (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' :=
+  ⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl memP_load
+    (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
+
+/-- **`p += 1` likewise, by the run-time element size,** and its value
+is the stored pointer. -/
+theorem vol_vm_ptr_add_events :
+    ∃ m', VolRMW T (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 4) []]) memP
+      [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)] (.val (.ptr (.blk 1 4)) [rdP, wrP]) m' :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
+    (compoundNC_of (noConflict_reads _ (by decide))) memP_load
+    (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
+
+/-- The volatile forms are `VolRMWRedex`es once the element size is a
+value, so one with no step is undefined (`Step.volRMWUB`). -/
+theorem vol_vm_rmw_redex :
+    VolRMWRedex T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 4) []]) ∧
+      VolRMWRedex T (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 4) []]) :=
+  ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
 
 end VerifiedCC.C.SemTestsVolRMW

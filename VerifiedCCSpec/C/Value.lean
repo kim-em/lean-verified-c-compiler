@@ -7,6 +7,8 @@ import VerifiedCCSpec.C.Float
 import VerifiedCCSpec.C.Complex
 import VerifiedCCSpec.C.SmallGaps
 import LeanCFrontend.Ast.Program
+import VerifiedCCSpec.C.Vla
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Types, integer arithmetic, conversions and ABI values
@@ -186,8 +188,9 @@ mutual
 /-- Compatible unqualified types (C11 6.2.7p1, 6.7.2p5: `int` and
 `signed int` are one type; 6.7.6.1p2: pointers to compatible types with
 identical qualifiers; 6.7.6.2p6: arrays of compatible element types whose
-lengths, if both are constant, agree, `arrayLenCompat`; 6.7.6.3p15:
-functions; 6.2.5p27, 6.7.3p11: the atomic versions of compatible types,
+lengths, if both are constant, agree, `arrayLenCompat`; that the lengths
+of two variable length arrays in a context requiring compatibility
+evaluate equal is not checked; 6.7.6.3p15: functions; 6.2.5p27, 6.7.3p11: the atomic versions of compatible types,
 of one recorded size: a model requirement, not a consequence of 6.2.7p1,
 which can make two units' structures of different sizes compatible
 (`char data[]` with `char data[8]` as last members, 6.7.6.2p6), a pair
@@ -575,13 +578,36 @@ def arrayBase : CType → CType
   | .array (.mk t _ _) _ => arrayBase t
   | t => t
 
+/-- An array type with a run-time length at some depth (`int[n]`,
+`int[2][n]`, `int[*]`): variably modified. -/
+def runtimeArray : CType → Bool
+  | .array (.mk t _ _) len => lenRuntime len || runtimeArray t
+  | _ => false
+  termination_by structural t => t
+
+/-- The alignment of the innermost element type of an array type, which
+is the array's (C11 6.2.5p20, 6.7.6.2): a scalar's, of the slice or in
+the frontend's layout (`alignOfTy`: `long double`, complex types); 1 for
+a structure, union or enumeration (`ptrAlign` has no unit, so no
+composite or enumeration table); and at least the alignment the frontend
+keeps on an element type at any depth (`Quals.align`, from an `aligned`
+attribute on a typedef, a GCC extension). -/
+def innerAlign (T : Target) : CType → Nat
+  | .array (.mk t q _) _ => max q.align (innerAlign T t)
+  | t => ((scalarAlign T t).orElse fun _ => LeanCFrontend.Check.alignOfTy T default t).getD 1
+  termination_by structural t => t
+
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
 object type of the slice, an array's its element's at any depth
 (`arrayBase`: a pointer to `int [2][3]`, or to `int []`, must be aligned
-for `int`); 1 for
-the types without one here (`void`, a function type, the types of later
-slices), which asks nothing. -/
-def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T (arrayBase q.ty)).getD 1
+for `int`), and for a variable length array type (or one with such rows)
+that of its innermost element, which needs no run-time length
+(`innerAlign`), and at least the alignment the frontend keeps on
+the pointee type (`Quals.align`); 1 for the types without one here
+(`void`, a function type, the types of later slices), which asks
+nothing. -/
+def ptrAlign (T : Target) (q : QualType) : Nat :=
+  if runtimeArray q.ty then max q.quals.align (innerAlign T q.ty) else (alignOf T (arrayBase q.ty)).getD 1
 
 /-- A pointer to (qualified or unqualified) `void`. -/
 def fromVoidPtr : CType → Bool

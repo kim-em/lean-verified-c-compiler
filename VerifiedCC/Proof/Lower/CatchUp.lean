@@ -76,6 +76,26 @@ theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr
     (h : C.builtinKids b args = some es) : es = args.toList ∨ ∃ o s w, b = .overflowP o s w := by
   cases b <;> simp [C.builtinKids] at h ⊢ <;> first | exact h.symm | exact h.2.symm
 
+/-- No node of a variably modified type is typed (they are outside the
+slice, `Red.vmUnfold`). -/
+theorem not_srcT_vm {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n = some es) :
+    ¬ SrcTAt Y fl (.mk n ty c l) := by
+  cases n <;> simp [C.vmKids] at hk <;> cases fl <;>
+    simp [SrcTAt, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
+
+/-- No `vlaBoundExpr` is typed (the intake refuses it, `slice.vla`). -/
+theorem not_srcT_vlaBound {fl : Bool} {Y : Typed.Ctx} {x s r ty c l} :
+    ¬ SrcTAt Y fl (.mk (.vlaBoundExpr x s r) ty c l) := by
+  cases fl <;> simp [SrcTAt, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
+
+/-- No embedder builtin is typed (`__builtin_alloca` is outside the slice,
+`Red.allocaUnfold`). -/
+theorem not_srcT_embedder {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l} :
+    ¬ SrcTAt Y fl (.mk (.builtin .embedder args nm fe) ty c l) := by
+  rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;> cases fl <;>
+    simp [SrcTAt, Typed.expr, Typed.nodeF, Typed.node', Typed.lvalue, Typed.callee, Typed.bitBuiltinOk,
+      show (Builtin.embedder == Builtin.unreachable) = false from rfl, show (Builtin.embedder == Builtin.trap) = false from rfl]
+
 /-- The operands of a node with the typing facts of the slice are typed. -/
 theorem node'_kids {fl : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n fl = true)
     (hk : C.kidsOf n = some es) : ∀ e ∈ es, SrcTAt Y fl e := by

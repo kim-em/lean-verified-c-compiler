@@ -257,10 +257,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .null, _, _, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _, _, _ => by simp [Typed.stmt]
   | .vlaBound .., _, _, _, _, _, _, hc, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _
-  | .vlaFree _, _, _, _, _, _, _, hc, _, _ | .vlaExit .., _, _, _, _, _, _, hc, _, _
+  | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
   | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ => by
     simp [Slice.checkStmt, reject_ne] at hc
+  | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
+    simp only [Slice.checkStmt] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    cases hc
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList loc ss).rejections.isEmpty = true →

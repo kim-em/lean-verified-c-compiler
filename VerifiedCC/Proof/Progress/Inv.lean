@@ -53,10 +53,14 @@ def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
-/-- The operands a sequenced operator evaluates after its first. -/
+/-- The operands a sequenced operator evaluates after its first (for
+pointer arithmetic on a pointer to a variable length array, the element
+size, after both operands: `Red.vmStride`). -/
 def seqRest : ExprNode → List Ast.Expr
   | .logAnd _ b | .logOr _ b | .comma _ b => [b]
   | .cond _ t e => [t, e]
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz | .vmPtrCompoundAssign _ _ sz _ | .vmPtrIncDec _ _ _ sz => [sz]
+  | .vlaBoundExpr _ _ r => [r]
   | _ => []
 
 /-- A source expression every part of which has a rule: locals bound in
@@ -100,6 +104,11 @@ def NotLv : RExpr → Prop
   | .op (.compoundLit _ _) _ _ => False
   | .pend _ e => NotLv e
   | .seqd (.compoundLit _ _) _ _ _ => False
+  -- A type name's bound before its `rest`, which may be an lvalue
+  -- (`Red.vlaBoundLoc`; outside the slice, `slice.vla`).
+  | .src (.mk (.vlaBoundExpr ..) _ _ _) => False
+  | .op (.vlaBoundExpr ..) _ _ => False
+  | .seqd (.vlaBoundExpr ..) _ _ _ => False
   | _ => True
 
 /-! ### Statements, continuations and expression contexts -/
@@ -153,6 +162,8 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
+  -- Variable length arrays are outside the slice: no such context arises.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-! ### Activations, frames and scopes -/
 

@@ -627,6 +627,148 @@ def isPlainVoidPtrTy : QualType → Bool
   | .mk (.pointer (.mk .void pq _)) q _ => plainQuals q && plainQuals pq
   | _ => false
 
+mutual
+/-- Does evaluating the expression read no object and have no side
+effect? Built from constants (integer and floating), objects designated but not read (no
+lvalue conversion), and the operators other than assignments, `++`,
+`--` and calls, which the slice admits; every other form is taken to
+read memory. Its value is then fixed for the whole initialiser. -/
+def Expr.readsNothing : Expr → Bool
+  | .mk node _ _ _ => ExprNode.readsNothing node
+
+def ExprNode.readsNothing : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
+  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
+  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
+    Expr.readsNothing a && Expr.readsNothing b
+  | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
+  -- The byte swap and the bit counts compute on their operand alone.
+  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
+  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
+  | _ => false
+
+def Expr.argsReadNothing : Array Expr → Bool
+  | ⟨es⟩ => Expr.listReadsNothing es
+
+def Expr.listReadsNothing : List Expr → Bool
+  | [] => true
+  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
+end
+
+/-- A variably modified type (C17 6.7.6p3): a run-time length at some
+depth, through arrays, pointers, `_Atomic` types and function return
+types (parameter types are adjusted, and their lengths not compared,
+docs/C-SEMANTICS.md). -/
+def vmType : CType → Bool
+  | .array (.mk t _ _) len => C.lenRuntime len || vmType t
+  | .pointer (.mk t _ _) => vmType t
+  | .atomic t _ _ => vmType t
+  | .function (.mk (.mk t _ _) _ _ _) => vmType t
+  | _ => false
+
+/-- An ordinary pointer subtraction (`ptrDiff`, of a fixed stride) whose
+pointee type is variably modified behind a pointer (`Row **p`, `Row
+*(*q)[2]` for `typedef int Row[n]`): C17 asks the pointee types
+compatible (6.5.6p3), and lengths that evaluate unequal make them not
+(6.7.6.2p6), so the subtraction is undefined, but `Red.ptrDiff` does
+not compare the lengths. Refused (`slice.vla`) until it does. -/
+def ExprNode.vmPtrDiffFixed : ExprNode → Bool
+  | .ptrDiff (.mk _ (.mk (.pointer (.mk t _ _)) _ _) _ _) (.mk _ (.mk (.pointer (.mk t' _ _)) _ _) _ _) _ =>
+    vmType t || vmType t'
+  | _ => false
+
+mutual
+/-- Some node of the expression satisfies `f`, at any depth: in its
+operands, arguments, a compound literal's initialiser and the statements
+of a statement expression. -/
+def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
+  | .mk n _ _ _ => f n || ExprNode.anyKid f n
+
+def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => Expr.anyNode f e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      Expr.anyNode f a || Expr.anyNode f b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
+  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
+  | .builtin _ args _ _ => Expr.anyArgs f args
+  | .compoundLit _ steps => Expr.anySteps f steps
+  | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
+
+def Expr.anyArgs (f : ExprNode → Bool) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.anyList f es
+
+def Expr.anyList (f : ExprNode → Bool) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => Expr.anyNode f e || Expr.anyList f es
+
+def Expr.anyOpt (f : ExprNode → Bool) : Option Ast.Expr → Bool
+  | none => false
+  | some e => Expr.anyNode f e
+
+def Expr.anySteps (f : ExprNode → Bool) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.anyStepList f st
+
+def Expr.anyStepList (f : ExprNode → Bool) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.anyNode f e || Expr.anyStepList f st
+  | _ :: st => Expr.anyStepList f st
+
+/-- Some expression of the statement, at any depth, has a node that
+satisfies `f`. -/
+def Stmt.anyNode (f : ExprNode → Bool) : Stmt → Bool
+  | .expr e => Expr.anyNode f e
+  | .init _ steps => Expr.anySteps f steps
+  | .block _ body => Stmt.anyArr f body
+  | .ite c t e => Expr.anyNode f c || Stmt.anyNode f t || Stmt.anyNode f e
+  | .while c b | .switch c b => Expr.anyNode f c || Stmt.anyNode f b
+  | .doWhile b c => Stmt.anyNode f b || Expr.anyNode f c
+  | .for c st b _ => Expr.anyOpt f c || Expr.anyOpt f st || Stmt.anyNode f b
+  | .case _ _ b | .default b | .label _ b => Stmt.anyNode f b
+  | .ret e => Expr.anyOpt f e
+  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.anyNode f e
+  | .vlaExit _ j => Stmt.anyNode f j
+  | .asm _ outs ins => Expr.anyArgs f outs || Expr.anyArgs f ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.anyArr (f : ExprNode → Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.anyList f ss
+
+def Stmt.anyList (f : ExprNode → Bool) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.anyNode f st || Stmt.anyList f ss
+end
+
+/-- A statement expression (`Expr.anyNode`: at any depth, compound
+literals' initialisers included; its value computation can then jump,
+`({ goto out; 0; })`). -/
+def ExprNode.isStmtExpr : ExprNode → Bool
+  | .stmtExpr .. => true
+  | _ => false
+
+/-- A `return` in the scope of a variable length array (the frontend's
+`vlaExit` around it) whose value has a statement expression: the
+statement expression can jump (`goto`, `break`, `continue`) to a place
+still in the scope (`int a[n]; a[0] = 42; return ({ goto out; 0; });
+out: return a[0];`), but `Step.vlaExitS` has put the arrays on a block
+frame before the value is evaluated, so the jump frees them, and a later
+access is undefined where C17 and GCC return 42 (docs/C-SEMANTICS.md,
+*Not covered, stuck*). Refused (`slice.vla`) until the pending return's
+cleanup has a frame of its own. A statement expression in a compound
+literal's initialiser counts (`return (int){ ({ goto out; 0; }) };`). -/
+def vlaExitRetStmtExpr : Stmt → Bool
+  | .vlaExit _ (.ret (some e)) => Expr.anyNode ExprNode.isStmtExpr e
+  | _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. A string literal is reported as such also
 under its decay. -/
@@ -637,7 +779,9 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _ =>
     some ("slice.expr", "string literals are outside the slice")
-  | .ptrDiff _ _ _ => some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
+  | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
+      some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
+    else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
     some ("slice.expr", "the varargs builtins are outside the slice")
@@ -664,7 +808,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.asm-shared", s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice")
   | .intPtrAddAssign .. =>
     some ("slice.expr", "a compound assignment adding a pointer to an integer (GNU) is outside the slice")
-  | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
+  | .atomicRMW .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicCompareExchange ..
   | .atomicFence _ | .atomicSignalFence _ => some ("slice.atomic", "atomic operations are outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
@@ -895,34 +1039,6 @@ values GCC cannot give them (found while writing PR #174). The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`). -/
 
-mutual
-/-- Does evaluating the expression read no object and have no side
-effect? Built from constants (integer and floating), objects designated but not read (no
-lvalue conversion), and the operators other than assignments, `++`,
-`--` and calls, which the slice admits; every other form is taken to
-read memory. Its value is then fixed for the whole initialiser. -/
-def Expr.readsNothing : Expr → Bool
-  | .mk node _ _ _ => ExprNode.readsNothing node
-
-def ExprNode.readsNothing : ExprNode → Bool
-  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
-  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
-    Expr.readsNothing a && Expr.readsNothing b
-  | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
-  -- The byte swap and the bit counts compute on their operand alone.
-  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
-  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
-  | _ => false
-
-def Expr.argsReadNothing : Array Expr → Bool
-  | ⟨es⟩ => Expr.listReadsNothing es
-
-def Expr.listReadsNothing : List Expr → Bool
-  | [] => true
-  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
-end
 
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
@@ -1408,7 +1524,16 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .label _ s, fl => checkStmt loc s fl
   | .goto _, _ => ok
   | .break, _ | .continue, _ => ok
-  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ =>
+  -- Lifting this refusal: keep the dedicated refusals of the VLA cases
+  -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
+  -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
+  -- and `compShallowOk`'s).
+  | st@(.vlaExit ..), _ =>
+    (if vlaExitRetStmtExpr st then
+      reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
+     else ok) ++
+    reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
+  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
   | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
