@@ -994,13 +994,10 @@ What the existing pipeline already uses, measured locally and
   time of `gcc -O1 -c` (whose own start-up is 0.01 s), with `compileUnit`
   at about 4 µs per byte of source.
 
-If that ratio carries over to `sqlite3.c`, the base pipeline is near
-2.5× (plus the start-up's 0.22×), which leaves the optional passes and
-their validators 0.28× of `gcc -O1`, about 10 % of the base pipeline's
-time (2.72×), and under 3 % at the upper extrapolation (2.7× + 0.22×).
-The corpus budget below is a provisional local threshold, set
-independently of that arithmetic, and is recomputed when `sqlite3.c`
-compiles:
+If that ratio carries over to `sqlite3.c` (2.5× plus 0.22×), the passes
+and validators have about 10 % of the base pipeline's time, under 3 % at
+the upper extrapolation. The provisional local budget below is
+recomputed when `sqlite3.c` compiles:
 
 * **All passes together** (analyses, transformations and validators) add
   at most 20 % to the whole `-O0` invocation's time (frontend,
