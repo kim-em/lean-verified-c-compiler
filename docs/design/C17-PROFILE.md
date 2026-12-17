@@ -236,7 +236,7 @@ of the five families is classified by the profile it selects.
 | `-fno-strict-overflow` | both of the above | unsupported | rejected (as now) |
 | `-fno-wrapv-pointer` | none | C17's own choice | accepted as a default (as now), selecting no field |
 | `-fno-finite-loops` | `loops` | `preserved`, the flag's own choice | accepted (newly) |
-| `-ffinite-loops` | `loops` | `preserved`: requested 6.8.5p6, compiled under the stricter `preserved`, sound by refinement | accepted (newly; Q5) |
+| `-ffinite-loops` | `loops` | `preserved`: requested GCC's assumption that every loop with an exit takes it (broader than 6.8.5p6: also for a constant controlling expression), compiled under the stricter `preserved`, sound by refinement; the planned `assumed` is 6.8.5p6 only and does not implement the flag | accepted (newly; Q5) |
 
 So three verdicts change, all to accepted: `-fno-finite-loops` (which
 selects `preserved` itself, and which the driver did not know), and, by
