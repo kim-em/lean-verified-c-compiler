@@ -8639,25 +8639,28 @@ over-approximation, and refuses more than the programs it is for:
   *Callee-like builtins and deferred read-modify-write stores*). Test:
   tests/intake/reject/builtin-rmw.c.
 * `[slice.call-order]`: a full expression with a call or a builtin, and
-  a write other than at its root with another access, outside the
-  write's own operands, that may be to the same object. A call's body is
-  indeterminately sequenced with every other evaluation of the full
-  expression (6.5.2.2p10), so it can order any two of them, and what the
-  program then does can depend on the order it took: with `x = y = 0`,
+  a write other than at its root with another access unsequenced with it
+  that may be to the same object. A call's body is indeterminately
+  sequenced with every other evaluation of the full expression
+  (6.5.2.2p10), so it can order any two of them, and what the program
+  then does can depend on the order it took: with `x = y = 0`,
   `*pick() += (x = 1, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
   (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing `flag
-  = x`) and `(x = 1, y = 1) + (x = get())` (`get` looping unless `y`) are
-  defined in C17. Accesses settled by a call are checked against later
-  ones as unsequenced (*Unsequenced accesses*, `byCall`), so each is
-  undefined here. Two accesses may be to one object (`Slice.mayMeet`)
-  unless they name two different variables or have sizes that cannot
-  alias; two to an automatic object whose address the function never
-  takes meet only when the expression also writes an object a call can
-  see (`(n = 1, x = 1) + (peek() && n)`), since otherwise no call can
-  order them and C17 has the undefined order too. `buf[n++] =
-  getc(fp)`, `q += *idp(q++)`, `y = (x = x + g()) + 1` and `(c =
-  getc(fp)) != EOF && n < max` with automatic `c` and `n` stay in. Test:
-  tests/intake/reject/call-order.c.
+  = x`), `(x = 1, y = 1) + (x = get())` (`get` looping unless `y`) and
+  `(n = 1, set()) + (flag && n)` (`set` doing `flag = 1`) are defined in
+  C17. Accesses settled by a call are checked against later ones as
+  unsequenced (*Unsequenced accesses*, `byCall`), so each is undefined
+  here. Sequenced pairs are not counted: a write's own operands, accesses
+  across a sequence point from it, the root's store after a write before
+  a sequence point or in a call's arguments, and a root compound
+  assignment's read after a write the semantics settles by a call (in
+  its arguments, or before a sequence point with a call after it). Two
+  accesses may be to one object (`Slice.mayMeet`) unless they name two
+  different variables, one is through a pointer and the other names an
+  automatic object whose address the function never takes, or their
+  sizes cannot alias. `buf[n++] = getc(fp)`, `q += *idp(q++)`, `x +=
+  ten(x = 4)`, `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
+  EOF && n < max` stay in. Test: tests/intake/reject/call-order.c.
 
 The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of

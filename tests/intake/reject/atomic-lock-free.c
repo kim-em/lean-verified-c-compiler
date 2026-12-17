@@ -11,4 +11,4 @@
 int side;
 int x;
 int *f(void) { side = 1; return &x; }
-int main(void) { return __atomic_is_lock_free(sizeof(int), (f(), (void *)0)) + side; }
+int main(void) { return __atomic_is_lock_free(sizeof(int), (f(), &x)) + side; }

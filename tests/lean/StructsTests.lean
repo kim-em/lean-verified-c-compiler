@@ -617,7 +617,7 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int f(int *p) { int r = 0; return (*p)++ + __builtin_mul_overflow(5, 1, &r); }" == some ["slice.builtin-rmw"]
 -- One it cannot reach (an automatic object whose address is never
 -- taken), or at the root, stays in.
-#guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return k + (k += __builtin_add_overflow(1, 2, &r)); }" ==
+#guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return (k += __builtin_add_overflow(1, 2, &r)) + 1; }" ==
   some []
 
 -- A call, and a write with another access that may be to the same
@@ -643,12 +643,18 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.call-order"]
 #guard ids? "int x, y; int get(void); int f(void) { return (x = 1, y = 1) + (x = get()); }" ==
   some ["slice.call-order"]
--- An automatic object whose address is never taken meets only itself,
--- and only with a write a call can see in the expression.
+-- An automatic object whose address is never taken is not exempt: the
+-- call's own effects can reveal the order (Codex round 5).
 #guard ids? "int x; int peek(void); int f(void) { int n; return (n = 1, x = 1) + (peek() && n); }" ==
   some ["slice.call-order"]
-#guard ids? "int getc2(void); int f(int max) { int c, n = 0; while ((c = getc2()) != -1 && n < max) n++; return (n = 1) + (getc2() && n); }" ==
+#guard ids? "int flag; int set(void); int f(void) { int n; return (n = 1, set()) + (flag && n); }" ==
+  some ["slice.call-order"]
+-- Accesses across a sequence point from the write, and a root store
+-- after a write in a call's arguments, are sequenced with it.
+#guard ids? "int getc2(void); char *chr(char *, int);
+  int f(int max, char *s) { int c, n = 0; char *p; while ((c = getc2()) != -1 && n < max) n++; if ((p = chr(s, 'a')) && p[1]) n++; return n; }" ==
   some []
+#guard ids? "int ten(int); int f(void) { int x = 1; x += ten(x = 4); return x; }" == some []
 -- A write's own operands are sequenced before it.
 #guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
 
@@ -751,13 +757,19 @@ def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
 def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
 def nL : Expr := .mk (.var (.local "n")) intTy .lvalue pos0
 def cm (a b : Expr) : Expr := .mk (.comma a b) b.ty .rvalue pos0
+/-- `h(a)`. -/
+def callOf (a : Expr) : Expr :=
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) intTy .lvalue pos0) false false) intTy .rvalue
+      pos0) #[a] (.mk intTy [] false true)) intTy .rvalue pos0
 
-/-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`); `*pick() =
-1` alone, `*pick() + (p = pick())` with `p` a pointer, and `*pick() + (n
-= 1)` with `n` an automatic object whose address is not taken,
-are not; `(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the
-write's own operands); `(n = 1) + (pick(), n)` is not, and `(n = 1, x =
-1) + (pick(), n)` is (`x = 1` lets a call see the order). -/
+/-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`), and `*pick()
+= 1` alone and `*pick() + (p = pick())` with `p` a pointer are not;
+with `n` automatic, `*pick() + (n = 1)` is only when `n`'s address is
+taken, and `(n = 1) + (pick(), n)` is;
+`(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the write's
+own operands); `(x = 1, x) + pick()` is not (a sequence point); `x =
+h(x = 1)` is not (an argument's write before the root's store), and `x =
+(x = 1) + pick()` is. -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
@@ -767,9 +779,10 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
         ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI (asg xG (addI (rv xG) (rv starPick))) one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (cm (asg nL one) (asg xG one)) (cm pickE (rv nL)))) =
-        ["slice.call-order"] := by
+      rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (cm (asg xG one) (rv xG)) pickE)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg xG (addI (asg xG one) pickE))) = ["slice.call-order"] := by
   decide +kernel
 
 end VerifiedCC.StructsTests
