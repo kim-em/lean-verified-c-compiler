@@ -47,9 +47,10 @@ if odd:
 if out(mine[0]) != sys.argv[2] or outs.count(sys.argv[2]) != 1:
     print(f"another executable of {sys.argv[1]} writes the binary {sys.argv[2]}, or it writes another", file=sys.stderr)
     sys.exit(1)
-# The audit builds and loads the root module by name (`lake build +M`),
-# which Lake resolves through the last executable declaring it:
-# a root another target declares too is refused (Codex round 30 on PR #206).
+# The audit builds and loads the root module by name (`lake build +M`):
+# a root another executable declares too is refused here, an early
+# diagnostic (the TOML loader of Lake refuses the duplicate as well; Codex
+# rounds 30 and 31 on PR #206).
 root = mine[0]["root"]
 if any(e is not mine[0] and e.get("root") == root for e in exes):
     print(f"another executable of {sys.argv[1]} has the root {root!r} too, so the audited module may be another; not supported", file=sys.stderr)

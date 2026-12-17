@@ -2358,6 +2358,19 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/fnbody.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "fnbody.sh:2 " ] && pass "#104: the lint reads a function body as commands" || fail "#104: the lint reports '$got' for fnbody.sh"
   "$root/scripts/pipefail-lint.sh" "$plt/dbgroup.sh" < /dev/null > /dev/null 2>&1 && pass "#104: [[ ]] in a piped group is in the subset" || fail "#104: dbgroup.sh refused"
+  # Codex round 31 on PR #206: an option group with q in it after an
+  # expanded command name, an unpiped arithmetic for, a function body that
+  # is not a group, a backquote in arithmetic, and 1>&2.
+  printf 'g=grep; seq 100000 | "$g" -1q 1\n' > "$plt/expgrp.sh"
+  printf 'g=grep; seq 100000 | "$g" $\0471q\047 1\n' > "$plt/expansi.sh"
+  printf 'for ((i=0;i<1;i++)); do :; done\n' > "$plt/forun.sh"
+  printf 'f() (seq 100000 | grep -q 1)\n' > "$plt/fnsub.sh"
+  printf 'f()\nseq 100000 | grep -q 1\n' > "$plt/fnnl.sh"
+  printf 'echo $(( `echo 1` + 1 ))\n' > "$plt/arbt.sh"
+  printf 'echo x 1>&2\n' > "$plt/fd12.sh"
+  for f in expansi.sh forun.sh fnsub.sh fnnl.sh arbt.sh fd12.sh; do outside_cannot "$f"; done
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/expgrp.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "expgrp.sh:1 " ] && pass "#104: the lint reports -1q after an expanded command name" || fail "#104: the lint reports '$got' for expgrp.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

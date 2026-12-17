@@ -65,11 +65,12 @@
 # - \047...\047, "...", $\047...\047 without \c; backslash escapes and continued
 #   lines; comments; $NAME, ${...}, $(...), $((...)), <(...);
 # - here-documents written <<\047WORD\047 (WORD a name), here-strings (<<<);
-#   redirections >, >>, 2>, >&2, 2>&1, 1>&2 and < from a file; a grep
+#   redirections >, >>, 2>, >&2, 2>&1 and < from a file; a grep
 #   operand or a redirection naming something under /dev or /proc is
 #   outside but /dev/null, /dev/stdout and /dev/stderr.
 # Not among them, so outside: until, |&, ;& and ;;&, for ((...)), time,
-# >(...), `...`, &>, 1>, NAME () and NAME ( ), the function keyword, and
+# >(...), `...`, &>, 1> and 1>&2, NAME () and NAME ( ), a function body
+# other than { ...; }, the function keyword, and
 # anything else the scanner does not tag.
 #
 # THE WORD SHAPES (the coordinator on PR #206). In a command that reads
@@ -170,7 +171,7 @@ LC_ALL=C awk '
 function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" || t == "bt" || t == "brace" }
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
-function reset(k) { W[k] = ""; INW[k] = 0; UG[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
+function reset(k) { W[k] = ""; INW[k] = 0; FNB[k] = 0; UG[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; DB[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
@@ -402,7 +403,11 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   # /usr/bin/gr[e]p), so a glob is outside, and an expansion is reported
   # when a later word is not literal.
   if (WG[k, i]) { outside("a piped command named by a glob"); return }
-  if (w ~ /[\001\005]/) for (j = i + 1; j <= n; j++) if (WD[k, j] ~ /[\001\005]/ || WG[k, j]) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal)", direct); return }
+  # (Its words in the word shapes too, and an option group with q
+  # anywhere in it, -1q: Codex round 31 on PR #206.)
+  if (w ~ /[\001\005]/) for (j = i + 1; j <= n; j++) {
+    if (!shapeok(k, j)) { outside("a word of a command named by an expansion that is not a literal word, a \047...\047 string or a \"...\" string with only $NAME or ${NAME} in it"); return }
+    if (WD[k, j] ~ /[\001\005]/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal or may be -q)", direct); return } }
   if (isgrep(w)) {
     qt = greparg(k, i + 1)
     if (qt && (direct || (!SIN[k] && !FILEOP)))
@@ -420,7 +425,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")", direct); return }
     # (Any -c string, not one that spells grep: g""rep; Codex round 27.)
     if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && (WD[k, j] ~ /grep/ || WD[k, j] ~ /^-[A-Za-z]*c/)) { finding(l, e, "unsupported (a command string run by " w ")", direct); return }
-    if (w ~ /\001/ && (WD[k, j] ~ /^-[A-Za-z]*q[A-Za-z]*$/ || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
+    if (w ~ /\001/ && ((WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
   }
 }
 function endcmd(k,   i) {
@@ -491,6 +496,8 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
   if (fv && (q || w !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || w ~ RESERVED)) outside("a for variable other than a plain name")
   if (lv && !q && w == "do") { outside("for NAME do"); NW[k] = 0; CL[k] = 0; return }
   if (fv) LV[k] = 1
+  # After NAME(), only { ...; } (Codex round 31 on PR #206).
+  if (FNB[k]) { FNB[k] = 0; if (q || w != "{") outside("a function body other than { ...; }") }
   if (NW[k] == 0 && !q && !fv) {
     if (TK[k] && w ~ /^-/) return                # time -p (#104)
     TK[k] = 0
@@ -694,7 +701,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (three == "$((") { push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { push("param"); i += 2; continue }
-      if (c == "`") { pushcode("bt", inpiped(owner())); i++; continue }
+      if (c == "`") { use("`...`"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "\047") { push("sq"); i++; continue }
       if (c == "\"") { push("dq"); i++; continue }
       # `((a) | b)` is two subshells, not arithmetic (Codex round 29 on PR
@@ -781,7 +788,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (CASE[k] > 0 && (two == ";;" || two == ";&")) { use(substr(line, i, 3) == ";;&" ? ";;&" : two); sep(";;"); CS[k, CASE[k]] = "pat"; CP[k, CASE[k]] = 0; i += 2; if (substr(line, i, 1) == "&") i++; continue }
       use(";"); sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) { use(";; or ;& outside a case"); i++ } continue }
     if (c == "(") {
-      if (!INW[k] && NW[k] == 0 && two == "((") { use("a ((...)) command"); if (PIPED[k] || inpipedframe(k)) outside("a ((...)) command in a pipeline"); KAR[k] = 1; FV[k] = 0; push("arith"); AP[d] = 2; ARC[d] = 1; i += 2; continue }
+      if (!INW[k] && NW[k] == 0 && two == "((" && FV[k]) use("for ((...))")
+      if (!INW[k] && NW[k] == 0 && two == "((") { if (!FV[k]) use("a ((...)) command"); if (PIPED[k] || inpipedframe(k)) outside("a ((...)) command in a pipeline"); KAR[k] = 1; FV[k] = 0; push("arith"); AP[d] = 2; ARC[d] = 1; i += 2; continue }
       # `in(` opens the first pattern (Codex round 12 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { outside("a ( before a case pattern"); endword(); CP[k, CASE[k]] = 1; i++; continue }
       # `for((` is an arithmetic for (Codex round 18 on PR #206).
@@ -796,11 +804,12 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # NAME() starts a function: the name is no command word, and the
       # body that follows ({ ...; }) is a command of its own (Codex
       # rounds 28 to 30 on PR #206).
-      if (INW[k] && !QW[k] && NW[k] == 0 && two == "()" && W[k] ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) { use("NAME() (a function)"); endword(); NW[k] = 0; CL[k] = 0; i += 2; continue }
+      if (INW[k] && !QW[k] && NW[k] == 0 && two == "()" && W[k] ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) { use("NAME() (a function)"); endword(); NW[k] = 0; CL[k] = 0; FNB[k] = 1; i += 2; continue }
       if (INW[k]) { use(W[k] ~ /=$/ ? "an array assignment" : "a ( inside a word"); pushcode("par", 0); i++; continue }     # an array
       # (`f ()` anywhere: the coordinator on PR #206.)
       # (`f ( )` too: Codex round 30 on PR #206.)
       if (NW[k] > 0) { outside("a ( after a word, as in NAME () or NAME ( ) (write NAME())"); endword(); pushcode("par", 0); i++; continue }
+      if (FNB[k]) { FNB[k] = 0; outside("a function body other than { ...; }") }
       use("( ... ) (a subshell)")
       # A subshell in a pipeline, reading it or writing to it, is outside
       # the subset (the coordinator on PR #206).
@@ -828,12 +837,13 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # Not the operand of a redirection before it (2>&1</dev/null).
       if (RED[k] == "" && INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
-      # The subset: 2>, 1>, >&2, 2>&1, 1>&2, and input from a file, a word
-      # or a here-document to stdin; no other descriptor, copy or close.
+      # The subset: 2>, >&2, 2>&1, and input from a file, a word or a
+      # here-document to stdin; no other descriptor, copy or close (1> and
+      # 1>&2 are refused below as "a 1> redirection": Codex round 31).
       if (fd != "" && !(fd ~ /^[12]$/ && c == ">")) outside("a redirection of descriptor " fd)
       if (two == "<&" || two == "<>") outside("a " two " redirection")
-      # Only the pairs >&2, 1>&2 and 2>&1 (Codex round 25 on PR #206).
-      if (two == ">&" && !(((fd == "" || fd == "1") && match(substr(line, i + 2), /^2([ \t;|&<>()]|$)/)) || (fd == "2" && match(substr(line, i + 2), /^1([ \t;|&<>()]|$)/)))) outside("a >& redirection other than >&2, 1>&2 and 2>&1")
+      # Only the pairs >&2 and 2>&1 (Codex round 25 on PR #206).
+      if (two == ">&" && !(((fd == "" || fd == "1") && match(substr(line, i + 2), /^2([ \t;|&<>()]|$)/)) || (fd == "2" && match(substr(line, i + 2), /^1([ \t;|&<>()]|$)/)))) outside("a >& redirection other than >&2 and 2>&1")
       toin = (fd == "" || fd ~ /^0+$/)
       # A descriptor the command itself opens on other input than the pipe
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.
