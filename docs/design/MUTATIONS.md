@@ -4553,9 +4553,10 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 `RetAt`, `AbiMatch`, `Touches`, `AccsMatch`, `EvMatch`) and
 `C/AbiDomain.lean` (`abiInt`, `abiScalar`, `SigCovered`, `DefCovered`;
 docs/design/ABI-MATCH.md, section 4), tested directly by
-`VerifiedCC/Target/AbiTests.lean`, which imports only them. All 66
-mutants were last run together after Codex's seventh review of PR #260
+`VerifiedCC/Target/AbiTests.lean`, which imports only them. The first
+66 mutants were run together after Codex's seventh review of PR #260
 (`scripts/mutation_check.py -j 4`, without the artifact cache), and
+`m50-defcov-*`, `m50-accs-rest` and the two last rows after its eighth;
 each was killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
@@ -4626,3 +4627,5 @@ each was killed by the named test.
 | `m50-sig-float-fmt` | C/AbiDomain | abiScalar: a floating type is covered by its format, long double included | Target/AbiTests `not_sigCovered_longDouble64` | not measured |
 | `m50-argbytes-slot` | Target/X64/Abi | argBytes: a stack argument is its whole 8-byte slot | Target/AbiTests `abiMatch_callOut_int_int128` | not measured |
 | `m50-accs-rest` | Target/X64/Abi | AccsMatch: accesses after the last volatile event need not be checked | Target/AbiTests `not_accsMatch_extra_vol` | not measured |
+| `m50-defcov-knr` | C/AbiDomain | DefCovered: a K&R definition is covered after a prototype | Target/AbiTests `not_defCovered_knr_body` | not measured |
+| `m50-accs-missing` | Target/X64/Abi | AccsMatch: no accesses match any remaining volatile events | Target/AbiTests `not_accsMatch_missing_vol` | not measured |

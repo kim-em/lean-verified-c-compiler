@@ -12213,7 +12213,7 @@ MUTATIONS += [
     dict(id="m50-defcov-sig",
          what="DefCovered: the definition's type need not be covered inbound",
          file=ABI_DOM,
-         hunks=[('  SigCovered .inbound T cs es ft &&', '  true &&')],
+         hunks=[('  SigCovered .inbound T cs es ft && !body.knr &&', '  true && !body.knr &&')],
          test=(ABI_TESTS, "not_defCovered_variadic")),
     dict(id="m50-sig-float-fmt",
          what='abiScalar: a floating type is covered by its format, long double included',
@@ -12230,6 +12230,16 @@ MUTATIONS += [
          file=ABI,
          hunks=[('  | nil : AccsMatch X [] []', '  | nil {as} : AccsMatch X as []')],
          test=(ABI_TESTS, "not_accsMatch_extra_vol")),
+    dict(id="m50-defcov-knr",
+         what='DefCovered: a K&R definition is covered after a prototype',
+         file=ABI_DOM,
+         hunks=[('  SigCovered .inbound T cs es ft && !body.knr &&', '  SigCovered .inbound T cs es ft && true &&')],
+         test=(ABI_TESTS, "not_defCovered_knr_body")),
+    dict(id="m50-accs-missing",
+         what='AccsMatch: no accesses match any remaining volatile events',
+         file=ABI,
+         hunks=[('  | nil : AccsMatch X [] []', '  | nil {cs} : AccsMatch X [] cs')],
+         test=(ABI_TESTS, "not_accsMatch_missing_vol")),
 ]
 
 if __name__ == "__main__":

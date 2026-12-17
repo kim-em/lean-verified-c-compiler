@@ -655,6 +655,14 @@ theorem not_accsMatch_extra_vol :
     cases h with
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
+/-- A source access the machine does not make does not match. -/
+theorem not_accsMatch_missing_vol :
+    ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol h _ _ => cases h
+
 /-- An empty access touches nothing. -/
 theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
   refine .skip ?_ .nil
@@ -871,5 +879,12 @@ open CFrontend.Ast in
 theorem not_defCovered_variadic :
     DefCovered CFrontend.Target.x86_64_linux #[] es printfTy
       { (default : FunctionBody) with params := #[param (.pointer (.ofType (.int .char)))] } = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(int);` then `int cb(x) int x; { ... }`: the type has the
+prototype, but the definition is K&R, so a call in is not covered. -/
+theorem not_defCovered_knr_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy
+      { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = false := by decide
 
 end VerifiedCC.Target.AbiTests

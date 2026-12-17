@@ -98,10 +98,11 @@ type's parameters can be an earlier compatible declaration's (`int
 cb(int);` then `int cb(enum E e) {...}`), so the body's are checked too:
 the type the caller passes (`Param.incoming`) is a scalar of the slice,
 and neither it nor the declared type is a `va_list` or an enumerated
-type, atomic or not. -/
+type, atomic or not. A K&R definition is not covered, even after a
+prototype declares it. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  SigCovered .inbound T cs es ft &&
+  SigCovered .inbound T cs es ft && !body.knr &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isEnum q.incoming.ty.nonAtomic &&
