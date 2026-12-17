@@ -38,6 +38,8 @@ definition is checked here even when it also breaks a proof downstream.
   is defined is a violation after permitted operations),
   `envStep_output`, `envStep_alloc_heap`, `envStep_retaddr_envBad`,
   `envStep_needs_pending` (operations during a pending external call),
+  `extRet_discarded`, `extRet_discarded_shape` (a discarded result keeps
+  the call's width),
   `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
@@ -307,6 +309,27 @@ def pendSt : State := .wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] me
 contract. -/
 theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
   Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- The state during an external call of `int` result whose result the
+caller discards (`some (.b32, none)`). -/
+def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, none)) [] (.ret none)] mem0 0x3E8 []
+
+/-- A discarded `int` result still has the call's width: a 32-bit result
+returns without changing the caller's registers ... -/
+theorem extRet_discarded :
+    L.step pendDisc (some (.extRet (some (.mk 32 7)) []))
+      (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
+  Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- ... while no result, or one of another width, is no response at all:
+neither a step nor a violation (`resultFits`). -/
+theorem extRet_discarded_shape (s : State) :
+    ¬ L.step pendDisc (some (.extRet none [])) s ∧ ¬ L.step pendDisc (some (.extRet (some (.mk 64 7)) [])) s := by
+  constructor <;> intro h <;> cases h with
+  | extRet hf _ _ => cases hf
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
+    cases hstk; cases hf
 
 /-- `exit` carries the environment's operations: one that writes the
 return address of `inc` breaks the contract, one with permitted
