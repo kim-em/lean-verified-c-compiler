@@ -181,7 +181,7 @@ makes every usual arithmetic conversion explicit (`conv .usualArith`), so
 the semantics never widens on its own. `float_t` and `double_t` are
 `float` and `double`. Method 0 removes the excess-precision case
 (5.2.4.2.2p9); a return expression of another type is still converted
-(6.8.6.4p3, F.6: `return 1.0;` in a `float` function).
+(6.8.6.4p3: `return 1.0;` in a `float` function).
 
 **Contraction (F5).** `FP_CONTRACT` off: `a * b + c` is two roundings.
 The compiler never selects FMA3 (`vfmadd*`), even though Kraken now
@@ -201,8 +201,8 @@ it is conforming: an implementation may always decline to contract.
     comparisons; not `-x`, `fabs` or a static initialiser). With floats, the intake
     refuses every file-scope `#pragma STDC FENV_ACCESS`, in any state,
     since an implicit truth test (`if (x)`) carries no flag
-    (`Slice.fenvPragmas`, `slice.fenv`), and every pragma in a function
-    body (`slice.pragma`).
+    (`Slice.fenvPragmas`, `slice.fenv`). Independently of the flag, it
+    refuses every pragma in a function body (`slice.pragma`).
   - `FP_CONTRACT` and `CX_LIMITED_RANGE` are harmless to ignore, so R5
     asks only about `FENV_ACCESS` (and C23's `FENV_ROUND`).
 - **MXCSR.** Kraken has no MXCSR. Its scalar SSE operations are
@@ -283,7 +283,8 @@ it is conforming: an implementation may always decline to contract.
       the header is included)
       and is not matched. A unit that defines a denylist name with
       external linkage, or with file scope after including `<fenv.h>`,
-      is undefined by 7.1.3p2 and rejected by a separate check of
+      is undefined by 7.1.3p2 (for the names the selected dialect
+      reserves) and rejected by a separate check of
       reserved definitions;
     - **the semantics** would make a call whose resolved callee, direct
       or indirect, is on the denylist undefined (`Step.callUB`). For the
@@ -437,8 +438,8 @@ operand, signalling NaNs included, as PROFILE.md's *NaN results* entry
 and IEEE 754-2019 §5.5.1 (`negate`, `abs` and `copy` are quiet,
 bit-exact operations) require. The target (an `xor`/`and` on the bits,
 or no instruction) meets this rule. Concretely:
-- **A signalling-NaN operand of `+ - * /`, `__builtin_sqrt` or a format
-  conversion permits any result.** C17 F.2.1 leaves
+- **A signalling-NaN operand of `+ - * /`, `__builtin_sqrt` or a
+  conversion between different formats permits any result.** C17 F.2.1 leaves
   signalling NaNs undefined, and the C view reads that as an
   unconstrained result rather than as undefined behaviour. This is the
   weaker reading, so it adds no UB. "Any result" means any bit pattern:

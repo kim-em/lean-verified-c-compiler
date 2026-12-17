@@ -372,7 +372,7 @@ def AtomicRedex (T : Target) : RExpr → Prop
   | .op n _ kids => (∀ k ∈ kids, k.done.isSome) ∧ AtomicNodeIn T n
   | _ => False
 
-/-- An atomic operation that may be undefined although it has a step
+/-- An atomic operation that may be undefined
 (`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
 cases. The first is a floating read-modify-write where a result
 `FltArith` permits does not convert back to the object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or

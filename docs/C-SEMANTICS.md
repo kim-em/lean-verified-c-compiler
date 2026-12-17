@@ -2685,7 +2685,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `sqrt(-0.0)` is `-0.0`, and `sqrt(+inf)` is `+inf` (F.10.4.5). A
   negative operand, including `-inf`, is an invalid operation. It gives a
   quiet NaN, and the C view permits any quiet NaN, of either sign and with
-  any payload, but such a call is refused (see below). A quiet NaN
+  any payload, but `__builtin_sqrt` on it is stuck (see below). A quiet NaN
   operand gives any quiet NaN. A signalling NaN operand may give
   anything, a non-NaN included (`sqrt_values`). As for the arithmetic, the choice is
   made at the operation, and the value is then data.
@@ -2694,7 +2694,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   for any use of an indeterminate value. The operand's accesses are
   settled when the builtin returns, as for the other builtins (C17
   6.5.2.2p10).
-- **Stuck: a `sqrt` with a domain error** (`sqrtDomainError`: a
+- **Stuck: a `__builtin_sqrt` with a domain error** (`sqrtDomainError`: a
   negative operand other than `-0.0`, `-inf` included; C17 7.12.7.5p2).
   The profile has `math_errhandling & MATH_ERRNO`: `lean-cc` accepts
   `-fmath-errno`, GCC's default, and rejects `-fno-math-errno`. So such a
@@ -2831,10 +2831,8 @@ The rules are relations, through `FltArith` and `FltConv`: where the
 C view permits several results (a NaN of either sign, anything for a
 signalling-NaN operand), the step may take any of them (*Floating
 point*). The choice is the implementation's, not the program's, so it
-is not angelic: if some permitted result of the operation has no
-conversion back, the compound assignment is undefined, even where a
-step takes another result (`RedUB.fcompoundBack`, used through
-`Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
+is not angelic: `Step.exprUBSome` adds an undefined branch when some
+permitted result has no conversion back (`RedUB.fcompoundBack`; docs/design/FLOATS.md, *The compound step's undefined
 branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
 `0.0`, which converts back, or a NaN, which does not: undefined
 (`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
@@ -6167,7 +6165,9 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-If a result the floating operation permits (`FltArith`; several for a
+For a floating read-modify-write of the slice whose nonvolatile atomic
+load succeeds (`atomicAccessNV`; a volatile one is stuck, *Volatile*),
+if a result the floating operation permits (`FltArith`; several for a
 NaN operand, F.3) has no conversion back to an integer object other
 than a `_Bool` (a truncated value out of range, 6.3.1.4p1; a NaN or an
 infinity, 4p2), the operation is undefined, even where another result
