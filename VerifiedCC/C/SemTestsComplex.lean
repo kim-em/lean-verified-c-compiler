@@ -2800,6 +2800,13 @@ theorem cplx_to_enum (m : Mem) :
     Red ctxE (cv .cast (.complex .double) (.enum 0) (.c64 twoPt9 one64)) m (.val (.int 2) []) m :=
   .convEnumFlt (by decide) rfl (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
 
+/-- The real part is truncated toward zero before the range check of
+the compatible type `unsigned int` (6.3.1.7p2, 6.3.1.4p1; `fltToInt`):
+`(enum U)(-0.5 + 1i)` is `0`, not undefined. -/
+theorem cplx_to_enum_neg_half (m : Mem) :
+    Red ctxE (cv .cast (.complex .double) (.enum 0) (.c64 0xBFE0000000000000 one64)) m (.val (.int 0) []) m :=
+  .convEnumFlt (by decide) rfl (.cplxToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel))
+
 /-- `Conv` has no rule from a complex type to an enumerated type: its
 complex rules are to the integer and floating types. -/
 theorem no_conv_cplx_enum {k : ConvKind} {fk : FloatKind} {i : Nat} {m m' : Mem} {v v' : Val}
@@ -2904,5 +2911,27 @@ theorem frontend_atomic_cplx_param : True := by
         | _ => throwError "g: no call returned"
       | _ => throwError "no g with a block body"
   trivial
+
+/-! ### Evaluation orders (docs/C-SEMANTICS.md, *Deferred stores and early reads*) -/
+
+/-- A pending store passes a part (`liftThrough`, `Red.pendLift`): in
+`u.d = __real__ (u.z = 2.0) + 1.0` the store to `u.z` may come after
+`__real__` gives its value, as no sequence point is in between (C17
+6.5p1, 6.5.16p3). -/
+theorem pend_lift_part (X : Ctx) (imag : Bool) (e : Ast.Expr) (ty : QualType) (st : PendStore) (k : RExpr)
+    (m : Mem) :
+    Red X (.op (.complexPart imag e) ty [.pend st k]) m (.pend st (.op (.complexPart imag e) ty [k])) m :=
+  .pendLift (i := 0) rfl rfl
+
+/-- A complex constant has no effect, so it does not hold back a
+compound assignment's early read (`exprEarlyOk`, `Red.compoundRead`):
+the right operand `(u.z = 2.0, (double)1.0i)` of `u.d += (u.z = 2.0,
+(double)1.0i)` admits the read of `u.d` before the store to `u.z`, so
+`u.d` may become `1.0` as well as `2.0` (6.5.16.2p3). Nor does a part,
+`__real__ z`, of an operand that has none. -/
+theorem early_ok_cplx_const :
+    exprEarlyOk false (ex (.comma (ex (.assign zLv (ex (.floatConst (.binary64 two64)) dblTy)) cdTy)
+      (ex (.conv .cast (ex (.complexConst (.binary64 0) (.binary64 one64)) cdTy) false false) dblTy)) dblTy) = true ∧
+    exprEarlyOk false (ex (.complexPart false zLv) dblTy) = true := ⟨rfl, rfl⟩
 
 end VerifiedCC.C.SemTestsComplex

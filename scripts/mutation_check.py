@@ -9218,6 +9218,21 @@ MUTATIONS += [
          hunks=[("      ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨",
                  "      ¬ IntVolAgg L m kids ∧ True) ∨")],
          test=(C_TESTS_CX, "atomic_cplx_call_not_ub")),
+    dict(id="cx-lift-part",
+         what="liftThrough: a pending store is not lifted past __real__/__imag__",
+         file="VerifiedCCSpec/C/EvalOrder.lean",
+         hunks=[("  | .complexPart .. => true\n", "")],
+         test=(C_TESTS_CX, "pend_lift_part")),
+    dict(id="cx-early-const",
+         what="nodeEarlyOk: a complex constant holds back a compound assignment's early read",
+         file="VerifiedCCSpec/C/EvalOrder.lean",
+         hunks=[("  | .complexConst .. => true\n", "")],
+         test=(C_TESTS_CX, "early_ok_cplx_const")),
+    dict(id="cx-early-part",
+         what="nodeEarlyOk: a complex part holds back a compound assignment's early read",
+         file="VerifiedCCSpec/C/EvalOrder.lean",
+         hunks=[("  | .complexPart _ e => exprEarlyOk calls e\n", "")],
+         test=(C_TESTS_CX, "early_ok_cplx_const")),
 ]
 
 # Milestone 4, floating compound assignment and ++/--: one mutation per
