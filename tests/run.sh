@@ -19,7 +19,7 @@ area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
@@ -1819,9 +1819,10 @@ cp "$out/k.S" "$out/alias.S"
 
 # --- The driver against the host gcc, flag family by flag family
 #     (tests/driver/flags.sh), the assembler and linker tables against the
-#     host tools (tests/driver/tooltables.sh), and the configure-time compiler detection of
-#     Autoconf, CMake and Meson (tests/driver/probes.sh).
-for t in flags tooltables probes; do
+#     host tools (tests/driver/tooltables.sh), the configure-time compiler detection of
+#     Autoconf, CMake and Meson (tests/driver/probes.sh), and the AST records of
+#     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md).
+for t in flags tooltables probes ast-record; do
   "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
@@ -2024,10 +2025,27 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
+  # Each fixture's stderr is kept: the comparison check below reads the
+  # same run.
+  e="$out/reject-${n##*/}.err"; rm -f -- "$e"
+  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
+done
+# A refused comparison names its operand type (Slice.lean, checkExpr), so
+# a floating one is told from an __int128 or complex one: the whole
+# located diagnostic, with the code at the end of the line.
+for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
+  ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"; e="$out/reject-${t#*:}.c.err"
+  [ -f "$e" ] || { fail "intake: a comparison of $ty: the reject loop did not refuse ${t#*:}.c"; continue; }
+  # Through ENVIRON, not awk -v, which would read escapes in the path.
+  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer and pointer comparisons [slice.expr]" awk '
+       BEGIN { pre = ENVIRON["PRE"]; msg = ENVIRON["MSG"] }
+       index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
+         && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
+       END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
+  else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17

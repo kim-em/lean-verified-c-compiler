@@ -565,6 +565,40 @@ def hostPieLevel (args : Array String := #[]) : IO Nat := do
       | die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
     return n
 
+/-- The device and inode of each path (following symbolic links), so that
+two names of one file (hard links) are recognised. -/
+def fileIds (paths : Array String) : IO (Array String) := do
+  -- In batches of at most 16 KiB of paths (and at least one path), so
+  -- that a long list (a unit's every header) stays within the host's
+  -- argument-size limit, whatever the paths' lengths.
+  let mut batches : Array (Array String) := #[]
+  let mut cur : Array String := #[]
+  let mut bytes := 0
+  for p in paths do
+    if !cur.isEmpty && bytes + p.utf8ByteSize + 1 > 16384 then
+      batches := batches.push cur; cur := #[]; bytes := 0
+    cur := cur.push p; bytes := bytes + p.utf8ByteSize + 1
+  unless cur.isEmpty do batches := batches.push cur
+  let mut ids := #[]
+  for batch in batches do
+    let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ batch }
+    let got := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
+    if out.exitCode != 0 || got.size != batch.size then
+      die s!"lean-cc: cannot identify the files {batch.toList}"
+    ids := ids ++ got
+  return ids
+
+/-- Is the file `f` one of the files `reads` (the same real path, or the
+same device and inode)? For the AST record (`writeAstRecord`). -/
+def isOneOf (f : String) (reads : List String) : IO Bool := do
+  unless ← System.FilePath.pathExists f do return false
+  let fr ← IO.FS.realPath f
+  let rs ← reads.eraseDups.filterM fun (r : String) => System.FilePath.pathExists r
+  for r in rs do
+    if (← IO.FS.realPath r) == fr then return true
+  let ids ← fileIds (#[f] ++ rs.toArray)
+  return ids.toList.tail.contains (ids[0]!)
+
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, env, stdin := .inherit, stdout := .inherit, stderr := .inherit }
   let rc ← child.wait

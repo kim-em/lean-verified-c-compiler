@@ -600,19 +600,37 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- What the intake of a C file gives (`frontendSliceFull`): the program
+the frontend elaborated, the presumed names of the files of its tokens with
+`sysFile = true` (whose presumed file is a system header by its include
+context; not `sysHeader`, the token's own flag), and the unit without their unused definitions
+(`Slice.prune`), the one checked against the slice and compiled. -/
+structure Intake where
+  elaborated : Ast.Program
+  systemFiles : Std.HashSet String
+  unit : Ast.Program
+  /-- The files whose contents the frontend's built-in preprocessor read
+  (headers, `#embed` resources; not the main file, given as text, nor a
+  file it only found or asked the name or timestamp of), as it named them; `none` with the host preprocessor
+  (`--cpp=external`, for frontend API callers: the record CLI uses the
+  built-in one), which does not report them. -/
+  reads : Option (List String) := none
+
 /-- Elaborate the C file `path` and check it against the first slice.
-Diagnostics go to standard error. The result is the elaborated program
-when it is in the slice, and an error otherwise. Refused while a
+Diagnostics go to standard error. The result is the intake (`Intake`:
+the elaborated program, the system files, the pruned unit and the files
+read) when the pruned unit passes, and an error otherwise. Refused while a
 variable of `depEnvVars` is set (`depEnvSet`): the frontend's host
 preprocessor would write the dependency file it names, which nothing
 asked for. The driver refuses such a build before any step runs
 (`checkDepEnv`, with its own message); this guard covers every other
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
-another). -/
-def frontendSlice (fo : CFrontend.Options) (path : String)
+another). The result names every stage (`Intake`); `frontendSlice` is its
+unit. -/
+def frontendSliceFull (fo : CFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
-    IO (Except String Ast.Program) := do
+    IO (Except String Intake) := do
   if let some m := macroMaps.head? then
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
@@ -627,7 +645,30 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   let fo' : CFrontend.Options := { fo with noWarnings := false }
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
-  let (pdiags, text?) ← preprocessFile checked fo' path
+  -- With the built-in preprocessor, as `preprocessFile` runs it, but
+  -- recording the files it reads (`Intake.reads`: a later write of the
+  -- driver, the AST record, must replace none of them).
+  -- Only the files whose contents it reads (`Host.readFile`: headers,
+  -- `#embed` resources), noted as the ordinary host reads them: a lookup
+  -- or `__has_include` that only asks whether a file exists, or its name
+  -- or timestamp, opens nothing more and is not one.
+  let readsRef ← IO.mkRef (#[] : Array String)
+  let (pdiags, text?, reads?) ← if fo'.cpp == .internal then
+      match checked.mismatch? fo' with
+      | some d => pure (#[d], none, none)
+      | none =>
+        -- `InternalCpp.run` (as `preprocessFile` calls it), with the host's
+        -- `readFile` noting its path.
+        let env ← InternalCpp.envOf checked.env fo'
+        let base := InternalCpp.ioHost env.lookup none
+        let host : InternalCpp.Host IO.RealWorld :=
+          { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
+        let (r, _) ← InternalCpp.runCore host (env.config true false {}) env.predefined env.macros
+          env.preIncludes path (← InternalCpp.readMain path)
+        pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
+    else
+      let (ds, t) ← preprocessFile checked fo' path
+      pure (ds, t, none)
   if let some text := text? then
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
@@ -705,8 +746,13 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- a unit that does not use it.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
     return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
-  -- `WellTyped` is a premise of the theorems for the unit compiled: check
-  -- it of the pruned unit too (removing unused definitions should keep it).
+  -- `WellTyped` is a conjunct of `TotalWTStatement`'s acceptance premise
+  -- (`compile_no_stuck` takes `Intake`: `sourceCheck` decides
+  -- `Intake ∧ Bounds ∧ Names`, and its success supplies the `Intake`
+  -- conjunct;
+  -- `compile_refines` neither): an independent
+  -- validation here, of the pruned unit too (removing unused definitions
+  -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   match VerifiedCC.Compile.sourceCheck q with
@@ -716,7 +762,15 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
-    if rs.isEmpty then return .ok q else return .error (intakeMessage path (.rejected rs))
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
+    else return .error (intakeMessage path (.rejected rs))
   | .error e => return .error (intakeMessage path e)
+
+/-- Elaborate the C file `path` and check it against the first slice
+(`frontendSliceFull`): the unit compiled, or why there is none. -/
+def frontendSlice (fo : CFrontend.Options) (path : String)
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    IO (Except String Ast.Program) :=
+  return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)
 
 end Driver
