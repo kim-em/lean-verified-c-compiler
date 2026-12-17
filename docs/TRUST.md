@@ -1186,9 +1186,8 @@ with the concurrency statements.
   code respects those contracts. Assumed, not modelled:
   - **stdio internals**: each stream's internal lock makes the stream
     functions' accesses to the stream's own state race-free with each
-    other (7.21.2p7–8) and orders nothing else; the stream-list lock,
-    caller-managed locking (`__fsetlocking`), `flockfile`'s lock count,
-    and what `freopen` and `ftrylockfile` do to it are the runtime's;
+    other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
+    stream locking is its own;
     exit-time flushing and closing writes out each stream's pending
     bytes (7.22.4.4p4);
   - **C++ runtimes**: foreign C++ code makes no callback into the units
