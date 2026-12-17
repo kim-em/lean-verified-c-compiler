@@ -279,16 +279,13 @@ that σ cannot, and checking such a state would wrongly reject a valid
 placement policy.
 
 **Per environment.** `LiveIn` is per environment, and `Allowed` asks
-for it in every environment. A placement policy keyed by link and block
-origin cannot see the environment, and one that a defined execution
-needs in one environment can fail liveness in another: an aligned-only
-policy for an unrevealed `a` that is cast to `int *` after a call `h()`
-is live where `h` allocates nothing, and not where `h`'s only permitted
-response covers every remaining aligned position. Even within one
-environment, two branches of one run can need different policies: if
-a placement-independent `choose()` returns 0, the program casts `a`
-(defined only at aligned placements), and if it returns 1, it calls such
-an `h()`. No policy is live for both branches and also realises the
+for it in every environment. A placement policy keyed by link and origin
+cannot see the environment, and even within one environment two
+branches of one run can need different policies: if a
+placement-independent `choose()` returns 0, the program casts an
+unrevealed `a` to `int *` (defined only at aligned placements), and if
+it returns 1, it calls an `h()` whose only permitted response covers
+every remaining aligned position for `a`. No policy is live for both branches and also realises the
 defined cast execution, which needs an aligned address (6.3.2.3p7). `Allowed` is what
 `gcc_allowed` proves, and σ_gcc, which permits every placement, is live
 everywhere. Liveness is therefore not how the widening characterises
@@ -704,8 +701,13 @@ This PR adds a dated note to PLAN.md, *The source semantics*, under
 
 ## 9. Later work: the widening milestone (unnumbered)
 
-Decision 72(d) and (e) schedule two pieces of work after the refactor,
-alongside the external C99 bridge.
+This section is a design target for the widening milestone, not an
+obligation of this PR or of PRs 2–4. Its characterisation of S_std, the
+bridge and the prerequisites are settled by that milestone; where they
+bear on PR 3, PR 4 or the proposed `Correctness.lean` text, those PRs'
+obligations (sections 5, 6 and 10) govern. Decision 72(d) and (e)
+schedule two pieces of work after the refactor, alongside the external
+C99 bridge.
 
 **Widening (decision 72(d), option c).** The statements' source becomes
 S_std, C17's behaviour set for the unit's edition within the modelled
