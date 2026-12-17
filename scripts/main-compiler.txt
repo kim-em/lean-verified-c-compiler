@@ -3,7 +3,7 @@
 # theorems are about*). Read by scripts/check-axioms.sh, which passes it to
 # scripts/CheckStatementType.lean, and by scripts/kernel-check.sh for the
 # driver-eq and emit-eq names and the driver and exe modules (#110). Each
-# key exactly once:
+# key exactly once, except data and allow, at most once:
 #   compiler C          every proved theorem's type is its statement applied to C;
 #   entry E, forget F   C is exactly `fun o p => Except.map F (E o p)`;
 #   driver MODULE D     the driver's compile function;

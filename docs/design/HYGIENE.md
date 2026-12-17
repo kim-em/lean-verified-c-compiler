@@ -52,7 +52,9 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    its statement constant of `main-proved.txt` applied to the compiler,
    and each equation's type to be its committed text of
    `main-compiler.txt`, elaborated, and `statement-deps.sh` fingerprints the
-   statements and their dependencies;
+   spike theorems' types and the milestone-3 statement definitions of
+   `main-statements.txt`, with their dependencies (the two equations are
+   no fingerprint root);
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
      independent of the C++ kernel, with a proof of consistency), in its

@@ -25,7 +25,7 @@
 # value of `-e` and the like), or
 # `--quiet`/`--silent` or any abbreviation GNU grep resolves to either
 # (`--q`; and `--reg` is --regexp, taking the next word). Words are read
-# as Bash reads them: a descriptor prefix (`2>`) is no word, `"\-q"` keeps
+# as Bash reads them in these respects: a descriptor prefix (`2>`) is no word, `"\-q"` keeps
 # its backslash, `$'\x2dq'` is `-q`, and a quoted word is no reserved
 # word. Inside a compound command that reads a pipe (a loop, an `if`, a
 # group or a subshell after `|`, and a command substitution in one, or in
@@ -33,7 +33,8 @@
 # read the pipe: its operands are all files other than `-`, it is
 # recursive (-r, -R and their long forms) with no operand, so searching
 # `.`, or its standard input is redirected. (A substitution in an array
-# assignment is not followed.) An
+# assignment does not inherit an enclosing pipe here; its own pipelines
+# are scanned.) An
 # output process substitution, `>(...)`, is outside the subset (below):
 # refused, exit 2, whatever it holds. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
@@ -64,10 +65,10 @@
 # --quiet or --silent. It does not see through
 # functions or aliases (a function that runs `grep -q`, piped into, is
 # missed), nested backquotes, or the text of strings run by eval or a
-# shell elsewhere. These checks match a word containing grep (under a
-# wrapper, env with options or in a string run by a shell) and any
-# `--s...` option of an expanded command, so they also report some
-# commands that run no grep. Two false reports are kept, each to be exempted: a
+# shell elsewhere. A wrapper is reported when one of its words is named
+# grep, egrep or fgrep (by path too); env with options and a string run
+# by a shell when a word contains grep; and an expanded command given any
+# `--s...` option: so some commands that run no grep are reported. Two false reports are kept, each to be exempted: a
 # group whose standard input is redirected after its `}` (`{ grep -q p;
 # } < f` after a pipe), and a wrapper whose operand is named grep
 # (`timeout 5 cat grep`).
@@ -136,8 +137,10 @@ function outside(what) { printf "pipefail-lint: %s:%d: cannot scan: %s is outsid
 function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner() }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
-# GNU grep 3 long option a word names, resolving an unambiguous
-# abbreviation as grep does (`--q` is --quiet, `--reg` --regexp), or "".
+# GNU grep 3 long option a word names, resolving an abbreviation that
+# matches one spelling (`--q` is --quiet, `--reg` --regexp), or "". A
+# prefix of two spellings of one option (`--colo`) gives "", which no
+# quiet option is.
 function longopt(x,   n, i, m, hit) {
   if (x in GL) return x
   n = 0; for (i = 1; i in GLS; i++) if (index(GLS[i], x) == 1) { n++; hit = GLS[i] }
@@ -303,7 +306,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
     c = substr(line, i, 1); t = T[d]; two = substr(line, i, 2); three = substr(line, i, 3)
     if (t == "sq") { if (c == "\047") d--; else addc(c); i++; continue }
     if (t == "ansi") {
-      # ANSI-C escapes decoded as Bash does: $\047\\x2dq\047 is -q (#104).
+      # The ANSI-C escapes \xHH (and the others the code below names)
+      # decoded: $\047\\x2dq\047 is -q (#104).
       if (c == "\\") {
         if (i == n) { join = 1; i++; continue }
         x = substr(line, i + 1, 1); i += 2
@@ -399,6 +403,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
       if (three == "<<<") { use("<<< (a here-string)"); RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
         use(three == "<<-" ? "a <<- here-document" : "a here-document")
+        # One opened in a substitution while an outer one is pending is
+        # read out of order: refused (Codex round 52 on PR #206).
+        if (nh > 0 && HDD[1] < d) outside("a here-document in a substitution while an outer one is pending")
         i = hdword(line, i + (three == "<<-" ? 3 : 2))
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
         if (toin) SIN[k] = 1

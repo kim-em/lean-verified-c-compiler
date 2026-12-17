@@ -2110,6 +2110,8 @@ if plt=$(mktemp -d); then
   outside_cannot fallthru.sh ';&'; outside_cannot testnext.sh ';;&'
   outside_cannot tabhd.sh 'a <<- here-document'; outside_cannot outsub.sh '>(...)'
   outside_cannot fd3.sh 'a 3< redirection'; outside_cannot time.sh time
+  printf 'cat <<A "$(cat <<B\nb\nB\n)"\na\nA\n' > "$plt/nesthd.sh"
+  outside_cannot nesthd.sh 'a here-document in a substitution while an outer one is pending'
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
