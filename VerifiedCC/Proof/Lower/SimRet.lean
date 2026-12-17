@@ -63,17 +63,20 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 
 /-! ### Hypotheses -/
 
-/-- The C result type of every function the units lower, when it is not
-floating, lowers to its lowering's (a fact of the first slice, which has
-no function returning a function pointer). The floating restriction is
-what the progress invariant gives of a returning state (`Progress.SInv`
-at `.ret`); without the floats slice it is redundant, since lowering at
-`false` refuses a floating result (`RetsOKAt.retTyR`). The facts of a
-floating result are the ABI facts at the flag of floats PR 3b-2h3.
-It holds at either flag of every list of units (`retsOKAt`). -/
-def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
-  ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body fl = .ok fn →
-    C.isFltTy d.type.ret.ty = false → RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+/-- The C result type of every function the units lower lowers to its
+lowering's (a fact of the first slice, which has no function returning
+a function pointer). With the floats slice, only of a result type that
+is not floating: that is what the progress invariant gives of a
+returning state (`Progress.SInv` at `.ret`), and the facts of a floating
+result are the ABI facts at the flag of floats PR 3b-2h3. Without it,
+the proposition is the first slice's, unrestricted, since lowering at
+`false` refuses a floating result (`sigOf?_fltRet`). It holds at either
+flag of every list of units (`retsOKAt`). -/
+def RetsOKAt : Bool → List Program → Prop
+  | false, ps => ∀ (u : Nat) P d body fn, ps[u]? = some P →
+      Lower.func Target.x86_64_linux P d body false = .ok fn → RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+  | true, ps => ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body true = .ok fn →
+      C.isFltTy d.type.ret.ty = false → RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
@@ -140,15 +143,10 @@ theorem retTyR_ofAt {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
         exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
-theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps := fun _ _ _ _ _ _ hf hn =>
-  retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf) hn
-
-/-- Without the floats slice, the result fact needs no restriction: a
-function lowered at `false` has no floating result. -/
-theorem RetsOKAt.retTyR {ps : List Program} (hR : RetsOKAt false ps) {u : Nat} {P : Program} {d body fn}
-    (hP : ps[u]? = some P) (hf : Lower.func Target.x86_64_linux P d body false = .ok fn) :
-    RetTyR Target.x86_64_linux d.type.ret fn.sig.ret :=
-  hR u P d body fn hP hf (sigOf?_fltRet (func_inv hf).2.1)
+theorem retsOKAt : ∀ (fl : Bool) (ps : List Program), RetsOKAt fl ps
+  | false, _ => fun _ _ _ _ _ _ hf =>
+    retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf) (sigOf?_fltRet (func_inv hf).2.1)
+  | true, _ => fun _ _ _ _ _ _ hf hn => retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf) hn
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -224,7 +222,7 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
     Matched EM ps us E log (.ret v k a stk m) (some (.retOut r)) (.wait (Lc.recordEv stk' (.retOut r)) m₃) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR.retTyR hA.prog hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog hA.fn
     have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
       rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
@@ -243,7 +241,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     Matched EM ps us E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR.retTyR hA.prog hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog hA.fn
     refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2.1)) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩

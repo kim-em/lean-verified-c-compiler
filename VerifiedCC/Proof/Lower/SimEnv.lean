@@ -16,7 +16,7 @@ contract violation (`Matched`).
 
 * `envIdle_step`, `envStep_step`, `exit_step`,
   `abort_step`: the same contract decisions (the stacks' pending calls
-  are related, `StkR.contractOK`), the same operations on memories equal
+  are related, `StkRAt.contractOK`), the same operations on memories equal
   but for `extDefs` (`EnvOps.ext`);
 * `envBad_step`: every contract violation of the environment in `Lc` is
   one in C (`envViolation_lc`);

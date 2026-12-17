@@ -20,9 +20,9 @@ what they hold.
   evaluation context its atoms (`AtomR`): slots are the C locals
   (`SlotR`), symbols resolve to the C semantics' blocks (`resolve_refOf`).
 * `ActR` survives what the lowered code does to an activation other
-  than entering and leaving scopes: setting temporaries (`ActR.temps`,
-  `ActR.setDst`), and a scope's allocation where the C block's allocation
-  binds the same blocks (`ActR.alloc`, from `block_step`).
+  than entering and leaving scopes: setting temporaries (`ActRAt.temps`,
+  `ActRAt.setDst`), and a scope's allocation where the C block's allocation
+  binds the same blocks (`ActRAt.alloc`, from `block_step`).
 * **Entry** (`bindParams_lc`, `bindParams_c`): binding the parameters
   of a lowered function allocates and stores what the C semantics'
   `BindParams` allocates and initialises, when each parameter is bound as

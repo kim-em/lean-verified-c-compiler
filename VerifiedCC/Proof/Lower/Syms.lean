@@ -107,7 +107,14 @@ def sourceRejectionsAt (fl : Bool) (p : Program) : Array Frontend.Slice.Rejectio
 source predicates and `Typed` at the flag (`sourceRejectionsAt`,
 `Typed.checkAt`), and `Scoped`. At `false` it is `sourceCheck`
 (`sourceCheckAt_false`); the pin flip makes `sourceCheck` this at
-`true`. -/
+`true`.
+
+As for `sourceCheck`, a caller must check the frontend's `WellTyped`
+judgement first (`CFrontend.Check.checkWellTyped`), at either flag:
+`TypedAt` does not check all of C's constraints on `switch` (`case` and
+`default` only inside a `switch`, C17 6.8.1p2, among others; docs/TRUST.md,
+*Callers of the AST API check `WellTyped` first*), so an AST violating
+one is accepted here, and by `lowerAt`. -/
 def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
   let rs := sourceRejectionsAt fl p
   if rs.isEmpty then
@@ -119,7 +126,8 @@ theorem sourceCheckAt_false : sourceCheckAt false = sourceCheck := rfl
 
 /-- **The lowering of a unit at the flag** `fl`: the intake's decision at
 the flag (`sourceCheckAt`), then `Lower.unit` at the flag. At `false` it
-is `lower` (`lowerAt_false`). -/
+is `lower` (`lowerAt_false`). Its caller checks `WellTyped` first, as
+`sourceCheckAt`'s does. -/
 def lowerAt (fl : Bool) (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheckAt fl p with
   | .ok () => Lower.unit Target.x86_64_linux p fl

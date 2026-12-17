@@ -1118,11 +1118,14 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   floating, which the returning state's `SInv` gives. At `true`,
   `SettingAt` and `InvAt` still restrict the floats, by predicate:
   - `SettingAt`'s `Progress.Units` asks `Typed`, at `false`. That
-    refuses every floating expression, floating store of an
-    initialisation, and floating parameter or result of a function type.
-    It admits floating objects no expression uses, as in
-    `double g; int f(void) { return 0; }`, which `SettingAt true` (and
-    `lowerAt true`) admits;
+    refuses, in the function bodies, every floating expression and
+    floating store of a runtime initialisation step, and a floating
+    parameter or result of the function type of a definition or of a
+    declaration the unit uses. It admits what it does not check: a
+    floating object no expression uses, with a static initialiser or
+    none (`double g = 1.0; int f(void) { return 0; }`), and a prototype
+    the unit does not use (`double ext(double); int f(void) { return 0; }`).
+    Both pass `Typed` at `false` and lower at `true`;
   - `SettingAt`'s `DefsOKAt` asks `DefOK`, whose `ParamOK` refuses a
     floating parameter of a definition. `Typed` refuses it already;
   - `InvAt`'s `SInv`, by state: at `.stmt` and in the continuations of

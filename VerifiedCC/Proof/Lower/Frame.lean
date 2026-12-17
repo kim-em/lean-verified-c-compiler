@@ -28,9 +28,9 @@ relates them:
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
 The stack relation `StkR` is pointwise. Related stacks have the same
-contracts' verdicts (`StkR.contractOK`), record events alike
-(`StkR.recordEv`), and have a pending call, or an internal caller, on
-top together (`StkR.pending`, `StkR.notPending`, `StkR.notInternal`).
+contracts' verdicts (`StkRAt.contractOK`), record events alike
+(`StkRAt.recordEv`), and have a pending call, or an internal caller, on
+top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 
 Owner: lane A (`Lower.correct`).
 -/

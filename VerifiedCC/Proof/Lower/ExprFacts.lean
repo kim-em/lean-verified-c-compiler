@@ -65,11 +65,14 @@ def ObjsPos (ps : List Program) : Prop :=
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
 its facts, and link. At `true` it still restricts the floats, until
 floats PR 3b-2h3 (`FLOATS.md`): the progress invariant's facts of the
-units (`Progress.Units`) ask `Typed` at `false`, which refuses every
-floating expression, floating store of an initialisation, and floating
-parameter or result of a function type, though not a floating object no
-expression uses (`double g; int f(void) { return 0; }` has the setting
-at `true`); and `DefOK`'s `ParamOK` refuses a floating parameter of a
+units (`Progress.Units`) ask `Typed` at `false`. In the function bodies
+it refuses every floating expression and floating store of a runtime
+initialisation step, and it refuses a floating parameter or result of
+the function type of a definition or of a declaration the unit uses. It
+admits a floating object no expression uses, with a static initialiser
+or none, and a prototype the unit does not use (`double g = 1.0;` and
+`double ext(double);` beside an `int` function both pass it and lower at
+`true`). `DefOK`'s `ParamOK` refuses a floating parameter of a
 definition. `RetsOKAt` holds at either flag (`retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us

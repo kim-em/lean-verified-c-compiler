@@ -19,6 +19,9 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   lowers at the flag, with a floating comparison after
   `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`, the
   intake's blanket refusal of the pragma with floats, `Slice.fenvPragmas`);
+- `lowerAt true` keeps the intake's bounds (`bounds.params`);
+- what `Typed` at `false` admits at the flag (`SettingAt`'s docstring),
+  and `SettingAt true` lowers with `lowerAt true`;
 - `RetsOKAt true` holds (`retsOKAt`);
 - a suspended caller is matched at the flag (`StkRAt`, `FrameRAt`,
   `SuspRAt` at `true`);
@@ -76,6 +79,32 @@ def fenvSrc : String := "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return 
 #guard unitLowersAt fenvSrc = some true
 #guard lowersAt fenvSrc = some (false, false)
 #guard rejectsAt fenvSrc = some #["slice.fenv"]
+
+/-- Whether a source passes `Typed` without the flag and lowers at it. -/
+def typedFalseLowersAt (src : String) : Option (Bool × Bool) :=
+  match parse src with
+  | .ok p => some (Frontend.Typed.checkAt false p, (lowerAt true p).isOk)
+  | .error _ => none
+
+/- What `Typed` at `false` (so `Progress.Units`) does not check: a
+floating object no expression uses, with a static initialiser, and a
+prototype the unit does not use (`SettingAt`'s docstring). -/
+#guard typedFalseLowersAt "double g = 1.0; int f(void) { return 0; }" = some (true, true)
+#guard typedFalseLowersAt "double ext(double); int f(void) { return 0; }" = some (true, true)
+
+/- `lowerAt true` keeps the intake's bounds (`Bounds.check`): seven
+`double` parameters, which `Lower.unit … true` lowers, are refused
+(`bounds.params`). -/
+def sevenSrc : String :=
+  "int f(double a, double b, double c, double d, double e, double g, double h) { return 0; }"
+#guard unitLowersAt sevenSrc = some true
+#guard lowersAt sevenSrc = some (false, false)
+#guard rejectsAt sevenSrc = some #["bounds.params"]
+
+/-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
+`lowerAt true`). -/
+example {ps : List Program} {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
+  h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,
 in an activation of `f` lowered at `true` (`dbl_fn`), against C at the

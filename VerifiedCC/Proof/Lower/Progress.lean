@@ -14,7 +14,7 @@ gone wrong, or C is stuck, or `Lc` has a step.
   behaviour) unless it is an `exit` with no enclosing construct to leave
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
-  `StR.allOK`, for an expression match from `ExprFacts.codeOK`;
+  `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
 * a returning activation steps unless what the environment would be
   given cannot be shared (no `ExposeClosure`); C then has no step either
   (it passes the same value at the related type), so it is stuck;
@@ -132,7 +132,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
-        have hrt := hR.retTyR hA.prog hA.fn
+        have hrt := hR _ _ _ _ _ hA.prog hA.fn
         obtain ⟨s₂, l₂⟩ := s'
         obtain ⟨hs', -⟩ := hst
         dsimp only at hs'
