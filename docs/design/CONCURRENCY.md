@@ -133,7 +133,8 @@ contracts (#149).
   operators on `_Atomic` objects, which are `seq_cst` operations. The
   public `<stdatomic.h>` macros that GCC 11 wraps in a statement
   expression or a compound literal (`atomic_load`, `atomic_store`,
-  `atomic_exchange`, `atomic_compare_exchange_*`, `atomic_init`) stay
+  `atomic_exchange`, `atomic_compare_exchange_*`, `atomic_init`, and
+  `kill_dependency`, a statement expression) stay
   outside the profile while intake refuses those wrappers (`.stmtExpr`,
   `.compoundLit`, `VerifiedCCSpec/Frontend/Slice.lean`); lifting those
   intake refusals is a separate prerequisite, and #228 stays the gate on
@@ -204,7 +205,8 @@ anyway; section 5.3 and 7.2 give the argument.
    defined than C, since some races under consume are not races under
    acquire. GCC's manual says that it implements `__ATOMIC_CONSUME` as
    `__ATOMIC_ACQUIRE`. Dependency tracking (`kill_dependency`, 7.17.3.1)
-   then has no effect, and is not modelled.
+   then has no effect, and is not modelled (the header's
+   `kill_dependency` is refused at intake, 1.1).
 2. **No out-of-thin-air values, and no load buffering.** 7.17.3p13
    constrains atomic stores to values computable by a finite sequence of
    evaluations. NOTE 3 (p14) shows that this still allows the "load
@@ -1009,7 +1011,13 @@ that prefix extended by the **attempted access** (PR C4e): the replay
 records every access the rejected step attempts, and every earlier
 access that step makes irrevocable (a held read it commits, 4.1),
 with its footprint, identity and original clock but no new value, so it certifies no visible side effect for it (5.1.2.4p20), only
-the race pair (p35). **Pair-level
+the race pair (p35). **The C17 race correspondence is over actual
+accesses only**: an attempted access that its own failure prevents (a
+store through a cast to a `const` object, which fails its permission
+check before modifying anything) is a C17 action only where it would
+be valid; the replay keeps its footprint for 3.3's attribution, not as
+a C17 conflicting action, and its undefinedness is its own clause
+(6.7.3p7 for that store). **Pair-level
 claims are over the complete access execution**: the machine's per-byte
 records keep only what its runtime check needs (the existence of a
 violation and 3.3's attribution), so the validation proof works over
@@ -1094,7 +1102,7 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (6.7.3p7), executions in which a
+executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -1430,10 +1438,12 @@ decided; every other section only journals. Each mechanism journals the
 accesses its step makes or attempts, on a live block or a dead one,
 each with its **origin** (`Origin`, 3.2), footprint, clock and **kind**:
 an access, a lifetime end (`Access.kill`, 1.2.10), or the access's **own
-failure** (it does not resolve; it is outside the object, misaligned or
+failure** (it resolves to no block, live or dead; it is outside the object, misaligned or
 not permitted by the block's recorded extent and permissions, live or
 dead; it follows an end that happens before it, 6.2.4p2; it reaches a
-narrowing verdict, 1.4; its operation is undefined). Then:
+narrowing verdict, 1.4; its operation is undefined). An access to a
+block whose end is unordered with it is not an own failure: it is
+journalled against that end, and the pair below decides. Then:
 - a **pair** is an access of the step and another thread's record that
   conflict (one writes or is a lifetime end) and are not ordered by
   happens-before, at least one non-atomic unless one is a lifetime end:
@@ -1442,9 +1452,12 @@ narrowing verdict, 1.4; its operation is undefined). Then:
   `prog` and the environment's when either has origin `env`, whichever
   comes second;
 - an **own failure** is charged to its access's or operation's origin,
-  except that one **computed from a value** a raced read returned is
-  not independent of that race, whose charge decides (`g += 1` after an
-  unordered foreign write of `INT_MAX` is `envWrong`);
+  except that one that **depends on a value** a raced read returned (it
+  would not occur for some other value that read could return) is not
+  independent of that race, whose charge decides (`g += 1` after an
+  unordered foreign write of `INT_MAX` is `envWrong`); one that occurs
+  whatever the raced value is independent (`g /= zero` with `zero`
+  already 0 is `wrong`);
 - the step goes `wrong` if any of its pairs or failures is the
   program's (an independent violation of the program is not excused by
   the environment's), otherwise `envWrong` if any is the environment's.
@@ -1453,10 +1466,11 @@ The verdict is **per step**: the machine collects every pair and failure
 of every access the one indivisible step makes (a `memcpy`'s reads and
 writes, a list's operations) before it chooses. Races do not stop the
 checks (5.1.2.4p35, 7.1.4p5); only a failure that prevents a later
-access (an operand that does not resolve, an undefined evaluation) stops
+access (an operand that resolves to no block, an undefined evaluation) stops
 the step, and the accesses after it are not made. A separately
-scheduled phase (a pending write, a later event) is its own step, so a
-prefix that stops before it does not count it.
+scheduled phase (a pending write, a later event, an inline
+compare-exchange's phases, 4.1) is its own step, so a prefix that stops
+before it does not count it.
 2.6 says which environment accesses have which origin. The
 interleaving is free: any thread that can step may step. There is no
 fairness assumption, and **no eventual visibility either**: 7.17.3p16
@@ -1495,7 +1509,9 @@ from identities in the current order.
   the write". The new view is the new entry. This gives write-write
   coherence (p25, and p7: a store that happens before it is at or before
   the view) and read-write coherence (p29: a read that happens before it
-  read an entry at or before the view). Insertion before entries that
+  read an entry at or before the view; p29's B is a modification, as
+  p30 names the rule read-write coherence, and two reads are p27's).
+  Insertion before entries that
   other threads have stored but nobody else has read is allowed, as
   x86-TSO needs (5.3).
 - **An RMW** reads an entry `e` at or after `view ℓ` that no RMW has read
@@ -1908,8 +1924,9 @@ wrapper journals the attempted write from the saved block, offset and
 width, with its origin (3.3's attribution rule). The step's reads stay where
 they happened: `g++` loads `g`
 for the expression's value before the store is deferred (`Red.incDec`).
-So an unordered peer write of `g` made after the read goes `wrong` at
-that write, and one made before the read goes `wrong` at the read, even
+So an unordered write of `g` by a peer unit made after the read goes `wrong` at
+that write, and one made before the read goes `wrong` at the read (a
+foreign peer's gives `envWrong`, by 3.3's attribution rule), even
 if the compound's store never executes. And `g += join_worker()`, where
 the worker writes `g` and the early read is dropped before the join, has
 no race. In `g; g += join_worker(y * 2)`, the worker's unordered write
@@ -2054,10 +2071,13 @@ One requirement is new:
   outside the object, misaligned or not writable while it was live is
   its own failure, which a foreign end does not mask. **The accesses
   that precede the failure are still made and journalled first**, in
-  4.1's order: an inline compare-exchange reads `*expected` before its
-  `lock cmpxchg`, so a foreign thread's unordered write of `*expected`
-  is a pair of the step even when the atomic operand then fails (that
-  failure is the program's own, so the step is `wrong`). (ii) *Value-dependent* undefined behaviour:
+  4.1's order, and a separately scheduled phase is its own step: an
+  inline compare-exchange reads `*expected` in its expected-read phase,
+  so a foreign thread's unordered write of `*expected` makes that step
+  `envWrong` and the comparison, where a read-only atomic operand would
+  fail, never runs. Within one step both are collected: a `libatomic`
+  compare-exchange (one step, 5.2) with that race and a read-only
+  operand is `wrong`, the operand failure being the program's own. (ii) *Value-dependent* undefined behaviour:
   an overflow in the update of an RMW, entry bytes that do not decode at
   the access's type (an invalid representation), and **a
   compare-exchange's write-back to `*expected` when that object is not
@@ -2082,10 +2102,12 @@ One requirement is new:
   (R3), **race-checks the accesses that precede the failure first**, in
   the order 4.1 gives them (on the inline compare-exchange path the
   ordinary read of `*expected`, then the atomic read), each journalled
-  with its footprint and origin (3.3's attribution rule), and only then goes to `wrong` when the operation is undefined
-  for that entry. Since undefined behaviour of one execution is enough
-  (4p2), the source goes `wrong` if any eligible entry makes the
-  operation undefined. This goes to the coordinator for the `atomics`
+  with its footprint and origin, and only then journals the operation's
+  undefined behaviour for that entry as a value-dependent own failure,
+  which 3.3's attribution rule charges (an entry an unordered foreign
+  write supplied, `INT_MIN` for a `/= -1`, gives `envWrong`). Since
+  undefined behaviour of one execution is enough (4p2), the source takes
+  that verdict if any eligible entry makes the operation undefined. This goes to the coordinator for the `atomics`
   PR.
 - **R13. `_Atomic` aggregates reach the helper contracts.** On the
   `atomics` branch the sequential layer refuses atomic objects that are
@@ -2417,8 +2439,11 @@ SDM 11.2.2).
     every object access a helper makes is on a naturally aligned object
     of 1, 2, 4 or 8 bytes; for a call through an
     environment-supplied pointer that is an execution premise (`docs/TRUST.md`).
-    Lock-free queries and fences access no object and take neither
-    condition, only the one-step premise.
+    The width and alignment are the **atomic object's** only: the
+    caller's buffers (`*val`, `*ret`, `*out`, `*expected`) are copied by
+    ordinary accesses under their own requirements. Lock-free queries and
+    fences access no object and take neither condition, only the one-step
+    premise.
     Such an object takes the **word path**, which C5's
     validation checks. **The sized
     symbols act on their full width `N`**, except
@@ -2654,8 +2679,11 @@ replacement `DataMem`); the lifting's `Out` interpreter
 (`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
 is stated over the `Out` outcomes, successful and failing, with
 `nonmem_*` terminal; the conclusions about final memory are for the
-successful ones, and a failing one identifies its failing attempt by the
-hook or address it stopped at, distinct from the completed accesses.
+successful ones; a failing one caused by a memory access identifies its
+failing attempt by the hook or address it stopped at, distinct from the
+completed accesses, and a non-memory fault (`OutA.divide` for an `idiv`
+on `INT_MIN / -1`, and the like) keeps its fault kind and the accesses
+before it, with no failing attempt.
 Kraken's memory is partial, and `MachineData.store` probes its
 destination with `Mem.loadInt` after issuing `require_write_access`, so
 the outcome depends on which bytes are mapped, in the written spans too.
@@ -2815,8 +2843,8 @@ proof matches such a fault to the source's undefined behaviour **at the
 sample**, with the verdict 3.3's attribution rule gives there: when
 the loop's `mov` read the value, that entry was the
 latest the RMW could read (an RMW reads the entry just before its own,
-3.4), so the source can take the RMW's value-dependent `wrong` step
-there (R12), and everything the target does after that point, the fault
+3.4), so the source can take the RMW's value-dependent undefined step
+there (R12), `wrong` or `envWrong` as that rule charges it, and everything the target does after that point, the fault
 included, is allowed. **Every failed `cmpxchg` is a sample point too**:
 it returns the latest value, which is the next candidate's input, and at
 that point that entry is the one an RMW would read, so a fault computing
@@ -2878,9 +2906,12 @@ simulation proof, not of a particular pass:
   races (5.1.2.4 NOTE 20, p38), but the footprint obligation counts the read,
   so a speculative read must be covered by a source access in the same
   region (7.2), except the samples of an RMW retry loop (7.1), which
-  carry their own obligation there: the source RMW is enabled with the
-  permissions the sample needs, its faults match the source's (R12),
-  and no source access is committed before the success; a read whose result is dead gets no exemption, and a
+  carry their own obligation there: the sample needs only the read
+  permission the source RMW's read needs, the write permission is
+  checked at the locked attempt (1.2.7), a prefix that stops after the
+  sample and before that attempt matches a source stopped before the
+  RMW, its faults match the source's (R12), and no source access is
+  committed before the success; a read whose result is dead gets no exemption, and a
   pass that would introduce one on a path with no source access must
   remove it instead.
 - **Atomic operations are never removed, merged or reordered** with each
