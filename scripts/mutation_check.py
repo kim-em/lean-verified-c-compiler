@@ -7900,7 +7900,7 @@ MUTATIONS += [
     dict(id="se-alloc-ub",
          what="Step.stmtExprUB: undefined only when no object at all can be placed",
          file=C_STEP,
-         hunks=[("(¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.expr e c k a stk m) none .wrong", "(¬ ∃ a' m' bs, AllocLocals L a m [] a' m' bs) → Step (.expr e c k a stk m) none .wrong")],
+         hunks=[("(¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong", "(¬ ∃ a' m' bs, AllocLocals L a m [] a' m' bs) → e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong")],
          test=(C_TESTS_CL, "stmt_expr_alloc_ub")),
     dict(id="se-end-objects",
          what="Step.stmtExprEnd: the statement expression's objects are forgotten, never ended",
