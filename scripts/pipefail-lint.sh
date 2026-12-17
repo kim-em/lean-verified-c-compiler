@@ -793,7 +793,11 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # A function defined in a frame that reads a pipe: its body would
       # end the frame (Codex round 28 on PR #206).
       if (INW[k] && (inpiped(k) || inpipedframe(k))) nested("a function definition")
-      if (INW[k]) { use(W[k] ~ /=$/ ? "an array assignment" : (two == "()" ? "NAME() (a function)" : "a ( inside a word")); pushcode("par", 0); i++; continue }     # an array or the () of a function
+      # NAME() starts a function: the name is no command word, and the
+      # body that follows ({ ...; }) is a command of its own (Codex
+      # rounds 28 to 30 on PR #206).
+      if (INW[k] && !QW[k] && NW[k] == 0 && two == "()" && W[k] ~ /^[A-Za-z_][A-Za-z0-9_-]*$/) { use("NAME() (a function)"); endword(); NW[k] = 0; CL[k] = 0; i += 2; continue }
+      if (INW[k]) { use(W[k] ~ /=$/ ? "an array assignment" : "a ( inside a word"); pushcode("par", 0); i++; continue }     # an array
       # (`f ()` anywhere: the coordinator on PR #206.)
       # (`f ( )` too: Codex round 30 on PR #206.)
       if (NW[k] > 0) { outside("a ( after a word, as in NAME () or NAME ( ) (write NAME())"); endword(); pushcode("par", 0); i++; continue }

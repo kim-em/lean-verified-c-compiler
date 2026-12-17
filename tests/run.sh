@@ -2353,6 +2353,10 @@ if plt=$(mktemp -d); then
   printf 'echo `printf x`\n' > "$plt/btick.sh"
   for f in pipeamp.sh time.sh ansiq.sh outsub.sh ansinul.sh grepsubst.sh arithsub.sh envval.sh envassign.sh cmdsplit.sh fnspace2.sh until.sh subpipe.sh subpipe2.sh btick.sh; do outside_cannot "$f"; done
   printf 'printf x | { [[ a == a ]] && cat; }\n' > "$plt/dbgroup.sh"
+  # A function's body is a command of its own (Codex round 30 on PR #206).
+  printf 'f() { (cd /tmp && true) 2>/dev/null; }\ng() { seq 100000 | grep -q 1; }\n' > "$plt/fnbody.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/fnbody.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "fnbody.sh:2 " ] && pass "#104: the lint reads a function body as commands" || fail "#104: the lint reports '$got' for fnbody.sh"
   "$root/scripts/pipefail-lint.sh" "$plt/dbgroup.sh" < /dev/null > /dev/null 2>&1 && pass "#104: [[ ]] in a piped group is in the subset" || fail "#104: dbgroup.sh refused"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \

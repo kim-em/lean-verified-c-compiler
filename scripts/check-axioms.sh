@@ -47,6 +47,13 @@ if odd:
 if out(mine[0]) != sys.argv[2] or outs.count(sys.argv[2]) != 1:
     print(f"another executable of {sys.argv[1]} writes the binary {sys.argv[2]}, or it writes another", file=sys.stderr)
     sys.exit(1)
+# The audit builds and loads the root module by name (`lake build +M`),
+# which Lake resolves through the last executable declaring it:
+# a root another target declares too is refused (Codex round 30 on PR #206).
+root = mine[0]["root"]
+if any(e is not mine[0] and e.get("root") == root for e in exes):
+    print(f"another executable of {sys.argv[1]} has the root {root!r} too, so the audited module may be another; not supported", file=sys.stderr)
+    sys.exit(1)
 print(mine[0]["root"])' "$lakefile" "$1"
 }
 # read_compiler FILE: the compiler file's options for
@@ -457,6 +464,11 @@ selftest_list "an executable the lakefile does not have is refused" reject 'give
 cp "$lakefile" "$scratch/lake/lakefile.orig"
 printf '[[lean_exe]]\nname = "probe-twin"\nexeName = "probe-main"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
 selftest_list "a second executable writing the same binary is refused" reject 'another executable .* writes the binary probe-main' "$ok" "$pc"
+cp "$scratch/lake/lakefile.orig" "$lakefile"
+# A second executable with the same root, which `lake build +M` may
+# resolve instead (Codex round 30 on PR #206).
+printf '[[lean_exe]]\nname = "probe-sameroot"\nroot = "AxiomProbeExe.Main"\nsrcDir = "other"\n' >> "$lakefile"
+selftest_list "a second executable with the same root is refused" reject 'has the root .AxiomProbeExe.Main. too' "$ok" "$pc"
 cp "$scratch/lake/lakefile.orig" "$lakefile"
 # Also by Lake's default name: `probe.main` writes probe-main.
 printf '[[lean_exe]]\nname = "probe.main"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
