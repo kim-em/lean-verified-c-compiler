@@ -694,8 +694,12 @@ image as one.
 
 * **The image** is an `ET_DYN` file without `DF_1_PIE` and without
   `PT_INTERP`, which `ld.so` maps at a bias of its choosing, as a
-  `DT_NEEDED` dependency or through `dlopen`. `DT_SONAME` is optional,
-  and `e_entry` is not read.
+  `DT_NEEDED` dependency or through `dlopen`. `e_entry` is not read.
+  `DT_SONAME` is optional. The reader's `Elf.File.dynamicErrors`
+  refuses tags outside `knownTags` today, so the shared-object rules add
+  `DT_SONAME`, with its offset checked to name a NUL-terminated string
+  in `DT_STRTAB` (within `DT_STRSZ`), and a fixture links with
+  `-Wl,-soname,libfoo.so.1`.
 * **The bias** is handled as for a PIE (sections 3 to 5), with the
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
   and encoding lemmas. The transfer itself does not carry over
@@ -706,6 +710,21 @@ image as one.
   page-aligned bias, the relative layout kept) come from `ld.so`'s
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
+  Page alignment is weaker than `PieTransfer.dvd_bias`'s premise (the
+  bias a multiple of `Elf.File.loadAlign`), and glibc 2.34 guarantees no
+  more than a page for a shared object. The check therefore refuses a
+  shared object any of whose sections is aligned to more than a page
+  (4096 bytes), so that page alignment suffices; a fixture with an
+  over-aligned object (`_Alignas(8192)`) is refused.
+* **The environment's return label.** The check of an executable takes
+  the environment's return label from the file (`CheckImage.envRetFor`:
+  `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
+  in the file). A shared object has neither. The library profile takes
+  no return label from the file: the model's sentinel is a fixed
+  address outside every piece and every `PT_LOAD` of the image (the
+  caller's code is the environment's), and `modelWith`'s requirement
+  of the label is lifted for that profile. A plain `gcc -shared` link,
+  with no custom entry or return label, is among the fixtures.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
   already start with the environment in control (`ImageStart`,
@@ -723,6 +742,22 @@ image as one.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
+* **Initialiser and finaliser targets.** GNU ld's `-init` and `-fini`
+  can name one of our functions, which need not be in `.dynsym` (a
+  version script can make it local), so the export check does not cover
+  it. The check refuses any `DT_INIT`, `DT_FINI`, `DT_INIT_ARRAY`,
+  `DT_FINI_ARRAY` or `DT_PREINIT_ARRAY` entry that points into our
+  pieces; a fixture links with `-Wl,-init,f`.
+* **No call into our units before relocation ends.** While `ld.so`
+  relocates the library, it may run a dependency's IFUNC resolver to
+  fill one of our import slots, even when the library itself has no
+  IFUNC symbol. A resolver that called one of our exports then would
+  run before the modelled start, against relocations not yet complete.
+  The guarantee therefore assumes, as a premise in docs/TRUST.md
+  (*External contracts*), that the environment makes no call into our
+  units until `ld.so` has relocated the library and applied its
+  `PT_GNU_RELRO` protection. The initialiser rule above covers only the
+  phase after that.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -749,9 +784,17 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
 * **D1. Our own global functions bind locally.** A call from our units
   to one of our own functions reaches our definition, whatever other
   module defines the same name. This is done in two parts:
-  * *In the defining unit*, the compiler emits `.set f.localalias,f`
-    for each exported function and calls the alias, as GCC does under
-    `-fno-semantic-interposition`.
+  * *In the defining unit*, the compiler emits a local alias for each
+    exported function and calls the alias, as GCC does under
+    `-fno-semantic-interposition` (`.set f.localalias,f`). The alias
+    is named in the compiler's reserved `.Lv` namespace, not
+    `f.localalias`. That literal name could collide with an
+    internal-linkage label (`Open.localLabel` makes `f.localalias` of a
+    C identifier `localalias` in a unit tagged `f`), and `Main.Reserved`
+    protects it only when a unit has tag `f`. `.Lv` is reserved for
+    every unit (`Main.Reserved`), and no C identifier or unit tag spells
+    it. A test pairs an alias with an internal-linkage `localalias`
+    function.
   * *Across units*, a caller compiled apart cannot name another
     object's local alias: GCC 11 still emits `call f@PLT` there, under
     `-fno-semantic-interposition` too, and a call of the other object's
@@ -769,9 +812,26 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   the same name: the library's calls must reach the library's
   definition, and the executable's calls its own.
   
-  Another module's definition of one of our names wins `ld.so`'s lookup
-  for every reference to the name outside the library: D1 fixes the
-  library's own calls, not other modules' callers. C17 gives an
+  D1 fixes the references within the library. Resolution outside it is
+  the caller's ordinary ELF lookup, with its scope and version rules:
+  another module's definition of one of our names may win it (an
+  executable's definition, `LD_PRELOAD`), and `dlsym` on the library's
+  own handle still finds the library's export.
+  
+  **Not interposable, unlike GCC's default.** The library's own calls
+  to functions it defines are not interposable. Neither `LD_PRELOAD`
+  nor an executable's definition of the same name redirects them. This
+  differs from GCC's default `-fPIC`, where such calls go through the
+  PLT and can be interposed. The shared-library documentation
+  (docs/DRIVER.md, PR 6) and the D4 statement draft (PR 5) say so
+  explicitly.
+  
+  **Data stay interposable.** `-Bsymbolic-functions` binds functions
+  only. In the first slice, the library exports no objects (D2) and
+  imports none (D3), so no data symbol of the library can be
+  interposed. When the GOT slice adds them, they are reached through
+  the GOT as GCC does, so they stay interposable and an executable's
+  copy relocation of a library object remains the object. C17 gives an
   identifier with external linkage at most one external definition in a
   program (6.9p5); a `static` function, with internal linkage, is no
   such identifier. Binding our external names locally is therefore the
@@ -811,7 +871,9 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   Those premises, the start predicate of the ruling, are generalised so
   that one statement covers both, since the proofs factor through
   `Open.lts`. The generalised statement text goes to Kim's review
-  before any code.
+  before any code. The draft says that the library's own calls to
+  functions it defines are not interposable (D1), unlike GCC's default
+  `-fPIC`.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8's required
   follow-up): a library's GOT and `.dynamic` lie in it. `Linked` carries
   the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. The
@@ -842,7 +904,11 @@ Each PR is reported before it starts.
    own function symbols in `.dynsym`, but still refuses our exported
    objects (D2). Each `.dynsym` symbol defined in our pieces must be an
    entry: a function of `Open.entriesOf` with external linkage, under
-   its own name, at its checked address. Any other dynamic symbol there
+   its own name, at its checked address. It must also be a section-backed
+   `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
+   load bias to it as to the entry. An `SHN_ABS` symbol, whose value
+   glibc does not rebase, is refused even if its value equals the
+   entry's link-time address, and a negative fixture covers it. Any other dynamic symbol there
    is refused: another name at an entry's address (a dynamic alias,
    which the duplicate-name check of `Elf.File.rawSymbols` does not
    catch), or an object. The library statement takes its exports from
@@ -862,8 +928,10 @@ Each PR is reported before it starts.
    It comes with `tests/link-image.sh` fixtures and one mutant per new
    rule.
 5. The library statement (D4), through Kim's review.
-6. The driver: `-fpic` and `-fPIC` give `__pic__` and `__PIC__` without
-   `__PIE__`, and a `-shared` link (with `-Wl,-z,now` and
+6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
+   1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
+   undefined. A driver fixture tells the two PIC levels apart, and both
+   from PIE. A `-shared` link (with `-Wl,-z,now` and
    `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
    two-unit test lands here.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
