@@ -327,13 +327,27 @@ else fail "compiled a/io.c and b/io.c must pass and exit 7: $(head -3 "$out/err"
 # *Dynamically linked executables*). Lazy binding is refused; with -z now
 # a gcc link against libc.so.6 passes, with the PLT entries as the
 # library's functions and the library's objects copied into the image.
-printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie "$out/dyn.c" -o "$out/dyn" \
-  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie "$out/dyn.c" -o "$out/dyn-pie" \
+printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn" \
+  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn-pie" \
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
-reject "a PIE" "e_type (ET_EXEC = 2)" "$cc" --check-image="$out/dyn-pie" --loader-only
+reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
+if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
+  pass "a PIE (-z now): the loader's view"
+else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
+# A version whose name hashes to 0 (#169's fourteenth review): GNU ld
+# emits vd_hash 0 for bpekHsoyMkJZkFp, glibc runs the executable, and
+# the reader accepts it (glibc looks that version's symbols up
+# unversioned, which only the PIE bias relocations take into account).
+printf 'int foo = 3;\nint main(void) { return foo - 3; }\n' > "$out/zh.c"
+printf 'bpekHsoyMkJZkFp { global: foo; };\n' > "$out/zh.map"
+if gcc -no-pie -Wl,-z,now,--version-script="$out/zh.map",-E "$out/zh.c" -o "$out/zh" \
+  && LC_ALL=C readelf -V "$out/zh" > "$out/zh.V" 2>&1 && grep -q 'Name: bpekHsoyMkJZkFp' "$out/zh.V" \
+  && "$out/zh" && "$cc" --check-image="$out/zh" --loader-only 2>"$out/err"; then
+  pass "a -z now executable with a version of hash 0 (vd_hash 0): runs, and the loader's view passes"
+else fail "the zero-hash version executable must run and its loader view pass: $(head -3 "$out/err")"; fi
 # PR 21's seventh review: the hash and version tags name their tables,
 # walkable inside them (both hash styles pass), and PT_PHDR is the
 # program-header table where the first loadable segment maps it.
@@ -372,9 +386,13 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
   || fail "link the dynamically linked units"
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
-# Ends by exiting, not by a signal (dynMain's status is a byte of a pointer).
+# Ends by exiting, not by a signal.
 runs() { python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([sys.argv[1]]).returncode < 0)' "$1"; }
-if checkd "$out/dynm" 2>"$out/err" && runs "$out/dynm"; then
+# dynMain returns labs(-5) after reading through environ (a startup and
+# PLT smoke test; opt.c checks a copy's initial value).
+dyn_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
+dynruns() { "$1" 2>"$out/run.err"; echo $? > "$out/run.rc"; dyn_ok; }
+if checkd "$out/dynm" 2>"$out/err" && dynruns "$out/dynm"; then
   pass "a unit calling libc.so.6's labs and reading its environ (gcc -no-pie -z now) passes (and runs)"
 else fail "the dynamically linked dynMain must pass and run: $(head -5 "$out/err")"; fi
 if checkd "$out/dynm-ibt" 2>"$out/err"; then pass "the same with IBT PLT entries (.plt.sec) passes"
@@ -396,13 +414,13 @@ corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
     checkd "$out/dynm-slot"
 corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
   && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
-corrupt_from dynm dynm-code code main 1 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
+corrupt_from dynm dynm-code code main 12 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
 corrupt_from dynm dynm-interp secbyte .interp 1 \
   && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
 # PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
 # the bytes the reader decodes.
 corrupt_from dynm dynm-relacount dynadd 0x6ffffff9 1 \
-  && reject "a nonzero DT_RELACOUNT" "DT_RELACOUNT is not 0" checkd "$out/dynm-relacount"
+  && reject "a nonzero DT_RELACOUNT in a non-PIE" "(or is not 0 in a non-PIE)" checkd "$out/dynm-relacount"
 # PR 21's ninth review: a zero-length DT_RELA at the end of DT_JMPREL,
 # which glibc merges into an empty range (the PLT's relocations never
 # applied); gcc's own layout (.rela.dyn, then .rela.plt, adjacent) passes
@@ -432,6 +450,291 @@ corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
   && { if "$cc" --check-image="$out/dyndemo-relro-part" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
          pass "PT_GNU_RELRO ending inside our .data's page (a trailing partial page) passes"
        else fail "PT_GNU_RELRO's trailing partial page must pass: $(head -3 "$out/err")"; fi; }
+# Milestone 6: position-independent executables (docs/design/CODE-MODELS.md).
+# lean-cc's objects linked by gcc as PIEs pass the check and run, also
+# without address-space randomisation and twice with it (two biases);
+# each corruption of what the loader relies on is refused for its reason.
+fxa="$root/tests/fixtures/addr-data"
+# opt.c reads glibc's initial optind (1), directly and through p, so the
+# copy relocation must have initialized the copy (#169's eighth review),
+# then sees its own write through p (status 5). q is one past optind
+# (C17 6.5.6p8), a relocation of optind with addend 4, stepped back
+# before it is read (#169's thirteenth review).
+cat > "$out/opt.c" <<'C'
+extern int optind;
+int *p = &optind;
+int *q = &optind + 1;
+int main(void) {
+  if (optind != 1) return 9;
+  if (*p != 1) return 8;
+  if (*(q - 1) != 1) return 7;
+  optind = 5;
+  if (*(q - 1) != 5) return 6;
+  return *p;
+}
+C
+# mix.c (#169's fifteenth review): an array of the copied optind's
+# addresses before one of its own object's, so that GNU ld's relative
+# relocations (own) come first in .rela.dyn but their fields lie after
+# the symbolic ones (optind's): the reader sorts the fields by address.
+# main reads optind directly too, so that the image copies it.
+cat > "$out/mix.c" <<'C'
+extern int optind;
+int x = 7;
+int *lib[4] = { &optind, &optind, &optind, &optind };
+int *own[4] = { &x, &x, &x, &x };
+int main(void) {
+  if (optind != 1) return 9;
+  if (*lib[3] != 1) return 8;
+  if (*own[3] != 7) return 7;
+  return 5;
+}
+C
+cat > "$out/optonly.c" <<'C'
+extern int optind;
+int *p = &optind;
+int main(void) { return *p; }
+C
+cat > "$out/envw.c" <<'C'
+extern char **environ;
+char ***pe = &environ;
+int main(void) { return *pe == environ ? 3 : 4; }
+C
+cat > "$out/sp.c" <<'C'
+int x = 5;
+int *p = &x;
+int main(void) { return *p; }
+C
+printf '\t.text\n\t.globl f\nf:\tmovabs $x, %%rax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$out/movabs.s"
+pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
+"$cc" -c "$fxa/a.c" -o "$out/ad-a.o" && "$cc" -c "$fxa/b.c" -o "$out/ad-b.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie" \
+  && pie -Wl,-z,ibtplt "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-ibt" \
+  && pie -Wl,-z,max-page-size=0x200000 "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-2m" \
+  && gcc -pie -Wl,-z,now "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-norel" \
+  && pie "$out/dynMain.o" -o "$out/dynm-pie" \
+  && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie -Wl,--hash-style=gnu "$out/opt.o" -o "$out/optpie" \
+  && pie -Wl,--hash-style=sysv "$out/opt.o" -o "$out/optpie-sysv" \
+  && "$cc" -c "$out/mix.c" -o "$out/mix.o" && pie "$out/mix.o" -o "$out/mixpie" \
+  && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
+  && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
+  && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
+  && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
+  && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
+  || fail "link the PIEs"
+checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
+# Runs with addr-data's output and status (36), under the given launcher.
+runad() { "${@:2}" "$1" > "$out/run.out"; [ $? -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
+# Runs a PIE once under the given launcher with the loader's auxiliary
+# vector shown (LD_SHOW_AUXV): the program's own output goes to run.out,
+# its standard error to run.err, its status to run.rc (negative for a
+# signal), and the last AT_ENTRY (the program's entry point plus the
+# bias, after a launcher's own) to run.entry.
+biasrun() {
+  python3 -I -c 'import os, subprocess, sys
+with open(sys.argv[1], "wb") as o, open(sys.argv[2], "wb") as e:
+    print(subprocess.run(sys.argv[3:], stdout=o, stderr=e, env=dict(os.environ, LD_SHOW_AUXV="1")).returncode)' \
+    "$out/run.raw" "$out/run.err" "${@:2}" "$1" > "$out/run.rc"
+  awk '!/^AT_/' "$out/run.raw" > "$out/run.out"
+  awk '/^AT_ENTRY:/ { e = $2 } END { print e }' "$out/run.raw" > "$out/run.entry"
+}
+# Each run must leave standard error empty: under -z now, a symbol the
+# loader cannot bind stops it before main with a message there (and
+# status 127), so an empty run.err shows that the loader got to main.
+ad_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
+opt_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
+# dyn_ok (above) checks dynMain's runs.
+# Runs a PIE twice with randomisation, where each run must satisfy OK and,
+# with ASLR on, the two biases must differ. Where the host allows turning
+# randomisation off (setarch -R: a container's seccomp profile may refuse
+# the personality call), it also runs once at the fixed base.
+pie_runs() {
+  local name=$1 prog=$2 ok=$3 e1 e2 e3 e4
+  biasrun "$prog" && $ok || { fail "$name: the first run"; return; }
+  e1=$(cat "$out/run.entry")
+  biasrun "$prog" && $ok || { fail "$name: the second run"; return; }
+  e2=$(cat "$out/run.entry")
+  # Each run records its entry (#169's fourth review): a hex AT_ENTRY.
+  case "$e1" in 0x[0-9a-f]*) ;; *) fail "$name: the first run recorded no AT_ENTRY ('$e1')"; return ;; esac
+  case "$e2" in 0x[0-9a-f]*) ;; *) fail "$name: the second run recorded no AT_ENTRY ('$e2')"; return ;; esac
+  # Randomized unless the sysctl is 0 or this shell inherited
+  # ADDR_NO_RANDOMIZE (0x0040000, `setarch -R`; #169's sixth review).
+  local pers
+  pers=$(cat /proc/self/personality 2>/dev/null) || pers=0
+  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && (( (0x$pers & 0x0040000) == 0 )); then
+    # Two random bases may coincide: up to three more runs, each checked,
+    # for a second bias (#169's fifteenth review).
+    local k
+    for k in 1 2 3; do
+      [ "$e1" != "$e2" ] && break
+      biasrun "$prog" && $ok || { fail "$name: a further run"; return; }
+      e2=$(cat "$out/run.entry")
+      case "$e2" in 0x[0-9a-f]*) ;; *) fail "$name: a further run recorded no AT_ENTRY ('$e2')"; return ;; esac
+    done
+    [ "$e1" != "$e2" ] || { fail "$name: five random runs at one bias (AT_ENTRY $e1)"; return; }
+  fi
+  # Two random biases are claimed only when the entries differ (#169's
+  # twelfth review).
+  local runs="at two random biases (AT_ENTRY $e1, $e2)"
+  [ "$e1" == "$e2" ] && runs="twice with randomisation off here (AT_ENTRY $e1 both times)"
+  if setarch "$(uname -m)" -R true 2>/dev/null; then
+    # Twice at the fixed base: both runs at one bias.
+    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the first run at the fixed base"; return; }
+    e3=$(cat "$out/run.entry")
+    case "$e3" in 0x[0-9a-f]*) ;; *) fail "$name: the run at the fixed base recorded no AT_ENTRY ('$e3')"; return ;; esac
+    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the second run at the fixed base"; return; }
+    e4=$(cat "$out/run.entry")
+    [ "$e3" == "$e4" ] || { fail "$name: two runs at the fixed base at different biases ($e3, $e4)"; return; }
+    pass "$name runs $runs and twice at the fixed base ($e3)"
+  else pass "$name runs $runs (setarch -R is not allowed here)"; fi
+}
+if checka "$out/adpie" 2>"$out/err"; then pass "addr-data's units as a PIE pass"
+else fail "addr-data's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "addr-data's PIE (relative relocations)" "$out/adpie" ad_ok
+# Segments aligned to 2 MiB (#169's seventh review): the check passes,
+# and at each run the kernel's bias (AT_ENTRY - e_entry) is a multiple
+# of the alignment, as BiasOk (rule 3) assumes.
+LC_ALL=C readelf -lW "$out/adpie-2m" > "$out/2m.l" 2>&1; LC_ALL=C readelf -hW "$out/adpie-2m" > "$out/2m.h" 2>&1
+e2m=$(awk '/Entry point address:/ { print $4 }' "$out/2m.h")
+if ! awk '/^ *LOAD/ { n++; if ($NF != "0x200000") bad = 1 } END { exit !(n > 0 && !bad) }' "$out/2m.l"; then
+  fail "addr-data's PIE with -z max-page-size=0x200000 must align every PT_LOAD to 2 MiB"
+elif ! checka "$out/adpie-2m" 2>"$out/err"; then fail "addr-data's 2 MiB-aligned PIE must pass: $(head -5 "$out/err")"
+else
+  why=  # a failed run or a wrong bias, reported apart (#169's sixteenth review)
+  for run in 1 2; do
+    biasrun "$out/adpie-2m" && ad_ok || { why="run $run failed"; break; }
+    e=$(cat "$out/run.entry")
+    case "$e" in 0x[0-9a-f]*) ;; *) why="run $run's entry ($e) is not an address"; break ;; esac
+    (( (e - e2m) % 0x200000 == 0 && e > e2m )) || { why="run $run's bias ($e - $e2m) is not a positive multiple of 2 MiB"; break; }
+  done
+  if [ -z "$why" ]; then pass "addr-data's 2 MiB-aligned PIE passes and runs at biases that are multiples of 2 MiB"
+  else fail "addr-data's 2 MiB-aligned PIE: $why"; fi
+fi
+if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
+else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
+# Without --emit-relocs (#169's third review): no retained relocations,
+# so the check reads our address words from the bytes and the relative
+# relocations alone; it passes silently and runs, and a changed addend
+# is still refused.
+LC_ALL=C readelf -S "$out/adpie-norel" > "$out/norel.S" 2>&1 || fail "readelf -S of addr-data's PIE without --emit-relocs"
+if grep -q '\.rela\.\(text\|data\)' "$out/norel.S"; then
+  fail "addr-data's PIE without --emit-relocs must keep no static relocations"
+elif checka "$out/adpie-norel" > "$out/norel.out" 2>"$out/err" && [ ! -s "$out/norel.out" ] && runad "$out/adpie-norel"; then
+  pass "addr-data's PIE without --emit-relocs passes (no output) and runs"
+else fail "addr-data's PIE without --emit-relocs must pass silently and run: $(head -5 "$out/err")"; fi
+corrupt_from adpie-norel adpie-norel-addend reladdat .rela.dyn cursor 4 \
+  && reject "PIE without --emit-relocs: a relative relocation's addend changed" "a bias relocation at 0x" checka "$out/adpie-norel-addend"
+# A 4 GiB .bss of ours (#169's fourth review): the check indexes our
+# pieces with a few entries each, whatever their size, so it passes in
+# seconds, and the PIE runs (big[2^32-1] + *p = 6).
+cat > "$out/big.c" <<'C'
+char big[4294967296];
+int x = 5;
+int *p = &x;
+int main(void) { big[4294967295] = 1; return *p + big[4294967295]; }
+C
+if "$cc" -c "$out/big.c" -o "$out/big.o" && pie "$out/big.o" -o "$out/bigpie" \
+   && timeout 60 "$cc" --check-image="$out/bigpie" --c-unit="$out/big.c" 2>"$out/err"; then
+  "$out/bigpie"; rc=$?
+  if [ "$rc" -eq 6 ]; then pass "a PIE with a 4 GiB .bss of ours passes the check (within 60 s) and runs"
+  else fail "the PIE with a 4 GiB .bss must run with status 6, not $rc"; fi
+else fail "a PIE with a 4 GiB .bss of ours must pass the check within 60 s: $(head -3 "$out/err")"; fi
+if checkd "$out/dynm-pie" 2>"$out/err"; then pass "dynMain (libc.so.6's labs and environ) as a PIE passes"
+else fail "dynMain's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok
+# The PIE's dynamic relocations name optind symbolically (#169's ninth
+# review): p's R_X86_64_64 and the copy's R_X86_64_COPY, so the check's
+# lookup walk is exercised, not a relative relocation.
+optrels() {
+  LC_ALL=C readelf -rW "$1" > "$out/optrel.txt" 2>&1 \
+    && awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0 }
+      d && / R_X86_64_64 .* optind@[^ ]* \+ 0$/ { a = 1 } d && / R_X86_64_64 .* optind@[^ ]* \+ 4$/ { b = 1 }
+      d && / R_X86_64_COPY .* optind@/ { c = 1 }
+      END { exit !(a && b && c) }' "$out/optrel.txt"
+}
+for v in optpie optpie-sysv; do
+  optrels "$out/$v" && pass "$v's .rela.dyn has optind's R_X86_64_64 (addends 0 and 4) and R_X86_64_COPY" \
+    || fail "$v's .rela.dyn must have optind's R_X86_64_64 (addends 0 and 4) and R_X86_64_COPY"
+done
+# Linked with --hash-style=gnu (#169's twelfth review), so that the
+# reader's walk is the DT_GNU_HASH one whatever ld's default style.
+LC_ALL=C readelf -d "$out/optpie" > "$out/optpie.d" 2>&1
+if ! grep -q '(GNU_HASH)' "$out/optpie.d"; then
+  fail "opt.c's --hash-style=gnu PIE must have DT_GNU_HASH"
+elif "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
+  pass "the address of a copied object (optind) in a PIE with DT_GNU_HASH passes"
+else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
+# A lookup miss through the whole check (#169's sixteenth review):
+# optind stays defined and its relocations intact, but its GNU hash
+# chain entry no longer matches its name's hash, so the walk from the
+# executable, glibc's and the reader's, misses it: optind's R_X86_64_64
+# relocations would bind to the C library's optind, writing a foreign
+# address into our data, and the check refuses the image (not run).
+corrupt_from optpie optpie-miss gnuhashmiss optind \
+  && reject "a PIE whose GNU hash walk misses its copied optind" \
+    "the dynamic loader writes" "$cc" --check-image="$out/optpie-miss" --c-unit="$out/opt.c"
+LC_ALL=C readelf -rW "$out/mixpie" > "$out/mix.r" 2>&1
+if ! awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0; next }
+    d && / R_X86_64_RELATIVE / { if (!rel) rel = NR; if ("x" $1 > ro) ro = "x" $1 }
+    d && / R_X86_64_64 .* optind@/ { if (!sym) sym = NR; if (ro != "" && "x" $1 < ro) inv = 1 }
+    END { exit !(rel && sym && rel < sym && inv) }' "$out/mix.r"; then  # fixed-width hex, compared as strings
+  # inv: a symbolic entry listed after a relative one whose field lies
+  # after its own (#169's seventeenth review).
+  fail "mix.c's PIE must list its relative relocations first, one of them after a later symbolic one's field"
+elif "$cc" --check-image="$out/mixpie" --c-unit="$out/mix.c" 2>"$out/err"; then
+  pass "a PIE whose relative relocations come first but lie after its symbolic ones passes"
+  pie_runs "mix.c's PIE (relative and copied-object relocations out of address order)" "$out/mixpie" opt_ok
+else fail "mix.c's PIE must pass: $(head -5 "$out/err")"; fi
+# The same with only DT_HASH (#169's fifth review): the reader's lookup
+# walk finds optind@GLIBC_2.2.5 through a table of several buckets (ld
+# gives it three, and optind's is bucket 0; ElfTests' pie_bias_relocs
+# walks from a nonzero bucket, #169's sixth review).
+LC_ALL=C readelf -SW "$out/optpie-sysv" > "$out/sysv.S" 2>&1; LC_ALL=C readelf -I "$out/optpie-sysv" > "$out/sysv.I" 2>&1
+if grep -q '\.gnu\.hash' "$out/sysv.S" || ! grep -q '^ *\[.*\] \.hash ' "$out/sysv.S" \
+   || grep -q 'total of 1 bucket' "$out/sysv.I"; then
+  fail "opt.c's --hash-style=sysv PIE must have only DT_HASH, with more than one bucket"
+elif "$cc" --check-image="$out/optpie-sysv" --c-unit="$out/opt.c" 2>"$out/err"; then
+  pass "the address of a copied object in a PIE with only DT_HASH (several buckets) passes"
+  pie_runs "opt.c's DT_HASH-only PIE" "$out/optpie-sysv" opt_ok
+else fail "opt.c's DT_HASH-only PIE must pass: $(head -5 "$out/err")"; fi
+reject "PIE: the address of an object the image does not copy (address only)" 'LinkError.undefinedRef 0 "optind"' \
+  "$cc" --check-image="$out/optonly" --c-unit="$out/optonly.c"
+reject "PIE: the address of a weak copied object (environ)" "a dynamic relocation), which meets our pieces" \
+  "$cc" --check-image="$out/envw" --c-unit="$out/envw.c"
+# The loader writes beta + r_addend into a relative relocation's field
+# whatever the file holds there, so a changed file word with the addend
+# kept still passes, and runs (docs/design/CODE-MODELS.md, section 3).
+corrupt_from adpie adpie-fileword symword cursor 0xdeadbeef && chmod +x "$out/adpie-fileword" && if checka "$out/adpie-fileword" 2>"$out/err" \
+    && runad "$out/adpie-fileword"; then pass "PIE: a relative relocation's file word changed, its addend kept, passes and runs"
+else fail "PIE: the addend, not the file word, is the field's value: $(head -5 "$out/err")"; fi
+corrupt_from adpie adpie-addend reladdat .rela.dyn cursor 4 \
+  && reject "PIE: a relative relocation's addend changed" "a bias relocation at 0x" checka "$out/adpie-addend"
+corrupt_from adpie adpie-move relmove .rela.dyn cursor table \
+  && reject "PIE: a relative relocation moved off our word" "no bias relocation relocates it" checka "$out/adpie-move" \
+  && reject "PIE: a relative relocation moved onto a constant of ours" "a bias relocation of our pieces at no address word of ours" \
+    checka "$out/adpie-move"
+# DT_RELACOUNT 0 (#169's tenth review): glibc applies every relative
+# relocation through its ordinary loop, with the version table, not the
+# leading-entry fast path; the check passes and the PIE runs.
+if corrupt_from adpie adpie-relacount0 dyntag 0x6ffffff9 0 && chmod +x "$out/adpie-relacount0" \
+   && checka "$out/adpie-relacount0" 2>"$out/err" \
+   && runad "$out/adpie-relacount0"; then pass "PIE: DT_RELACOUNT 0 passes and runs (the relative relocations in glibc's ordinary loop)"
+else fail "PIE: DT_RELACOUNT 0 must pass and run: $(head -3 "$out/err")"; fi
+corrupt_from adpie adpie-relacount dyntag 0x6ffffff9 1000 \
+  && reject "PIE: DT_RELACOUNT past the leading relative relocations" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
+    checka "$out/adpie-relacount"
+corrupt_from adpie adpie-relacount2 dynadd 0x6ffffff9 1 \
+  && reject "PIE: DT_RELACOUNT twice" "dynamic tag 0x6ffffff9 more than once" checka "$out/adpie-relacount2"
+corrupt_from adpie adpie-shared dyntag 0x6ffffffb 1 \
+  && reject "PIE: DF_1_PIE cleared (the marker missing)" "without DF_1_PIE (the marker GNU ld gives a PIE" checka "$out/adpie-shared"
+corrupt_from adpie adpie-nophdr phdrnull \
+  && reject "PIE: no PT_PHDR" "first program header is not its PT_PHDR" checka "$out/adpie-nophdr"
+corrupt_from adpie adpie-phdr2 phdrswap \
+  && reject "PIE: PT_PHDR after another program header" "first program header is not its PT_PHDR" checka "$out/adpie-phdr2"
+reject "PIE: a static PIE (no program interpreter)" "without a program interpreter (a static PIE or a shared library)" \
+  "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
+reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
