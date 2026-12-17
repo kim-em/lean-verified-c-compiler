@@ -1057,6 +1057,13 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- (`CUnit.replayCppScript`), and the driver's dependency output and
 -- `-save-temps` are the host preprocessor's.
 #guard ((ok ["-Iinc", "x.c"]).bind fun o => (frontendOptions o).toOption.map (·.cpp)) == some .external
+-- The replay's options too: its relative source is opened by the host
+-- preprocessor in the recorded directory, not by the frontend where the
+-- link runs (the coordinator's report: `cd src; lean-cc -c m.c -o
+-- ../link/m.o; cd ../link; lean-cc m.o` read link/m.c, or none).
+#guard ((CUnit.replayOptions { (default : UnitRecord.Record) with path := "m.c", cwd := "/src", cppArgs := ["-Iinc"] }).toOption.map
+    (·.cpp)) == some .external
+#guard (CUnit.replayCppScript "/src" "gcc").splitOn "\n" |>.any fun l => l.startsWith "cd -- " && (l.splitOn "/src").length == 2
 -- The host GCC's mangled `_Pragma(u8"...")` and `_Pragma(u"...")` forms
 -- are refused, and with them every pragma starting with a string literal
 -- (Codex round 5 on PR #213: `8"pack(1) /* " */` pairs its quotes, and

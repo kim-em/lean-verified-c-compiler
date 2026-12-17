@@ -380,6 +380,15 @@ printf 'int main(void) { return VAL + sizeof __FILE__; }\n' > "$sl/inc6/src/m.c"
 "$sl/inc6/link/app"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: the replay reads -include and __FILE__ as the compile did (in its directory)" \
   || fail "separate link: replay directory: exit $rc, $(head -3 "$out/stage.err")"
+#     The replay opens the recorded relative source in the compile's
+#     directory, not a same-named file where the link runs (an m.c there
+#     whose code differs would otherwise be the one replayed).
+mkdir -p "$sl/rel7/src" "$sl/rel7/link"
+printf 'int main(void) { return 7; }\n' > "$sl/rel7/src/m.c"; printf 'int main(void) { return 9; }\n' > "$sl/rel7/link/m.c"
+if (cd "$sl/rel7/src" && "$cc" -c m.c -o ../link/m.o) && (cd "$sl/rel7/link" && "$cc" m.o -o app 2>"$out/stage.err") \
+  && { "$sl/rel7/link/app"; [ $? -eq 7 ]; } && rm "$sl/rel7/link/m.c" && (cd "$sl/rel7/link" && "$cc" m.o -o app2 2>>"$out/stage.err"); then
+  pass "separate link: the replay reads a relative source in the compile's directory, with or without a same-named file where the link runs"
+else fail "separate link: relative source replay: $(head -3 "$out/stage.err")"; fi
 #     Libraries are found as the link finds them: a freestanding link is
 #     static (so -lfoo is libfoo.a, not libfoo.so), and --pop-state
 #     restores the state --push-state saved.
