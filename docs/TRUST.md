@@ -221,11 +221,13 @@ exactly them (`scripts/CheckStatementType.lean`). Nothing else is
 generalised yet; these places hard-code x86-64 where a target parameter
 would fit:
 - the statements whose premises include the first slice,
-  `NoStuckStatement` (through `Intake`) and `TotalWTStatement` (`WellTyped
-  Target.x86_64_linux`): `InSlice` asks x86-64 Linux
+  `NoStuckStatement` and `TotalIntakeStatement` (through `Intake`) and
+  `TotalWTStatement` (`WellTyped Target.x86_64_linux`): `InSlice` asks
+  x86-64 Linux
   (`Slice.targetName`), so at a target of another name their premises
   would contradict for every unit (Theorem 2' would speak only of
-  foreign-only links, with no unit of ours); they get a target
+  foreign-only links, with no unit of ours, and `TotalIntakeStatement`
+  says nothing of a unit elaborated for another profile); they get a target
   parameter with the acceptance predicates (below);
 - the statements' machine side (`Correctness.lean`): they name the
   x86-64 instance directly whatever `T` is (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
@@ -244,7 +246,11 @@ would fit:
   on a target with another layout (AAPCS64's) such a call, which C17
   6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
   `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
-  not ask it. A statement instantiated at
+  not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
+  no format, so `C.scalarSize` none, and a unit that uses a `long
+  double` object (only its address, say, which C17 6.5.3.2 allows)
+  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
+  one does. A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from

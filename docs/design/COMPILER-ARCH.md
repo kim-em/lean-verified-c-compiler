@@ -195,7 +195,7 @@ the target of its simulation).
   temporaries hold those `v`; slots ↔ the C activation's blocks (equal
   block identifiers); index `i` = the number of Lc steps left before the
   next C step (instructions with no C step of their own, such as exits).
-* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf units) E)`. Each
+* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf .x86_64_linux units) E)`. Each
   Lc instruction is matched by `Plus` C steps that reduce the
   corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
@@ -1154,7 +1154,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
     their declared widths), the one gap it shares with `.direct`, owed
-    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    with `F := ifaceOf .x86_64_linux units`. `ExtDecl` ranges over the declarations a
     unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
