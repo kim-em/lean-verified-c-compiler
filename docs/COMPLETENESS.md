@@ -85,8 +85,10 @@ gap:
   union types with a `volatile` member (N2); the GNU `__atomic` and
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
   operations on objects that are not lock-free, and `libatomic` calls
-  for objects that are not both naturally aligned and of 1, 2, 4 or 8
-  bytes (N5). N3 and N5 constrain object accesses: a lock-free query
+  for objects whose type is not both naturally aligned and of 1, 2, 4
+  or 8 bytes (N5); an address found misaligned only at run time is not
+  a source rejection but the settled misalignment verdict at the access
+  (`wrong`, 6.3.2.3p7). N3 and N5 constrain object accesses: a lock-free query
   accesses no object and is exempt. The type-based refusals apply to
   the unit's objects, casts, accesses and defined functions, not to the
   prototypes of `<stdatomic.h>`. The execution-level parts are not intake
@@ -99,8 +101,9 @@ gap:
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an unmapping of atomic storage while another thread is live
-  (N4); and an inline (phased) pointer compare-exchange whose saved `*expected` pointee
-  dies between its phases (N6).
+  (N4); an inline (phased) pointer compare-exchange whose saved `*expected` pointee
+  dies between its phases (N6); and inline assembly entered while
+  another thread is live (N7).
 
 ## Failures at their own boundaries
 
