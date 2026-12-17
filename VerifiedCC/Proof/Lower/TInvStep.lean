@@ -117,12 +117,12 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : �
 /-- Filling a typed expression's hole keeps it typed. -/
 theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.Plug e r r' e') 
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
-  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc.notSrc (plug_notSrc hp hn), hk⟩
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _) hn, hc.notSrc (plug_notSrc hp hn), hk⟩
 
 /-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
 theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.PlugRet e r r' e')
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
-  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _), hc.notSrc (plugRet_notSrc hp hn), hk⟩
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _) hn, hc.notSrc (plugRet_notSrc hp hn), hk⟩
 
 theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite c t e) = true) :
     Typed.expr Y c = true ∧ Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true := by
@@ -441,7 +441,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     obtain ⟨v, fp, hv'⟩ := hval
     subst hv'
     obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
-    exact ⟨⟨P, hP, (plug_TR hp hr).2 .val, hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
+    exact ⟨⟨P, hP, (plug_TR hp hr).2 .val (fun _ h => by cases h), hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
       typedF_recordEv hf _⟩
   | volUB => trivial
   | volRMW _ hp hv =>

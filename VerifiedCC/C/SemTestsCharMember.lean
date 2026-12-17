@@ -277,6 +277,7 @@ theorem repr_byte_read_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 
@@ -287,6 +288,7 @@ theorem same_member_byte_ub (m : Mem) :
       .val (.int 2) [⟨false, 0, 0, 1, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 
@@ -400,8 +402,11 @@ so there is no step. -/
 theorem assign_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default))
       charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc _ hs hcl =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -440,8 +445,10 @@ theorem incdec_member_pending_wide_ok : ∃ m', Red X (.op (.incDec true true gM
 theorem incdec_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.incDec true true derefQ kInt intTy false) charTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | incDec _ hacc _ _ _ _ _ hs hc =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -458,8 +465,11 @@ operand, 6.5.16.2p3), so there is no step (`CompoundNoConflict`). -/
 theorem compound_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.compoundAssign .add kInt derefQ (.mk (.intConst 1) intTy .rvalue default) intTy .intPromotion
       .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -728,14 +738,21 @@ theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
       SemTestsFltCompound.dQT .usualArith .assign false) charTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.f64 SemTestsFltCompound.onePt5d) []]) unionObj r' m') := by
   have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
-  refine ⟨fun h => ?_, fun h => ?_⟩
+  refine ⟨VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _,
+    VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound _ hacc hnc hl =>
       rw [this] at hacc; cases hacc
       cases hl with
       | mk hr => cases hr with
         | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound _ hacc _ _ _ _ _ _ hs hc =>
       rw [this] at hacc; cases hacc
       cases hs with

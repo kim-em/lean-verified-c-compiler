@@ -88,8 +88,11 @@ theorem enter_compound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ 
   by_cases hyi : ∃ y, yv = .int y
   rotate_left
   · refine EnterOK.wrongs (Wrongs.of_nored (inSlice2 rfl rfl hns) ?_)
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | compound => exact hyi ⟨_, rfl⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
@@ -103,8 +106,11 @@ theorem enter_compound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ 
     · exact .inr ⟨_, .refl, .compound hty hv hacc' hnc hl har hvr hy.1 hq hra hn₀ .s₁ hmC⟩
     · exact .inl (Wrongs.of_redWrong hwr)
   · refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
@@ -129,8 +135,10 @@ theorem enter_incDec {fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl
       rw [hT]
       exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
     refine Wrongs.of_nored (inSlice1 rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
@@ -150,16 +158,22 @@ theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek 
   by_cases hyi : ∃ y, yv = .int y
   rotate_left
   · refine EnterOK.wrongs (Wrongs.of_nored (inSlice2 rfl rfl hns) ?_)
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound => exact hyi ⟨_, rfl⟩
   obtain ⟨y, rfl⟩ := hyi
   obtain ⟨hye, hyt⟩ := hy
   by_cases hf : OffFits y
   rotate_left
   · refine EnterOK.wrongs (Wrongs.of_nored (inSlice2 rfl rfl hns) ?_)
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (load_pres hl' hw).1 sub hf hsz hpa
   obtain ⟨-, -, hxr⟩ := ptrAddR_temps hx
   have hn₃ : n₂ + 1 ≤ n₃ := (ptrAddR_temps hx).1
@@ -172,8 +186,11 @@ theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek 
         ⟨cx, rfl⟩ hxr (by omega)⟩
     · exact .inl (Wrongs.of_redWrong (ptrCompound_conflict hT hv hacc hl hnc))
   · refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
@@ -194,8 +211,10 @@ theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
     exact .inr ⟨_, .refl, .ptrIncDec hv hacc hl hq hra hn₀ (ptrIncDec_start inc) hmC ⟨[_], rfl⟩⟩
   · refine Wrongs.of_nored (inSlice1 rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m' hr hnp => ?_)
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrIncDec _ hacc' hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩

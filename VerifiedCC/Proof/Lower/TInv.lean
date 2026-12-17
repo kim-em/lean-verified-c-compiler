@@ -175,28 +175,31 @@ theorem tinv_noVariadic {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Na
 def NotSrc (e : C.RExpr) : Prop := ∀ e₀, e ≠ .src e₀
 
 /-- A redex step never leaves an unevaluated expression. -/
-theorem red_notSrc {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m') : NotSrc r' := by
-  cases h <;> intro e₀ he <;> (try split at he) <;> cases he
+theorem red_notSrc {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TR Y r) : NotSrc r' :=
+  red_ne_src h hr
 
 theorem plug_notSrc {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (hr : NotSrc r') : NotSrc e' := by
   cases h with
   | here => exact hr
   | kid => intro _ h; cases h
   | seqd => intro _ h; cases h
+  | pend => intro _ h; cases h
 
 theorem plugRet_notSrc {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (hr : NotSrc r') : NotSrc e' := by
   cases h with
   | here => exact hr
   | kid => intro _ h; cases h
   | seqd => intro _ h; cases h
+  | pend => intro _ h; cases h
 
-theorem RStepA.notSrc {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem} (h : RStepA L a e m e' m') :
-    NotSrc e' := by
+theorem RStepA.notSrc {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem}
+    (h : RStepA L a e m e' m') (ht : TR Y e) : NotSrc e' := by
   obtain ⟨_, _, hp, hr⟩ := h
   unfold C.PlugRed at hp
   split at hp
-  · exact plugRet_notSrc hp (red_notSrc hr)
-  · exact plug_notSrc hp (red_notSrc hr)
+  · exact plugRet_notSrc hp (red_notSrc hr (plugRet_TR hp ht).1)
+  · exact plug_notSrc hp (red_notSrc hr (plug_TR hp ht).1)
 
 /-- What is done with an expression's value stays typed once the
 expression is no longer unevaluated. -/
@@ -207,7 +210,7 @@ theorem TypedC.notSrc {Y : Typed.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.E
 theorem TInv.rstep {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
   obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := h
-  exact ⟨⟨P, hP, RStepA.tr hs hr, hc.notSrc (RStepA.notSrc hs), hk⟩, hf⟩
+  exact ⟨⟨P, hP, RStepA.tr hs hr, hc.notSrc (RStepA.notSrc hs hr), hk⟩, hf⟩
 
 theorem TInv.rstar {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInv ps (.expr e' c k a stk m') := by

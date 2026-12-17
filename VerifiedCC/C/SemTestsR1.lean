@@ -99,6 +99,7 @@ theorem seq_point_settles (m m' : Mem) (r : RExpr) :
       r = .seqd commaNode intTy [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] (.src (ex (.intConst 0))) := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | commaL hk => cases hk; rfl
 
 /-- `i = (i++, i)` is defined (C11 6.5.17p2, 6.5.16p3): the increment is
@@ -119,6 +120,7 @@ theorem seq_sibling_conflict_ub (m : Mem) :
       .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
@@ -145,6 +147,7 @@ theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
       r = .val (.int 3) [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩] := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | builtin hb => rw [show bitBuiltin (.popcount 32) 7 = some 3 by decide] at hb; cases hb; rfl
 
 /-- `i = __builtin_popcount(i++)` with `i` at 7 is defined, and stores 3:
@@ -165,8 +168,10 @@ def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 3
 unsequenced with the inner one, in its operand. -/
 theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) intObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | incDec _ hacc _ _ _ hl _ _ hcl =>
     have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -185,8 +190,10 @@ pointer object in the operand and by the operator. -/
 theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]]) intObj
       r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrIncDec _ _ hl _ _ hcl =>
     cases hl with
     | mk hr _ _ =>

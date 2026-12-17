@@ -1938,7 +1938,8 @@ A full expression is evaluated by small steps. A runtime expression
 (untouched), `val v fp` (an rvalue), `loc p fp` (an lvalue or function
 designator), `op n ty kids` (the frontend's node `n`, with its operands
 as runtime expressions), `seqd` (a sequenced operator past its first
-operand), or `hole fp` (a call in progress).
+operand), `hole fp` (a call in progress), or `pend st e` (`e` with a
+store not yet made, *Deferred stores and early reads*).
 
 `Plug e r r' e'` says that `r` is a subexpression of `e` that may be
 evaluated next. Any operand of a node may take the next step, so the
@@ -1960,7 +1961,103 @@ sequencing table (`docs/AST.md`, *Sequencing*) gives it:
   interleaved with the caller's;
 * **stores** of assignments and increments happen when the node itself
   reduces, after both operands' value computations (6.5.16p3,
-  6.5.2.4p2).
+  6.5.2.4p2), or later, before the next sequence point (*Deferred stores
+  and early reads*).
+
+### Deferred stores and early reads (`Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.compoundRead`, `Red.compoundHeld`)
+
+C17 orders the side effect of an assignment, a compound assignment or
+`++`/`--` (the store) after the value computations of the operands
+(6.5.16p3, 6.5.2.4p2) and before the next sequence point (5.1.2.3p3),
+and nothing else: the value computation of the enclosing expression may
+come before it. The read of a compound assignment's left operand is a
+value computation of that operand (6.5.16.2p3: `E1 op= E2` is
+`E1 = E1 op (E2)` with `E1` evaluated once), unsequenced with the side
+effects of the right operand (6.5p2), but sequenced after any call in the
+right operand: with respect to an indeterminately sequenced call, the
+operation is a single evaluation (6.5.16.2p3, 6.5.2.2p10). The rules of
+the operators make the store when the node reduces, and the read once
+the right operand is a value. Two generic rules give every other order.
+They change no footprint, so the conflict checks are those of the
+step they reorder.
+
+* **A deferred store** (`Red.defer`). A step of a non-volatile store to
+  a scalar object (`storeLhs`: `=`, `op=`, `+=` on a pointer, GNU `i +=
+  p`, prefix and postfix `++` and `--`; the designator a `.loc`) may
+  leave its store pending: the result is `pend st (val v fp)`, with the
+  step's value and footprint, and the memory is the step's with the
+  bytes it stored put back. `st` holds those bytes and where they go:
+  the step's write, the last access in its footprint. The write is
+  already in `fp`, so a conflict with it is found whether or not the
+  store has been made.
+* **Making it** (`Red.pendFire`): at any later step, the bytes are
+  written into the object. It must still be alive (a callee may have
+  freed it); otherwise the store is undefined (6.2.4p2: `RedInSlice` of
+  `pend`, `Step.exprUB`).
+* **How late** (`Red.pendLift`, `Red.pendLiftSeqd`). The value of an
+  operand with a pending store is no value yet for its node, so the node
+  waits, unless the store is lifted out of it. It is lifted out of an
+  operand of an unsequenced operator (`liftThrough`: conversions,
+  arithmetic, comparisons, `*`, `&`, members, pointer arithmetic,
+  assignments, `++`/`--`) and out of the last operand of `&&`, `||`,
+  `?:` and the comma (`liftSeqd`), after which no sequence point comes.
+  It is not lifted out of a call's designator or arguments or a
+  builtin's operands, which come before the call (6.5.2.2p10), nor out
+  of the first operand of a sequenced operator, which a sequence point
+  follows, nor out of anything else (a compound literal's initialiser,
+  `va_arg`, conservatively). So the store is made before that call,
+  that sequence point, and the end of the full expression: no step
+  takes a full expression, or a call's operand or a sequenced
+  operator's first operand, until it is done (`.val` or `.loc`), and
+  `pend` is not done. No statement, continuation or saved operand list
+  ever holds one (`pend_not_done`).
+* **Calls in another operand.** A store pending in one operand may still
+  be pending when a call in another starts (`(g.i++ + 0) + f()`). C17
+  allows that: the store is indeterminately sequenced with the call's
+  body (6.5.2.2p10), entirely before it or entirely after. The model
+  cannot make it in the middle: `pendFire` is a step of the caller's
+  expression, and while the callee runs the caller's expression waits
+  (`hole`), so the store comes before the call or after its return. If
+  `f` reads `g.i`, it reads the old or the new value, both defined
+  (`order_call_reads_old`, `order_call_reads_new`). The same holds for
+  builtins that act as callees (`__builtin_memcpy`, the overflow
+  builtins): their accesses are one step. With threads (PR #149),
+  another thread has no right to see the store before the call either:
+  it is not sequenced before anything in the call.
+* **An early read** (`Red.compoundRead`). A compound assignment
+  (`compoundLhs`: `op=`, `+=` on a pointer, GNU `i += p`) whose right
+  operand is still being evaluated may read its left operand's bytes
+  now (`Mem.Load`, which must succeed, so a read with no step stays the
+  compound's own) and hold them as a third operand. The right operand
+  must have no call or builtin left to evaluate (`RExpr.callFree`:
+  conservatively, no compound literal, statement expression or atomic
+  operation either), as the read comes after any call in it: `x +=
+  f(x = 4)` reads 4. `Red.compoundHeld` then makes the compound's step
+  as if the object held the bytes read; the step stores to exactly
+  those bytes, so its result is the compound with the earlier read.
+  Its undefined cases are those of that step (`RedUB.held`). The read's
+  conflict check is the compound's (`CompoundNoConflict`), with the
+  same footprint: the right operand's accesses after an early read are
+  all unsequenced with it (there is no call after it).
+
+So `g.c += (g.i = 2, 1)`, with `g` a union of `int i` and `char c`
+and `g.i` zero, gives 3 (the read after the store to `g.i`) or 1 (the
+read before it), and `g.b[g.i++]` reads `g.b[0]` before or after the
+increment's store (`order_postfix_old`, `order_postfix_new`,
+`order_compound_early`). When the value read selects the object of a
+later access, the other order can make a conflict: `a[g.b[g.i++]]++ +
+a[0]`, `a[g.b[(g.i = 1) - 1]]++ + a[0]` and `a[g.c += (g.i = 2, 1)]++ +
+a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
+(`order_postfix_member_ub`, `order_assign_member_ub`,
+`order_compound_member_ub`).
+
+Not reordered (fewer orders than C17, the safe direction): the store of
+a bit-field (`Red.bfAssign` and its kin), of a volatile object
+(`VolStep`, `VolRMW`: an event, *Volatile read-modify-write*), of a
+structure or union (`Red.assignAgg`), and of an initialisation
+(`Red.litStore`); the read of a compound assignment to a bit-field or a
+volatile object. The compiler makes every store when its node reduces
+and every compound read last, which are among the orders allowed.
 
 ### Unsequenced accesses (6.5p2)
 
@@ -2183,11 +2280,10 @@ scalar ones are defined here (more defined than C, which only
 restricts the compiler). `g.i = g.c` was already defined before byte
 accesses through a member were told apart; `g.i = g.c++` was undefined,
 because the increment's pending byte write clashed with the store to
-`g.i`, and is now defined. In `g.i = (g.b[1] = 1)` the semantics makes
-the store to `g.b[1]` before that to `g.i` (it reduces the right operand
-first), so the byte they share ends up 0, `g.i`'s; C17 also allows the
-other order, which leaves it 1, so the semantics has fewer behaviours
-here, which only restricts the compiler. A flagged lvalue that in fact
+`g.i`, and is now defined. In `g.i = (g.b[1] = 1)` the store to `g.b[1]`
+may be made before that to `g.i`, so the byte they share ends up 0,
+`g.i`'s, or after it (`Red.defer`), which leaves it 1: C17 allows both
+(*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
 see *Known imprecisions*.
@@ -5870,59 +5966,6 @@ checked for compatibility (*Type compatibility*).
   `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
   defined here. More defined than C, the safe direction. The check is
   queued as its own PR.
-* **Fewer orders than C17 between distinct overlapping members.** Once
-  distinct members of a union no longer conflict, the order of their
-  unsequenced accesses can be observed, and the semantics fixes some
-  orders that C17 leaves open:
-  * the store of the right operand before the left in `g.i = (g.b[1] = 1)`
-    (*Byte accesses through a member*);
-  * the implicit read of a compound assignment after its right operand's
-    side effects. With `g.i` zero, `g.c += (g.i = 2, 1)` gives only 3.
-    C17 also allows 1, the read of `g.c` before the store to `g.i`
-    (6.5.16p3, 6.5.16.2p3), because `Red.compound` loads once the right
-    operand is a value;
-  * a simple assignment's store before its value is used, as for a
-    postfix update (`Red.assign`; 6.5.16p3);
-  * a postfix update's store before the enclosing read. In `g.b[g.i++]`
-    with `g.i` zero, the read of `g.b[0]` sees 1 (the increment's
-    store). C17 also allows 0, the read before the store (6.5.2.4p2),
-    because `Red.incDec` commits its store at once.
-
-  Each order the semantics keeps is one C17 allows. Where the two
-  orders differ only in the values computed, the semantics has fewer
-  behaviours than C17, and a compiler meeting it meets C17. Some
-  undefined behaviour is lost, though. A conflict between the two
-  overlapping accesses themselves is caught in either order, since the
-  check compares whole footprints (`CompoundNoConflict`; a committed
-  postfix store stays an unsettled write, checked by `WriteClash`). But
-  when the value read through the distinct member picks which object a
-  later access touches, the order C17 also allows can make a conflict
-  that the semantics' order does not:
-  * `a[g.b[g.i++]]++ + a[0]`, with `g.i` zero and `int a[2]`: here
-    `g.b[0]` reads 1 after the commit, the increment is of `a[1]`, and
-    the expression is defined (`order_postfix_member_defined`). Reading
-    before the store gives 0, an increment of `a[0]` unsequenced with
-    the read of `a[0]`, and so C17 makes the expression undefined;
-  * `a[g.b[(g.i = 1) - 1]]++ + a[0]`, likewise: `Red.assign` stores 1
-    before its value is used, so `g.b[0]` reads 1, where C17 also allows
-    the store after the read of `g.b[0]` (6.5.16p3), which reads 0 (the
-    load step is that of `order_postfix_member_defined`);
-  * `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`:
-    here `g.c` becomes 3, the increment is of `a[3]`, and the expression
-    is defined (`order_compound_member_defined`). Reading `g.c` before
-    the store gives 1, an increment of `a[1]`, and a conflict.
-
-  The general shape is a read through a member, ordered by the semantics
-  after an unsettled store to an overlapping member, whose value selects
-  the object of a later access unsequenced with another. Such programs
-  are more defined here than in C17, the safe direction for the compiler.
-  Before byte accesses through a member were told apart, the read
-  conflicted with the store and both were undefined, but so were the
-  C17-defined `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. Making the
-  implicit read, the postfix commit and the assignment's store
-  nondeterministic restores the undefined behaviour of these examples
-  (their tests are to flip); that change is queued as its own design
-  task.
 * **A member reached through a loaded pointer is a member access.**
   `p->c`, with `p` a pointer read from an object (a parameter, a
   variable, a union member holding `&x` read as a `union u *`), is not

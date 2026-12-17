@@ -35,8 +35,13 @@ theorem notLv_op_of_src {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPo
     (h : NotLv (.src (.mk n ty c l))) : NotLv (.op n ty ks) := by
   cases n <;> simp_all [NotLv]
 
+/-- `NotLv` of a node does not depend on its operands. -/
+theorem notLv_op_set {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} (h : NotLv (.op n ty ks)) :
+    NotLv (.op n ty ks') := by
+  cases n <;> simp_all [NotLv]
+
 theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : GR L a r) : GR L a r' := by
-  cases h with
+  induction h with
   | unfold hk =>
     cases hr with
     | src he =>
@@ -87,16 +92,54 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | defer => exact .pend .val
+  | pendFire => cases hr with | pend h => exact h
+  | pendLift _ hi =>
+    cases hr with
+    | op hn hseq hkids htk =>
+      have hk := hkids _ (List.mem_of_getElem? hi)
+      cases hk with
+      | pend hk =>
+        refine .pend (.op hn hseq (fun x hx => ?_) fun _ _ h => ?_)
+        · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+          · exact hkids x hx
+          · exact hk
+        · have := htk _ _ h; subst this; cases hi
+  | pendLiftSeqd => cases hr with | seqd h => cases h with | pend h => exact .pend (.seqd h)
+  | compoundRead hl =>
+    cases hr with
+    | op hn hseq hkids _ =>
+      refine .op hn hseq (fun x hx => ?_) fun _ _ h => by subst h; simp [compoundLhs] at hl
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl | rfl
+      · exact .loc
+      · exact hkids _ (by simp)
+      · exact .val
+  | compoundHeld hl _ _ _ _ ih =>
+    cases hr with
+    | op hn hseq _ _ =>
+      exact ih (.op hn hseq (fun x hx => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with rfl | rfl <;> first | exact .loc | exact .val) fun _ _ h => by subst h; simp [compoundLhs] at hl)
 
-theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
-  cases h with
+theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : r.holes = 0) :
+    r'.holes = 0 := by
+  induction h with
   | unfold => simp only [RExpr.holes, holesL_map_src]
   | logAndL => split <;> rfl
   | logOrL => split <;> rfl
+  | pendFire => exact hr
+  | @pendLift n ty kids i st k m _ hi =>
+    simp only [RExpr.holes] at hr ⊢
+    have := holesL_set kids i (.pend st k) k hi
+    simp only [RExpr.holes] at this; omega
+  | pendLiftSeqd => exact hr
+  | compoundRead => simpa [RExpr.holes, holesL] using hr
+  | compoundHeld _ _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
   | _ => rfl
 
 theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : NotLv r) : NotLv r' := by
-  cases h with
+  induction h with
   | localVar => simp [NotLv] at hr
   | globalVar => simp [NotLv] at hr
   | stringLit => simp [NotLv] at hr
@@ -106,10 +149,14 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | unfold => exact notLv_op_of_src hr
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
+  | pendFire => exact hr
+  | @pendLift n => simpa [NotLv] using notLv_op_set (n := n) hr
+  | compoundRead => simpa [NotLv] using notLv_op_set hr
+  | compoundHeld _ _ _ _ _ ih => exact ih (notLv_op_set hr)
   | _ => trivial
 
 theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : Pres m m' := by
-  cases h with
+  induction h with
   | load _ _ hl => exact load_pres hl
   | conv hc => exact conv_pres hc
   | ptrEq _ _ he => exact observe_pres he
@@ -159,6 +206,11 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | loadAgg _ _ _ _ _ hl => exact loadAgg_pres hl
   | assignAgg _ _ _ _ _ _ _ hs _ _ => exact storeAgg_pres hs
   | memberVal _ _ _ _ hd => exact decode_pres hd
+  | defer _ _ _ _ _ hb hb₂ ih => exact ih.trans (pres_update hb₂ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+  | pendFire hb => exact pres_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | compoundRead _ _ _ _ _ hl => exact load_pres hl
+  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
+    exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -229,6 +281,11 @@ theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L 
     | seqd hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
       exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+  | pend _ ih =>
+    cases he with
+    | pend hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .pend (h₂ h')⟩
 
 /-- `plug_GR` for the value of a returning call (`PlugRet`). -/
 theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
@@ -248,20 +305,27 @@ theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
     | seqd hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
       exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+  | pend _ ih =>
+    cases he with
+    | pend hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .pend (h₂ h')⟩
 
 theorem plugRet_notLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by
-  cases h with
+  induction h with
   | here => exact hr he
   | @kid n => cases n <;> simp_all [NotLv]
   | seqd => trivial
+  | pend _ ih => exact ih he hr
 
 theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by
-  cases h with
+  induction h with
   | here => exact hr he
   | @kid n => cases n <;> simp_all [NotLv]
   | seqd => trivial
+  | pend _ ih => exact ih he hr
 
 theorem plugRed_GR {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : GR L a e) :
     GR L a r ∧ (GR L a r' → GR L a e') := by
@@ -381,6 +445,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
       obtain ⟨r₀, hr, hn'⟩ := ih (by simpa [RExpr.holes] using hh) hrd
       exact ⟨r₀, fun r' => by obtain ⟨e', h'⟩ := hr r'; exact ⟨_, .seqd h'⟩, hn'⟩
     | some _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl (by simp [RedInSlice, hrd]))⟩
+  | pend _ _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl trivial)⟩
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}

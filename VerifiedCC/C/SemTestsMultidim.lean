@@ -242,6 +242,7 @@ theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj �
 theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
@@ -258,6 +259,8 @@ designator 16 bytes in has no whole row either. -/
 theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (decayR (.blk 0 24)) matObj r' m' ∧ ¬ Red ctxA (decayR (.blk 0 16)) matObj r' m' := by
   constructor <;> intro h <;> cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
     have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) rowLv.ty.ty = (12, 4) := rfl
     rw [this] at hext; cases hext
@@ -299,6 +302,7 @@ theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
@@ -316,6 +320,7 @@ theorem row_diff (r' : RExpr) (m' : Mem) :
       ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
   refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
 
 /-- `int (*)[2][3]`. -/
@@ -766,8 +771,11 @@ theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
       (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
         .refl))))))))))),
       .kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)), .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
-  rintro ⟨r', m', hr⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' hr hnp => ?_) _ _ h₀
   cases hr with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
     have : arrayExtent T #[] row3.ty = (12, 4) := rfl
     cases hext

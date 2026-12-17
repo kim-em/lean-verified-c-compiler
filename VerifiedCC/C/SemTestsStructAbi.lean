@@ -477,8 +477,10 @@ theorem load_agg_bytes :
 the structure does not fit. -/
 theorem load_agg_oob_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) (mObj 8) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -505,8 +507,10 @@ theorem mObj_misaligned : ¬ Mem.Aligned (mObj 24) (.blk 0 1) 8 := fun h => by
 (`Mem.Resolve`). -/
 theorem load_agg_misaligned (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 1) []]) (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -524,8 +528,11 @@ theorem load_agg_misaligned (r : RExpr) (m' : Mem) :
 /-- And so is a whole assignment to it there. -/
 theorem assign_agg_misaligned (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 1) [], .val (.agg ones) []]) (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -547,8 +554,10 @@ undefined (`Step.exprAggUB`). -/
 theorem load_agg_clash (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false⟩]])
       (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -620,8 +629,11 @@ theorem assign_agg_stores :
 theorem assign_agg_readonly_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) []])
       (mObj 24 (.object false)) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -639,8 +651,11 @@ undefined (C17 6.5.16.1p3), whatever the store would do. -/
 theorem assign_agg_overlap_ub (bs : List AByte) (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg bs) (aggTouches false 0 8 16)])
       (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -711,6 +726,7 @@ theorem cast_agg_void_none :
     ¬ ∃ r' m', Red Xh (.op (.conv .cast hLv false false) haTy [.val .void []]) (mObj 24) r' m' := by
   rintro ⟨_, _, h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     cases hc with
     | fltToInt _ h => cases h
@@ -809,8 +825,11 @@ the assignment's store to every byte of `s` is unsequenced with it
 theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) [⟨true, 0, 4, 4, false, false, false⟩]])
       (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -831,8 +850,11 @@ the bit-field store's byte entries are reads). -/
 theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv wTy) (rd wTy)) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0], .val (.agg (ones.take 4)) []])
       (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv wTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -853,8 +875,11 @@ neither. -/
 theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy
       [.loc (.blk 0 0) [⟨false, 0, 20, 4, false, false, false⟩], .val (.agg ones) [⟨true, 0, 20, 4, false, false, false⟩]]) (mObj 24) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
     have e : accessOf X.L.target (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
@@ -1773,6 +1798,7 @@ theorem member_bool_trap_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (
     ⟨rfl, { name := some "b", type := boolTy, offset := 0, align := 1 }, rfl, .inl ⟨rfl, .inl rfl⟩⟩ .refl ?_
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memberVal hm _ hacc _ hd =>
     simp [memberOf, X, L, Linked.comps, P, cs2, cs, bcComp] at hm; subst hm
     simp [accessOf, L, boolTy] at hacc; obtain ⟨rfl, rfl⟩ := hacc

@@ -418,6 +418,7 @@ theorem lit_bf_zero_bounds_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
   | litPickBF _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
   | litZero _ hl hs hsub =>
@@ -451,6 +452,7 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   have el : (XB s1VolTy).act.localVar litName = some (lvOf s1VolTy) := rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | litPick hl hs _ hsub =>
     rw [el] at hl; cases hl
     obtain ⟨rfl, hs, rfl⟩ := single_eq hs

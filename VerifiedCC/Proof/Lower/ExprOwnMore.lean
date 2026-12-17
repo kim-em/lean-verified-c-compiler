@@ -50,6 +50,7 @@ theorem logNot_wrongs {e ty} {w : C.Val} {fp} (ht : C.truth m w = none) :
   refine Wrongs.of_nored (inSlice1 rfl trivial) ?_
   rintro ⟨r', m', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | logNot h => rw [ht] at h; cases h
 
 /-- **`!e` at its `set`**, the truth value ready. -/
@@ -133,6 +134,7 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
   refine Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv h => cases h with
     | toBool h => rw [ht] at h; cases h
     | int hk => rcases hk with h | h | h | h | h <;> cases h
@@ -289,12 +291,14 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
         | ptrAdd hnc hpa' =>
           cases ptrAdd_det hpa hpa'
           exact CUm.red (.ptrAdd hnc hpa') ⟨eval_temp_set, fun z h => by cases h⟩
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
       · exact CUm.wrong (inSlice2 rfl rfl trivial) hr
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
     | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-! ### A head matches its own code -/

@@ -48,7 +48,8 @@ def SeqNode : ExprNode → Prop
 theorem seq_wrongsD {nd ty} {w : C.Val} {fp} (hnd : SeqNode nd) (ht : C.truth m w = none) :
     Wrongs L a (.op nd ty [.val w fp]) m := by
   cases nd <;> simp only [SeqNode] at hnd <;>
-    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;> simp_all
+    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;>
+    first | exact absurd (List.mem_of_getElem? ‹_ = some (C.RExpr.pend _ _)›) (by simp) | simp_all
 
 /-- **From a non-ready node to its ready state**: C catches up on the
 first operand; the `CondR` code runs, then the `ite`. -/

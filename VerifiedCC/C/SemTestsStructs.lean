@@ -133,8 +133,10 @@ theorem member_offset :
 `struct pt`) is undefined: the member is beyond the end of the object. -/
 theorem member_beyond_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 2) longTy [.loc (.blk 0 0) []]) (ptObj 4) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm _ _ _ hp =>
     simp only [X, Linked.comps, List.getElem?_cons_zero, P, cs, memberOf, ptComp] at hm
     cases hm
@@ -149,8 +151,10 @@ pointer to offset 16 of its 16-byte object) is undefined, though `c` is
 at offset 0: `p` designates no structure (C11 6.5.2.3p4). -/
 theorem member_one_past_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 0) charTy [.loc (.blk 0 16) []]) (ptObj 16) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz hfit _ _ =>
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
     rw [e] at hsz; cases hsz
@@ -206,6 +210,8 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
       [.loc ambP []]) ambMem r m') (q : Ptr) (fp : Footprint) (hr : r = .loc q fp) :
     ¬ ∃ r' m'', Red X (subOne q fp) m' r' m'' := by
   cases h with
+  | defer => cases hr
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz hfit _ hp =>
     cases hr
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
@@ -227,6 +233,7 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
       rw [hn'] at hpa
       cases hpa with
       | blk _ _ _ _ h₁ _ => simp at h₁
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [subOne])
     | _ => simp_all [subOne]
 
 /-- Without a member access, `p - 1` with `struct pt *p` ambiguous is
@@ -256,8 +263,10 @@ inside a larger object (`ptObj 16`): a member lies within its structure
 theorem member_outside_struct_ub (r : RExpr) (m' : Mem) :
     ¬ Red badX (.op (.member (ex (.var (.local "s")) (.mk (.composite 0) {} none)) 0 0) intTy
       [.loc (.blk 0 0) []]) (ptObj 16) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz _ hle _ =>
     have e : compSize (badX.L.comps badX.act.unit) 0 = some 8 := rfl
     rw [e] at hsz; cases hsz

@@ -264,6 +264,7 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
       r' = .op (litN ⟨[.store #[.element 0] a]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 1] b]⟩) int2Ty fp.settle (.src b)]) ∧
       m' = litMem := by
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @litPick x steps pre rest ty fp m lv path e off sty _ hs =>
     rcases pre with _ | ⟨c, _ | ⟨d, pre⟩⟩ <;> simp at hs
     · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inl rfl, rfl⟩
@@ -502,6 +503,7 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     ¬ ∃ r' m', Red (XL ptTy) (.op (litN #[.store #[] e]) ptTy [.val .void []]) (litMem) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @litPick x steps pre rest ty fp m lv path e' off sty hl hs hal hsub hv =>
     have el : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [el] at hl; cases hl
@@ -665,6 +667,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
   rintro ⟨r', m', h⟩
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @litPick x steps pre rest ty fp m lv path e' off sty hl hs hal hsub hv =>
     rw [el] at hl; cases hl
     obtain ⟨rfl, hs, rfl⟩ := single_eq hs
@@ -706,6 +709,7 @@ theorem lit_packed_zero_stuck :
       some (1, intTy) := rfl
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
   | litZero hb hl hs hsub _ _ _ _ _ _ ha =>
     rw [el] at hl; cases hl
@@ -746,6 +750,7 @@ theorem lit_packed_wstring_stuck :
       some (1, int2Ty) := rfl
   have el : (XV pkwTy).act.localVar litName = some { lvOf pkwTy with align := 1 } := rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
@@ -1170,6 +1175,7 @@ theorem lit_volatile_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @litPick x steps pre rest ty fp m lv path e off sty hl hs _ hsub hv =>
     have e : (XL volIntTy).act.localVar litName = some (lvOf volIntTy) := rfl
     rw [e] at hl; cases hl

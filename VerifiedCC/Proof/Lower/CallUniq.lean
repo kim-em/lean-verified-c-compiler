@@ -65,6 +65,12 @@ theorem plug_seqd_inv {n ty fp r N x e'} (h : C.Plug (.seqd n ty fp r) N x e') :
   | here => exact .inl ⟨rfl, rfl⟩
   | seqd hp => exact .inr ⟨_, hp, rfl⟩
 
+theorem plug_pend_inv {st r N x e'} (h : C.Plug (.pend st r) N x e') :
+    (N = .pend st r ∧ e' = x) ∨ ∃ r', C.Plug r N x r' ∧ e' = .pend st r' := by
+  cases h with
+  | here => exact .inl ⟨rfl, rfl⟩
+  | pend hp => exact .inr ⟨_, hp, rfl⟩
+
 /-- A leaf is only its own position. -/
 def Leaf : C.RExpr → Prop
   | .src _ | .val _ _ | .loc _ _ => True
@@ -75,6 +81,7 @@ theorem plug_leaf {k N x e'} (hl : Leaf k) (h : C.Plug k N x e') : N = k ∧ e' 
   | here => exact ⟨rfl, rfl⟩
   | kid => simp [Leaf] at hl
   | seqd => simp [Leaf] at hl
+  | pend => simp [Leaf] at hl
 
 theorem quiet_leaf {k} (hl : Leaf k) : Quiet k := by
   refine ⟨fun fp y e' h => ?_, fun N x e' h hr => ?_⟩
@@ -336,6 +343,11 @@ theorem plug_hole {e₁ N F e'} (hf : HF e₁) (h : C.Plug e₁ N (.hole F) e') 
     · cases h'
     obtain ⟨rfl, hp''⟩ := ih (fun fp' y' e' h' => hf fp' y' _ (.seqd h')) hp' hH
     exact ⟨rfl, .seqd hp''⟩
+  | pend hp ih =>
+    rcases plug_pend_inv h2 with ⟨h', -⟩ | ⟨r', hp', rfl⟩
+    · cases h'
+    obtain ⟨rfl, hp''⟩ := ih (fun fp' y' e' h' => hf fp' y' _ (.pend h')) hp' hH
+    exact ⟨rfl, .pend hp''⟩
 where
   plug_leaf_hole {F fp y e''} (h : C.Plug (.hole F) (.hole fp) y e'') : C.RExpr.hole F = .hole fp ∧ e'' = y := by
     cases h with

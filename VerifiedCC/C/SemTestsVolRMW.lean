@@ -191,8 +191,11 @@ theorem vol_add_only (evs : List Event) (r' : RExpr) (m' : Mem) (h : VolRMW T (v
 /-- **No redex rule makes `v += 3` silently** (`Red.compound` asks a
 non-volatile lvalue): it has its events or no step. -/
 theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ (vadd 3) (mem 8 seven) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound hv => revert hv; decide
   | fcompound hv => revert hv; decide
 
@@ -442,7 +445,11 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | exprStep _ hp hr =>
     obtain ⟨_, hp⟩ := hp.plug
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hr
-    all_goals exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
+    all_goals first
+      | exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
+      | exact absurd (List.mem_of_getElem? ‹_ = some (RExpr.pend _ _)›) (by simp)
+      | (simp_all [RExpr.done]; done)
+      | (rename_i hin _; cases hin <;> exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide))
   | exprUB hp hin =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd hin.2.1 (by decide)
@@ -456,6 +463,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | bitField _ hb _ => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hb
     | bitFieldAt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | bfFcompoundBack => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | held => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | placed _ hin _ =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · exact absurd hin.2.1 (by decide)
