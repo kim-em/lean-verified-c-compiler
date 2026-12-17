@@ -133,7 +133,11 @@ so `lean-cc: chapter: rejected by lean-c-frontend` before a located
 refusal is the start of that refusal's name. And a rendered diagnostic's line may be a name's first part too: when
 the located refusal's last line does not begin `lean-cc: `, the record
 runs on from it as from an incomplete line
-(`report.c:2:3: note: section\nPANIC: label\nfile.c`). Every record's end
+(`report.c:2:3: note: section\nPANIC: label\nfile.c`). A line that looks like a coded failure (`a: error: b [cpp.failed]`) is
+a name's fragment, too, before a located refusal: lean-cc makes those
+refusals only once the frontend has accepted the unit, and a frontend or
+intake error ends its output, so a real one cannot come before them. A
+panic or a driver bug message stays a failure (settled ruling 11). Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
@@ -363,8 +367,10 @@ pending. That job then publishes nothing at its own check. Re-running
 only a failed deploy job would reuse the `ready` verdict of an earlier
 attempt, made when `main` may have been another revision, so the deploy
 job runs only in the attempt in which `ready` ran (`ready` records
-`github.run_attempt`), and a re-run of the failed jobs alone deploys
-nothing. To retry a deploy, or to publish a head whose deployment was
+`github.run_attempt`): re-running only a failed deploy job deploys
+nothing. A re-run that includes `ready` again (after a failed build, or
+"Re-run all jobs") makes a fresh check in the new attempt, and may deploy
+if the head checks pass. To retry a deploy, or to publish a head whose deployment was
 lost so, dispatch a new run (`workflow_dispatch` on `main`).
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
@@ -428,7 +434,9 @@ is published with the page (`results.json`) and is never committed to
   pinned by its full commit SHA.
 - The pages are static HTML and CSS: no script, no form, no user input,
   nothing loaded from another site, and a content security policy
-  (`default-src 'none'; style-src 'self'`). Every string that comes from a
+  (`default-src 'none'; style-src 'self'; img-src 'self'; base-uri
+  'none'; form-action 'none'`: the stylesheets and the banner from the
+  site itself, nothing else). Every string that comes from a
   tool's output or a data file is HTML-escaped. Only `https:` upstream URLs
   become links. Program names, PR and issue numbers and PLAN anchors are
   validated before they are used in file names or links.

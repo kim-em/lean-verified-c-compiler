@@ -465,6 +465,11 @@ try:
                        or (t.startswith("<img") and re.search(r'src="(\.\./)?static/', t)) for t in tags))
     check("generate: a content security policy without scripts",
           all("default-src 'none'" in t and "script-src" not in t for t in text.values()))
+    csp_ = re.search(r'http-equiv="Content-Security-Policy" content="([^"]*)"', text["index.html"]).group(1)
+    with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+        tdoc_ = re.sub(r"\s+", " ", f.read())
+    check("docs/TRACKER.md: the documented content security policy is the generated one",
+          f"(`{csp_}`" in tdoc_ and "img-src 'self'" in csp_)
     check("generate: the arena and chota are credited",
           "Lean Kernel Arena" in text["index.html"] and "LICENSE-chota.txt" in text["index.html"])
     check("generate: the banner heads the index (local, sized, with alt text), not the program pages",
@@ -1159,6 +1164,28 @@ try:
           == ["lean-cc: report.c:2:3: note: section", "PANIC: label", "lean-cc: file.c" + loc_]
           and collect.join_refusals(["lean-cc: r.c:2:3: note: s", "PANIC: x", "lean-cc: c", "PANIC: y", "f.c" + loc_])
           == ["lean-cc: r.c:2:3: note: s", "PANIC: x", "lean-cc: c\nPANIC: y\nf.c" + loc_])
+    # A name whose first line looks like a coded failure (`#line 25 "a:
+    # error: b [cpp.failed]\nlean-cc: part.c"`): a frontend error cannot
+    # come before a located refusal, so it is the name's.
+    _, c57 = run_collect('printf \'lean-cc: a: error: b [cpp.failed]\\nlean-cc: part.c:25:1: a %s (or %s) that the program '
+                         'does not evaluate at run time is outside the verified subset: x (as of sizeof), which is '
+                         'discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c57.json")
+    p57 = c57["programs"][0]
+    check("collect: a located refusal whose name begins like a coded failure is a refusal, not an error",
+          p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p57["diagnostics"]]
+          == [("driver.refusal", "a: error: b [cpp.failed]\nlean-cc: part.c", 25)])
+    check("join_refusals: coded failures inside a located refusal's name join it; not before a summary, nor a panic",
+          collect.join_refusals(["lean-cc: chapter", "x: error: y [cpp.failed]", "file.c" + loc_])
+          == ["lean-cc: chapter\nx: error: y [cpp.failed]\nfile.c" + loc_]
+          and collect.join_refusals(["lean-cc: chapter", "x: error: y [cpp.failed]", "lean-cc: file.c" + loc_])
+          == ["lean-cc: chapter\nx: error: y [cpp.failed]\nlean-cc: file.c" + loc_]
+          and collect.join_refusals(["x.c:1:2: error: m [cpp.failed]", "lean-cc: u.c: rejected by lean-c-frontend"], "u.c")
+          == ["x.c:1:2: error: m [cpp.failed]", "lean-cc: u.c: rejected by lean-c-frontend"]
+          and collect.join_refusals(["lean-cc: a: error: b [cpp.failed]", "lean-cc: u.c: rejected by lean-c-frontend"], "u.c")
+          == ["lean-cc: a: error: b [cpp.failed]", "lean-cc: u.c: rejected by lean-c-frontend"]
+          and collect.join_refusals(["lean-cc: a: error: b [cpp.failed]", "PANIC: x", "lean-cc: f.c" + loc_])
+          == ["lean-cc: a: error: b [cpp.failed]", "PANIC: x", "lean-cc: f.c" + loc_])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]

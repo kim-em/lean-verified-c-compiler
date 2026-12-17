@@ -136,6 +136,18 @@ class _Bug:
     also matches before a final one)."""
 
     @staticmethod
+    def coded(x):
+        """Whether X is a failure by its diagnostic code (`...: error:
+        ...[CODE]`, or the slice.member refusal), rather than a driver
+        message: a frontend or intake error, which lean-cc reports only
+        before it reaches its located refusals."""
+        one = x[:-1] if x.endswith("\n") else x
+        m = BUG_CODE.search(x)
+        if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
+            return True
+        return one.endswith(BUG_MEMBER)
+
+    @staticmethod
     def search(x):
         one = x[:-1] if x.endswith("\n") else x
         m = BUG_CODE.search(x)
@@ -320,17 +332,26 @@ def join_refusals(lines, src=None):
     # of a refusal, not a failure, whatever its first part (a fragment of
     # the name, `PANIC: example.c` of `chapter\nPANIC: example.c`) looks like.
     fail = [failure_line(x) and not (loc[j] and rend[j]) for j, x in enumerate(lines)]
+    # A coded failure (a frontend or intake error) cannot come before one of
+    # the driver's located refusals, which it makes only once the frontend
+    # has accepted the unit and returns at once: before a record's located
+    # end, such a line is a name's fragment (`a: error: b [cpp.failed]\n
+    # lean-cc: part.c`). Any other failure (a panic, a driver bug message)
+    # is a hard one, a barrier everywhere.
+    cfail = [fail[j] and not PANIC.match(x) and BUG.coded(x) for j, x in enumerate(lines)]
+    hfail = [fail[j] and not cfail[j] for j in range(n)]
     # A rendered `lean-cc: ` diagnostic stops a record, but not a located
     # refusal's last line, whatever its first part looks like (the note of
     # `chapter\nlean-cc: example.c:2:3: note: tail.c`).
     ldiag = [lcc[j] and rendered[j] and not (loc[j] and rend[j]) for j in range(n)]
     # next_*[j]: the first index >= j with the property (n if none);
     # last_rend[j]: the last index <= j with REJECTED's ending (-1 if none).
-    next_lcc, next_fail, next_rend, next_ldiag = ([n] * (n + 1) for _ in range(4))
+    next_lcc, next_fail, next_rend, next_ldiag, next_hfail = ([n] * (n + 1) for _ in range(5))
     for j in range(n - 1, -1, -1):
         next_lcc[j] = j if lcc[j] else next_lcc[j + 1]
         next_ldiag[j] = j if ldiag[j] else next_ldiag[j + 1]
         next_fail[j] = j if fail[j] else next_fail[j + 1]
+        next_hfail[j] = j if hfail[j] else next_hfail[j + 1]
         next_rend[j] = j if rend[j] else next_rend[j + 1]
     last_rend, last_lcc, k, k2 = [-1] * n, [-1] * n, -1, -1
     for j in range(n):
@@ -346,16 +367,17 @@ def join_refusals(lines, src=None):
             # too, but may also begin a name (below).
             strict = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i])
                        and (loc[i] or named(x)))
-                      or fail[i])
-            complete = strict or rendered[i]
+                      or hfail[i])
+            complete = strict or rendered[i] or cfail[i]
             if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
                 end = last_open_end if last_open_end > i else None
             else:
                 stop = min(next_lcc[i + 1], next_fail[i + 1])
                 e = last_rend[stop - 1] if stop - 1 > i else -1
-                if not complete:
-                    # Across `lean-cc: ` lines, to a located refusal only.
-                    stop2 = min(next_fail[i + 1], next_ldiag[i + 1])
+                if not strict and not rendered[i]:
+                    # Across `lean-cc: ` lines, to a located refusal only
+                    # (and across coded failures, which cannot precede it).
+                    stop2 = min(next_hfail[i + 1], next_ldiag[i + 1])
                     first = next_rend[i + 1]
                     if first < stop2:
                         stop2 = min(stop2, next_lcc[first + 1])
@@ -378,14 +400,14 @@ def join_refusals(lines, src=None):
                     # after a rendered diagnostic, which may itself be the
                     # name's first part
                     # (`report.c:2:3: note: section\nPANIC: label\nfile.c`).
-                    stop3 = next_fail[i + 1]
+                    stop3 = next_hfail[i + 1]
                     first = next_rend[i + 1]
                     stop4 = next_lcc[first + 1] if first < n else n
                     stop3 = min(stop3, stop4)
                     for stop in (stop3, stop4):
                         e3 = last_rend[stop - 1] if stop - 1 > i else -1
                         if (e3 > e and loc[e3] and not lcc[e3]
-                                and (stop == stop3 or next_fail[i + 1] > last_lcc[e3])):
+                                and (stop == stop3 or next_hfail[i + 1] > last_lcc[e3])):
                             e = e3
                 end = e if e > i else None
         if end is None:
