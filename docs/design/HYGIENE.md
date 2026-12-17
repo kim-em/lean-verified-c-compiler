@@ -80,7 +80,8 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    for `probeGood`, and `--probe`, which `leanexport` would read as an
    option, is refused. `leanexport` panics on a name it cannot parse but
    exits 0, so the script also fails an export whose `leanexport` printed
-   a panic. The self-test runs that probe with `LEAN_ABORT_ON_PANIC` unset.
+   a panic (a line starting `PANIC at` or `INTERNAL PANIC`, not just any
+   mention of the word). The self-test runs that probe with `LEAN_ABORT_ON_PANIC` unset.
    All of these are self-tested. Each refusal of the scan, con-leche, con-ron and Lean's
    kernels must have its expected exit code (the checker's own, not the
    script's wrapper) and diagnostic (con-leche and

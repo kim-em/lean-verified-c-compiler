@@ -136,14 +136,20 @@ print(f"{decls} declarations; axioms: {', '.join(sorted(map(show, axioms))) or '
 PY
 }
 # run_leanexport FILE MODULES NAME...: leanexport into FILE. It can print
-# a panic (for one, on a name it cannot parse) and still exit 0, so any
+# a panic (for one, on a name it cannot parse) and still exit 0, so a
 # panic fails the export (when LEAN_ABORT_ON_PANIC is set, it aborts
 # instead, which fails it too).
 run_leanexport() {
   local f=$1 mods=$2; shift 2
   # shellcheck disable=SC2046
   lake env "$bin/leanexport" $(tr , ' ' <<<"$mods") -- "$@" > "$f" 2> "$f.err" || { cat "$f.err" >&2; return 1; }
-  if grep -qi panic "$f.err"; then echo "kernel-check: leanexport panicked: $(head -c 300 "$f.err")" >&2; return 1; fi
+  # Lean's panic message is a line "PANIC at DECL MODULE:LINE:COL: …"
+  # (Init/Util.lean, panicWithPosWithDecl); the C runtime's starts
+  # "INTERNAL PANIC". Only those lines count, not, say, a Lake warning that
+  # quotes a path containing "panic".
+  if grep -qE '^(INTERNAL PANIC|PANIC at )' "$f.err"; then
+    echo "kernel-check: leanexport panicked: $(grep -m1 -E '^(INTERNAL PANIC|PANIC at )' "$f.err" | head -c 300)" >&2; return 1
+  fi
   cat "$f.err" >&2
 }
 # do_export FILE MODULES NAME...: each NAME must be a Lean name before

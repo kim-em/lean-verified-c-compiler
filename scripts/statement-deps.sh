@@ -37,7 +37,7 @@ trap cleanup EXIT
 LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
-lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: self-test (SHA-256, inductive fields)" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: self-test (SHA-256, literal constants, inductive fields)" >&2; exit 2; }
 
 status=0
 if [ $update -eq 1 ]; then

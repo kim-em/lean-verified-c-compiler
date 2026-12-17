@@ -65,8 +65,9 @@ Usage:
 where `MODULES` is a comma-separated list of modules to import. Writes
 `OUTDIR/NAME.txt` for each theorem `NAME`.
 `lake env lean --run scripts/StatementDeps.lean --selftest` checks the
-SHA-256 implementation against known answers, and that each field of an
-inductive's `InductiveVal` reaches its fingerprint.
+SHA-256 implementation against known answers, that each literal kind's
+constants are `leanexport`'s list, and that each field of an inductive's
+`InductiveVal` reaches its fingerprint.
 -/
 
 open Lean
@@ -339,6 +340,19 @@ def litConstants (e : Expr) : Array Name :=
 /-- The constants of `e`: those it names and those its literals stand for. -/
 def usedConstants (e : Expr) : Array Name := e.getUsedConstants ++ litConstants e
 
+/-- Each literal kind's direct constants are exactly `leanexport`'s list
+(`--selftest`): checked here, on the literal alone, since a listing also
+reaches some of them indirectly (`String.ofList` reaches `UInt8.ofNat`
+through UTF-8 encoding), so a probe's listing cannot tell a dropped one. -/
+def litConstantsSelftest : Bool :=
+  let set (a : Array Name) := a.toList.mergeSort (·.lt ·)
+  let bytes := [``ByteArray, ``UInt8.ofNat]
+  set (litConstants (.lit (.natVal 7))) == set #[``Nat] &&
+  set (litConstants (.lit (.strVal "ab"))) == set (#[``String, ``String.ofList, ``Char.ofNat] ++ bytes.toArray) &&
+  set (litConstants (.lit (.byteArrayVal (ByteArray.mk #[1, 2])))) == set bytes.toArray &&
+  set (litConstants (.app (.lit (.natVal 1)) (.lit (.byteArrayVal .empty)))) == set (#[``Nat] ++ bytes.toArray) &&
+  (litConstants (.const ``Nat.zero [])).isEmpty
+
 /-- The constants that `ci` refers to, for the closure (empty for theorems). -/
 def successors (ci : ConstantInfo) : Array Name :=
   match ci with
@@ -505,6 +519,9 @@ unsafe def main (args : List String) : IO UInt32 := do
   if args == ["--selftest"] then
     unless Sha256.selftest do IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
     IO.println "statement-deps: SHA-256 known answers ok"
+    unless litConstantsSelftest do
+      IO.eprintln "statement-deps: a literal's constants are not leanexport's list"; return 1
+    IO.println "statement-deps: each literal kind's constants are leanexport's list"
     unless inductFieldsSelftest do
       IO.eprintln "statement-deps: an inductive's field does not reach its fingerprint"; return 1
     IO.println "statement-deps: each inductive field (numParams … hasLargeElim) reaches the fingerprint"
