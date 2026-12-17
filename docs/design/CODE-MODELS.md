@@ -72,12 +72,15 @@ word by copying the object into the executable (`R_X86_64_COPY`). In
 `.data` it leaves a symbolic `R_X86_64_64` against the undefined symbol
 instead, so the image has no definition of it, and the model's link is
 refused (`LinkError.undefinedRef`), as it is today for a writable
-pointer to such an object (section 2). No C unit reaches the case yet,
-since `const` is outside the intake. When `const` enters the intake, the
-choice is between this refusal and a placement that depends on the code
-model (`.rodata` under `-fno-pie`, as GCC does), which would stop an
-object compiled `-fno-pie` from going into a PIE the check accepts (`ld`
-would link it, with a text relocation, which the reader refuses).
+pointer to such an object (section 2). Since `const` entered the intake
+(docs/design/SLICES.md, *Qualifiers*), C units reach the case:
+`extern int optind; int *const p = &optind;`, with `p` the only
+reference to glibc's `optind`, compiles, and its checked link is refused
+(`LinkError.undefinedRef`) where GCC's `-fno-pie` build links. The
+placement stays code-model independent: the other choice, `.rodata`
+under `-fno-pie` as GCC does, would stop an object compiled `-fno-pie`
+from going into a PIE the check accepts (`ld` would link it, with a text
+relocation, which the reader refuses).
 
 ## 2. GOT accesses and PLT calls
 

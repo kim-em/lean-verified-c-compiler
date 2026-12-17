@@ -367,7 +367,14 @@ converted to `void *`, which converts back to a pointer equal to it
 6.3.2.3p5): `int *p = (int *)1; void *v = p; (int *)v == p` is defined
 (`void_ptr_round_trip`). This is more defined than C for a `void *` that
 did not come from the destination type, so it only restricts the
-compiler. The check is also made at the access, which a
+compiler. A qualification-only conversion (`int *` to `const int *`,
+6.3.2.3p2) is checked too, a model choice: `const int` is a type
+distinct from `int` (6.2.5p26), so the conversion is to "a different
+object type" in the letter of 6.3.2.3p7, and its alignment is the same,
+so a misaligned `int *` (from the integer 1, 6.3.2.3p5) gives undefined
+behaviour when converted, even if the result is only compared with a
+null pointer. This is stricter than GCC, which does nothing at the
+conversion (*Known imprecisions*). The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
 placement and misaligned in another has an execution with undefined
@@ -6828,6 +6835,19 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* **Stricter than GCC: qualification-only pointer conversions.**
+  `Conv.ptrToPtr` checks the referenced type's alignment for every
+  pointer-to-pointer conversion not from `void *`, including one that
+  only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2; *Alignment*).
+  This follows the letter of 6.3.2.3p7 with 6.2.5p26, but GCC does
+  nothing at the conversion, and 6.3.2.3p2 can be read as defining it
+  (the result compares equal to the original). So converting a
+  misaligned `int *` (`(int *)1`, from the integer, or from a foreign
+  function) to `const int *` is undefined here though it has an
+  effect-free compiled meaning. Relaxing the rule for conversions whose
+  pointees agree after erasing qualifiers would only add defined
+  behaviour, and the lowering leaves the value unchanged; that is a
+  possible later semantics pull request.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 

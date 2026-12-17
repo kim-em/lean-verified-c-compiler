@@ -1454,6 +1454,18 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
+# The placement of const globals from C source (docs/design/SLICES.md,
+# *Qualifiers*): `k` and the tentative `tentative` in .rodata, the
+# address-initialised `pc` in .data, `counter` in .bss. objdump's table
+# goes to a file first, so that objdump failing fails the test.
+if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err" \
+   && LC_ALL=C objdump -t "$out/const.o" > "$out/const.syms"; then
+  place() { awk -v s="$1" '$NF == s { print $(NF-2) }' "$out/const.syms"; }
+  if [ "$(place k)" == .rodata ] && [ "$(place tentative)" == .rodata ] && [ "$(place pc)" == .data ] \
+     && [ "$(place counter)" == .bss ]; then
+    pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
+  else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
+else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,

@@ -85,15 +85,23 @@ def tokens(text):
 def fnptr_name(toks, j):
     """After `( *`: the rest of a declarator, then `) (`. The declarator may
     carry qualifiers, parentheses and array suffixes (`int (*const p)(void)`,
-    `int (*const (p))(void)`, `int (*const p[1])(void)`); it holds a name and
-    only declarator tokens."""
+    `int (*const (p))(void)`, `int (*const p[1])(void)`, any array bound,
+    `p[1 + 1]`, skipped balanced); it holds a name and only declarator
+    tokens."""
     depth = 1
     named = False
     while j < len(toks):
         kind, val = toks[j][1], toks[j][2]
-        if val in ("(", "["):
+        if val == "[":
+            nest = 1
+            while nest and j + 1 < len(toks):
+                j += 1
+                nest += {"[": 1, "]": -1}.get(toks[j][2], 0)
+            if nest:
+                return False
+        elif val == "(":
             depth += 1
-        elif val in (")", "]"):
+        elif val == ")":
             depth -= 1
             if depth == 0:
                 return named and val == ")" and [t[2] for t in toks[j + 1:j + 2]] == ["("]
@@ -106,20 +114,28 @@ def fnptr_name(toks, j):
 
 
 def literal_value(val):
-    """The value of an integer literal token, its suffix dropped."""
+    """The value of an integer literal token, its suffix dropped, or `None`
+    if the token is not an integer literal (`.5`, `08`: the main loop
+    reports it)."""
+    if not INT_LIT_SUFFIX.match(val):
+        return None
     digits = re.match(r"^(0[xX][0-9a-fA-F]+|[0-9]+)", val).group()
     return int(digits, 16) if digits[:2] in ("0x", "0X") else int(digits, 8 if digits.startswith("0") else 10)
 
 
 def cast_operand_ok(toks, j):
     """The operand of a `(const int *)` cast: a pointer expression, or an
-    integer literal (under parentheses and signs) whose value is 0."""
+    integer literal (under parentheses and signs) whose value is 0, the
+    parentheses closing right after it: `(0 + 1)` is refused, and so,
+    conservatively, is `(1 - 1)`, a null pointer constant the intake takes."""
     signed = False
+    opened = 0
     while j < len(toks) and toks[j][2] in ("(", "-", "+"):
         signed = signed or toks[j][2] != "("
+        opened += toks[j][2] == "("
         j += 1
     if j < len(toks) and toks[j][1] == "num":
-        return literal_value(toks[j][2]) == 0
+        return literal_value(toks[j][2]) == 0 and [t[2] for t in toks[j + 1:j + 1 + opened]] == [")"] * opened
     # A signed operand that is not a literal is an integer, not a pointer.
     return not signed
 

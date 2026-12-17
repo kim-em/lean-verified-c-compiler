@@ -173,7 +173,12 @@ stays refused, and so does the alignment of an aligned typedef.
   placement), placed in `.rodata` unless its initialiser holds an
   address, which the loader relocates, so in `.data` (`Emit.globalKind`;
   `int *const p = &x;`): C's non-writability does not promise a
-  read-only section. A `const`
+  read-only section. One link this refuses: a `const` pointer whose
+  initialiser is the only reference to a shared library's object
+  (`extern int optind; int *const p = &optind;`) leaves `ld` a symbolic
+  relocation in `.data` instead of a copy relocation, and the checked
+  link fails with `LinkError.undefinedRef` (docs/design/CODE-MODELS.md,
+  section 1). A `const`
   local's slot is read-only (`SlotDecl.writable`) and its initialiser an
   `init`, not a `store`. Writing through a cast to a `const` object is
   undefined; the compiler does not detect it.
