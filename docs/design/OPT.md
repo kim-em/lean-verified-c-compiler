@@ -113,10 +113,14 @@ rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
 behaviour, through the refinement's `SilentBad` escape (section 2.2),
 but a rewrite that is exact only below it is simplest to prove there.
-No pass relies on undefined behaviour the model gives beyond C17: an
-operation on an indeterminate `unsigned char` value is such a case
-(docs/design/CHOICE-ORACLE.md, decision 72(d)), until the semantic
-repair reaches `Cfg` or a tested intake refusal excludes it.
+This is a contract obligation on both proof routes, proved and
+validated: every undefined behaviour a pass's proof uses through
+`SilentBad` must be undefined in the admitted source semantics of every
+accepted edition, or excluded by the intake. Undefined behaviour the
+model gives beyond the standard does not count: an operation on an
+indeterminate `unsigned char` (docs/design/CHOICE-ORACLE.md, decision
+72(d)), and in C99 on any uninitialised object's unspecified value
+(`c17-127`), until each is repaired in `Cfg` or excluded.
 
 ### Decisions
 
@@ -474,8 +478,8 @@ them. SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because the output takes a step only where
 the input takes the matching one. That argument fails for any pass that
-removes undefined behaviour, such as dropping a dead `x := a / b`,
-folding a branch on an indeterminate value, or evaluating a substituted
+removes undefined behaviour, such as dropping a dead `x := a / b` (a
+zero divisor), or evaluating a substituted
 expression later than the source did. After such a change the output
 can run past the point where the input went wrong. `BSim` is still sound
 there (its `SilentBad` escape), but the output's later states have no
@@ -828,7 +832,8 @@ Each pass's PR states and proves its design: its lemmas and relations,
 its certificate and checker, its stepping shape, its fixtures, its PR
 split, and how it meets the framework's obligations (section 2). The
 items below were found while reviewing this design. Each named PR
-states and proves it, or answers it; none changes the framework.
+states and proves it, or answers it; none changes the framework except
+M9's header and slot-reference generalisation (F7, section 2.1).
 
 * **PR 1, its measurement script** (ruling of the coordinator): the
   measurement mechanics (aggregation, ties and inconclusive timings,
