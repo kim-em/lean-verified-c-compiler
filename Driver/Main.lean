@@ -217,7 +217,7 @@ def astRecordRefusal? (o : Options) : Option String := do
   match o.inputs.toList with
   | [i] =>
     if i.lang != .c || i.path == "-" then no s!"{i.path}: the input must be a C file" else
-    if o.output.isNone || o.output == some "-" then no "the object must be named with -o" else
+    if o.output.isNone || o.output == some "-" || o.output == some "" then no "the object must be named with -o" else
     if o.dryRun then no "not supported with -### (nothing is compiled)" else
     if o.syntaxOnly then no "not supported with -fsyntax-only" else
     if !o.queries.isEmpty then no "not supported with an informational query" else
@@ -318,6 +318,15 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let note ← match UnitRecord.decode u.record with
     | .ok n => pure n
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  -- No file the frontend's preprocessor read (an `#embed` of an earlier
+  -- record, say) is replaced; with the host preprocessor, which does not
+  -- report its reads, an existing record is not replaced at all.
+  if ← System.FilePath.pathExists f then
+    match ik.reads with
+    | none => die s!"lean-cc: -fvcc-ast-record={f}: the file exists, and the files the host preprocessor read are not known; it is not replaced"
+    | some rs =>
+      if ← isOneOf f rs then
+        die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor: an #include or #embed of it); it is not replaced"
   -- The object, read once: its one unit record must be this compile's
   -- (another build may have written `out` since), and the digests are of
   -- these bytes.
@@ -556,7 +565,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       (stage := staged)
       -- The AST record is written after the build too (`writeAstRecord`).
       -- It is checked against the build's writes, not its reads: it
-      -- replaces only an earlier record (`astRecordDestRefusal?`).
+      -- replaces only an earlier record (`astRecordDestRefusal?`), and
+      -- not one the frontend read (`writeAstRecord`, `Intake.reads`).
       (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
       (deferredUnread := o.astRecord.toList)
       -- The members' headers are found only after the link: until then

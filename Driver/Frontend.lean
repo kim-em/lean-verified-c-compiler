@@ -594,10 +594,16 @@ structure Intake where
   elaborated : Ast.Program
   systemFiles : Std.HashSet String
   unit : Ast.Program
+  /-- The files the frontend's built-in preprocessor read, found, or asked
+  the name or timestamp of (headers, `#embed` resources, the main file),
+  as it named them; `none` with the host preprocessor
+  (`--cpp=external`), which does not report them. -/
+  reads : Option (List String) := none
 
 /-- Elaborate the C file `path` and check it against the first slice.
-Diagnostics go to standard error. The result is the elaborated program
-when it is in the slice, and an error otherwise. Refused while a
+Diagnostics go to standard error. The result is the intake (`Intake`:
+the elaborated program, the system files, the pruned unit and the files
+read) when the pruned unit passes, and an error otherwise. Refused while a
 variable of `depEnvVars` is set (`depEnvSet`): the frontend's host
 preprocessor would write the dependency file it names, which nothing
 asked for. The driver refuses such a build before any step runs
@@ -623,7 +629,21 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
   let fo' : CFrontend.Options := { fo with noWarnings := false }
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
-  let (pdiags, text?) ← preprocessFile checked fo' path
+  -- With the built-in preprocessor, as `preprocessFile` runs it, but
+  -- recording the files it reads (`Intake.reads`: a later write of the
+  -- driver, the AST record, must replace none of them).
+  let readsRef ← IO.mkRef ({} : InternalCpp.Recorded)
+  let (pdiags, text?, reads?) ← if fo'.cpp == .internal then
+      match checked.mismatch? fo' with
+      | some d => pure (#[d], none, none)
+      | none =>
+        let r ← InternalCpp.runEnvIO (← InternalCpp.envOf checked.env fo') path (← InternalCpp.readMain path)
+          (track := true) (record := some readsRef)
+        let rs := (← readsRef.get).files.fold (init := []) fun acc p _ => p :: acc
+        pure (r.diagnostics, if r.ok then some r.text else none, some rs)
+    else
+      let (ds, t) ← preprocessFile checked fo' path
+      pure (ds, t, none)
   if let some text := text? then
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
@@ -697,8 +717,10 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
   -- a unit that does not use it.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
     return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
-  -- `WellTyped` is a premise of the theorems for the unit compiled: check
-  -- it of the pruned unit too (removing unused definitions should keep it).
+  -- `WellTyped` is the premise of `TotalWTStatement` (the main theorems
+  -- take `Intake`, which `sourceCheck` decides): an independent
+  -- validation here, of the pruned unit too (removing unused definitions
+  -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   match VerifiedCC.Compile.sourceCheck q with
@@ -708,7 +730,7 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
-    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q }
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
     else return .error (intakeMessage path (.rejected rs))
   | .error e => return .error (intakeMessage path e)
 

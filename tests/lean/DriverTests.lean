@@ -3219,8 +3219,18 @@ test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
   "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
 
 -- `--check-ast-record=` refuses what is not a record of its format.
-#guard (Driver.AstRecord.checkWith "[]" ByteArray.empty "" "" none).toOption.isNone
-#guard (Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none).toOption.isNone
+#guard (match Driver.AstRecord.checkWith "[]" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'format'" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- A repeated member, nested, is refused before anything else is read.
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
+-- The version by value: `1.0` is `1` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
 -- (and `config` beyond the tag and the profile), and the order of the
 -- profile's members.

@@ -107,6 +107,12 @@ if "$cc" -std=c17 -DWORD_MUL=7 -c opts.c -o opts.o -fvcc-ast-record=opts.rec > r
    && "$cc" --check-ast-record=opts.rec opts.o > k.log 2>&1 && has "matches opts.o" < k.log; then
   pass "check: -std=c17 with -D, recorded in source and checked"
 else fail "check: -std=c17 with -D ($(tail -2 r.log k.log))"; fi
+if "$cc" -std=c17 -DWORD_MUL=8 -c opts.c -o opts8.o -fvcc-ast-record=opts8.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=opts8.rec opts8.o > k.log 2>&1 \
+   && py 'import json; a = json.load(open("opts.rec"))["unit"]["document"]; b = json.load(open("opts8.rec"))["unit"]["document"]; assert a != b' \
+   && ! cmp -s opts.o opts8.o; then
+  pass "check: -DWORD_MUL=7 and -DWORD_MUL=8 give different units, each checked"
+else fail "check: -DWORD_MUL=8 ($(tail -2 r.log k.log))"; fi
 # The same AST, pretty-printed: the check compares canonical encodings.
 py 'import json; open("fnv1a.ast.pretty.json","w").write(json.dumps(json.loads(json.load(open("fnv1a.rec"))["ast"]["document"]), indent=2, ensure_ascii=False))'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.pretty.json > r.log 2>&1 && has "and the AST given" < r.log \
@@ -182,6 +188,37 @@ r = json.load(open("fnv1a.rec")); r["source"]["std"] = "c89"
 open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record naming another dialect" "another source, directory, dialect" \
   --check-ast-record=otherstd.rec fnv1a.o
+# mutate SRC OUT PY: OUT is SRC's record with the Python statement PY
+# applied to it (`r`), written as lean-cc writes records.
+mutate() {
+  py "
+import json, hashlib
+r = json.load(open('$1')); $3
+open('$2','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
+}
+# Each format and producer gate on its own, on an otherwise valid record.
+mutate fnv1a.rec gate.rec 'r["format"] = "vcc-other-record"'
+expect_refused "another format" "not an AST record" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'r["producer"]["tool"] = "other-cc"'
+expect_refused "another producer tool" "another producer" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'r["object"]["size"] += 1'
+expect_refused "the right object digest with another size" "the object is not the one the record names" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
+expect_refused "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'r["intakeInputs"]["kind"] = "origins"'
+expect_refused "intake inputs of another kind" "intake inputs are of an unknown kind" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'r["config"]["codegen"]["functionSections"] = "yes"'
+expect_refused "a code-generation setting of another type" "code-generation settings are not all present" --check-ast-record=gate.rec fnv1a.o
+mutate fnv1a.rec gate.rec 'r["config"]["profile"]["overflow"] = "wrapping"'
+expect_refused "another profile value" "profile is not one this lean-cc compiles under" --check-ast-record=gate.rec fnv1a.o
+py '
+r = open("fnv1a.rec").read()
+open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
+expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
+# The elaborated AST ill typed in a helper the pruning removes: the
+# pre-prune check refuses it (the canonical text edited in place).
+mutate bswap.rec gate.rec 'k = "{\"var\":{\"name\":\"__bsx\",\"source\":\"__bsx\",\"type\":5,"; d = r["ast"]["document"]; assert d.count(k) == 1; d = d.replace(k, k.replace("\"type\":5,", "\"type\":0,")); r["ast"]["document"] = d; r["ast"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
+expect_refused "an elaborated AST ill typed in a pruned helper" "the record's AST is not well typed" --check-ast-record=gate.rec bswap.o
 # Each producer gate on its own: the kind, the toolchain, a pin.
 for g in 'r["producer"]["input"] = "frozen-ast"' 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"' 'r["pins"]["CFrontend"] = "0" * 40'; do
   py "
@@ -313,11 +350,13 @@ refused_inv "-fsyntax-only" "-fsyntax-only" -fsyntax-only -c fnv1a.c -o inv.o -f
 refused_inv "a query" "query" -print-search-dirs -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "--time-report" "--time-report" -c fnv1a.c -o inv.o --time-report=inv.d -fvcc-ast-record=inv.rec
 refused_inv "-o -" "must be named with -o" -c fnv1a.c -o - -fvcc-ast-record=inv.rec
+refused_inv "an empty -o" "must be named with -o" -c fnv1a.c -o '' -fvcc-ast-record=inv.rec
 printf '\t.text\n' > inv.asm.s
 refused_inv "an assembly input" "a C file" -c inv.asm.s -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "the object to a device" "not a regular file" -c fnv1a.c -o /dev/null -fvcc-ast-record=inv.rec
+rm -f inv.o
 if "$cc" -c fnv1a.c -o inv.o -fvcc-ast-record=/dev/null > r.log 2>&1; then fail "invocation: the record to a device accepted"
-elif has -- "not a regular file" < r.log; then pass "invocation: the record to a device refused"
+elif has -- "not a regular file" < r.log && [ ! -e inv.o ]; then pass "invocation: the record to a device refused, no object written"
 else fail "invocation: the record to a device: $(tail -2 r.log)"; fi
 # Aliasing a file the build reads or writes: refused, the file intact.
 cp fnv1a.c alias.c
@@ -335,9 +374,9 @@ echo '#define UNUSED 1' > hdr.h
 alias_refused "the record over an included header" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h
 # Symbolic links at either destination: refused, their targets unchanged.
 echo 'target' > target.txt
-ln -sf target.txt link.rec; ln -sf target.txt link.o
+ln -sf target.txt link.rec; ln -sf target.txt link.o; rm -f lk.o lk.rec
 if "$cc" -c fnv1a.c -o lk.o -fvcc-ast-record=link.rec > r.log 2>&1; then fail "alias: the record to a symbolic link accepted"
-elif [ "$(cat target.txt)" = target ] && [ -L link.rec ] && has "not a regular file" < r.log; then pass "alias: the record to a symbolic link refused, its target intact"
+elif [ "$(cat target.txt)" = target ] && [ -L link.rec ] && [ ! -e lk.o ] && has "not a regular file" < r.log; then pass "alias: the record to a symbolic link refused, its target intact, no object written"
 else fail "alias: the record to a symbolic link: $(tail -2 r.log)"; fi
 if "$cc" -c fnv1a.c -o link.o -fvcc-ast-record=lk.rec > r.log 2>&1; then fail "alias: the object to a symbolic link accepted"
 elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has "not a regular file" < r.log; then pass "alias: the object to a symbolic link refused, its target intact"
@@ -394,9 +433,32 @@ rm -f fresh.o
 if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path accepted"
 elif [ ! -e fresh.o ] && has "written by this build and also" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
 else fail "alias: the record and the object at one absent path wrote it"; fi
-cp fnv1a.o same.o
+cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
-else pass "alias: the record over the object refused"; fi
+elif cmp -s same.o same.o.keep; then pass "alias: the record over the object refused, the object intact"
+else fail "alias: the record over the object changed it"; fi
+# One genuine record at two names (a hard link) as the object and the
+# record: the record prefix check passes, and the alias check refuses.
+cp fnv1a.rec hl.rec; ln -f hl.rec hl.o; cp hl.rec hl.keep
+if "$cc" -c fnv1a.c -o hl.o -fvcc-ast-record=hl.rec > r.log 2>&1; then fail "alias: a record hard-linked as the object accepted"
+elif cmp -s hl.rec hl.keep && has "written by this build and also" < r.log; then pass "alias: a record hard-linked as the object refused, intact"
+else fail "alias: hard-linked record: $(tail -2 r.log)"; fi
+# A genuine earlier record that the unit #embeds, as the destination:
+# refused, its bytes intact.
+cp fnv1a.rec earlier.rec; cp earlier.rec earlier.keep; rm -f emb.o
+printf 'unsigned char data[] = {\n#embed "earlier.rec"\n};\nint emb(void) { return data[0]; }\n' > emb.c
+if "$cc" -c emb.c -o emb.o -fvcc-ast-record=earlier.rec > r.log 2>&1; then fail "alias: the record over a file the unit #embeds accepted"
+elif cmp -s earlier.rec earlier.keep && has "the compile read this file" < r.log; then pass "alias: the record over a file the unit #embeds refused, intact"
+else fail "alias: #embed of the record: $(tail -2 r.log)"; fi
+# A compile that fails leaves a matching pair as it was.
+cp fnv1a.c keep.c; "$cc" -c keep.c -o keep.o -fvcc-ast-record=keep.rec > r.log 2>&1
+cp keep.o keep.o.1; cp keep.rec keep.rec.1
+printf 'int broken(void) { return ; ) }\n' >> keep.c
+if "$cc" -c keep.c -o keep.o -fvcc-ast-record=keep.rec > r.log 2>&1; then fail "record: a failing compile accepted"
+elif has "error" < r.log && cmp -s keep.o keep.o.1 && cmp -s keep.rec keep.rec.1 \
+     && "$cc" --check-ast-record=keep.rec keep.o > /dev/null 2>&1; then
+  pass "record: a failing compile leaves the object and record as they were, still a matching pair"
+else fail "record: failing compile: $(tail -2 r.log)"; fi
 
 echo "ast-record: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

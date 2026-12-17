@@ -2031,8 +2031,9 @@ staging name (`checkStagedLink`; PR 21's sixth review). The writes
 `deferredUnread` (the AST record) are deferred writes too, checked
 against the build's writes, but not against its reads: the caller makes
 sure they replace no file the build reads (`astRecordDestRefusal?`: only
-an earlier AST record is replaced), so that an existing one does not
-make the host's dependency scan a condition of the build. A link to `/dev/null` is staged
+an earlier AST record is replaced; `writeAstRecord`: not one the
+frontend's preprocessor read), so that an existing one does not make
+the host's dependency scan a condition of the build. A link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)

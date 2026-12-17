@@ -96,6 +96,15 @@ def visibilityName : Visibility → String
 /-- `n` as a JSON number. -/
 def num (n : Nat) : Json := .num n
 
+/-- The natural number a JSON number is, whatever its spelling (`1`,
+`1.0`, `10e-1`), if it is one. -/
+def natOf? : Json → Option Nat
+  | .num m e =>
+    if m < 0 then none
+    else if e ≥ 0 then some (m.toNat * 10 ^ e.toNat)
+    else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
+  | _ => none
+
 /-- The `config` member: the unit tag (`{tag, namespace, root, path}`:
 the tag `compileProgram` takes, and what it is derived from; a C
 source's has no namespace or root, and its path is the resolved source
@@ -168,6 +177,12 @@ def field (j : Json) (path : List String) : Except String Json :=
     | some v => .ok v
     | none => .error s!"the record has no member '{".".intercalate path}'"
 
+/-- Is the member at `path` of `j` the natural number `n` (`natOf?`)? -/
+def isNat (j : Json) (path : List String) (n : Nat) : Bool :=
+  match field j path with
+  | .ok v => natOf? v == some n
+  | .error _ => false
+
 def strField (j : Json) (path : List String) : Except String String := do
   match ← field j path with
   | .str s => pure s
@@ -194,7 +209,10 @@ settings, how the record was produced (`producer`, `toolchain`, `pins`)
 and the object. Two records name the same theorem input exactly when
 their identities are equal strings: the comparison is of the encodings,
 not of their digests. A link's identity is the ordered list of its
-units'. -/
+units'. `unit.document` is taken as it is: a caller compares records the
+check accepted (whose documents are canonical) or documents it encoded
+itself (`Ast.JsonCodec.encodeChecked`); two encodings of one AST spelled
+differently have different identities. -/
 def identity (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
@@ -233,7 +251,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
   let f ← strField j ["format"]
   ensure (f == formatName) s!"the file is not an AST record (format '{f}', not '{formatName}')"
-  ensure ((field j ["version"]).toOption == some (num formatVersion))
+  ensure (isNat j ["version"] formatVersion)
     s!"an AST record of another version than this lean-cc's ({formatVersion})"
   -- Written by this lean-cc: what it compiles from a unit could differ.
   ensure ((← strField j ["producer", "tool"]) == "lean-cc" && (← strField j ["producer", "input"]) == "c-source")
@@ -246,7 +264,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     "the record names another toolchain or other pins than this lean-cc's"
   -- The object.
   ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
-      (field j ["object", "size"]).toOption == some (num obj.size))
+      isNat j ["object", "size"] obj.size)
     "the object is not the one the record names (its SHA-256 or size differs)"
   ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
   let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
@@ -265,7 +283,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   -- The intake, replayed: the elaborated AST the record embeds, pruned by
   -- the recorded system files, is exactly the unit.
   ensure ((← strField j ["ast", "encoding"]) == Ast.JsonCodec.formatName &&
-      (field j ["ast", "encodingVersion"]).toOption == some (num Ast.JsonCodec.formatVersion))
+      isNat j ["ast", "encodingVersion"] Ast.JsonCodec.formatVersion)
     "the record's AST is in another encoding than this lean-cc's frontend reads"
   let adoc ← strField j ["ast", "document"]
   ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString adoc)
@@ -299,8 +317,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strField j ["source", "cwd"]) == d.cwd && (← strField j ["config", "unitTag", "path"]) == d.canonical &&
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
-      (← field j ["source", "pie"]).render == (num d.pie).render &&
-      (← field j ["config", "codegen", "pie"]).render == (num d.pie).render &&
+      isNat j ["source", "pie"] d.pie && isNat j ["config", "codegen", "pie"] d.pie &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
