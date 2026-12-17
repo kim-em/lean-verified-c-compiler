@@ -20,7 +20,7 @@ Inputs:
   paragraph numbers (N2176 numbers some differently: N1570's 6.7.3p6
   and p9 are its p7 and p10), except where docs/C-SEMANTICS.md's
   opening lists a C17 number (7.17.7.4p3 here is C17's, which compares
-  memory contents; N1570's p3 compares values);
+  memory contents; N1570's p2 compares values);
 - #162 (a non-volatile access to a volatile byte is undefined), merged
   into main as e42e9e881: its volatile ranges, its documented
   stricter-than-C cases (unreachable through the intake) and c17-124
@@ -150,8 +150,10 @@ design that PR implements:
    `main`'s block for a file-scope or block-scope `extern` declaration
    (6.7.3.1p2). Obligations are keyed by object and block execution, so
    a recursive call (of `f`, or of `main`) has its own association
-   while the outer one stays active. The association ends when `main`
-   returns (`atexit` callbacks are outside it); a call of `exit` inside
+   while the outer one stays active. A recursive call's return from
+   `main` ends only its own block execution; the return from the
+   initial call ends `main`'s associations (5.1.2.2.3p1; `atexit`
+   callbacks are outside them); a call of `exit` inside
    `main` keeps it (5.1.2.2.3).
 2. *Not enforced* (more defined than C17, named under the convention):
    objects the environment defines; in an open execution, the
@@ -329,8 +331,8 @@ defined. Per-byte writability is "the kind allows writes ∧ ¬`ConstAt`"
 
 One relation describes where the subobjects of an object of type `O.type`
 and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
-of a qualified structure or union has the qualified type; 6.7.3p9: the
-qualifiers of an array type are its element type's), and `Leaf` gives
+of a qualified structure or union has the qualified type; 6.7.3p9:
+qualifying an array type qualifies its elements), and `Leaf` gives
 the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
 representation witnesses for padding and for the bits of a union that a
 shorter alternative leaves uncovered, so every in-bounds bit has at
@@ -469,7 +471,10 @@ other than the one last stored) waits for a further rule (section 8):
   **const-members**: `struct { const int k; int x; } s; s.x = 1` is
   defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so #222's refusal
   of `const` members can be lifted by a later intake PR, once
-  `Red.litStartAgg`'s `constObj` guard is replaced.
+  `Red.litStartAgg`'s `constObj` guard is replaced and the environment
+  and asm byte writes (`EnvOp.write`, `AsmOps.write`, whole bytes) can
+  update a byte that also holds a `const` bit-field (a masked boundary
+  write, or a targeted refusal of such layouts at those boundaries).
 - **Initialisation with the prefill** (`Step.initAgg`; a compound
   literal's `Red.litStartAgg` keeps main's rule unchanged, `stepsCover`,
   c17-43 and c17-44, on first evaluation and re-evaluation alike, and
@@ -492,10 +497,11 @@ other than the one last stored) waits for a further rule (section 8):
   after a jump past the declaration and a store into the object),
   C17 reads the previous values (6.2.4p6, 6.8p3), so the prefill zeroes
   only bytes outside the mask that are indeterminate (a zero choice for
-  bytes C17 leaves indeterminate, c17-11; in PR 4, with an
-  `.indet` bit) and determinate bytes keep their values until the
-  member stores, which zero the padding and union tails not written
-  (c17-12); c17-11's *Less defined* tag is removed. The eventful stores
+  bytes C17 leaves indeterminate, c17-11; in PR 4, by #267's read
+  classification, so an oracle-stable union tail keeps its value) and
+  determinate bytes keep their values until the member stores, which
+  zero the padding and union tails not written since the initialiser
+  began (c17-12); c17-11's *Less defined* tag is removed. The eventful stores
   follow the initialiser list's order (6.7.9p19, #212), which the
   pinned frontend does not keep for designators, so the driver's
   designator refusal (`Driver/VolInit.lean`) extends to every type
@@ -983,7 +989,10 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   in `Layout.lean` shared with `Leaf`. With it, an access's attributes
   become those of the designated subobject (an aggregate's through its
   `Sub` witness and the leaves beneath it), which removes section 4.3's
-  every-leaf cases with a member designation. A byte copy or write
+  every-leaf cases with a member designation; where 52 widens a
+  pointer's bounds (a `void *` cast), the designation used for
+  qualifier checks is kept apart from the widened bounds, so
+  `memcpy((void *)&u.x, ...)` is still judged by `u.x`. A byte copy or write
   over a whole object stays defined, more defined than C17 (6.7.3p6,
   7.24.2.1), named: a union's until the semantics records the member it
   last stored, a structure's over a `const` flexible array element as
