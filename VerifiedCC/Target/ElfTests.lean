@@ -1965,9 +1965,9 @@ theorem dso_handle_size : True := by
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
   run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
-  -- A `.tbss` takes no address in the image: its range gives no extent.
+  -- A `.tbss`.
   run_tac expectEq ({ dsoF with sections := [dsec 1 ".tbss" 8 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
-  -- Nor a `.tdata`: the TLS initialization image.
+  -- A `.tdata`.
   run_tac expectEq ({ dsoF with sections := [dsec 1 ".tdata" 1 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 

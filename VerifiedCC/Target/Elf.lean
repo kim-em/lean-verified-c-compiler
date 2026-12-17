@@ -986,19 +986,10 @@ def ldArrayBounds : List String :=
   ["__preinit_array_start", "__preinit_array_end", "__init_array_start",
    "__init_array_end", "__fini_array_start", "__fini_array_end"]
 
-/-- Size-0 symbols at a thread-local boundary: GNU ld's `__start_S`
-and `__stop_S` of a thread-local section `S`, at its first address and
-at its end; its default
-script's `__tdata_start`, at `PT_TLS`'s `p_vaddr` (whatever section
-index ld gives it); and an `ldArrayBounds` symbol with a thread-local
-section's index, at the end of a `.tdata` or the start of a `.tbss`, or a
-`__start_`/`__stop_` one at a thread-local section's end (the bounds
-of an empty section ld dropped); and a size-0 `STT_NOTYPE` or
-`STT_OBJECT` symbol at the end of its own section, not thread-local,
-where a nonempty initialization image starts (`__stop_S`, `etext`, a
-zero-length array). Foreign code takes their addresses;
-they label no byte the model uses, and are left out of the view like
-the thread-local symbols (*Foreign thread-local storage*). -/
+/-- Size-0 linker markers at a thread-local boundary (the cases are
+the definition's). They label no byte the model uses, and are left out
+of the view like the thread-local symbols (*Foreign thread-local
+storage*). -/
 def tlsBound (y : Symbol) : Bool :=
   y.size == 0 && y.shndx < SHN_LORESERVE &&
     match f.sections[y.shndx]? with

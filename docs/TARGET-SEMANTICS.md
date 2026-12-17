@@ -826,8 +826,7 @@ read at its link addresses (no shared object or indirect functions;
 thread-local storage only another object's, *Foreign thread-local
 storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
-segment (`SHT_NOBITS` in the zero-filled part; a `.tbss`: see
-`File.tlsErrors`); with its segment's permissions, which grant what its flags ask
+segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissions, which grant what its flags ask
 for; the entry point executable;
 read-only notes left out (loader metadata); its symbols as
 `Target/Elf.lean` describes them. **The model** (`Target/ImageCheck.lean`, `model`): our units'

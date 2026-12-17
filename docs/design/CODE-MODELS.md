@@ -337,10 +337,8 @@ of these hold:
   (it would cross the `2 ^ 47` user space), but with five-level paging
   it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
-  no symbol. Its field is 8 bytes, under the same rules as the others:
-  inside one writable non-executable section (see `File.dynRelocErrors`
-  for a `.tbss`), not in the loader's metadata, and
-  overlapping no other field. A bias relocation's field (a `RELATIVE`
+  no symbol. Its field is 8 bytes, under the same rules as the others
+  (see `File.dynRelocErrors`). A bias relocation's field (a `RELATIVE`
   one, or a symbolic one that resolves to the PIE itself) must also
   hold file bytes, not lie in a nonempty `SHT_NOBITS` section of the
   view, ours or foreign: the reader's view at bias 0 writes its link-time
