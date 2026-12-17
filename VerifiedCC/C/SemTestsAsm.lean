@@ -30,7 +30,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def boolTy : QualType := .mk (.int .bool) {} none
@@ -1731,7 +1731,7 @@ def cP : Composite :=
 def unitP : Program :=
   { target := "x86_64-linux", composites := #[cP], enums := #[], strings := #[], globals := #[], functions := #[] }
 
-def LP : Linked := { target := T, units := [unitP] }
+def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitP] }
 
 def pTy : QualType := .mk (.composite 0) {} none
 

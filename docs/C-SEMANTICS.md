@@ -6266,6 +6266,21 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
 
+**The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
+51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
+C17 leaves to the implementation that GCC makes selectable by flags,
+one field each for effective types (6.5p7, `Aliasing.unchecked`: not
+enforced, *Effective types*), `restrict` (6.7.3.1, `Restrict.ignored`),
+the contraction of floating expressions (6.5p8, `FpContract.off`), the
+termination of iteration statements (6.8.5p6, `LoopProgress.preserved`:
+a loop that does not terminate diverges) and signed overflow (6.5p5,
+`SignedOverflow.undefined`). Each field has one value, the one the
+rest of this document describes, so no rule reads the profile yet; a
+second value comes with the rules that read it. The profile is per unit,
+as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
+take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
+which the driver sets from the flags (docs/DRIVER.md, *The profile*).
+
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
 (`CallStep.internal`), with no event and nothing shared. Linking two sets

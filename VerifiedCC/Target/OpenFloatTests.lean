@@ -259,6 +259,7 @@ def longTy : QualType := .mk (.int .long) {} none
 int)`, which refers to it. -/
 def extUnits (ty : FunType) : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [OpenTests.prog #[{ OpenTests.fd "ext" .external .none none with type := ty },
       OpenTests.fd "cmp" .internal .internal (some { OpenTests.body2 with
         body := .ret (some (.mk (.var (.global "ext")) OpenTests.intTy .lvalue default)) })]] }
@@ -277,6 +278,7 @@ theorem iface_fourteen :
 int, ...)` and `static int cmp(int, int)`, which refers to `ext`. -/
 def varUnits : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [OpenTests.prog #[{ OpenTests.fd "ext" .external .none none with type := .mk dblTy [dblTy] true true },
       { OpenTests.fd "vf" .external .external (some OpenTests.body2) with
         type := .mk OpenTests.intTy [OpenTests.intTy, OpenTests.intTy] true true },
@@ -301,7 +303,7 @@ def dblDef (name : String) (n : Nat) : FunctionDecl :=
 entry, and not one with nine, which no call in can call
 (`Boundary.entryArity` asks every entry to fit). -/
 theorem iface_entries_fit :
-    (ifaceOf { target := Target.x86_64_linux, units := [OpenTests.prog #[dblDef "e8" 8, dblDef "e9" 9]] }
+    (ifaceOf { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [OpenTests.prog #[dblDef "e8" 8, dblDef "e9" 9]] }
       ["t0"]).entries = [⟨"e8", "e8", ⟨List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
   decide +kernel
 
@@ -320,7 +322,7 @@ def mixedDef : FunctionDecl :=
 argument registers as an entry: `entriesOf` counts the banks
 separately, not the fourteen arguments together. -/
 theorem iface_entries_mixed :
-    (ifaceOf { target := Target.x86_64_linux, units := [OpenTests.prog #[mixedDef]] } ["t0"]).entries =
+    (ifaceOf { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [OpenTests.prog #[mixedDef]] } ["t0"]).entries =
       [⟨"mixed", "mixed", ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
   decide +kernel
 
@@ -332,6 +334,7 @@ def fltParam (x : String) : Param := ⟨{ name := x, type := fltTy, align := 4, 
 and `static int cmp(int, int)`, which refers to `ext`. -/
 def f32Units : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [OpenTests.prog #[{ OpenTests.fd "ext" .external .none none with type := .mk fltTy [fltTy] false true },
       { OpenTests.fd "ff" .external .external (some { params := #[fltParam "x"], locals := #[], body := .ret none })
         with type := .mk fltTy [fltTy] false true },
@@ -356,6 +359,7 @@ def knrDecl : FunctionDecl := OpenTests.fd "kf" .external .external (some knrBod
 
 def knrUnits : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [OpenTests.prog #[{ knrDecl with type := .mk OpenTests.intTy [] false false }]] }
 
 /-- Its entry's slot is the promoted argument's, `double` (`sse 64`), not
