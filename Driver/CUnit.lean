@@ -165,21 +165,34 @@ directory? -/
 def relativeSearchPath (v : String) : Bool :=
   (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
+/-- The directory of the frontend's own headers as the environment spells
+it (`CFrontend.Headers.directory`: `XDG_CACHE_HOME` if set and not empty,
+else `HOME`), is it relative? The headers' paths, so spelled, are the
+`__FILE__` of a bundled header, so the replay must spell and read them as
+the compile did: in the recorded directory. -/
+def headersDirRelative : IO Bool := do
+  let nonEmpty (v : Option String) := v.bind fun d => if d.isEmpty then none else some d
+  match nonEmpty (← IO.getEnv "XDG_CACHE_HOME"), nonEmpty (← IO.getEnv "HOME") with
+  | some c, _ => return !c.startsWith "/"
+  | none, some h => return !h.startsWith "/"
+  | none, none => return false
+
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
 preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
 flags and the host's default resolved it; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
-the options' (`relativeIn`), or a directory of an include-path variable
+the options' (`relativeIn`), a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
-whose values the record keeps for the replay (PR 61's third review);
+whose values the record keeps for the replay (PR 61's third review), or
+the directory of the frontend's own headers (`headersDirRelative`);
 otherwise it is `/`, so that the output does not depend on the
 directory it is compiled in. -/
 def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
-  let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
+  let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath || (← headersDirRelative)
   let cwd ← if !path.startsWith "/" || relativeIn o.cppArgs.toList || envRelative then
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
@@ -249,13 +262,15 @@ def cwdId : IO (Option String) := do
   return if out.exitCode == 0 && !id.isEmpty then some id else none
 
 /-- The variables naming directories of the caller's that the replay's
-frontend reads: where it writes its own headers
-(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`) and the
-time zone database (`TZDIR`, which the built-in preprocessor's local time
-reads when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked
-up in it and the system's zoneinfo directories, not in the working
-directory). -/
-def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
+frontend reads, and that the output does not spell: the time zone
+database (`TZDIR`, which the built-in preprocessor's local time reads
+when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked up in
+it and the system's zoneinfo directories, not in the working directory).
+The directory of the frontend's own headers (`XDG_CACHE_HOME`, `HOME`) is
+not one: its spelling is the bundled headers' `__FILE__`, so a relative
+one is read in the recorded directory, as at the compile
+(`headersDirRelative`). -/
+def callerDirVars : List String := ["TZDIR"]
 
 /-- Run `act` in the record `r`'s working directory, and return to the
 driver's afterwards, or say why that directory cannot be entered or the
@@ -266,9 +281,11 @@ against the process's working directory, and the frontend's options have
 none, so the replay runs in the recorded one: the paths are read as
 spelled, as at the compile, and `__FILE__` is spelled as given.
 
-What is the caller's stays the caller's: a relative `XDG_CACHE_HOME`,
-`HOME` or `TZDIR` (`callerDirVars`) is read against the driver's
-directory for the replay, and set back afterwards; and the directory
+What is the caller's stays the caller's: a relative `TZDIR`
+(`callerDirVars`) is read against the driver's directory for the
+replay, and set back afterwards (a relative `XDG_CACHE_HOME` or `HOME`
+is read in the recorded directory, as at the compile:
+`headersDirRelative`); and the directory
 returned to must be the one left (its device and inode, `cwdId`). If it
 is not, or cannot be returned to, lean-cc stops at once (exit status 1,
 `IO.Process.exit`, so that no `finally` of the caller's writes a relative

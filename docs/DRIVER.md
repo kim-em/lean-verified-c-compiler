@@ -1190,9 +1190,12 @@ frontend's built-in preprocessor, its default, which elaborates the
 replay, reads against the process's own directory, so the driver enters
 the recorded directory for the replay and returns afterwards
 (`CUnit.withRecordedCwd`): a directory that cannot be entered is refused;
-a relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes its own
-headers) or `TZDIR` (the time zone database of `__DATE__` and `__TIME__`)
-is read against the driver's directory meanwhile; and if the driver's
+a relative `TZDIR` (the time zone database of `__DATE__` and `__TIME__`)
+is read against the driver's directory meanwhile, while a relative
+`XDG_CACHE_HOME` or `HOME` (where the frontend writes its own headers,
+whose paths are their `__FILE__`) makes the compile record its working
+directory and is read there by the replay, so that the headers are
+spelled as at the compile; and if the driver's
 directory cannot be returned to, or was replaced at its path during the
 replay (another device or inode on return), lean-cc stops at once, exit
 status 1, so that no later relative path (the output, a `-Wl,-Map` file,

@@ -888,13 +888,22 @@ mkdir -p "$sl/third"
 (cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
   && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
   && (cd "$sl/third" && "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && rm -rf "$sl/third/xdg" "$sl/src/xdg" \
-  && (cd "$sl/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && [ -d "$sl/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
   && mkdir -p "$sl/third/tz/Vcc" && cp /usr/share/zoneinfo/UTC "$sl/third/tz/Vcc/Zone" \
   && (cd "$sl/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME or TZDIR is the caller's)" \
+  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative TZDIR is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
+#     A relative XDG_CACHE_HOME (the frontend's own headers, whose paths
+#     are their __FILE__) is read in the recorded directory by the replay,
+#     as by the compile: a bundled header that spells its __FILE__ checks.
+mkdir -p "$sl/xdgu"
+if (cd "$sl/xdgu" && printf 'int main(void) { return 0; }\n' > seed.c && XDG_CACHE_HOME=xdg "$cc" -fsyntax-only seed.c) 2>"$out/stage.err" \
+   && xd=$(ls -d "$sl/xdgu/xdg/cfrontend/"*/ | head -1) && [ -d "$xd" ] \
+   && printf 'enum { FILELEN = sizeof __FILE__ };\n' > "$xd/site-length.h" \
+   && printf '#include <site-length.h>\nint main(void) { return FILELEN; }\n' > "$sl/xdgu/main.c" \
+   && (cd "$sl/xdgu" && XDG_CACHE_HOME=xdg "$cc" -c main.c -o m.o && XDG_CACHE_HOME=xdg "$cc" -fvcc-require-image-check m.o -o m) 2>>"$out/stage.err" \
+   && rel="${xd#"$sl/xdgu/"}site-length.h" && { "$sl/xdgu/m"; [ $? = $(( ${#rel} + 1 )) ]; }; then
+  pass "separate link: a relative XDG_CACHE_HOME is read in the recorded directory, so a bundled header's __FILE__ is spelled as at the compile"
+else fail "separate link: relative XDG_CACHE_HOME and a bundled header's __FILE__: $(head -3 "$out/stage.err")"; fi
 #     The caller's directory replaced at its path during the replay (by a
 #     gcc that the replay's preprocessor script runs in the recorded
 #     directory): lean-cc stops at once, writing neither the output nor a
