@@ -1119,8 +1119,8 @@ theorem macro_names : True := by
   -- An unterminated comment, outside literals and `//` comments
   -- (#187's eighteenth review).
   run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__",
-      "LOCAL\n/*", "LOCAL /*\n*/"].map openComment)
-    [true, false, false, false, true, false, false, false])
+      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*"].map openComment)
+    [true, false, false, false, true, false, false, false, false])
   run_tac expectEq (macroOperandName "a\\u0301") "a\\u0301"
   run_tac expectEq (macroOperandName "1x") ""
   -- Another option's operand is not a macro option.
@@ -1181,17 +1181,15 @@ theorem pie_probes : True := by
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
   run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The macros the frontend defines, which the probes must give: the
-  -- level, with the user's `-D` and `-U` of the PIE macros over it, in
-  -- order, each as gcc reads it (#187's eighteenth review).
-  run_tac (expectEq (["__PIE__=2", " __PIE__ =1", "__PIE__", "__PIC__(x)=1", "__pic__=", "__PIC__= a  /* c */\tb ",
-      "/**/__PIE__=1", "\x0c__pic__", "__PIE__=\"a  b\"", "/* __PIE__ */ __PIE__=1", "__PIE__( x,y )=x+ y"].map pieDefValue)
-    ["2", "1", "1", "( x ) 1", "", "a b", "1", "1", "\"a  b\"", "1", "( x , y ) x + y"])
-  run_tac expectEq (ppTokens "a+b /* c */ 'x y' \"s\\\" t\" // d") ["a", "+", "b", "'x y'", "\"s\\\" t\""]
-  run_tac (expectEq ((ok ["-c", "-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "x.c"]).map (pieExpected · 0))
-    (some [none, some "7", none, none]))
-  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D", "__PIE__", "-D__pic__=3", "-U__pic__", "x.c"]).map (pieExpected · 2))
-    (some [some "2", some "1", none, some "2"]))
+  -- The reference run: the frontend's PIE macros, the level and then
+  -- the user's `-D` and `-U` of them, in order, all to the preprocessor
+  -- (#187's eighteenth to twentieth reviews).
+  run_tac (expectEq (pieUserArgs ["-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "-DA", "-D", " __PIC__ =1"])
+    ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
+  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
+    (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
+      (#["-Xpreprocessor", ·]) ++ #["-std=c17"])))
+  run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
   -- The scan's `-MG` (#187's seventeenth review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))

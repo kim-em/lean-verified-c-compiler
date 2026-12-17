@@ -276,8 +276,10 @@ verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
 options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
-third review). -/
-def emitC (hostPieLevel : Options → IO Nat) (path : String) (args : List String) : IO UInt32 := do
+third review). The output may not be the source nor a header the
+code-model probes read (`isOneOf`). -/
+def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String → List String → IO Bool)
+    (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   let mut out : Option String := none
   let mut flags : Array String := #[]
@@ -292,7 +294,15 @@ def emitC (hostPieLevel : Options → IO Nat) (path : String) (args : List Strin
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
     | .error e => return ← fail e
-  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel o }
+  let (o, reads) ← if o.codegen.pie.isSome then pure (o, []) else do
+    let (n, rs) ← hostPieLevel o
+    pure ({ o with hostPieLevel := n }, rs)
+  -- Not over the source or a header the probes read (#187's twentieth
+  -- review).
+  if let some f := out then
+    if f != "-" then
+      if ← isOneOf f (path :: reads) then
+        return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
   match ← CUnit.compileC path o with
   | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
   | .error e => fail e
@@ -322,10 +332,11 @@ for a compile; #187's sixth review), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List String))
+    (isOneOf : String → List String → IO Bool) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel isOneOf v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
@@ -372,7 +383,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel o }
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).

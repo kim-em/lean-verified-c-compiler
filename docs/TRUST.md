@@ -1468,7 +1468,9 @@ effective options of the link the driver runs, in link order
 the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
-`-fvcc-require-image-check` refuses such a link before anything runs.
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs (under the compile default, after the code-model probes,
+which write nothing; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the

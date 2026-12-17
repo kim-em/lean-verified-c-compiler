@@ -670,7 +670,7 @@ no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
 given only the target baseline, `-march=x86-64 -mtune=generic`).
 **Known restriction: a `specs` file that selects the code model by any
 other option is not supported** (the coordinator, on #187's twelfth
-review). Two more probes give gcc the invocation's own preprocessing
+review). Two more probes (after the reference run below) give gcc the invocation's own preprocessing
 options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
 one with the dependency options, the output options `-H`, `-P`,
 `-C` and `-CC` and an `-o` as the host preprocessing step gets them
@@ -682,13 +682,21 @@ include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
 (function-like too, or only under some condition) is refused too, when
 the default is probed (under an explicit `-fpie`, `-fPIE` or `-fno-pie`
 nothing is probed, and such a header is not detected; #187's fourteenth
-review). Each probe must give the four macros the frontend defines: the
-baseline's level, with the user's `-D` and `-U` of them applied over it
-in order, as in the frontend and in gcc (`Driver.pieExpected`; #187's
-eighteenth review); otherwise the invocation is refused ("the host
+review). Each probe must give the four macros the frontend defines,
+exactly as gcc prints them in a reference run: gcc's preprocessor with
+no predefined macro and no header (`-undef`, `-nostdinc`), given the
+baseline's level and the user's `-D` and `-U` of them over it, in order,
+as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
+#187's eighteenth to twentieth reviews), so a function-like and an
+object-like definition differ, and so do two token sequences; otherwise
+the invocation is refused ("the host
 gcc's compile default depends on this invocation's options"); give
 `-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
-changes the level.
+changes the level. The headers the probes read (listed by a dependency
+file each one's preprocessor writes, in the driver's scratch directory)
+are reads of the build: no output, time report or `--emit-c-unit -o`
+may replace one (`Options.probeReads`; #187's nineteenth and twentieth
+reviews).
 If gcc refuses a code-generation, warning or machine flag that lean-cc
 accepts as having no effect, `-mno-ibt` on GCC 11 say, an options probe
 is run again without those, as an invocation with no host preprocessing

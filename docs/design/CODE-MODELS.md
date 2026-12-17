@@ -532,9 +532,10 @@ Then:
   invocation is refused (`Driver.pieLevelOf`; the coordinator, on
   #187's twelfth review, after rounds five to eleven had passed each
   such option to the probe in turn). Both are given the user's `-D` and
-  `-U` of the PIE macros too, and must define the four macros as the
-  frontend does, the level with those applied over it (docs/DRIVER.md,
-  *Known restriction*; #187's sixteenth and eighteenth reviews). The flags change nothing else: for the same
+  `-U` of the PIE macros too, and must define the four macros exactly as
+  a reference run of gcc's preprocessor prints the frontend's (the level
+  with those applied over it; docs/DRIVER.md, *Known restriction*;
+  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
   preprocessed translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC

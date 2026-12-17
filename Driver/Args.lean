@@ -138,6 +138,10 @@ structure Options where
   default, not read (`Driver.hostLinkArgs`), so a `specs` file may set
   the two apart (#187's third and sixth reviews). -/
   hostPieLevel : Nat := 2
+  /-- The headers the code-model probes read (`Driver.pieLevelOf`:
+  `stdc-predef.h`, from the include path too), reads of the build that
+  no output may replace (#187's nineteenth and twentieth reviews). -/
+  probeReads : Array String := #[]
   deriving Repr, Inhabited
 
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
@@ -516,7 +520,8 @@ string and character literals and `//` comments: gcc refuses such a
 `-U` operand ("unterminated comment"), whatever comes before it (#187's
 eighteenth review). `st` is the state: 0 in text, 1 in a comment, 2 in a
 string literal, 3 in a character literal. The `-U` line ends at a
-newline outside a comment. -/
+newline or a carriage return outside a comment (#187's nineteenth and
+twentieth reviews). -/
 def openComment (v : String) : Bool := go 0 v.toList
 where
   go : Nat → List Char → Bool
@@ -525,6 +530,7 @@ where
   -- The directive ends at a newline outside a comment (#187's
   -- nineteenth review).
   | 0, '\n' :: _ | 2, '\n' :: _ | 3, '\n' :: _ => false
+  | 0, '\r' :: _ | 2, '\r' :: _ | 3, '\r' :: _ => false
   | 0, '"' :: rest => go 2 rest
   | 0, '\'' :: rest => go 3 rest
   | 1, '*' :: '/' :: rest => go 0 rest
@@ -554,40 +560,6 @@ where
   | '*' :: '/' :: rest => rest
   | _ :: rest => comment rest
   | [] => []
-
-/-- The preprocessing tokens of `s`, roughly as C17 6.4 splits them, for
-comparing two replacement lists: identifiers and numbers (runs of
-letters, digits, `_`, `$`, `.`, `\`, and other than ASCII), string and
-character literals whole (their white space kept), and each other
-character alone; comments and white space separate tokens and are
-dropped (5.1.1.2p1, phase 3). Two lists that differ only in the white
-space between tokens compare equal. -/
-def ppTokens (s : String) : List String := go s.length s.toList
-where
-  word (c : Char) : Bool := c.isAlphanum || c == '_' || c == '$' || c == '.' || c == '\\' || c.toNat ≥ 0x80
-  literal (q : Char) : List Char → List Char × List Char
-  | '\\' :: d :: r => let (l, r') := literal q r; ('\\' :: d :: l, r')
-  | c :: r => if c == q then ([c], r) else let (l, r') := literal q r; (c :: l, r')
-  | [] => ([], [])
-  go : Nat → List Char → List String
-  | 0, _ => []
-  | _, [] => []
-  | k + 1, '/' :: '*' :: rest => go k (skipBlanks.comment rest)
-  | _ + 1, '/' :: '/' :: _ => []
-  | k + 1, c :: rest =>
-    if c == '"' || c == '\'' then
-      let (l, r) := literal c rest
-      String.ofList (c :: l) :: go k r
-    else if word c then
-      let w := rest.takeWhile word
-      String.ofList (c :: w) :: go k (rest.drop w.length)
-    else if c == ' ' || c == '\t' || c == '\n' || c == '\x0c' || c == '\x0b' then go k rest
-    else c.toString :: go k rest
-
-/-- A replacement list (or a function-like macro's parameters and
-replacement list) in a canonical form: its tokens (`ppTokens`), one
-space apart. -/
-def ppCanon (s : String) : String := " ".intercalate (ppTokens s)
 
 /-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
 `#undef` line reads it: the identifier after any white space (blanks,
