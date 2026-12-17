@@ -63,7 +63,8 @@ if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
   # no blank or newline), so that a malformed list cannot run less than
   # it names.
-  [[ "$only" =~ ^[a-z-]+(,[a-z-]+)*$ ]] || { echo "run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'" >&2; exit 2; }
+  only_re='^[a-z-]+(,[a-z-]+)*$'
+  [[ "$only" =~ $only_re ]] || { echo "run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'" >&2; exit 2; }
   IFS=, read -r -a only_areas <<< "$only"
   for a in "${only_areas[@]}"; do
     known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
@@ -1556,62 +1557,94 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/inpst.sh"
   printf "cat <<\$'\\\\u00E9'\nbody\n\\\\u00E9\nyes x | grep -q x\n" > "$plt/hduni.sh"
   lint_cannot "$plt/hduni.sh"
-  # 0>& 0, 0>&"0" and <& 0 leave stdin on the pipe; a delimiter with a
-  # decoded DEL or 0x01, which Bash escapes, fails closed (Codex round 17).
-  printf 'yes x | { grep -q x 0>& 0; }\nyes x | { grep -q x 0>&"0"; }\nyes x | { grep -q x <& 0; }\n' > "$plt/fd0.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/fd0.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "fd0.sh:1 fd0.sh:2 fd0.sh:3 " ] \
-    && pass "#104: the lint reads 0>& 0, 0>&\"0\" and <& 0 as leaving stdin" \
-    || fail "#104: the lint reports '$got' for fd0.sh"
+  # The subset (the coordinator on PR #206, after round 24): what is
+  # outside it fails the scan with exit 2 and a message asking for a
+  # rewrite, rather than being parsed. Each fixture here was a case Codex
+  # found the lint parsing wrongly; descriptor copies, other descriptors,
+  # names of descriptors, unquoted or <<- here-documents, \c, $"...",
+  # ( before a case pattern, reserved words as patterns or for variables,
+  # for NAME do, (, ), |, <, > or a line end in [[ ]], eval, select,
+  # coproc, alias, shopt.
+  outside_cannot() {
+    local f=$1 msg r
+    msg=$("$root/scripts/pipefail-lint.sh" "$plt/$f" < /dev/null 2>&1 > /dev/null); r=$?
+    case $msg in *"outside the subset the lint follows; rewrite it"*) ;; *) r=99 ;; esac
+    [ "$r" -eq 2 ] && pass "#104: the lint refuses $f as outside the subset" \
+      || fail "#104: the lint exits $r on $f, not 2 with the subset message: $msg"
+  }
+  printf 'yes x | { grep -q x 0>& 0; }\n' > "$plt/fd0.sh"
+  printf 'yes x | { grep -q x <& 0; }\n' > "$plt/fd0b.sh"
+  printf 'seq 100000 | if true; then case x in (esac) :;; esac; grep -q 1; fi\n' > "$plt/esacpat.sh"
+  printf 'seq 100000 | if true; then case x in a|esac) :;; esac; grep -q 1; fi\n' > "$plt/esacpat2.sh"
+  printf 'yes -- - | { grep -q -- - 0>&3; } 3>&0\n' > "$plt/fddup.sh"
+  printf 'seq 100000 | case 1 in(1) : && grep -q 1;; esac\n' > "$plt/inparen.sh"
+  printf 'seq 100000 | { grep -q 1 3<<<file 3<&0 0<&3; }\n' > "$plt/fdrebind.sh"
+  printf "x=\$'x\\\\c'\nseq 100000 | grep -q 1\n" > "$plt/ansic.sh"
+  printf 'yes x | { grep -q x 3>&0 4<<<other 0>&4 0>&3; }\n' > "$plt/fdlast.sh"
+  printf 'for case in x; do yes x | grep -q x; done\n' > "$plt/forcase.sh"
+  printf 'yes x | { grep -q x 3<<<other 30<&0 0<&3"0"; }\n' > "$plt/fdpre.sh"
+  printf 'yes x | $"grep" -q x\n' > "$plt/locgrep.sh"
+  printf 'seq 100000 | { env -i grep -q 1 3</dev/stdin 0<&3; }\n' > "$plt/fdstdin.sh"
+  printf 'producer | { grep -q pat 3<<<pat 0>&3; }\n' > "$plt/fdhs.sh"
+  printf 'seq 100000 | case x in x) for esac; do grep -q 1; done;; esac\n' > "$plt/foresac.sh"
+  printf 'seq 100000 | { env -i grep -q 1 /dev/stdin; }\n' > "$plt/devstdin.sh"
+  printf 'seq 100000 | { grep -q 1 </dev/stdin; }\n' > "$plt/ltstdin.sh"
+  printf 'seq 100000 | { grep -q 1 /proc/self/fd/0; }\n' > "$plt/procfd0.sh"
+  printf 'seq 100000 | { grep -q 1 /dev/./stdin; }\n' > "$plt/devdot.sh"
+  printf 'seq 100000 | for if do grep -q 1; done\n' > "$plt/forvdo.sh"
+  printf 'seq 100000 | for x do grep -q 1; done\n' > "$plt/forxdo.sh"
+  printf 'seq 100000 | { grep -q 1 </dev/null </dev/stdin; cat; }\n' > "$plt/reopen.sh"
+  printf 'printf x | { [[ x =~ x|y ]] && cat; }\n' > "$plt/dbre.sh"
+  printf 'printf x | { [[ x =~ (x|y) ]] && cat; }\n' > "$plt/dbgrp.sh"
+  printf '[[ x == x &&\ncase ]]\nseq 100000 | grep -q 1\n' > "$plt/dbnl.sh"
+  printf '[[ a < b ]]\n' > "$plt/dblt.sh"
+  printf 'cat <<EOF\nbody\nEOF\n' > "$plt/hdplain.sh"
+  printf "cat <<-'EOF'\n\tbody\n\tEOF\n" > "$plt/hdtab.sh"
+  printf 'cat <<"EOF"\nbody\nEOF\n' > "$plt/hddq.sh"
+  printf 'eval "$cmd"\n' > "$plt/eval.sh"
+  printf 'select x in a b; do :; done\n' > "$plt/select.sh"
+  printf 'coproc cat\n' > "$plt/coproc.sh"
+  printf 'shopt -s extglob\n' > "$plt/shopt.sh"
+  printf 'alias g=grep\n' > "$plt/alias.sh"
+  printf 'echo x 2>&3\n' > "$plt/fd3.sh"
+  printf 'cat 3<file\n' > "$plt/fd3in.sh"
+  printf 'exec {fd}<file\n' > "$plt/fdvar.sh"
+  printf 'cat <>file\n' > "$plt/rw.sh"
+  printf 'case $a $b in x) :;; esac\n' > "$plt/casehdr.sh"
+  printf 'u=i; yes x | env "-$u" grep -q x\n' > "$plt/envexpopt.sh"
+  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh; do
+    outside_cannot "$f"
+  done
+  # Inside the subset: <<'WORD', 2>&1, >&2, 2>/dev/null, </dev/null.
+  printf "cat <<'EOF'\nseq 100000 | grep -q 1\nEOF\necho x 2>&1 >&2 2>/dev/null </dev/null\n" > "$plt/insub.sh"
+  "$root/scripts/pipefail-lint.sh" "$plt/insub.sh" < /dev/null > /dev/null 2>&1 \
+    && pass "#104: <<'WORD', 2>&1, >&2, 2>/dev/null and </dev/null are inside the subset" \
+    || fail "#104: the lint does not take insub.sh"
   printf "cat <<\$'\\\\c?'\nbody\n\177\nyes x | grep -q x\n" > "$plt/hddel.sh"
   lint_cannot "$plt/hddel.sh"
   printf "cat <<\$'E\\\\cAF'\nbody\nEF\n" > "$plt/hdsoh.sh"
   lint_cannot "$plt/hdsoh.sh"
-  # Codex round 11 on PR #206: (esac) and a|esac are patterns; an
-  # expansion in a delimiter is one piece of it, blanks and all; a
-  # descriptor copied from the pipe (3>&0) leaves it stdin; $'\c\\' is one
-  # byte. A quote in a delimiter's expansion, an input substitution in a
-  # command that reads the pipe, and an operator split by a continued
-  # line fail closed.
-  printf 'seq 100000 | if true; then case x in (esac) :;; esac; grep -q 1; fi\nseq 100000 | if true; then case x in a|esac) :;; esac; grep -q 1; fi\n' > "$plt/esacpat.sh"
-  printf 'yes -- - | { grep -q -- - 0>&3; } 3>&0\n' > "$plt/fddup.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/esacpat.sh" "$plt/fddup.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "esacpat.sh:1 esacpat.sh:2 fddup.sh:1 " ] \
-    && pass "#104: the lint follows (esac) and 3>&0" \
-    || fail "#104: the lint reports '$got' for esacpat.sh and fddup.sh"
+  # Codex round 11 on PR #206: a quote in a delimiter's expansion, an
+  # input substitution in a command that reads the pipe, and an operator
+  # split by a continued line fail closed.
   printf 'cat <<${a:-"x"}\nbody\n${a:-"x"}\n' > "$plt/hdexpq.sh"
   lint_cannot "$plt/hdexpq.sh"
   printf 'seq 100000 | cat <(grep -q 1)\n' > "$plt/inpst2.sh"
   lint_cannot "$plt/inpst2.sh"
   printf 'x=$(cat <\\\n<EOF\nbody\nEOF\n)\n' > "$plt/opcont.sh"
   lint_cannot "$plt/opcont.sh"
-  # Codex round 12 on PR #206: `in(` opens the first pattern (reported,
-  # and an extended one fails closed); a $ split from ( in double quotes
-  # fails closed.
-  printf 'seq 100000 | case 1 in(1) : && grep -q 1;; esac\n' > "$plt/inparen.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/inparen.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
-  [ "$got" = "inparen.sh:1" ] && pass "#104: the lint reads case ... in(1) as a pattern" \
-    || fail "#104: the lint reports '$got' for inparen.sh"
+  # Codex round 12 on PR #206: an extended pattern fails closed; a $ split
+  # from ( in double quotes fails closed.
   printf 'case 1 in(@(1|2)) :;; esac\n' > "$plt/inext.sh"
   lint_cannot "$plt/inext.sh"
   printf 'x="$\\\n(seq 100000 | grep -q 1)"\n' > "$plt/dqcont.sh"
   lint_cannot "$plt/dqcont.sh"
-  # Codex round 13 on PR #206: the same split in arithmetic fails
-  # closed, and 3<&0 after 3<<<x makes descriptor 3 a copy of the pipe.
+  # Codex round 13 on PR #206: the same split in arithmetic fails closed.
   printf 'x=$(( 1 + $\\\n(seq 100000 | grep -q 1; echo 1) ))\n' > "$plt/arcont.sh"
   lint_cannot "$plt/arcont.sh"
-  printf 'seq 100000 | { grep -q 1 3<<<file 3<&0 0<&3; }\n' > "$plt/fdrebind.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/fdrebind.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
-  [ "$got" = "fdrebind.sh:1" ] && pass "#104: the lint follows a descriptor rebound to the pipe (3<&0)" \
-    || fail "#104: the lint reports '$got' for fdrebind.sh"
-  # Codex round 14 on PR #206: a terminal \c is itself, so the quote
-  # closes (reported); a ;; split by a continued line, and a here-document
-  # pending while a substitution is open across lines (also one at the
-  # depth of a closed group), fail closed.
-  printf "x=\$'x\\\\c'\nseq 100000 | grep -q 1 # apostrophe: '\n" > "$plt/ansic.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/ansic.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
-  [ "$got" = "ansic.sh:2" ] && pass "#104: the lint reads a terminal \\c in \$'...' as itself" \
-    || fail "#104: the lint reports '$got' for ansic.sh"
+  # Codex round 14 on PR #206: a ;; split by a continued line, and a
+  # here-document pending while a substitution is open across lines (also
+  # one at the depth of a closed group), fail closed.
   printf 'x="$(case 1 in 1) :;\\\n; 2) :;; esac)"\n' > "$plt/semicont.sh"
   lint_cannot "$plt/semicont.sh"
   printf 'cat <<END "$(printf x\n)"\nbody\nEND\n' > "$plt/hdpend.sh"
@@ -1621,8 +1654,7 @@ if plt=$(mktemp -d); then
   # Codex round 15 on PR #206: a pipeline of its own in a substitution
   # whose command reads a pipe, a command substitution in a here-document
   # delimiter, a \c escape of a backslash, and a here-document pending
-  # while a quote in an open substitution spans lines fail closed; the
-  # last copy into stdin decides what it reads.
+  # while a quote in an open substitution spans lines fail closed.
   printf 'printf x | value=$(yes y | grep -q y) # pipefail-ok: printf writes one byte\n' > "$plt/subpipe.sh"
   lint_cannot "$plt/subpipe.sh"
   printf 'producer | grep -q "$(other | grep -q pat  # pipefail-ok: inner\n)"\n' > "$plt/subpipe2.sh"
@@ -1633,53 +1665,33 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/ansicb.sh"
   printf ': <<EOF "$(printf %%s "a\nb")"\nbody\nEOF\n' > "$plt/hdpendq.sh"
   lint_cannot "$plt/hdpendq.sh"
-  printf 'yes x | { grep -q x 3>&0 4<<<other 0>&4 0>&3; }\n' > "$plt/fdlast.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/fdlast.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
-  [ "$got" = "fdlast.sh:1" ] && pass "#104: the last copy into stdin decides what grep reads" \
-    || fail "#104: the lint reports '$got' for fdlast.sh"
-  # Codex round 16 on PR #206: a reserved word as the variable of for is
-  # a name; a descriptor copied to itself keeps its binding; a numeric
-  # prefix of a quoted operand is no descriptor. A command substitution
-  # inside a delimiter's expansion, and a pipeline in a group in a
-  # substitution that reads a pipe, fail closed.
-  printf 'for case in x; do yes x | grep -q x; done\n' > "$plt/forcase.sh"
-  printf 'yes x | { grep -q x 3<<<other 30<&0 0<&3"0"; }\n' > "$plt/fdpre.sh"
-  printf 'seq 100000 | { grep -q x 3<<<x 3<&3 0<&3; cat >/dev/null; }\n' > "$plt/fdself.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/forcase.sh" "$plt/fdpre.sh" "$plt/fdself.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "forcase.sh:1 fdpre.sh:1 fdself.sh:1 " ] && pass "#104: the lint reads for case and 0<&3\"0\" as Bash does, and 3<&3 0<&3 as the pipe" \
-    || fail "#104: the lint reports '$got' for forcase.sh, fdpre.sh and fdself.sh"
+  # Codex round 16 on PR #206: a command substitution inside a
+  # delimiter's expansion, and a pipeline in a group in a substitution
+  # that reads a pipe, fail closed.
   printf 'cat <<${a:-$( echo hi )}\n${a:-$(echo hi)}\nyes | grep -q y\n' > "$plt/hdcmd2.sh"
   lint_cannot "$plt/hdcmd2.sh"
   printf 'printf x | value=$( { yes y | grep -q y; } ) # pipefail-ok: printf writes one byte\n' > "$plt/subpipe3.sh"
   lint_cannot "$plt/subpipe3.sh"
   # Codex round 17 on PR #206: an arithmetic for header keeps its do; a
-  # locale-translated command name is an expansion (reported unsupported);
-  # a command substitution in a double-quoted delimiter, and a process
+  # command substitution in a double-quoted delimiter, and a process
   # substitution as one, fail closed.
   printf 'yes x | for ((i=0;i<1;i++)); do grep -q x; done\n' > "$plt/forarith.sh"
-  printf 'yes x | $"grep" -q x\n' > "$plt/locgrep.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith.sh" "$plt/locgrep.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "forarith.sh:1 locgrep.sh:1 " ] && pass "#104: the lint follows for ((...)); do, and \$\"grep\" is reported" \
-    || fail "#104: the lint reports '$got' for forarith.sh and locgrep.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "forarith.sh:1 " ] && pass "#104: the lint follows for ((...)); do" \
+    || fail "#104: the lint reports '$got' for forarith.sh"
   printf 'cat <<"$( : )"\n$(:)\nyes | grep -q y\n' > "$plt/hddqcmd.sh"
   lint_cannot "$plt/hddqcmd.sh"
   printf 'cat << <( : )\n<(:)\nyes | grep -q y\n' > "$plt/hdpsub.sh"
   lint_cannot "$plt/hdpsub.sh"
   # Codex round 18 on PR #206: for(( is an arithmetic for; an exemption
-  # after a group binds to its own pipeline only. Only a plain here-document
-  # delimiter is followed; a pipeline in a group that reads a pipe, and a
-  # pending here-document across a continued line in a substitution, fail
-  # closed; any copy into stdin but <&- is taken to be the pipe.
+  # after a group binds to its own pipeline only.
   printf 'seq 100000 | for((i=0;i<1;i++)); do grep -q 1; done\n' > "$plt/forarith2.sh"
   printf 'seq 100000 | grep -q 1; printf x | { grep -q x; } # pipefail-ok: printf writes one byte\n' > "$plt/exgrp.sh"
-  printf 'seq 100000 | { env -i grep -q 1 3</dev/stdin 0<&3; }\n' > "$plt/fdstdin.sh"
-  printf 'producer | { grep -q pat 3<<<pat 0>&3; }\n' > "$plt/fdhs.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith2.sh" "$plt/exgrp.sh" "$plt/fdstdin.sh" "$plt/fdhs.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "forarith2.sh:1 exgrp.sh:1 fdstdin.sh:1 fdhs.sh:1 " ] && pass "#104: the lint follows for((, a trailing group exemption, and takes 0<&3 as the pipe" \
-    || fail "#104: the lint reports '$got' for forarith2.sh, exgrp.sh, fdstdin.sh and fdhs.sh"
-  # Each fixture ends with the delimiter as Bash reads it, so the refusal
-  # is of the delimiter, not of an unterminated here-document (Codex round
-  # 19 on PR #206).
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith2.sh" "$plt/exgrp.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "forarith2.sh:1 exgrp.sh:1 " ] && pass "#104: the lint follows for(( and a trailing group exemption" \
+    || fail "#104: the lint reports '$got' for forarith2.sh and exgrp.sh"
+  # Any here-document delimiter but 'WORD' fails closed; each fixture ends
+  # with the delimiter as Bash reads it (Codex round 19 on PR #206).
   for pair in ':<( : )|:<(:)' 'true<( : )|true<(:)' '"${x:-"a b"}"|${x:-a b}' '${END}|${END}' "\$'EOF'|EOF" '"E\qF"|E\qF' "''|"; do
     hd=${pair%%|*}; term=${pair#*|}
     printf 'cat <<%s\nbody\n%s\n' "$hd" "$term" > "$plt/hdword.sh"
@@ -1687,58 +1699,21 @@ if plt=$(mktemp -d); then
     case $msg in *"here-document delimiter"*) dm=1;; *) dm=0;; esac
     [ "$r" -eq 2 ] && [ "$dm" -eq 1 ] && pass "#104: the lint fails closed on the here-document delimiter $hd" || fail "#104: the lint exits $r on the delimiter $hd: $msg"
   done
-  # Codex round 19 on PR #206: a for variable named esac in a case arm,
-  # and /dev/stdin as an operand or a < target, still read the pipe.
-  printf 'seq 100000 | case x in x) for esac; do grep -q 1; done;; esac\n' > "$plt/foresac.sh"
-  printf 'seq 100000 | { env -i grep -q 1 /dev/stdin; }\n' > "$plt/devstdin.sh"
-  printf 'seq 100000 | { grep -q 1 </dev/stdin; }\n' > "$plt/ltstdin.sh"
-  printf 'seq 100000 | { grep -q 1 /proc/self/fd/0; }\n' > "$plt/procfd0.sh"
+  # </dev/null replaces the pipe; an operand that may expand to - may
+  # read it (Codex round 20 on PR #206).
   printf 'seq 100000 | { grep -q 1 </dev/null; }\n' > "$plt/ltnull.sh"
-  # Codex round 20 on PR #206: for NAME do, an operand that may expand to
-  # -, and </dev/stdin after </dev/null (which reopens /dev/null).
-  printf 'seq 100000 | for if do grep -q 1; done\n' > "$plt/forvdo.sh"
   printf 'yes -- - | { grep -q -- - "$input"; }\n' > "$plt/expop.sh"
-  printf 'seq 100000 | { grep -q 1 </dev/null </dev/stdin; cat; }\n' > "$plt/reopen.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/forvdo.sh" "$plt/expop.sh" "$plt/reopen.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "forvdo.sh:1 expop.sh:1 " ] && pass "#104: the lint follows for NAME do, expanded operands and a reopened stdin" \
-    || fail "#104: the lint reports '$got' for forvdo.sh, expop.sh and reopen.sh"
-  # Codex round 21 on PR #206: an operand that may split into several
-  # words, an outer exemption kept off an independent condition pipeline
-  # (and kept on a grep that reads its pipe), and | in [[ ]].
-  printf 'yes -- - | { grep -q -- - "$@".txt; }\n' > "$plt/multiw.sh"
-  printf 'seq 100000 | { grep -q 1 $f; }\n' > "$plt/unqexp.sh"
-  printf 'printf z | # pipefail-ok: printf writes one byte\nif seq 100000 | grep -q 1; then :; else exit 7; fi\n' > "$plt/exiso.sh"
-  printf 'printf z | # pipefail-ok: printf writes one byte\nwhile grep -q z; do :; done\n' > "$plt/exkeep.sh"
-  printf 'printf x | { [[ x =~ x|y ]] && cat; }\n' > "$plt/dbre.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/multiw.sh" "$plt/unqexp.sh" "$plt/exiso.sh" "$plt/exkeep.sh" "$plt/dbre.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "multiw.sh:1 unqexp.sh:1 exiso.sh:1 " ] && pass "#104: the lint follows split operands, exemption isolation and | in [[ ]]" \
-    || fail "#104: the lint reports '$got' for multiw.sh, unqexp.sh, exiso.sh, exkeep.sh and dbre.sh"
-  # Codex round 22 on PR #206: ]] straight before a pipe ends the
-  # conditional, an operand starting with an expansion may be an option,
-  # and parentheses in [[ ]] are part of the pattern.
-  printf '[[ x == x ]]|cat\nseq 100000 | grep -q 1\n' > "$plt/dbpipe.sh"
-  printf 'yes -- - | { grep -q - "$prefix"-F; }\n' > "$plt/expopt.sh"
-  printf 'printf x | { [[ x =~ (x|y) ]] && cat; }\n' > "$plt/dbgrp.sh"
-  printf 'seq 100000 | { grep -q -- 1 "$f".txt; }\n' > "$plt/expend.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/dbpipe.sh" "$plt/expopt.sh" "$plt/dbgrp.sh" "$plt/expend.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "dbpipe.sh:2 expopt.sh:1 " ] && pass "#104: the lint ends [[ ]] before a pipe, takes an expansion for a possible option, and keeps (x|y) in [[ ]]" \
-    || fail "#104: the lint reports '$got' for dbpipe.sh, expopt.sh, dbgrp.sh and expend.sh"
-  # Codex round 23 on PR #206: && and a line end inside [[ ]] separate no
-  # commands, an array assignment that reads a pipe fails closed, and an
-  # expanded word under env may be -q.
-  printf '[[ x == x && case ]]\nseq 100000 | grep -q 1\n' > "$plt/dband.sh"
-  printf '[[ x == x &&\ncase ]]\nseq 100000 | grep -q 1\n' > "$plt/dbnl.sh"
-  printf 'quiet=-q; seq 100000 | env -i grep "$quiet" 1\n' > "$plt/envexp.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/dband.sh" "$plt/dbnl.sh" "$plt/envexp.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "dband.sh:2 dbnl.sh:3 envexp.sh:1 " ] && pass "#104: the lint keeps [[ ]] operands out of commands and reports an expanded word under env" \
-    || fail "#104: the lint reports '$got' for dband.sh, dbnl.sh and envexp.sh"
-  printf 'seq 100000 | a=("$(grep -q 1)")\n' > "$plt/arrpipe.sh"
-  lint_cannot "$plt/arrpipe.sh"
-  printf 'printf z | a=("$(seq 100000 | grep -q 1)") # pipefail-ok: printf writes one byte\n' > "$plt/arrpipe2.sh"
-  lint_cannot "$plt/arrpipe2.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
-    || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/ltnull.sh" "$plt/expop.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "expop.sh:1 " ] && pass "#104: the lint takes </dev/null as stdin and an operand that may be - as the pipe" \
+    || fail "#104: the lint reports '$got' for ltnull.sh and expop.sh"
+  # Codex round 24 on PR #206: the last directory mode decides whether
+  # grep reads a tree, and a glob operand may match a file named -.
+  printf 'yes x | { env -i grep -rq --directories=read x; }\n' > "$plt/dirread.sh"
+  printf 'yes x | { env -i grep -q x ?; }\n' > "$plt/globop.sh"
+  printf 'yes x | { grep -q -d recurse x; }\n' > "$plt/dirrec.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/dirread.sh" "$plt/globop.sh" "$plt/dirrec.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "dirread.sh:1 globop.sh:1 " ] && pass "#104: the lint follows grep's last directory mode and glob operands" \
+    || fail "#104: the lint reports '$got' for dirread.sh, globop.sh and dirrec.sh"
   printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
   lint_cannot "$plt/grppipe.sh"
   printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"

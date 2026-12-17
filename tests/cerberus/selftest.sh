@@ -487,12 +487,13 @@ grep -q '^/.*/p90_loop.c$' "$t/swap.arg" && [ ! -e "$(cat "$t/swap.arg")" ] \
 # The host cc check (on a Cerberus Error record) is given the snapshot too:
 # a fake cc on PATH replaces the original and accepts only the snapshot.
 mkdir "$t/ccbin"
-cat > "$t/ccbin/cc" <<SH
+# (A quoted here-document, with @T@ for $t: the pipefail lint's subset.)
+sed "s|@T@|$t|g" > "$t/ccbin/cc" <<'SH'
 #!/bin/sh
-for a; do last=\$a; done
-printf 'not C\\n' > '$t/swap/p90_loop.c'
-echo "\$last" > '$t/swap.ccarg'
-[ "\$last" != '$t/swap/p90_loop.c' ] && cmp -s "\$last" '$t/swap.orig'
+for a; do last=$a; done
+printf 'not C\n' > '@T@/swap/p90_loop.c'
+echo "$last" > '@T@/swap.ccarg'
+[ "$last" != '@T@/swap/p90_loop.c' ] && cmp -s "$last" '@T@/swap.orig'
 SH
 chmod +x "$t/ccbin/cc"
 swapfake swaperr "echo '{\"status\":\"Error\",\"details\":{\"kind\":\"desugar\",\"msg\":\"unsupported\"}}'; exit 1"
@@ -514,12 +515,12 @@ cp "$root/scripts/cerberus-witness.sh" "$root/scripts/cerberus_witness.py" "$fr/
 cp "$root/tests/cerberus/EXPECTED" "$fr/tests/cerberus/"
 pin=$(sed -n 's/^pinned_version=\([^ ]*\).*/\1/p' "$root/scripts/cerberus-witness.sh")
 printf '#!/bin/sh\necho %s\n' "$pin" > "$t/fsw/bin/cerberus"
-cat > "$t/fbin/opam" <<SH
+sed "s|@T@|$t|g" > "$t/fbin/opam" <<'SH'
 #!/bin/sh
-case "\$1" in
+case "$1" in
   switch) echo cerberus ;;
-  env) echo "OPAM_SWITCH_PREFIX='$t/fsw'; export OPAM_SWITCH_PREFIX; PATH='$t/fsw/bin':\\\$PATH; export PATH" ;;
-  var) echo "$t/fsw" ;;
+  env) echo "OPAM_SWITCH_PREFIX='@T@/fsw'; export OPAM_SWITCH_PREFIX; PATH='@T@/fsw/bin':\$PATH; export PATH" ;;
+  var) echo "@T@/fsw" ;;
   *) exit 1 ;;
 esac
 SH

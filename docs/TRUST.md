@@ -109,7 +109,9 @@ definitions, which are pure: in this repository's modules `audit.sh`
 refuses `implemented_by` and foreign implementations; in the
 dependencies' (lean-c-frontend's, Lean's) native implementations are
 trusted, as everywhere else, not ruled out by the audit. So they have no
-effect unless `main` uses them, which the check from `main` sees. It
+effect unless `main`, or an initialiser checked as a root above, uses
+them (an initialiser may read such a value and act on it before `main`
+runs), which the check from `main` and from those roots sees. It
 counts a use of `compileUnit` or `compileObj` as forbidden wherever they
 are defined, not only in the pipeline's modules (issue #110). It does
 not follow native implementations (the runtime's primitives, compiled

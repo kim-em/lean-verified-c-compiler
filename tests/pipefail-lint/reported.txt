@@ -42,7 +42,7 @@ producer | env -i grep -q pat           # R: env -i, its options skipped (#84, #
 producer | grep --qui pat               # R: an abbreviated --quiet (#84)
 y=$(case $x in a) producer | grep -q pat;; esac)   # R: a quiet grep in a case inside $(...) (#84)
 producer | { grep -q pat 2>/dev/null; }   # R: a descriptor prefix is no file operand (#104)
-producer | { grep -q pat 3<input; }      # R: input on descriptor 3 leaves stdin on the pipe (#104)
+producer | { grep -q pat 2>&1; }        # R: 2>&1 leaves stdin on the pipe (#104)
 producer | { grep -q pat - other; }      # R: an explicit - reads the pipe (#104)
 producer | { result=$(grep -q pat); }   # R: a substitution inherits the pipe (#104)
 producer |                              # R: the pipeline's first line (#104)
@@ -85,7 +85,7 @@ seq 100000 | grep -q "$( # pipefail-ok: exempts the substitution only
 echo x)"
 printf x | # pipefail-ok: exempts the pipe into tee only
 tee >(grep -q x)                        # R: the output substitution reads a pipe of its own (#104)
-yes -- - | { grep -q -- - 0>&0; }       # R: 0>&0 leaves stdin on the pipe (#104)
+yes -- - | { grep -q -- - >&2; }        # R: >&2 leaves stdin on the pipe (#104)
 producer | $'grep\0ignored' -q pat     # R: Bash ends the word at the NUL (#104)
 if true; then { # pipefail-ok: exempts the inner group only
   echo; }; yes x; fi | grep -q x          # R at 90: the group is no producer of this pipe (#104)

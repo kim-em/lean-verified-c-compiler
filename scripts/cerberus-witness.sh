@@ -61,7 +61,8 @@ sw=${CERB_OPAM_SWITCH:-cerberus}
 switches=$("$opam" switch list --short 2>/dev/null) || die "'$opam switch list' failed"
 grep -qxF "$sw" <<<"$switches" || die "opam switch '$sw' is not installed"
 env_sh=$("$opam" env --switch="$sw" --set-switch) || die "'opam env --switch=$sw' failed"
-eval "$env_sh" || die "evaluating the environment of switch '$sw' failed"
+# (Sourced, not eval: the pipefail lint's subset has no eval.)
+. <(printf '%s\n' "$env_sh") || die "evaluating the environment of switch '$sw' failed"
 [ "${OPAM_SWITCH_PREFIX:-}" = "$("$opam" var --switch="$sw" prefix)" ] ||
   die "switch '$sw' is not active after 'opam env' (OPAM_SWITCH_PREFIX=${OPAM_SWITCH_PREFIX:-unset})"
 cerb=$(command -v cerberus) || die "cerberus is not installed in switch '$sw'"

@@ -41,39 +41,57 @@
 # inside it. Every file is scanned, whether or not it sets pipefail
 # itself, because a sourced helper inherits pipefail from its caller.
 #
-# The subset it follows: it fails the scan (exit 2, `cannot scan`),
-# rather than model them, on
+# THE SUBSET. The lint accepts only scripts written in a small, listed
+# subset of Bash. Anything outside it is a lint error (exit 2, `cannot
+# scan: ... is outside the subset the lint follows; rewrite it`), not
+# something the lint tries to parse: rewrite the script into the subset.
+# The only lint bug is a false acceptance, a script in the subset whose
+# pipe into a quiet grep is not reported.
+#
+# Inside the subset:
+# - simple commands, assignments, pipelines (| and |&), lists (; & && ||
+#   and newlines), if, while, until, for NAME in ... / for NAME; (NAME a
+#   name and no reserved word), for ((...)), case WORD in with patterns of
+#   plain or quoted words (no ( before a pattern, no reserved word as one
+#   but the esac that ends the case), { ...; }, ( ... ), functions;
+# - quoting ('...', "...", $'...' without \c), backslash escapes and
+#   continued lines, comments, $(...), `...`, ${...}, $((...)), ((...)),
+#   <(...) and >(...);
+# - [[ ... ]] on one line, its operands joined by && or ||, with no (, ),
+#   |, < or > inside (put a regex in a variable: [[ $x =~ $re ]]);
+# - here-documents written <<\047WORD\047, WORD a name; here-strings;
+# - redirections: >, >>, 1>, 2>, >&2, 1>&2, 2>&1, &>, and < from a file;
+#   a grep operand or redirection naming something under /dev or /proc is
+#   outside but /dev/null, /dev/stdout and /dev/stderr.
+#
+# Outside the subset, among others: unquoted, double-quoted and <<-
+# here-documents; any other descriptor (3<, {fd}<), copy or close (<&,
+# 0>&3, >&-) and <>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
+# select, coproc, alias and shopt; $"..."; for NAME do; a case header of
+# more than one word; extended (extglob) patterns. And, as before, it
+# fails on
 # - a piped group, subshell, process substitution or compound command
 #   opened inside a frame that already reads a pipe (`a | { b | { ...; };
 #   }`, `a | while ...; do b | if ...; fi; done`);
 # - a pipeline of its own inside a substitution, group or subshell whose
 #   command or frame reads a pipe (`printf x | v=$(a | b)`, `a | { b |
 #   c; }`), and an input process substitution there;
-# - an array assignment, `a=(...)`, in a command that reads a pipe
-#   (`seq 100000 | a=("$(grep -q 1)")`);
-# - a here-document opened inside a command, process or backquote
-#   substitution, or still pending while a substitution is open across
-#   lines (`cat <<END "$(...` then `)"`);
-# - a here-document delimiter other than a plain word of letters, digits,
-#   `_`, `.` and `-`, whole, quoted whole with \047 or ", or after one
-#   backslash (Bash respells or extends others);
-# - an extended (extglob) case pattern, or a line continued inside a case
-#   pattern;
-# - an operator split by a continued line (`<\` then `<EOF`, `;\` then
-#   `;`), and a `\c` escape of a backslash in `$\047...\047`, except
-#   `\c\\` (both backslashes), which the lint reads as Bash does: one
-#   byte, 0x1c.
+# - an array assignment, `a=(...)`, in a command that reads a pipe;
+# - a here-document opened inside a substitution, or still pending while
+#   a substitution is open across lines;
+# - a line continued inside a case pattern, and an operator split by a
+#   continued line (`<\` then `<EOF`, `;\` then `;`).
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
 # nice, stdbuf, nohup, sudo, setsid, ionice, taskset, flock, chronic,
 # unbuffer, time, exec, builtin), any command in a string split by
 # `env -S` (whatever it runs; other `env` options, assignments and nested
-# `env` are read through), a grep in a string run by eval or a shell (sh, bash, dash, ksh, zsh) after a
+# `env` are read through), a grep in a string run by a shell (sh, bash, dash, ksh, zsh) after a
 # pipe, and a command after a pipe named by an expansion and given -q,
 # --quiet or --silent. It does not see through
 # functions or aliases (a function that runs `grep -q`, piped into, is
-# missed), nested backquotes, or the text of strings run by eval or a
+# missed), nested backquotes, or the text of strings run by a
 # shell elsewhere. Two false reports are kept, each to be exempted: a
 # group whose standard input is redirected after its `}` (`{ grep -q p;
 # } < f` after a pipe), and a wrapper whose operand is named grep
@@ -138,6 +156,7 @@ function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; P
 # #206): the scan fails.
 function insubpiped(k,   x) { for (x = k; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/ && (PF[x] || inpipedframe(x))) return 1; return 0 }
 function inpipedframe(k,   x) { for (x = k; x >= 0; x--) if (code(T[x]) && (PF[x] || OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) return 1; return 0 }
+function outside(what) { printf "pipefail-lint: %s:%d: cannot scan: %s is outside the subset the lint follows; rewrite it (see the subset in the header)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
 function nested(what) { printf "pipefail-lint: %s:%d: cannot scan: %s inside a frame that reads a pipe (outside the subset the lint follows)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
@@ -161,6 +180,10 @@ function finding(l, e, kind, direct,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[
   # #206): no exemption of a frame outside it covers the finding.
   o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
   for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((!direct && KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
+# Whether w names something under /dev or /proc (by a dev or proc
+# component) but /dev/null, /dev/stdout and /dev/stderr: outside the subset
+# as a grep operand or a redirection target (/dev/stdin, /dev/fd/0, ...).
+function devname(w) { gsub(/[\001\003\005]/, "", w); return w ~ /(^|\/)(dev|proc)(\/|$)/ && w !~ /^\/dev\/(null|stdout|stderr)$/ }
 function isstdin(w) { return w ~ /^\/(dev\/stdin|dev\/fd\/0+|proc\/self\/fd\/0+)$/ }
 # Whether a word with an expansion (\001) may expand to `-` or a name of
 # stdin: its literal pieces in order, anything between them.
@@ -176,7 +199,7 @@ function maystdin(w,   n, p, i, r, m) {
   n = split(w, p, "\001"); r = ""
   for (i = 1; i <= n; i++) { gsub(/[][\\.^$*+?(){}|\/]/, "\\\\&", p[i]); r = r (i > 1 ? ".*" : "") p[i] }
   r = "^" r "$"
-  return "-" ~ r || "/dev/stdin" ~ r || "/dev/fd/0" ~ r || "/proc/self/fd/0" ~ r
+  return "-" ~ r || ("/dev/" "stdin") ~ r || ("/dev/" "fd/0") ~ r || ("/proc/self/" "fd/0") ~ r
 }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
@@ -195,13 +218,16 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
-    if (endop || w == "-" || w !~ /^-/) { OPS[++nops] = w; OPE[nops] = endop; continue }
+    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; continue }
     if (w == "--") { endop = 1; continue }
     if (w ~ /^--/) {
       x = w; sub(/=.*/, "", x); x = longopt(x)
       if (x == "--quiet" || x == "--silent") QUIET = 1
       if (x == "--regexp" || x == "--file") pat = 1
       if (x == "--recursive" || x == "--dereference-recursive") rec = 1
+      # The last directory mode decides (--directories=read after -r reads
+      # no tree; Codex round 24 on PR #206).
+      if (x == "--directories") rec = ((w ~ /=/ ? substr(w, index(w, "=") + 1) : WD[k, j + 1]) == "recurse")
       # A long option that requires a value takes the next word unless
       # given one with `=` (--color and --colour take one only with `=`).
       if (w !~ /=/ && x ~ /^--(regexp|file|max-count|after-context|before-context|context|label|devices|directories|binary-files|include|exclude|exclude-dir|exclude-from|group-separator)$/) j++
@@ -213,6 +239,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
       c = substr(w, x, 1)
       if (c == "q") QUIET = 1
       if (c == "r" || c == "R") rec = 1
+      if (c == "d") rec = ((x < length(w) ? substr(w, x + 1) : WD[k, j + 1]) == "recurse")
       if (index("efmABCdD", c)) { if (c == "e" || c == "f") pat = 1; if (x == length(w)) j++; break }
     }
   }
@@ -220,7 +247,8 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   # /dev/stdin and its spellings name the pipe too (Codex round 19 on PR #206).
   # An operand with an expansion may be either, if its text allows it
   # ("$input" may be -, "$l.txt" may not; Codex round 20 on PR #206).
-  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i])) std = 1
+  # (And a pattern, ?, * or [, may match a file named -: Codex round 24.)
+  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/) std = 1
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
   for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) std = 1
@@ -261,6 +289,8 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     i++; ve = 1
     while (i <= n && WD[k, i] ~ /^-/ && WD[k, i] != "-") {
       if (WD[k, i] == "--") { i++; break }
+      # (An option word with an expansion: Codex round 24 on PR #206.)
+      if (WD[k, i] ~ /[\001\005]/) { outside("an env option with an expansion"); return }
       r = envopt(WD[k, i])
       # The split string is not read: reported, whatever it runs (#104).
       if (r == 3) { finding(l, e, "unsupported (a command in a string split by env -S)", direct); return }
@@ -315,6 +345,7 @@ function endword(   k, w, r, q, st, fv, lv) {
   # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
   # It reopens what stdin was before it (`</dev/null </dev/stdin` is
   # /dev/null; Codex round 20): RSIN is 1 plus that binding.
+  if (RED[k] != "" && devname(w)) outside("a redirection from or to " w)
   if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
   if (DB[k] && w == "]]" && !q) DB[k] = 0
@@ -325,7 +356,10 @@ function endword(   k, w, r, q, st, fv, lv) {
   # round 19 on PR #206.)
   if (CASE[k] > 0 && !FV[k]) {
     st = CS[k, CASE[k]]
-    if (st == "hdr") { if (w == "in" && !q) { CS[k, CASE[k]] = "pat"; CP[k, CASE[k]] = 0 } return }
+    # The subset: case WORD in, patterns of plain or quoted words, no
+    # reserved word among them but the esac that ends the case.
+    if (st == "hdr") { if (w == "in" && !q) { CS[k, CASE[k]] = "pat"; CP[k, CASE[k]] = 0 } else if (++CHW[k, CASE[k]] > 1) outside("a case header of more than one word"); return }
+    if (st == "pat" && !q && w ~ RESERVED && !(w == "esac" && !CP[k, CASE[k]])) outside("the reserved word " w " as a case pattern")
     # Only a first pattern word, with no ( before it, ends the case: in
     # (esac) or a|esac it is a pattern (Codex round 11 on PR #206).
     if (st == "pat") { if (w == "esac" && !q && !CP[k, CASE[k]]) { CASE[k]--; closekw(k) } return }
@@ -338,13 +372,17 @@ function endword(   k, w, r, q, st, fv, lv) {
   # `for NAME do`: a do straight after the variable starts the body
   # (Codex round 20 on PR #206: for if do grep -q 1; done).
   lv = LV[k]; LV[k] = 0
-  if (lv && !q && w == "do") { NW[k] = 0; CL[k] = 0; return }
+  # The subset: for NAME in ... or for NAME; NAME a name, no reserved word.
+  if (fv && (q || w !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || w ~ RESERVED)) outside("a for variable other than a plain name")
+  if (lv && !q && w == "do") { outside("for NAME do"); NW[k] = 0; CL[k] = 0; return }
   if (fv) LV[k] = 1
   if (NW[k] == 0 && !q && !fv) {
     if (TK[k] && w ~ /^-/) return                # time -p (#104)
     TK[k] = 0
+    # The subset has no eval, coproc, select, alias or shopt.
+    if (w ~ /^(eval|coproc|select|alias|shopt)$/) outside("the command " w)
     if (w ~ /^(if|while|until|for|select|case)$/) {
-      KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr" }
+      KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr"; CHW[k, CASE[k]] = 0 }
       if (w == "for" || w == "select") FV[k] = 1
       # A piped compound inside another keeps the pipeline of the outer one to
       # restore when it closes (Codex round 5 on PR #206).
@@ -428,6 +466,8 @@ function ansiesc(line, i,   x, v, m) {
   # (And \c? is DEL: Codex round 10 on PR #206.)
   # (And \c\\ is one byte, 0x1c, both backslashes read: Codex round 11.)
   # A \c at the end of the text is itself (Codex round 14 on PR #206).
+  # (The subset has no \c escape: the coordinator on PR #206.)
+  if (x == "c") { outside("a \\c escape in $\047...\047"); AV = ""; return i }
   if (x == "c" && (i > length(line) || substr(line, i, 1) == "\047")) { AV = "\\c"; return i }
   if (x == "c" && substr(line, i, 2) == "\\\\") { AV = sprintf("%c", 28); return i + 2 }
   # Any other \c\ is not followed (Codex round 15 on PR #206: $\047a\c\\\047b\047).
@@ -492,7 +532,8 @@ function hdword(line, i,   n, c, q, nul, x, m, v, s0) {
   # Only a plain word, whole, quoted whole, or after one backslash, is
   # followed (Codex round 18 on PR #206: Bash respells or extends others,
   # `<<:<( : )`, `<<"${x:-"a b"}"`): any other delimiter fails the scan.
-  if (substr(line, s0, i - s0) !~ /^(\\?[A-Za-z0-9_.-]+|\047[A-Za-z0-9_.-]+\047|"[A-Za-z0-9_.-]+")$/) HDX = 1
+  # (The subset: <<\047WORD\047 only, WORD a name; the coordinator on PR #206.)
+  if (substr(line, s0, i - s0) !~ /^\047[A-Za-z_][A-Za-z0-9_]*\047$/) HDS0 = 1
   return i
 }
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {
@@ -570,7 +611,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (two == "${") { addc("\005\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { addq(); push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
-      if (two == "$\"") { addc("\001"); addq(); push("dq"); i += 2; continue }
+      if (two == "$\"") { outside("a $\"...\" string"); addc("\001"); addq(); push("dq"); i += 2; continue }
       # A parameter expansion is marked, not a literal $ (#104).
       if (substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\005\001"); i++; continue }
       addc(c); i++; continue
@@ -581,7 +622,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # In [[ ]], a | and parentheses are part of a pattern (Codex rounds 21
     # and 22 on PR #206: =~ x|y, =~ (x|y)), up to the closing ]] word,
     # which an operator straight after it ends (`]]|cat`, `]])`).
-    if (DB[k] && (c == "(" || c == ")" || (c == "|" && two != "||")) && !(INW[k] && !QW[k] && W[k] == "]]")) { addc(c); i++; continue }
+    if (DB[k] && (c == "(" || c == ")" || c == "<" || c == ">" || (c == "|" && two != "||")) && !(INW[k] && !QW[k] && W[k] == "]]")) { outside("a " c " inside [[ ]] (quote the pattern, or test it otherwise)"); addc(c); i++; continue }
     # And && and || in it join its operands, separating no commands, as a
     # line end does not either (Codex round 23: [[ x && case ]]).
     if (DB[k] && (two == "&&" || two == "||") && !(INW[k] && !QW[k] && W[k] == "]]")) { endword(); i += 2; continue }
@@ -604,7 +645,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "(") {
       if (!INW[k] && NW[k] == 0 && two == "((") { FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       # `in(` opens the first pattern (Codex round 12 on PR #206).
-      if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { endword(); CP[k, CASE[k]] = 1; i++; continue }
+      if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { outside("a ( before a case pattern"); endword(); CP[k, CASE[k]] = 1; i++; continue }
       # `for((` is an arithmetic for (Codex round 18 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "for" && NW[k] == 0 && two == "((") { endword(); FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       # (An array assignment that reads a pipe: Codex round 23 on PR #206.)
@@ -633,6 +674,11 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # Not the operand of a redirection before it (2>&1</dev/null).
       if (RED[k] == "" && INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
+      # The subset: 2>, 1>, >&2, 2>&1, 1>&2, and input from a file, a word
+      # or a here-document to stdin; no other descriptor, copy or close.
+      if (fd != "" && !(fd ~ /^[12]$/ && c == ">")) outside("a redirection of descriptor " fd)
+      if (two == "<&" || two == "<>") outside("a " two " redirection")
+      if (two == ">&" && !match(substr(line, i + 2), /^[12]([ \t;|&<>()]|$)/)) outside("a >& redirection to other than 1 or 2")
       toin = (fd == "" || fd ~ /^0+$/)
       # A descriptor the command itself opens on other input than the pipe
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.
@@ -643,7 +689,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (c == "<" && !toin && fd ~ /^[0-9]+$/ && two != "<&" && two != "<(") DFD[k] = DFD[k] " " (fd + 0) " "
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
-        HDCONT = 0; AMB = 0; HDX = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        if (three == "<<-") outside("a <<- here-document")
+        HDCONT = 0; AMB = 0; HDX = 0; HDS0 = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        if (HDS0 && !HDX && !AMB && !HDCONT) outside("a here-document delimiter other than \047WORD\047")
         if (HDX) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a command substitution, a quote in an expansion, or one left open (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # A \u or \U escape above ASCII in the delimiter depends on the
         # locale Bash runs in (Codex round 10 on PR #206): the scan fails.
@@ -693,6 +741,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
   if (t == "sq" || t == "dq" || t == "param" || t == "ansi") { addc("\n"); return }
   if (t == "arith") return
   endword(); k = owner()
+  if (DB[k]) outside("a line end inside [[ ]]")
   if (!CONT[k] && !DB[k]) sep("\n")
   # Pending here-documents are read after a newline of the frame that
   # opened them, not one inside a substitution still open (#104).
@@ -730,6 +779,7 @@ function endfile(   i, l, ex) {
   fname = ""
 }
 BEGIN {
+  RESERVED = "^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|[{}!]|\\[\\[|\\]\\])$"
   for (oi = 1; oi < 256; oi++) ORD[sprintf("%c", oi)] = oi
   # GNU grep 3 long options, for abbreviations (#104).
   ng = split("after-context basic-regexp before-context binary binary-files byte-offset color colour context count dereference-recursive devices directories exclude exclude-dir exclude-from extended-regexp file files-with-matches files-without-match fixed-strings group-separator help ignore-case include initial-tab invert-match label line-buffered line-number line-regexp max-count no-filename no-group-separator no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text version with-filename word-regexp", GLN, " ")
