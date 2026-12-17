@@ -34,6 +34,10 @@ function.
   immediate), `sub_const_left` (not commutative: the baseline),
   `cmp_const_left_signed`, `cmp_const_left_unsigned` (the mirrored
   condition), `ptrAdd_imm_baseline` (the baseline with no optional rule);
+  `ptrAdd_lea_scales` (`lea` at scales 1, 2, 4 and 8 only),
+  `bin_const_left_all` and `cmp_const_left_all` (every integer type,
+  every operator and every comparison, against tables written out in
+  the tests);
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
@@ -351,6 +355,54 @@ theorem cmp_const_left_signed : (selExpr Rules.opt (.cmp .lt (.const 5) s32) 0).
 
 theorem cmp_const_left_unsigned : (selExpr Rules.opt (.cmp .ge (.const 5) u32) 0).1 =
     [.setcc .b32 .be (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.imm 5)] := by decide +kernel
+
+/-- `lea` at every scale it has, and the baseline at others. -/
+def leaAt (sc : Nat) : List Mx.Instr := (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) sc none) 0).1
+
+theorem ptrAdd_lea_scales :
+    leaAt 1 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] ∧
+    leaAt 2 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s2) }] ∧
+    leaAt 4 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] ∧
+    leaAt 8 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s8) }] ∧
+    [0, 3, 6, 16].all (fun sc => (leaAt sc).length == 2) = true := by decide +kernel
+
+/-- The ALU operation `c op x` should become, written out here rather
+than taken from `Rules.commAlu`. -/
+def swapAlu : IntBin → Option Mx.Alu
+  | .add => some .add | .mul => some .imul | .and => some .and | .or => some .or | .xor => some .xor
+  | _ => none
+
+/-- `5 op t3` at type `(w, s)`: one ALU instruction with the immediate
+for a commutative operator, else the baseline's two (the constant into a
+register first). -/
+def swapOk (w : Bits) (s : Bool) (op : IntBin) : Bool :=
+  let t : Temp (.int w s) := ⟨3⟩
+  let code := (selExpr Rules.opt (.bin op (.const 5) (.temp t)) 0).1
+  match swapAlu op with
+  | some alu => decide (code = [.alu alu w (tmpReg 0) (tempReg t) (.imm 5)])
+  | none => decide (code.head? = some (.mov .b64 (tmpReg 0) (.imm 5))) && code.length == 2
+
+/-- Every integer type and every operator. -/
+theorem bin_const_left_all : Rules.ints.all (fun p => Rules.IntBin.all.all (swapOk p.1 p.2)) = true := by
+  decide +kernel
+
+/-- The condition `5 op x` should test, as `x op' 5`, written out here
+rather than taken from `Rules.cmpMirror`. -/
+def mirroredCond (s : Bool) : Cmp → Mx.Cond
+  | .eq => .e | .ne => .ne
+  | .lt => if s then .g else .a
+  | .le => if s then .ge else .ae
+  | .gt => if s then .l else .b
+  | .ge => if s then .le else .be
+
+def cmpSwapOk (w : Bits) (s : Bool) (op : Cmp) : Bool :=
+  let t : Temp (.int w s) := ⟨3⟩
+  decide ((selExpr Rules.opt (.cmp op (.const 5) (.temp t)) 0).1 =
+    [.setcc w (mirroredCond s op) (tmpReg 0) (tempReg t) (.imm 5)])
+
+/-- Every integer type and every comparison. -/
+theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwapOk p.1 p.2)) = true := by
+  decide +kernel
 
 /-- Without the optional rules, the baseline: the constant in a register. -/
 theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =

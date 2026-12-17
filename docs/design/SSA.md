@@ -1733,11 +1733,18 @@ settled details:
 Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. The
 optional rules, in list order:
 
-* `ptrAddImm`, `x := p + c * scale` with a constant offset `c`: one
-  64-bit `add` of the immediate `c * scale`, wrapping at 64 bits as the
-  flat semantics' `ptrAdd` does (the baseline: `c` into a register,
-  `imul` by the scale, `add`). Emission puts an immediate that does not
-  fit the `add`'s 32-bit field in a scratch register (`Mx.Opnd.imm`).
+* `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`
+  in the `ptrAdd` (`Expr.const`): one 64-bit `Mx` `add` of the immediate
+  `c * scale`, wrapping at 64 bits as the flat semantics' `ptrAdd` does
+  (the baseline: `c` into a register, `imul` by the scale, `add`: three
+  instructions and two scratch registers). Lowering gives a literal
+  offset for a member's address and for `++`/`--` on a pointer
+  (`Compile/Lower.lean`); C pointer arithmetic `p + k`, even for a
+  constant `k`, converts `k` into a temporary first (`ptrAddFresh`), so it
+  takes `ptrAddLea` (or the baseline), not this rule. The saving is in
+  `Mx`: emission today loads every ALU operand that is an immediate into a
+  register (`SCtx.ldOp`, `Backend/X64/Seq.lean`), so the x86 code is a
+  `mov` of the immediate and a register `add`.
 * `ptrAddLea`, `x := p + n * scale` with a scale of 1, 2, 4 or 8 (the
   side condition `leaScale`): one `lea` with `n` as the scaled index
   (the baseline: `imul` and `add`). It has the size of `ptrAddImm`'s

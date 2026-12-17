@@ -11,9 +11,14 @@ docs/design/SSA.md 6.3, PR 6c. The rules the tiler tries before the
 baseline (`Select.selExpr`, largest pattern first, the first of the
 largest in list order): each needs nothing but one expression tree.
 
-* `ptrAddImm`: `x := p + c * scale` with a constant offset `c` is one
-  64-bit `add` of the immediate `c * scale` (the baseline puts `c` in a
-  register and multiplies by the scale: three instructions).
+* `ptrAddImm`: `x := p + c * scale` with a literal constant offset `c`
+  (an `Expr.const` operand of the IR `ptrAdd`, as lowering gives for a
+  member's address and for `++`/`--` on a pointer; C's `p + k` puts `k`
+  in a temporary first) is one 64-bit `Mx` `add` of the immediate
+  `c * scale` (the baseline puts `c` in a register and multiplies by the
+  scale: three instructions). Emission loads the immediate into a
+  register (`SCtx.ldOp`), so the x86 code still moves it; what goes is
+  the `imul` and the constant's own virtual registers.
 * `ptrAddLea`: `x := p + n * scale` with a scale of 1, 2, 4 or 8 is one
   `lea` with `n` as the scaled index (the baseline: `imul` and `add`).
   Its side condition (`leaScale`) is the scale. A constant offset takes
