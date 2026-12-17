@@ -1206,11 +1206,12 @@ theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
     NodeInSlice T (.arith .div .complexDouble a zLv false) ty ∧
       ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
       NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a zLv false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a wLv false) ty ∧
       NodeInSlice CFrontend.Target.aarch64_linux (.arith .mul .complexDouble a zLv false) ty := by
   have hz : zLv.ty.ty = .complex .double := rfl
+  have hw : wLv.ty.ty = .complex .float := rfl
   have hd : (ex (.var (.local "d")) dblTy).ty.ty = .float .double := rfl
-  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt, hz, hd,
+  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt, hz, hw, hd,
     CFrontend.Target.aarch64_linux, CFrontend.Target.x86_64_linux]
 
 /-- At reduction: on AArch64, `(1 + 2i) / (3 + 4i)` in `double _Complex`
@@ -1237,6 +1238,17 @@ theorem carith_div_real_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aa
         [.val (.c64 one64 two64) [], .val (.f64 two64) []]) m (.val (.c64 0x3FE0000000000000 one64) []) m := by
   have e : cplxArithOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
   exact .carith e noConflict_nil (fun _ _ ⟨_, h⟩ => nomatch h) (cplxArith_run (by decide +kernel))
+
+/-- ... and on AArch64 a `float _Complex` quotient by a `float _Complex`
+divisor (`wLv`, as the frontend types `w / w`) steps too: `(2 + 4i) /
+(1 + 1i)` is `3 + 1i` (`Red.carith`, `CplxOpOk` holding for the
+`complexFloat` kind). -/
+theorem carith_div_float_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+    (m : Mem) :
+    Red X (.op (.arith .div .complexFloat a wLv false) cfTy
+        [.val (.c32 two32 0x40800000) [], .val (.c32 one32 one32) []]) m (.val (.c32 0x40400000 one32) []) m := by
+  have e : cplxArithOf X.L.target .complexFloat = some .f32 := by rw [hX]; rfl
+  exact .carith e noConflict_nil (fun _ h _ => nomatch h) (cplxArith_run (by decide +kernel))
 
 /-- The operands of a part and of `__builtin_complex` are evaluated first
 (`Plug` unfolds them). -/
@@ -2329,7 +2341,7 @@ theorem bind_complex_param (v : Val) :
   refine ⟨rfl, rfl, ?_⟩
   cases v <;> rfl
 
-def Lx : Linked := { target := T, units := [] }
+def Lx : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def pCd : Param := { var := { name := "z", type := cdTy, align := 8, loc := default }, incoming := cdTy }
 
@@ -2390,7 +2402,7 @@ def unitC : Program where
   globals := #[]
   functions := #[cidFd]
 
-def LC : Linked := { target := T, units := [unitC] }
+def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitC] }
 
 def actC : Act := Act.start 0 cidFd cidBody
 
@@ -2422,7 +2434,7 @@ open SemTestsVarargs
 with a complex result. -/
 def fVC : FunType := .mk cdTy [intTy] true true
 def fdVC : FunctionDecl := { fdV with type := fVC }
-def LVC : Linked := { target := T, units := [{ unitV with functions := #[fdVC] }] }
+def LVC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV with functions := #[fdVC] }] }
 def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC
 
 /-- **A variadic definition returning a complex value is entered** on

@@ -93,7 +93,7 @@ def uXY : Composite := { uAB with members := #[mAnon 1 4, mAnon 2 8] }
 def uYX : Composite := { uAB with members := #[mAnon 2 8, mAnon 1 4] }
 
 def LU : Linked :=
-  { target := T, units := [{ P with composites := #[uAB] }, { P with composites := #[uBA] },
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[uAB] }, { P with composites := #[uBA] },
     { P with composites := #[uAC] }, { P with composites := #[uXY, sX, sY] }, { P with composites := #[uYX, sX, sY] },
     { P with composites := #[uYX, sX, sX] }] }
 
@@ -180,7 +180,7 @@ def uPk (pk : Bool) : Composite :=
   { tag := some "U", isUnion := true, members := #[{ name := some "c", type := charTy, offset := 0, align := 1 }],
     size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := pk }
 
-def LPk : Linked := { target := T, units := [{ P with composites := #[uPk true] }, { P with composites := #[uPk false] }] }
+def LPk : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[uPk true] }, { P with composites := #[uPk false] }] }
 
 /-- Whether `packed` was written takes no part in compatibility (it is no
 C type information); the layout it gives is compared. -/
@@ -214,7 +214,7 @@ theorem compat_member_align :
       memberMatch (fun _ _ => false) E0 mA { mA with align := 1 } = true := by decide
 
 def LB : Linked :=
-  { target := T, units := [{ P with composites := #[uBfs 3 3 4] }, { P with composites := #[uBfs 4 3 3] },
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[uBfs 3 3 4] }, { P with composites := #[uBfs 4 3 3] },
     { P with composites := #[uBfs 3 4 4] }] }
 
 theorem bitField_eq_of_beq : ∀ {a b : Option BitFieldLayout}, (a == b) = true → a = b
@@ -346,7 +346,7 @@ def knrA : FunctionDecl :=
   { SemTests.fd "f" .external .external (some knrBodyA) with type := .mk intTy [atomicShortQ] false true }
 
 def LKA : Linked :=
-  { target := T, units := [{ P with functions := #[protoA] }, { P with functions := #[knrA] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with functions := #[protoA] }, { P with functions := #[knrA] }] }
 
 /-- The prototype's parameter type and the recorded incoming type are
 compatible, yet the units do not link: `knrProto` refuses an atomic

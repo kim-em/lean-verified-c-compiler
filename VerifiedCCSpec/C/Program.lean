@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
+import VerifiedCCSpec.C.Profile
 
 /-!
 # Linked programs, symbols and the startup state
@@ -32,6 +33,11 @@ open CFrontend CFrontend.Ast
 structure Linked where
   target : Target
   units : List Program
+  /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md,
+  *Linking*, *The profile of each unit*): the choices its options select (GCC's flags
+  are per translation unit, and one link may mix them). No rule reads it
+  yet: each field of `Profile` has one value. -/
+  profile : Nat → Profile
 
 /-- The composite table of unit `u` (its structures and unions, which
 its types name by index). -/

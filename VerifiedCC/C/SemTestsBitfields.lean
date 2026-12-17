@@ -156,7 +156,7 @@ def compNamed (p : Ast.Program) (t : String) : TacticM Composite :=
 /-- The startup bytes of global `g` (`initBytes`), as numbers. -/
 def startBytes (p : Ast.Program) (g : String) : TacticM (List Nat) := do
   let some gv := p.globals.toList.find? (·.name == g) | throwError m!"no global {g}"
-  let L : Linked := { target := T, units := [p] }
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
   match initBytes L 0 gv 0 with
   | some bs => bs.mapM fun | .int v => pure v.toNat | _ => throwError m!"{g}: a byte that is no integer"
   | none => throwError m!"{g}: no initial bytes"
@@ -387,7 +387,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+def X : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 def sE : Ast.Expr := ex (.var (.local "s")) s1Ty

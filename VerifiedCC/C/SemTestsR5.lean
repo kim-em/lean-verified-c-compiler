@@ -49,7 +49,7 @@ def unitDiv : Program where
   globals := #[]
   functions := #[fDecl]
 
-def LD : Linked := { target := T, units := [unitDiv] }
+def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitDiv] }
 
 /-- `f`'s block, shared with the environment, at 64. -/
 def mD : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
