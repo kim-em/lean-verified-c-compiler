@@ -974,7 +974,7 @@ call into the units at `start` with argument `arg`. So:
      an `exit` call the calling thread still counts, so such a thread
      ends and its join returns as usual. **That entry's thread may
      still end inside a handler**, by `thrd_exit`. If a later thread end
-     then takes the count to zero, 7.26.5.5p2 makes it an implicit
+     then takes the count to zero, 7.26.5.5p5 makes it an implicit
      `exit` call while the first `exit` has not completed. That is a
      second call, undefined by 7.22.4.4p2, and the repeated-exit check
      below makes it `wrong`. On the pinned glibc the late thread blocks
@@ -1636,7 +1636,15 @@ The contracts use them like this:
   thread that returns 42 (`*res` is 42, the status `thrd_success`) and
   join with `res` null;
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock
-  acquiring every release so far. The generation records the mutex's
+  acquiring every release so far. **A successful lock, and a wait's
+  relock, makes its race-checked `objAcc` after its `syncAcq`**, so an
+  initialisation that reaches the locker only through an earlier
+  unlock (7.26.4.3p2) is ordered before the access; a failed or
+  waiting attempt's reads are retries with no race check. A test has A
+  initialise, lock and unlock a mutex, then publish its address with a
+  relaxed store, and B lock it, and expects no race; the existing
+  relaxed-publication test, with no unlock before the publication,
+  still races. The generation records the mutex's
   **type** from `mtx_init` (`mtx_plain`, `mtx_timed`, with or without
   `mtx_recursive`). Any other `type` value violates 7.26.4.2p2 ("shall
   have one of the following values"), which is undefined (4p2), and the
@@ -1819,11 +1827,14 @@ The contracts use them like this:
   own `objAcc` at that wake-up, on its own thread. C17 lets a thread
   that holds the mutex destroy the condition variable then, because
   that waiter is no longer blocked on it (7.26.3.2p2), so the waiter's
-  access must not make the destruction undefined (decision 72). **So
-  `cnd_destroy` waits for every independently woken waiter's wake-up
-  access and acquires it** through the condition variable's `obj g`
-  channel: the wake-up access ends with a `syncRel` on that key, and
-  the destroy's `objAcc` comes after the matching `syncAcq`. The pinned
+  access must not make the destruction undefined (decision 72). The same holds for a woken
+  waiter's initial access when the broadcaster did not take the mutex
+  after it: nothing else orders it before the destroy. **So
+  `cnd_destroy` acquires every waiter's accesses of the condition
+  variable** through its `obj g` channel: a waiter's initial `objAcc`
+  and an independent wake-up's `objAcc` each end with a `syncRel` on
+  that key, and the destroy waits for the wake-up accesses still due
+  and makes its `objAcc` after the matching `syncAcq`. The pinned
   glibc's destroy waits in the same way for the waiters' references to
   the object to drop before it returns. That edge is not a C17 witness
   (6.2). So every waiter's use of the condition variable is ordered
@@ -1835,7 +1846,9 @@ The contracts use them like this:
   after the broadcaster has locked the mutex and before it broadcasts,
   destroys and frees, and expects the destroy to return, no `wrong` and
   no race, and the waiter to return `thrd_timedout` once the mutex is
-  unlocked. The second, after a wake-up, is
+  unlocked. A third broadcasts without taking the mutex after the
+  waiter entered its wait, then destroys and frees, and expects no
+  `wrong` and no race. The second, after a wake-up, is
   the relock before the return: the `syncAcq` on the mutex for a wait
   entered at depth one, and only the restored depth, with no
   `syncAcq`, for one entered deeper (above). Both steps access the mutex too
@@ -2109,7 +2122,12 @@ thread is started". So:
   and the same read after the release is not. The slot also has a
   record **seeded at thread start**, its initialisation as a write of
   the new thread at the start of its clock (as for the units' TLS,
-  above). `tlsShare` creates the block with the slot's bytes and with
+  above). **The initial thread's slot starts at zero** (7.5p3): the
+  source seeds it with zero bytes, and `Tso.MainTls` checks that the
+  target's slot holds zero at startup. Another thread's slot starts
+  indeterminate (7.5p3), and the source takes the bytes the target's
+  area holds at `spawn`. A test reads `errno` first thing in `main`
+  and checks zero. `tlsShare` creates the block with the slot's bytes and with
   those records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
   store, B's read races with the library's write; with a
@@ -4958,7 +4976,12 @@ builtin lowering, and every one of these functions takes a `volatile
 atomic_flag *`, so the callee cannot tell; `Intake` refuses a call to
 one of them whose argument, before its conversion to the parameter
 type, points to a `volatile`-qualified `atomic_flag`, as R11 refuses
-the builtin forms that would lose the volatile event. **What
+the builtin forms that would lose the volatile event. **Their address
+may not be taken**: `Intake` refuses any use of these functions' names
+other than as the callee of a direct call, so an indirect call cannot
+reach them with a visibly `volatile` argument that the check never
+saw. A regression stores `atomic_flag_clear` in a `void (*)(volatile
+atomic_flag *)` and expects the refusal. **What
 the static check cannot see is treated as non-`volatile`.**
 `(atomic_flag_clear)((void *)&f)` reaches the `volatile atomic_flag *`
 parameter through `void *`, which C17 allows, with no non-volatile
