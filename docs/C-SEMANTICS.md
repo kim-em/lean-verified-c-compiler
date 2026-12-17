@@ -2694,7 +2694,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   for any use of an indeterminate value. The operand's accesses are
   settled when the builtin returns, as for the other builtins (C17
   6.5.2.2p10).
-- **Refused: a `sqrt` with a domain error** (`sqrtDomainError`: a
+- **Stuck: a `sqrt` with a domain error** (`sqrtDomainError`: a
   negative operand other than `-0.0`, `-inf` included; C17 7.12.7.5p2).
   The profile has `math_errhandling & MATH_ERRNO`: `lean-cc` accepts
   `-fmath-errno`, GCC's default, and rejects `-fno-math-errno`. So such a
@@ -2706,8 +2706,10 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   either kind is no domain error and leaves `errno` alone; only a quiet
   one is sure to give a quiet NaN.
   - **This is a known gap, not a property of C.** C17 defines the
-    library function's call, and GCC's builtin means it: it returns an implementation-defined value, a NaN on this
-    profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
+    library function's call, and GCC's builtin means it: it returns an
+    implementation-defined value, a NaN on this profile, and with
+    `math_errhandling & MATH_ERRNO`, as on this profile, sets `errno` to
+    `EDOM` (7.12.1p2, 7.12.7.5p2). Being
     stuck makes a defined program fall outside the semantics. No program
     of the theorems' domain reaches it, because the intake refuses
     `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
@@ -6165,11 +6167,11 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-A floating operation may permit several results (`FltArith`: a NaN
-operand, F.3), and some of them may have no conversion back to an
-integer object other than a `_Bool` (a truncated value out of range,
-6.3.1.4p1; a NaN or an infinity, 4p2):
-then the operation is undefined although other results have a step
+If a result the floating operation permits (`FltArith`; several for a
+NaN operand, F.3) has no conversion back to an integer object other
+than a `_Bool` (a truncated value out of range, 6.3.1.4p1; a NaN or an
+infinity, 4p2), the operation is undefined, even where another result
+has a step
 (`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
 the operation is not angelic.

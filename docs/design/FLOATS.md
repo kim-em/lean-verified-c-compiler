@@ -207,7 +207,7 @@ it is conforming: an implementation may always decline to contract.
     asks only about `FENV_ACCESS` (and C23's `FENV_ROUND`).
 - **MXCSR.** Kraken has no MXCSR. Its scalar SSE operations are
   `lean-hardware-float`'s default-environment functions, so Kraken
-  agrees with the semantics only while the control bits are at their
+  agrees with the hardware only while the control bits are at their
   default. This is stated as a premise on concrete executions, not
   proved:
   - **At entry:** psABI §3.4.1 gives MXCSR `0x1F80` and the x87 control
@@ -278,8 +278,9 @@ it is conforming: an implementation may always decline to contract.
       name on the denylist matches only a reference that resolves to a
       function with external linkage that no unit of the program
       defines. A unit's own `static int fegetenv(void)`, without
-      `<fenv.h>`, is valid C (7.1.3p1 reserves the name for external
-      linkage, and for file scope only when the header is included)
+      `<fenv.h>`, is valid C (7.1.3p1 reserves the C17 names, not C23's
+      `fesetmode`, for external linkage, and for file scope only when
+      the header is included)
       and is not matched. A unit that defines a denylist name with
       external linkage, or with file scope after including `<fenv.h>`,
       is undefined by 7.1.3p2 and rejected by a separate check of
@@ -293,9 +294,7 @@ it is conforming: an implementation may always decline to contract.
       is an **explicit
       restriction of the supported source domain**, listed in
       `docs/C-SEMANTICS.md`, *Restrictions*, as PLAN.md (*Undefined
-      behaviour must be justified*) requires. This is the existing
-      pattern of `exit` and `abort`, which the semantics recognises by
-      symbol. It covers every call whose callee the semantics can name
+      behaviour must be justified*) requires. It covers every call whose callee the semantics can name
       (a linked symbol, `Linked.syms`, `Linked.blockOf`). One case
       remains where it cannot: a pointer the environment supplies to a
       function with no linked symbol, whether or not a unit declares it. That is
@@ -348,8 +347,8 @@ it is conforming: an implementation may always decline to contract.
 defines `__STDC_IEC_559__` conforms to Annex F. F.4 then makes an
 out-of-range float→integer conversion raise "invalid" with an
 unspecified value, and code gated on the macro may rely on that. This
-dialect keeps it undefined (F8). Listing F8 under *Restrictions* is not
-enough, since the macro still tells source code otherwise. So:
+dialect keeps it undefined (F8). Listing F8 under *Restrictions* would
+not be enough if the macro told source code otherwise. So:
 - the dialect adopts, **as its own rules** stated in
   `docs/C-SEMANTICS.md` and independent of any macro, the IEEE 754
   operations of F.3: correctly rounded `+ - * /` and `__builtin_sqrt`, comparisons,
@@ -400,7 +399,8 @@ enough, since the macro still tells source code otherwise. So:
   (`tests/run.sh`, *the profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
-  modes (`stdc-predef.h` derives them from `__GCC_IEC_559`). GCC's
+  modes (`stdc-predef.h` derives them from `__GCC_IEC_559` and
+  `__GCC_IEC_559_COMPLEX`). GCC's
   `__FLT_IS_IEC_60559__`/`__DBL_IS_IEC_60559__` stay: they state the
   formats, which are binary32 and binary64, not Annex F conformance.
   The driver test checks the branch taken, the dependency file and the
@@ -446,8 +446,9 @@ or no instruction) meets this rule. Concretely:
   *first enters* the program only through bits written as integers (a
   union, `memcpy`, an external function), but once there, results
   computed from it may be signalling NaNs too, and every later invariant
-  must allow that: no proof may assume an operation's result is quiet,
-  or fixed, unless its operands are known not to be signalling NaNs.
+  must allow that: no proof may assume a result of these operations is
+  quiet, or fixed, unless its operands are known not to be signalling
+  NaNs.
 - **With no signalling-NaN operand, a NaN result of arithmetic, `__builtin_sqrt`
   or a conversion between formats may be any quiet NaN, with any sign
   and payload.** The x86 result is
@@ -612,8 +613,9 @@ Invalid rewrites (C17 F.9.2, F.9.3):
 
 Not done: `(float)((double)a op (double)b) → a op b` for binary32 `a`
 and `b` and `+ - * /`. It needs a proof, which the pinned library does
-not have, covering the two roundings, both to nearest with ties to
-even (5.2.4.2.2p9), signed zeros, and
+not have, covering the two roundings, each in its own format
+(5.2.4.2.2p9) and to nearest with ties to even (PROFILE.md), signed
+zeros, and
 the exceptional and NaN cases.
 
 A conversion of an out-of-range constant (`(int)1e10`) is undefined in
@@ -1504,7 +1506,7 @@ excludes.
 | F→integer is UB exactly where `toInt*?`/`toUInt*?` is `none` or out of range | C semantics tests (SemTests), not a proof | the C view's partial conversions |
 | `lower` refines C for float expressions | `Proof/Lower` | the relational `fbin` steps choose the same `r` as the source; conversions match the C semantics clause for clause |
 | linearisation, block→flat bridge | unchanged in shape; new chunk cases | integer-byte lemmas reused (F11) |
-| `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted`, `UnOp.eval_permitted` (all in `lean-hardware-float` `6e4f0bc5`, `C/Permitted.lean`) |
+| `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted` (between formats; a same-format cast is the identity), `UnOp.eval_permitted` (`lean-hardware-float`'s `X86Float/C/Permitted.lean` at the current pin) |
 | comparison flags | `Proof/Select` or `Proof/Emit` | `Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `Cmp.rflags_*`, `cmp_swap`, `lt_iff`, `le_iff`; plus a short bridge from the API's `F64.cmpRflags a b = BitVec.ofNat 64 (cmp a b).rflags` to the `Bits` statements (to write here) |
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |

@@ -374,11 +374,10 @@ def AtomicRedex (T : Target) : RExpr → Prop
 
 /-- An atomic operation that may be undefined although it has a step
 (`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
-cases. The first is a floating read-modify-write where `FltArith`
-permits several results and one of them does not convert back to the
-object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or
-an infinity, 4p2, to an integer type other than `_Bool`), as `RedUB.fcompoundBack` has it for the non-atomic
-operator. It applies only to conversions of the slice
+cases. The first is a floating read-modify-write where a result
+`FltArith` permits does not convert back to the object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or
+an infinity, 4p2, to an integer type other than `_Bool`), whether or not another permitted result converts, as
+`RedUB.fcompoundBack` has it for the non-atomic operator. It applies only to conversions of the slice
 (`FltCompoundInSlice`): one outside it has no result for any value, and
 the operation is stuck, not undefined. The second is a compare-exchange
 with a failure branch whose write-back is undefined. The third is a
