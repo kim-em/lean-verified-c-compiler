@@ -152,7 +152,7 @@ ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
 that is only comments continues it.
 
-Three forms are refused rather than lexed (#411; no test file uses
+Four forms are refused rather than lexed (#411; no test file uses
 any). If a file holds one anywhere, every span in it is refused, naming
 the form and its line:
 
@@ -168,11 +168,17 @@ the form and its line:
   `-/ theorem u`) or the line began inside a comment or a string (at
   any depth: an inner `/-` in a comment counts). The line-based scan
   would not see a command after it, or would take a constructor named
-  after a keyword for one. A leading comment, alone on its lines, is
-  judged as above;
+  after a keyword for one. A doc comment's opener `/--` or `/-!` is
+  three characters (`/--/` does not close itself). A leading comment,
+  alone on its lines, is judged as above;
+* a `'"'` after `!`, `?` or a non-ASCII symbol: it is a character
+  literal after a prefix operator (`!'"'`) but an identifier's
+  apostrophe before a string after an identifier (`get!'`, `f℀'`), and
+  the toggling cannot tell which, so a string may be misplaced;
 * a `/-`, `--`, `r#`, or an `r"` after no identifier character, inside
   the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
-  as the toggling reads it: there (`s!"{1 /- note "`) that text opens a
+  as the toggling reads it (a conservative text trigger, best effort:
+  #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
   comment or a raw string, which the toggling takes for string text, so
   a quote in it would be misread. An ordinary string holding C code
   (`"{ n--; }"`) is no interpolation and is not refused.
@@ -209,7 +215,9 @@ declaration always stands. In a file that holds a `«`, a `` `( `` or a
 toggling reads it (not in a comment), or a word that declares syntax
 (`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
 `declare_syntax_cat`, an attribute such as `term_parser` or
-`command_elab`, ...; anywhere, comments included), a span other
+`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `#eval`,
+`parserExtension` or `Parser`, which may register syntax; anywhere,
+comments included), a span other
 than main's is refused. So the `deriving` rules give a span of their
 own only in files the toggling reads as Lean does, with Lean's own
 syntax; elsewhere the result is main's or a refusal. Syntax a file

@@ -6199,7 +6199,7 @@ COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|p
                      r"local|scoped)\s+)*"
                      r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
                      r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+(?:noncomputable\s+)?instance|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
                      r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
                      r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
 AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
@@ -6256,14 +6256,16 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     open at its end; "raws", the index of each `r`, `r#`, ... followed by a
     quote outside comments and strings (a raw-string opener, or an
     identifier ending in `r` before a string: either is refused);
-    "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
+    "charq", the index of each `'"'` whose reading (a character literal
+    or an identifier's apostrophe before a string) is uncertain (after
+    `!`, `?` or a non-ASCII symbol); "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
     identifier character, inside an interpolated string (opened by
     `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
     interpolation, opens a comment or a raw string). EV["brace"] carries
     across lines the open interpolated string's `{` depth (None for an
     ordinary string)."""
     if ev is not None:
-        ev.update(live=[], raws=[], interp=[])
+        ev.update(live=[], raws=[], interp=[], charq=[])
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6302,12 +6304,26 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
             if ev is not None:
                 ev["live"].append(i)
             depth += 1
-            i += 2
+            # a doc comment's opener `/--` or `/-!` is three characters:
+            # in `/--/` the last two do not close it
+            i += 3 if line.startswith(("/--", "/-!"), i) else 2
             continue
         elif c == '"':
             in_str = True
             if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
                 ev["brace"] = 0 if re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
+        elif (c == "'" and ev is not None and i and re.match(r"'\\?\"'", line[i:])
+              and (line[i - 1] in "!?" or (line[i - 1] > "\x7f" and not line[i - 1].isalnum()))):
+            # `'"'` after `!`, `?` or a non-ASCII symbol: a character literal
+            # (`!'"'`, `!` a prefix operator) or an identifier's apostrophe
+            # (`get!'`, `f℀'`) before a string; the toggling cannot tell
+            ev["charq"].append(i)
+            if line[i - 1] in "!?":
+                i += 1
+                continue
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            i += m.end()
+            continue
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
@@ -6324,7 +6340,8 @@ RAW_OPENER = re.compile(r'r#*"')
 
 # A word that declares notation or syntax (see lex_state), anywhere.
 SYNTAX_WORD = re.compile(r"(?<![\w'.])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
-                         r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate)"
+                         r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate|"
+                         r"run_cmd|run_elab|run_meta|#eval!?|parserExtension|Parser)"
                          r"(?![\w'!?])")
 
 
@@ -6341,10 +6358,14 @@ def refused_form(lines):
     comment still open at the end of the line where it opened, after a
     token on that line or on a line that began inside a comment or string
     (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a `/-`, `--`, `r#` or
-    non-identifier `r"` inside an interpolated string's `{...}` (see
+    command: `trivial /- c` then `-/ theorem u`); a `'"'` whose reading
+    as a character literal is uncertain (after `!`, `?` or a non-ASCII
+    symbol); a `/-`, `--`, `r#` or non-identifier `r"` inside an
+    interpolated string's `{...}` (a conservative text trigger, see
     lex_state; best effort, #417). The line is the earliest that holds
-    one; on that line the checks run in the order above. Under the
+    one; on that line the checks run in this order: the `r#"` text, a
+    raw opener in code, the uncertain `'"'`, the interpolation text, a
+    comment left open. Under the
     accidental threat model a form refused is a loud setup error; no test
     file uses any (#411, ruling C)."""
     depth, in_str, ev = 0, False, {}
@@ -6356,9 +6377,13 @@ def refused_form(lines):
         depth, in_str, _ = lex_state(l, depth, in_str, False, ev)
         if ev["raws"]:
             return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
+        if ev["charq"]:
+            return i + 1, ("a `'\"'` after `!`, `?` or a non-ASCII symbol, which may be a character "
+                           "literal or an identifier's apostrophe before a string")
         if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"` or `r#` inside an interpolated string's `{...}` (there a "
-                           "comment or raw string the quote toggling does not see)")
+            return i + 1, ("a `/-`, `--`, `r\"` or `r#` inside an interpolated string's `{...}` (a "
+                           "conservative text trigger: there it may open a comment or raw string the "
+                           "quote toggling does not see)")
         live = ev["live"]
         if live and (d0 > 0 or s0):
             return i + 1, ("a block comment opened on a line that began inside a comment or string, "
@@ -6634,7 +6659,7 @@ def _head_span_lines(lines, name):
                 if dc:
                     span, start = (start + 1, i + 1), None
                 elif eff[:1] not in ("", " ", "\t") and not re.match(
-                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])", tok):
+                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance", tok):
                     pass  # a column-0 clause continues the span, as on main
                 elif eff[:1] in (" ", "\t"):
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "

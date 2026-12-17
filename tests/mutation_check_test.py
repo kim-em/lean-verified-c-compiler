@@ -187,7 +187,8 @@ try:
     #     literal could be misattributed, or the setup check stopped with
     #     a traceback); "still" marks a result main's parser already gave
     #     (a boundary, continuation or refusal the change keeps). Every
-    #     fixture is valid Lean.
+    #     fixture is valid Lean, except the malformed whitespace in
+    #     `deriving` lines (Lean rejects a tab, a form feed, a lone CR).
     def tryspan(text, name="t"):
         try:
             return span(text, name)
@@ -266,6 +267,51 @@ try:
           e is not None and e.startswith('line 3 has the text `r#"`'))
     check('an `r"` the quote toggling leaves in code (`"\\r"` in an interpolation) refuses the file',
           tryspan('def f (v : String) : String := s!"\'{v.replace "\\n" "\\\\n" |>.replace "\\r" "\\\\r"}\'"\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('an identifier ending in `r` directly before a string refuses the file',
+          tryspan('def oldr : Nat := 0\n@[deprecated oldr"message" (since := "2026-01-01")] def t := 0\naxiom o : Nat\n') == 'refused')
+    for cmt in ('-- Example: r"x"', '/- Example: r"x" -/'):
+        check(f'still: a hashless `r"` in a comment is no trigger: {cmt!r}',
+              tryspan(cmt + '\ntheorem t : True := trivial\naxiom o : Nat\n') == (2, 3))
+    e = refusal('local notation "r# " => (1 : Nat)\ndef t := s!"{r#}"\naxiom o : Nat\n')
+    check('an `r#` in an interpolation refuses the file (a conservative text trigger)',
+          e is not None and e.startswith('line 2 has a `/-`, `--`'))
+    # Round 14: a `/--` opener is three characters.
+    for ind in ("", "  "):
+        check(f"{'an indented' if ind else 'a column-0'} command after a `/--/` doc comment left open is refused",
+              tryspan('structure S where\n  x : Nat\ninductive t where /--/\n' + ind
+                      + 'deriving noncomputable instance Repr for S\n  -/ | a\naxiom o : Nat\n') == 'refused')
+    check('a theorem after a `/--/` doc comment left open is refused',
+          tryspan('theorem t : True := trivial /--/\n-- Note\n  -/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
+    # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
+    for opener in ('"', 's!"{1} '):
+        for ind in ("", "  "):
+            check(f"{'still: an indented' if ind else 'a column-0'} deriving command in a string after `!'\"'` ({opener!r}) is refused",
+                  tryspan('structure S where\n  x : Nat\ndef t : String := if !\'"\'.isAlpha then ' + opener + '\n' + ind
+                          + 'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n') == 'refused')
+    for pre in ("@[expose] ", "private "):
+        check(f"still: an indented {pre!r}deriving noncomputable instance is refused, as on main",
+              tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\n  ' + pre
+                      + 'deriving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
+    check('a trailing comment after `!\'"\'` refuses the file',
+          tryspan('theorem t : True := by\n  have h : !\'"\'.isAlpha = true := by decide\n  trivial /- note\n-/ theorem u : True := trivial\n'
+                  'def q : Bool := !\'"\'.isAlpha\naxiom o : Nat\n') == 'refused')
+    for sym in ("℀", "℁"):
+        for ind in ("", "  "):
+            check(f"{'still: an indented' if ind else 'a column-0'} deriving command after `f{sym}'\"` is refused",
+                  tryspan(f'structure S where\n  x : Nat\ndef f{sym}\' : Nat := 0\ndef t : Nat := 0 where @[deprecated f{sym}\'"\'\n' + ind
+                          + 'deriving noncomputable instance Repr for S\n-- end of the string" (since := "2026-01-01")] x : Nat := 0\naxiom o : Nat\n', 't') == 'refused')
+    # Round 14: parsers registered through `parserExtension` make the file murky.
+    check('a term parser added by `parserExtension.add`: the referee refuses',
+          tryspan('import Lean\nopen Lean Parser\ndef commandWords : Parser :=\n'
+                  '  node `Lean.Parser.Term.sorry (symbol "deriving" >> symbol "noncomputable" >> symbol "instance")\n'
+                  'run_cmd\n  parserExtension.add (.parser `term `commandWords true commandWords 1000) .local\n'
+                  'def t : Nat :=\nderiving noncomputable instance\naxiom o : Nat\n') == 'refused')
+    check("a column-0 `deriving instance.foo` (a command a `parserExtension` adds) is refused, not taken for a clause",
+          tryspan('import Lean\nopen Lean Parser\ndef commandWords : Parser :=\n'
+                  '  node `Lean.Parser.Command.check (symbol "deriving" >> node `Lean.Parser.Term.sorry (symbol "instance.foo"))\n'
+                  'run_cmd do\n  parserExtension.add (.token "instance.foo") .local\n'
+                  '  parserExtension.add (.parser `command `commandWords true commandWords 1000) .local\n'
+                  'theorem t : True := trivial\nderiving instance.foo\naxiom o : Nat\n') == 'refused')
     check('still: an identifier ending in `r` before an operator is no raw string',
           tryspan('structure R where\n  r : String\ndef t (x : R) : String := x.r ++ "a"\naxiom o : Nat\n', 't') == (3, 4))
     check('still: a hashless `r"` inside a string is not detected (by design; #417)',
