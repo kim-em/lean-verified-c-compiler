@@ -44,7 +44,9 @@ function.
   it never defines, zeroes exactly that one; `edgeF`, whose successor
   block reads an undefined temporary and its own parameter (passed by
   the edge), zeroes only the undefined one (liveness through the edge,
-  the parameter killed); `loopF`, a loop that never touches `t0` with
+  the parameter killed); `argF`, a branch whose arm passes an undefined
+  temporary as its only use, zeroes the condition and that argument but
+  not the successor's parameter; `loopF`, a loop that never touches `t0` with
   an exit that defines it before returning it, zeroes only the loop's
   condition (a post-fixpoint larger than the least could carry `t0`
   around the back edge to the entry, and define it twice). And
@@ -173,6 +175,17 @@ def edgeF : Cfg.Func :=
             term := .ret (some ⟨.cint, .bin .add (.temp (ti 0)) (.temp (ti 1))⟩) })] }
 
 #guard zeroTemps edgeF = [.mov .b32 (tempReg (ti 0)) (.imm 0)]
+
+/-- `b0: if t2 then b1(t3) else b2`, `b1(t4): return t4`, `b2: return 0`:
+`t3`, read only as an edge argument, is live at the entry; `t4`, the
+parameter, is not. -/
+def argF : Cfg.Func :=
+  { name := { name := "a" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .branch (.temp (ti 2)) ⟨1, [⟨.cint, .temp (ti 3)⟩]⟩ ⟨2, []⟩ }),
+      (1, { params := [⟨.cint, ti 4⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 4)⟩) }),
+      (2, { params := [], body := [], term := .ret (some ⟨.cint, .const 0⟩) })] }
+
+#guard zeroTemps argF = [.mov .b32 (tempReg (ti 2)) (.imm 0), .mov .b32 (tempReg (ti 3)) (.imm 0)]
 
 /-- `b0: jump b1`, `b1: if t2 then b1 else b2`, `b2: t0 := 1; return t0`:
 only the condition `t2` is read before a definition. -/

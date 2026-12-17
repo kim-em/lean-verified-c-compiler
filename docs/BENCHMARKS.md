@@ -546,8 +546,8 @@ replaces.
 
 SSA construction gives each definition of a temporary its own
 temporary, so a function has more of them, and selection still zeroes
-every temporary at the function's entry (SSA.md 5.4; only the live ones
-once PR 6b lands). The growth is those zeroing moves: on `gen/ctl-18.c`
+every temporary at the function's entry (SSA.md 5.4; PR 6b, the next
+row, zeroes only the live ones). The growth is those zeroing moves: on `gen/ctl-18.c`
 (+3 504 bytes) the PR's assembly has 296 more `movq $0` / `movl` / `movq`
 triples of 12 bytes and no other material change. Edge copies cost
 nothing measurable: the allocator coalesces them.

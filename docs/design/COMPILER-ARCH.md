@@ -1259,7 +1259,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Live.solve_least`), and `Select.correct` relates the registers to a
   flat state that agrees with the semantics' on the live temporaries
   (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
-  that writes every temporary before reading it zeroes nothing.
+  in which, on every path of its control-flow graph, each temporary is
+  written before it is read zeroes nothing. The paths are the graph's,
+  not the executions': liveness does not evaluate branch conditions, so
+  a temporary read only in the arm of a constant branch that is never
+  taken is still zeroed.
 * **Writable bytes and the environment's own objects** (lane D3). A
   program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
   bytes: the stack, the units' objects that are not read-only (also the
