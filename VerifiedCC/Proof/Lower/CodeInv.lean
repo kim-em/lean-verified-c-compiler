@@ -1178,7 +1178,7 @@ theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (ihx : RInvAt X f
 
 mutual
 /-- **Expressions**: every successful lowering of an expression as a
-value is described by `LowR`. -/
+value at either flag `fl` is described by `LowRAt X fl`. -/
 theorem rvalue_inv : ∀ e : Ast.Expr, RInvAt X fl e
   | .mk n ty c l => node_inv ty c l n
 
@@ -1256,7 +1256,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .atomicSignalFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
 
 /-- **Designators**: every successful lowering of a designator is
-described by `LowL`. -/
+described by `LowLAt X fl`. -/
 theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
   | .mk (.var (.local _)) _ _ _ => linv_local
   | .mk (.var (.global _)) _ _ _ => linv_global
@@ -1349,7 +1349,7 @@ theorem args_inv : ∀ args : Array Ast.Expr, AInvAt X fl args.toList
   | ⟨es⟩ => list_inv es
 
 /-- **Arguments**: every successful lowering of an argument list is
-described by `LowArgs`. -/
+described by `LowArgsAt X fl`. -/
 theorem list_inv : ∀ es : List Ast.Expr, AInvAt X fl es
   | [] => ainv_nil
   | e :: es => ainv_cons (rvalue_inv e) (list_inv es)

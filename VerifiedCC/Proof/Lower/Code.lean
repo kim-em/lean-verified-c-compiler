@@ -9,9 +9,15 @@ import VerifiedCC.Compile.Lower
 
 `Lower.correct` relates each step of the lowered code to steps of the C
 semantics, so it needs to know what code each construct lowers to.
-`LowRAt X fl e n code r n'` says: lowering the expression `e` as a value
-(`rvalue X e fl`) from fresh temporary `n` emits `code` and returns `r`,
-with `n'` the next fresh temporary; `LowLAt` is the same for designators
+`LowRAt X fl e n code r n'` says that `code`, a result `r` and a next
+fresh temporary `n'` are a way of lowering the expression `e` as a value
+from fresh temporary `n` at flag `fl`. The direction proved is from the
+lowering to the relation: every successful run of `rvalue X e fl` is
+described by some witness (`rvalue_inv`). A witness need not be what a
+standalone `rvalue` run emits: `memcpyLen` describes a
+`__builtin_memcpy` size such as `(unsigned long)16` as a constant with no
+code, as the builtin's lowering does, though `rvalue` on its own emits a
+conversion `set` for that cast; `LowLAt` is the same for designators
 (`lvalue`), `LowArgsAt` for argument lists. The flag `fl` is the
 lowering's `floats`: the constructors of the floats slice's nodes are at
 `true` only, so a case analysis of `LowR := LowRAt false` (the lowering
