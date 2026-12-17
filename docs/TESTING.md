@@ -941,7 +941,8 @@ from the unit records of lean-cc's objects (docs/DRIVER.md, *Checking
 separate links*). The harness runs it again from the records alone
 (`lean-cc --check-image=FILE`) and against the sources
 (`--check-image --c-unit`). The projects are linked with
-`-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them.
+`-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
+host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
 The default is tried first, and must fail as an expected rejection; then

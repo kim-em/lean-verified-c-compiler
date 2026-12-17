@@ -81,7 +81,8 @@ PR named in section 10.
   heuristic. Two things broke this, and section 5.4 removes both: the
   entry block's zeroing of every temporary (removed by PR 6b, which
   zeroes only the temporaries live at the entry), and tile scratch
-  registers reused across tiles (still the case until PR 7).
+  registers reused across tiles (removed by PR 7a, which numbers them
+  per function).
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -936,10 +937,12 @@ totality would have to prove unreachable, which is the same proof again.
 
 Selection keeps the `Cfg` program's SSA form only if two things change.
 
-* **Scratch registers.** Today each tile numbers its scratch registers
-  from zero (`Select.tmpReg k`, reused by every tile), which is correct
-  but not SSA. Section 6 makes them fresh per function; that lands in
-  PR 7 (section 10), as its prerequisite, not in PR 6b.
+* **Scratch registers.** Before PR 7a, each tile numbered its scratch
+  registers from zero (`Select.tmpReg k`, reused by every tile), which
+  is correct but not SSA. Section 6 makes them fresh per function; PR
+  7a (section 10) does so: the scratch index is threaded through the
+  whole function (`Select.selBody`, `Select.selBlocks`), from 0, so
+  each scratch register is written by one instruction of the function.
 * **Entry zeroing.** Before PR 6b, the entry block wrote every temporary
   (`Select.zeroTemps`) to give the flat semantics' zero to a temporary
   read before any definition. A temporary with a later definition is
@@ -1519,7 +1522,8 @@ subexpressions recursively, and otherwise uses the baseline rule.
   and shared uses): flags are never live across an `Mx` instruction
   (D4); a rule writes only its destination and fresh scratch registers,
   so values computed for an enclosing rule survive (the scratch index is
-  threaded as today); among the rules, memory is touched only by the
+  threaded through the tiles, and since PR 7a through the whole
+  function); among the rules, memory is touched only by the
   load, store, initialisation and copy rules, each at the matched
   instruction's accesses (a copy's, chunk by chunk, in the flat
   semantics' order, 6.1), with the permissions of `RuleSound`'s state
@@ -1553,11 +1557,11 @@ framework, the baseline rules and `Select.correct` over them, with
 generated code unchanged; 6b the entry zeroing of only the live
 temporaries (`solve_least`; 5.4, *As implemented*); 6c the optional
 rules, measured. Per-function scratch numbering, first planned for 6b,
-moved into PR 7 (section 10), as its prerequisite. Until 6b, the entry
-block zeroed every temporary the function mentions; until PR 7, scratch
-registers are numbered per instruction from 0, as before, so machine
-SSA (the last bullet above) is not yet established. The settled
-details:
+moved into PR 7 (section 10), as its prerequisite, and landed as PR
+7a. Until 6b, the entry block zeroed every temporary the function
+mentions; until PR 7a, scratch registers were numbered per instruction
+from 0, so machine SSA (the last bullet above) was not established. The
+settled details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
   `opt`, tries them at each node largest pattern first (the first of the
@@ -1588,6 +1592,45 @@ details:
   than tile by tile; a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
+* Scratch numbering (PR 7a). `Select.selInstr`, `selTermK` and the
+  fixed rules (`FixedRule.lower`) take the scratch index and return the
+  next (`selTerm` is `selTermK` without the index). `selBody` threads it
+  through a block's instructions; `selBlock` passes `selBody`'s final
+  index to `selTermK` and returns the terminator's; `selBlocks` threads
+  it from one block to the next in the function's block order, starting
+  at 0 (the entry block `entryBlock` uses no scratch). `blockK` is the
+  index a block is tiled from. The compiled code runs accumulator
+  versions of `selBody` and `selBlocks` (`@[csimp]`, proved equal), so
+  long bodies and many blocks do not grow the native stack. The
+  simulation's boundary (`Bnd`), stutter code (`stut`) and frames
+  (`FrRel`) carry the index; the tile lemmas were already stated for
+  any `k`, and `RegsOn` constrains only the temporaries' registers, so
+  the proof is otherwise unchanged. What is proved is refinement
+  (`Select.correct_with`, which held under the old numbering too) and,
+  per table rule, `ScratchSsa` (the fixed lowerings of calls and
+  terminators, `FixedRule`, carry no such proof); that no scratch
+  register is written twice in a whole function is not a theorem. Tests
+  check it on fixtures (`SelectTests.scratchDefs`): across a block
+  boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
+  past a value return (`retF`), through both edges of a branch
+  (`branchF`), into and past a copy's chunks (`copyF`), and restarted
+  for each function of a unit (`select allU`). A test also checks,
+  on the compiled code, that `selBlock` calls the accumulator version
+  of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
+  applies only to code compiled after it).
+  Fresh scratch registers enlarge the interference graph where many
+  virtual registers stay live across many tiles: each fresh register
+  has its own edges to them, where a reused one shared them, so the
+  graph grows with the live registers times the function's scratch
+  registers rather than times one tile's. On a probe of 64 call results
+  (temporaries, not C objects, which live in slots) live across 128
+  copies of 4 KiB (65 536 chunks), `compileUnit` goes from 2.5 s to
+  8.4 s and peak memory from 374 MB to 638 MB; the corpus's
+  `compileUnit` total is unchanged (BENCHMARKS.md). The growth is
+  bounded by that product, with no blow-up beyond it, and is accepted
+  for now; local colouring of registers live over a single instruction,
+  which would remove those edges, is a follow-up (#262), for when real
+  code hits it.
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after
@@ -1811,7 +1854,10 @@ generalisation is the largest proof, so the order is:
 7. **Per-function scratch registers** (S3, 5.4; moved here from PR 6
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
-   prerequisites of milestone 8's SSA passes. The colouring changes
+   prerequisites of milestone 8's SSA passes. Split as 7a (per-function
+   scratch numbering only; 6.3, *As implemented*) and 7b
+   (`Ssa.construct_ssa` and the dominance-order colouring), which
+   follows 7a. The colouring changes
    only the visiting order. Optimality is guaranteed for the full
    interference graph, but the allocator colours the copy-aware graph
    with a bias (5.3), so its colour count stays a measured quality

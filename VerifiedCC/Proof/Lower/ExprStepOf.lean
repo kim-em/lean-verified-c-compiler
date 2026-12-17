@@ -212,6 +212,8 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
         cases ptrAdd_det hpa hpa'
         exact .inr ⟨.loc q' fp, hsk'.trans (.single (RStep.red (.member hmb₂ hsz₂ hfit hle hpa'))),
           by simpa [flatS] using MLAt.loc eval_temp_set (.temp (by omega)) (by omega)⟩
+      | defer hs => cases hs
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
     · exact .inl (hnr hr)
   · refine hnr ?_
@@ -226,6 +228,8 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
           split at h <;> cases h
           rename_i h0
           exact ⟨by simpa using h0, ⟨_, hfit⟩, by simp, by simpa using hle⟩) (by simpa using hpa')⟩
+    | defer hs => cases hs
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 end
