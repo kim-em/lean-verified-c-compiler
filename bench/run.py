@@ -824,11 +824,14 @@ def host_info(cpu):
 
 
 # Environment variables that change a compiler's options behind its
-# command line (Clang's CCC_OVERRIDE_OPTIONS can rewrite -O0 to -O3), so
+# command line (Clang's CCC_OVERRIDE_OPTIONS can rewrite -O0 to -O3; in
+# its CL mode, as clang-cl, it also reads CL, whose options come first,
+# and _CL_, whose options come last, and either may select another driver
+# mode and level), so
 # that the recorded flags would not be the flags used: removed from the
 # environment before any compiler runs, and recorded as removed
 # (protocol.unset_env), so a results file shows the check was applied.
-UNSET_ENV = ["CCC_OVERRIDE_OPTIONS"]
+UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
 
 
 def main():

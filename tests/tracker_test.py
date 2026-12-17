@@ -548,7 +548,7 @@ try:
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
-    UE_ = dict(unset_env=["CCC_OVERRIDE_OPTIONS"])  # bench/run.py cleared Clang's override variable
+    UE_ = dict(unset_env=["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"])  # bench/run.py cleared Clang's override variables
 
     def bk_(cflags, ldflags=(), cc="gcc"):
         # A Clang file needs --no-default-config to be labelled at all.
@@ -966,6 +966,16 @@ try:
           and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p40["diagnostics"]]
           == [("driver.refusal", "chapter\nlean-cc: part.c", 25, 1)])
     loc_ = ":25:1: a '%' (or '%=') that the program does not evaluate at run time: x (as of sizeof), which is discarded"
+    # The located refusal's last line may itself begin like a runtime
+    # panic (`#line 25 "chapter\nPANIC: example.c"`): still the refusal.
+    _, c45 = run_collect('printf \'lean-cc: chapter\\nPANIC: example.c:25:1: a %s (or %s) that the program does not '
+                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c45.json")
+    p45 = c45["programs"][0]
+    check("collect: a located refusal whose #line name's last part looks like a panic is a refusal, not an error",
+          p45["results"]["lean-cc"]["-O1"]["status"] == "refused" and p45["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p45["diagnostics"]]
+          == [("driver.refusal", "chapter\nPANIC: example.c", 25)])
     check("join_refusals: an incomplete lean-cc line runs on through lean-cc lines to a located refusal only, "
           "not to a summary, nor past a lean-cc diagnostic or a failure",
           collect.join_refusals(["lean-cc: a", "lean-cc: b" + loc_]) == ["lean-cc: a\nlean-cc: b" + loc_]
@@ -1011,7 +1021,7 @@ try:
           and [d["code"] for d in c32["programs"][0]["diagnostics"]] == ["slice.string"]
           and c32["programs"][0]["other_errors"] == [])
     # Clang is run so that no implicit configuration file applies.
-    v18_ = 'if [ "$1" = --version ]; then echo "clang version 18.1.8"; exit 0; fi\n'
+    v18_ = ('case "$*" in --version|"--no-default-config --version") echo "clang version 18.1.8"; exit 0;; esac\n')
     want_ = ('case " $* " in *" --no-default-config "*) ;; *) echo "no --no-default-config" >&2; exit 1;; esac\n'
              f'shift; exec {host_gcc} "$@"\n')
     _, c30 = run_collect(f'exec {host_gcc} "$@"\n', "c30.json", clang=("clang", v18_ + want_))
@@ -1029,6 +1039,13 @@ try:
     check("collect: a Clang 16+ is probed with --no-default-config, which its configuration cannot override",
           c38["compilers"]["clang"]["available"] is True and c38["compilers"]["clang"]["version"] == "clang version 18.1.8"
           and r38.get("status") == "ok" and r38.get("run") == "same")
+    rej_n_ = ('case " $* " in *" --no-default-config "*) echo "clang: error: unknown argument" >&2; exit 1;; esac\n')
+    # A Clang 16+ that reports its version plainly but rejects
+    # --no-default-config: not used (every build would need the option).
+    _, c44 = run_collect(f'exec {host_gcc} "$@"\n', "c44.json", clang=("clang", rej_n_ + v18_ + f'exec {host_gcc} "$@"\n'))
+    check("collect: a Clang 16+ whose --no-default-config probe fails is not used, and the page says why",
+          c44["compilers"]["clang"]["available"] is False and "clang" not in c44["programs"][0]["results"]
+          and "--no-default-config" in c44["compilers"]["clang"]["note"])
     # A plain-named Clang 15 rejects the option: its plain probe is used.
     rej_ = ('case " $* " in *" --no-default-config "*) echo "clang: error: unknown argument: '
             "'--no-default-config'\" >&2; exit 1;; esac\n")
@@ -1048,15 +1065,17 @@ try:
           and collect.clang_config_flags("/usr/bin/clang-15", "clang version 15.0.7") == ([], None)
           and collect.clang_config_flags("/x/aarch64-linux-gnu-clang", "clang version 15.0.7")[0] is None
           and collect.clang_config_flags("/usr/bin/clang", "Apple LLVM")[0] is None)
-    # CCC_OVERRIDE_OPTIONS set by the caller never reaches a compiler.
-    seen_ = 'if [ -n "${CCC_OVERRIDE_OPTIONS+x}" ]; then echo "PANIC at X.y X:1:2: override seen" >&2; exit 3; fi\n'
-    os.environ["CCC_OVERRIDE_OPTIONS"] = "O3"
+    # CCC_OVERRIDE_OPTIONS, CL and _CL_ set by the caller never reach a compiler.
+    seen_ = ('if [ -n "${CCC_OVERRIDE_OPTIONS+x}${CL+x}${_CL_+x}" ]; then echo "PANIC at X.y X:1:2: override seen" >&2; '
+             'exit 3; fi\n')
+    os.environ.update(CCC_OVERRIDE_OPTIONS="O3", CL="/O2", _CL_="-O3")
     try:
         _, c28 = run_collect(seen_ + f'exec {host_gcc} "$@"\n', "c28.json", gcc_body=seen_ + f'exec {host_gcc} "$@"\n')
     finally:
-        os.environ.pop("CCC_OVERRIDE_OPTIONS", None)
+        for v_ in ("CCC_OVERRIDE_OPTIONS", "CL", "_CL_"):
+            os.environ.pop(v_, None)
     r28 = c28["programs"][0]["results"]
-    check("collect: clears CCC_OVERRIDE_OPTIONS before running the compilers (as bench/run.py does)",
+    check("collect: clears CCC_OVERRIDE_OPTIONS, CL and _CL_ before running the compilers (as bench/run.py does)",
           r28["gcc"]["-O1"]["status"] == "ok" and r28["lean-cc"]["-O1"]["status"] == "ok"
           and r28["lean-cc"]["-O1"]["run"] == "same")
     # A lean-cc link that panics but exits 0 with a runnable executable.
@@ -1329,15 +1348,19 @@ try:
     check("bench_key: Clang 15 is judged by the driver it ran (cc_argv), not the shell-quoted --cc string",
           gen.bench_key(dict(cc="'/opt/LLVM 15/bin/clang'", cc_argv=["/opt/LLVM 15/bin/clang"], protocol=UE_,
                              cc_version=c15_, cflags=["-O2"], ldflags=[])) == ("clang", "-O2"))
-    check("bench_key: a Clang file from a run that did not clear CCC_OVERRIDE_OPTIONS is not labelled",
+    check("bench_key: a Clang file from a run that did not clear CCC_OVERRIDE_OPTIONS, CL and _CL_ is not labelled",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[])) is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[],
                                  protocol=dict(unset_env=[]))) is None
+          # A file from before CL mode's CL and _CL_ were cleared too.
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[],
+                                 protocol=dict(unset_env=["CCC_OVERRIDE_OPTIONS"]))) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O2"], ldflags=[])) == ("gcc", "-O2"))
     with open(os.path.join(ROOT, "bench", "run.py"), encoding="utf-8") as f:
         runpy_ = f.read()
-    check("bench/run.py: clears CCC_OVERRIDE_OPTIONS before any compiler runs, and records it (protocol.unset_env)",
-          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
+    check("bench/run.py: clears CCC_OVERRIDE_OPTIONS, CL and _CL_ before any compiler runs, and records them "
+          "(protocol.unset_env)",
+          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
           and re.search(r"def main\(\):\n    for v in UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n", runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))

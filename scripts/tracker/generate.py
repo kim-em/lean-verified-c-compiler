@@ -235,8 +235,8 @@ def bench_key(b):
         return None
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
-    if comp == "clang" and "CCC_OVERRIDE_OPTIONS" not in (b.get("protocol", {}).get("unset_env") or []):
-        return None  # Clang's CCC_OVERRIDE_OPTIONS may have rewritten the recorded flags
+    if comp == "clang" and not set(bench_run().UNSET_ENV) <= set(b.get("protocol", {}).get("unset_env") or []):
+        return None  # CCC_OVERRIDE_OPTIONS, or CL mode's CL and _CL_, may have rewritten the recorded flags
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
     return (comp, level) if level in SHOWN_LEVELS else None
@@ -310,15 +310,26 @@ def other_flags(b):
 _REPO_INPUTS = None
 
 
+_BENCH_RUN = None
+
+
+def bench_run():
+    """bench/run.py, as a module (loaded once)."""
+    global _BENCH_RUN
+    if _BENCH_RUN is None:
+        spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _BENCH_RUN = mod
+    return _BENCH_RUN
+
+
 def repo_inputs():
     """bench/run.py's REPO_INPUTS: the repository-owned workload inputs
     every results file must fingerprint."""
     global _REPO_INPUTS
     if _REPO_INPUTS is None:
-        spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _REPO_INPUTS = list(mod.REPO_INPUTS)
+        _REPO_INPUTS = list(bench_run().REPO_INPUTS)
     return _REPO_INPUTS
 
 

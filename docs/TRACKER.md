@@ -37,7 +37,8 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 `collect.py` first verifies the cached inputs it uses (`bench/fetch.sh
 --verify-only`), and removes from its environment the variables that
 change a compiler's options behind its command line, as `bench/run.py`
-does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`). Clang is run so
+does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`,
+which Clang reads in its CL mode, as `clang-cl`). Clang is run so
 that no configuration file its command does not name can change the
 level or dialect: Clang 16 and later with `--no-default-config`, Clang 15
 and earlier only under a plain driver name (`clang`, `clang-N`). Its
@@ -217,8 +218,12 @@ as an operand, except `-o`):
   plain `clang` or `clang-N` (the driver it ran, `cc_argv`, not the
   shell-quoted `--cc` string); a Clang file whose `cc_version` gives no
   version is not labelled. A Clang file is labelled only if `bench/run.py`
-  cleared `CCC_OVERRIDE_OPTIONS`, which can rewrite the recorded flags
-  (`-O0` to `-O3`), before running it (`protocol.unset_env`). The option is not counted as a flag
+  cleared every variable of its `UNSET_ENV` before running it
+  (`protocol.unset_env`): `CCC_OVERRIDE_OPTIONS`, which can rewrite the
+  recorded flags (`-O0` to `-O3`), and CL mode's `CL` and `_CL_`, which
+  add options before and after them (and may select another driver mode
+  and level). A file from before `CL` and `_CL_` were cleared is not
+  labelled. The option is not counted as a flag
   difference between Clang and the other compilers, in `cflags` or
   `ldflags`. (GCC's installed specs are taken
   as they are: a specs file that adds an `-O` would go unnoticed.)
@@ -276,7 +281,9 @@ CI on `main` is often cancelled by the next merge before it finishes, so
 a successful CI run, and with it the `workflow_run` trigger, can be days
 apart. It has no pull-request or other push trigger. A run for a failed
 or cancelled CI run builds nothing. Otherwise a run publishes only its
-own revision, and only while that revision is `main`'s current head: the
+own revision, and only if that revision is `main`'s head when its final
+check runs (`main` may move on after that read, while `deploy-pages`
+publishes; the next run then publishes the newer head): the
 `newer` check reads the head through the API
 (`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
 read`) and publishes only if it equals the collected revision. It runs

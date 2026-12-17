@@ -155,10 +155,13 @@ def join_refusals(lines):
     from tables of the next and last such lines."""
     n = len(lines)
     lcc = [x.startswith("lean-cc: ") for x in lines]
-    fail = [failure_line(x) for x in lines]
     rend = [bool(REJECTED_END.search(x)) for x in lines]
     ldiag = [lcc[j] and bool(DIAG.match(lines[j])) for j in range(n)]
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
+    # A located refusal's last line (its known start and ending) is the end
+    # of a refusal, not a failure, whatever its first part (a fragment of
+    # the name, `PANIC: example.c` of `chapter\nPANIC: example.c`) looks like.
+    fail = [failure_line(x) and not (loc[j] and rend[j]) for j, x in enumerate(lines)]
     # next_*[j]: the first index >= j with the property (n if none);
     # last_rend[j]: the last index <= j with REJECTED's ending (-1 if none).
     next_lcc, next_fail, next_rend, next_ldiag = ([n] * (n + 1) for _ in range(4))
@@ -385,18 +388,26 @@ def compiler_version(cc, flags=()):
 
 
 def clang_version(path):
-    """Clang at PATH's version banner, or None. Probed with
+    """Clang at PATH's version banner. Probed with
     --no-default-config first, as every build of a Clang 16 or later runs:
     those load their default configuration file for --version too, and one
     that adds an option such as -dumpmachine replaces the banner. Clang 15
     and earlier reject that option; for them the plain probe is the one
     clang_config_flags judges (under a plain driver name they load no
-    configuration file)."""
+    configuration file). A plain banner of a Clang 16 or later whose
+    config-free probe failed is refused. (the banner or None, why it is
+    unusable or None)"""
     v = compiler_version(path, ["--no-default-config"])
     m = re.search(r"\bclang version (\d+)\.", v or "")
     if m and int(m.group(1)) >= 16:
-        return v
-    return compiler_version(path)
+        return v, None
+    v = compiler_version(path)
+    m = re.search(r"\bclang version (\d+)\.", v or "")
+    if m and int(m.group(1)) >= 16:
+        # A Clang 16 or later whose config-free probe failed: it cannot be
+        # run with --no-default-config, which every build of it needs.
+        return None, f"{v}: it does not run with --no-default-config, so an implicit configuration file cannot be ruled out"
+    return v, None
 
 
 def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
@@ -611,7 +622,8 @@ def main(argv=None):
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
-    # behind its command line (Clang's CCC_OVERRIDE_OPTIONS) reaches the
+    # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
+    # its CL mode) reaches the
     # compilers, so each level is the level its results are shown under.
     for v in br.UNSET_ENV:
         os.environ.pop(v, None)
@@ -642,17 +654,23 @@ def main(argv=None):
     compilers = {"lean-cc": dict(path=lean_cc, version=compiler_version(lean_cc),
                                   available=os.access(lean_cc, os.X_OK)),
                  "gcc": dict(path=gcc, version=compiler_version(gcc), available=True),
-                 "clang": dict(path=clang, version=clang_version(clang) if clang else None,
-                               available=clang is not None)}
+                 "clang": dict(path=clang, version=None, available=clang is not None)}
+    clang_why = None
+    if clang:
+        compilers["clang"]["version"], clang_why = clang_version(clang)
     if not compilers["lean-cc"]["available"]:
         print(f"collect: {lean_cc} is not executable", file=sys.stderr)
         return 1
     if compilers["gcc"]["version"] is None:
         print(f"collect: cannot run {a.gcc}", file=sys.stderr)
         return 1
-    if clang and compilers["clang"]["version"] is None:
+    if clang_why:
+        compilers["clang"].update(available=False, note=clang_why)
+    elif clang and compilers["clang"]["version"] is None:
         compilers["clang"]["available"] = False
-    if not compilers["clang"]["available"]:
+    if clang_why:
+        pass
+    elif not compilers["clang"]["available"]:
         compilers["clang"]["note"] = "no clang on the host that collected these results"
     else:
         flags, why = clang_config_flags(clang, compilers["clang"]["version"])

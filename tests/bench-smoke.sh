@@ -221,15 +221,16 @@ cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
 # A compiler named by a relative path (a wrapper around gcc).
 printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 
-# CCC_OVERRIDE_OPTIONS (which can rewrite Clang's options behind its
-# command line) never reaches the compiler: not its version probe, not a
-# compile, not the link; and the results record that run.py cleared it.
-printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
+# CCC_OVERRIDE_OPTIONS, CL and _CL_ (which can rewrite Clang's options
+# behind its command line; the last two in CL mode) never reach the
+# compiler: not its version probe, not a compile, not the link; and the
+# results record that run.py cleared them.
+printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}${CL+x}${_CL_+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
 chmod +x "$t/bin/envcc"; rm -f "$t/envcc.seen"
-if CCC_OVERRIDE_OPTIONS=O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
+if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
      --warmup 0 --out "$rel/envcc.json" > "$t/envcc.log" 2>&1 && [ ! -e "$t/envcc.seen" ] \
-   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS"] and d["workloads"]["coremark"]'; then
-  pass "run.sh clears CCC_OVERRIDE_OPTIONS for every compiler call, and records it"
+   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"] and d["workloads"]["coremark"]'; then
+  pass "run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and records them"
 else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
 
 # A Clang 16+ whose default configuration file changes what --version
