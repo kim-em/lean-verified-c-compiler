@@ -784,11 +784,15 @@ unreachable, and decision 52 makes it exact.
   consecutive offsets, the same check then being made in `O`, or, only
   when they carry tags of more than one object, agree with the accessed
   type run by run: each run of tags `(T, i)` starting at offset `k` of
-  the access matches when the lvalue's type has, at `k`, a subobject
-  `U` that 6.5p7 allows as the access type for an object whose
-  effective type is the subobject of `T` at offset `i` (through `Sub`;
-  the lvalue's subobject is the access type, the tag's the effective
-  type, not the reverse). A range tagged as one object is checked by the
+  the access matches when every scalar leaf of the lvalue's type that
+  overlaps the run, at offset `k + j` of the access, is a type that
+  6.5p7 allows as the access type for the subobject of `T` at `i + j`
+  (through `Sub`; the lvalue's subobject is the access type, the tag's
+  the effective type, not the reverse), so the run is checked over its
+  whole extent, not only at its start: after copying a declared
+  `float[2]` into allocated storage and storing an `int` at byte 8, a
+  load as `struct { float a; int b; int c; }` is rejected, since `b`
+  reads the second `float`. A range tagged as one object is checked by the
   first case alone, with the object selection above: a full `struct S {
   int x; }` tag read through an unrelated `struct T { int x; }` is
   rejected when the `S` designation is known, and accepted through the
@@ -814,7 +818,7 @@ unreachable, and decision 52 makes it exact.
 | `__func__` (`StringData.func`) | `const char[N]` (6.4.2.2p1: a named `static const char` array, not the literal that initialises it) | `object true`, read-only through `ConstAt`; never `mergeable`, so `__func__ == "f"` inside `f` is false |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
 | compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
-| compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` (6.5.2.5p7) and the frontend marks it as a literal, else `object true` |
+| compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` or an array whose elements are `const`-qualified (6.5.2.5p7; 6.7.3p9 puts the qualifier on the element type, as `constObj` reads it, so `(const char[]){"abc"}` qualifies) and the frontend marks it as a literal, else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses | `object true` |
 | `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
@@ -900,7 +904,13 @@ a union holding a pointer to an aligned, unexposed `int` keeps the
 pointer dereferenceable. Storing a value (`encode`: an assignment,
 an initialisation, a structure assignment's `Val.agg`) keeps its known
 bits and its mask but gives its unknown bits fresh identities, as any
-value store does; a representation copy the C semantics models
+value store does, one fresh identity per identity of the value, not per
+bit: bits that share an identity in the value keep sharing one, so the
+correlations within a value survive the store. A signed bit-field's
+promotion (`bfValue`, two's complement) makes the sign-extended bits
+copies of the field's sign bit, with its identity, so for an
+indeterminate `signed int x:1` the promoted `r = p->x` is 0 or -1 and
+`((unsigned)r + 1u) > 1u` stays false after `r` is stored; a representation copy the C semantics models
 (`Red.memcpy` for the `memcpy` builtin, `CasWriteBack`) keeps the
 identities too. A copy made by an external function (an ordinary call
 of `memmove`, or of `memcpy` not lowered to the builtin) is an
@@ -1281,6 +1291,12 @@ where designation is known.
 **Open after decision 52**: a record of the member a union last
 stored, so a whole-union byte copy can tell an unspecified byte from a
 byte of an active volatile member (section 8).
+
+**Blocking refusal follow-ups** (decision 72: a part of an inventory
+entry less defined than C17 with no tested intake refusal):
+- a driver test that `lean-cc` refuses `__atomic_is_lock_free` in
+  source before elaboration (`frontendProfile` without atomics), for
+  c17-69's folded lock-free query; blocking.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
