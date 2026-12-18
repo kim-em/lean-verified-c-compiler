@@ -331,7 +331,8 @@ review).
   permissions (`Image.perms`) and the open environment's reads and
   writes (`Open.Ops.read`, `Open.Ops.write`) may reach them under their
   rules;
-* lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO` is left
+* lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
+  nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of
   `Elf.File.relroPadding` and in a non-executable load segment, so that
   no piece of the model is there; what

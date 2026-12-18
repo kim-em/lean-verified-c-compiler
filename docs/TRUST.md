@@ -2064,14 +2064,19 @@ the cases above:
 lld appends a zero-filled, writable `SHT_NOBITS` section,
 `.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
 boundary of lld's effective common page size (`-z common-page-size`,
-bounded by the maximum page size). The reader leaves it out of the
+bounded by the maximum page size). `rawSections` loads and
+puts in the section view only nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never in the section view, as
+no empty section is (its header and name are still decoded). A nonempty one it
+leaves out of the
 section view (`RawImage.sections`), as it leaves out the read-only notes
 and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
 (`Target/Elf.lean`): its name, `SHT_NOBITS` and writable, no symbol of
 the symbol table or the dynamic symbol table in it (by section index, or
 by address but for a thread-local symbol, whose value is an offset in
-the TLS block), and its end where a `PT_GNU_RELRO` segment ends. It is
-first read as any section: its segment must load it and grant its flags
+the TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
+nonempty one is first read as any section: its segment must load it and grant its flags
 (`rawSection`), it may not overlap another nonempty allocated section in
 image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
 is kept when its segment is executable, so that the image is still
