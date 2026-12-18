@@ -7625,8 +7625,9 @@ contents of the system header `<threads.h>`, C11's thread support
 library (C11 7.26), which C99 lacks (any read of its contents counts: by `#include`, C17 6.10.2, or by
 the preprocessor's extensions and options, such as `-include`,
 `#include_next`, `#import`, and in a GNU dialect `#embed` and
-`__has_embed`; a file read for the unit's primary input, not that
-input itself), and every C99 unit under the host preprocessor,
+`__has_embed`, a read that returns the contents; not the initial load
+of the unit's primary input, though a later read of the same file
+counts), and every C99 unit under the host preprocessor,
 of whose reads the intake has no record (docs/DRIVER.md,
 *`<threads.h>` in a C99 unit*). A call in a C99 unit to a function it
 declares itself under one of the library's names (`thrd_yield`) has no

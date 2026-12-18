@@ -380,9 +380,14 @@ def slice_check(argv, path, timeout=120, exempt=()):
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the
         # slice, such as the ABI harness's stack arguments, Bounds's
-        # `bounds.params`), a rejection for exempt reasons alone is "in".
-        ids, tagged = rejection_ids(err.decode(errors="replace"))
-        if exempt and tagged and ids and ids <= set(exempt):
+        # `bounds.params`), a rejection for exempt reasons alone is "in";
+        # not with a subset refusal of lean-cc's own besides (the
+        # <threads.h> refusal after an exempt diagnostic, say), which
+        # carries no id.
+        text = err.decode(errors="replace")
+        ids, tagged = rejection_ids(text)
+        refused = any(subset_reason(l, path) for l in text.splitlines())
+        if exempt and tagged and ids and ids <= set(exempt) and not refused:
             return "in", msg
         return "out", msg
     if is_driver_refusal(st, err, path):

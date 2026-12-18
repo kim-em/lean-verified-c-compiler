@@ -3302,7 +3302,11 @@ private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/i
   [("/usr/include/stdio.h", "/usr/include/stdio.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
   some "/usr/include/threads.h"
 #guard threadsHeaderIn ⟨.c99, true⟩ sysHeaders [("threads.h", "/usr/local/include/threads.h")] == some "threads.h"
--- Two matching reads: the first by spelling, not by read order.
+-- Two matching reads: the first by spelling, not by read order, nor by
+-- identity.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/z/threads.h", "/usr/include/threads.h"), ("/a/threads.h", "/usr/local/include/threads.h")] ==
+  some "/a/threads.h"
 #guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
   [("/usr/local/include/threads.h", "/usr/local/include/threads.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
   some "/usr/include/threads.h"

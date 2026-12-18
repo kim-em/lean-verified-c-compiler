@@ -299,6 +299,18 @@ def run(d):
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, f"chk-{want}-{len(body)}-{abs(hash(what))}", body)
         t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
+    chk = script(d, "chk-exempt-thr", 'echo "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 f'echo "lean-cc: $2: {THR}" >&2\n'
+                 'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: an exempt diagnostic does not hide the <threads.h> refusal",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "out")
+    chk = script(d, "chk-exempt-only", 'echo "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 'echo "lean-cc: $2: rejected by lean-c-frontend" >&2\n'
+                 'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: the exempt diagnostic alone is in (the control)",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "in")
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
 

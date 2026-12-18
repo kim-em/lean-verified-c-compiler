@@ -2808,10 +2808,13 @@ if thr_cc -std=c99 -I"$out/thr-inc" -c "$out/thr-own.c" -o "$out/thr-own.o" 2>"$
   pass "edition: a user's own threads.h through -I or C_INCLUDE_PATH (even one calling itself a system header) is accepted in a C99 unit"
 else fail "edition: a user's own threads.h through -I: $(head -3 "$out/thr.err")"; fi
 # A C99 unit defining and calling a function of the library's name
-# (static void thrd_yield(void)), with no header: accepted.
+# (static void thrd_yield(void)), and one only declaring and calling
+# it, with no header: accepted.
 printf 'static void thrd_yield(void) { }\nint main(void) { thrd_yield(); return 0; }\n' > "$out/thr-name.c"
-if thr_cc -std=c99 -c "$out/thr-name.c" -o "$out/thr-name.o" 2>"$out/thr.err"; then
-  pass "edition: a C99 unit's own thrd_yield, with no header, is accepted"
+printf 'void thrd_yield(void);\nint main(void) { thrd_yield(); return 0; }\n' > "$out/thr-name2.c"
+if thr_cc -std=c99 -c "$out/thr-name.c" -o "$out/thr-name.o" 2>"$out/thr.err" \
+   && thr_cc -std=c99 -c "$out/thr-name2.c" -o "$out/thr-name2.o" 2>>"$out/thr.err"; then
+  pass "edition: a C99 unit's own thrd_yield, defined or only declared, with no header, is accepted"
 else fail "edition: a C99 unit's own thrd_yield: $(head -3 "$out/thr.err")"; fi
 # The system header: the first threads.h of the host's default
 # `#include <...>` search list (`gcc -E -v`, the frontend's probe, with
@@ -2956,6 +2959,13 @@ if [ -n "$thr_hdr" ]; then
   if thr_cc -std=c99 -fsyntax-only -x c "$thr_hdr" 2>"$out/thr.err" && ! grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
     pass "edition: <threads.h> as the primary input of a C99 check is accepted"
   else fail "edition: <threads.h> as the primary input: $(head -3 "$out/thr.err")"; fi
+  # Read again by -include: refused; and with its directory named in
+  # CPATH too (still a probed directory): refused.
+  if thr_cc -std=c99 -fsyntax-only -include "$thr_hdr" -x c "$thr_hdr" 2>"$out/thr.err" || ! thr_has "$thr_hdr" "$out/thr.err"; then
+    fail "edition: <threads.h> as the primary input and by -include must be refused: $(head -2 "$out/thr.err")"
+  elif thr_env CPATH="$thr_dir" "$cc" -std=c99 -fsyntax-only "$out/thr.c" 2>"$out/thr.err" || ! thr_has "$out/thr.c" "$out/thr.err"; then
+    fail "edition: <threads.h> with its directory in CPATH must be refused: $(head -2 "$out/thr.err")"
+  else pass "edition: <threads.h> as the primary input and by -include, and with its directory in CPATH, refused"; fi
   # Read by the GNU resource extensions (#embed of one byte and of none,
   # a zero-limit __has_embed, a __has_embed read in the operands of one
   # with a parameter it does not support): refused in gnu99; a
@@ -2965,9 +2975,12 @@ if [ -n "$thr_hdr" ]; then
   printf 'const unsigned char thr_e[] = {\n#embed <threads.h> limit(1)\n};\nint main(void) { return thr_e[0] == 0; }\n' > "$out/thr-emb.c"
   printf 'int thr_e0[] = { 1,\n#embed <threads.h> limit(0)\n};\nint main(void) { return thr_e0[0] - 1; }\n' > "$out/thr-emb0.c"
   printf '#if __has_embed(<threads.h> limit(0))\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb.c"
-  printf '#if __has_embed(<threads.h> limit(__has_embed(<threads.h>)) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hembn.c"
+  printf 'x\n' > "$out/thr-res.txt"
+  printf '#if __has_embed("thr-res.txt" limit(__has_embed(<threads.h>)) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hembn.c"
   printf '#if __has_embed(<threads.h> limit(1) vendor::unsupported)\n#error thr-hemb2-nonzero\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb2.c"
   printf '#include_next <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-next.c"
+  mkdir -p "$out/thr-nx"; printf '#include_next <threads.h>\n' > "$out/thr-nx/threads.h"
+  printf '#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-nxw.c"
   printf '#import <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-imp.c"
   thr_ok=1
   for thr_f in gnu99:thr-emb gnu99:thr-emb0 gnu99:thr-hemb gnu99:thr-hembn c99:thr-next c99:thr-imp; do
@@ -2978,6 +2991,9 @@ if [ -n "$thr_hdr" ]; then
   done
   if [ ! -s "$out/thr-hemb2.c" ] || ! thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb2.c" 2>"$out/thr.err"; then
     thr_ok=0; fail "edition: __has_embed(<threads.h>) with an unsupported parameter must be 0 and accepted: $(head -2 "$out/thr.err")"
+  fi
+  if thr_cc -std=c99 -I"$out/thr-nx" -fsyntax-only "$out/thr-nxw.c" 2>"$out/thr.err" || ! thr_has "$out/thr-nxw.c" "$out/thr.err"; then
+    thr_ok=0; fail "edition: #include_next <threads.h> from a user wrapper must be refused: $(head -2 "$out/thr.err")"
   fi
   [ $thr_ok = 1 ] && pass "edition: <threads.h> read by #embed (also limit(0)), __has_embed (also nested), #include_next and #import refused; a __has_embed that does not read it is 0 and accepted"
   # Named in a skipped group, or only looked up (__has_include, whose

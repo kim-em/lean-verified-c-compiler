@@ -19,8 +19,10 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`frontendSlice`: the frontend's `preprocessFile`, then
-`Syntax.parseTextFull`, then the driver's refusal of a C99 unit that
+(`frontendSlice`: with the built-in preprocessor, the frontend's
+`InternalCpp.runCore` with a read hook for the `<threads.h>` check
+(`withThreadsCheck`), with the host's (`--cpp=external`), `preprocessFile`,
+a C99 unit refused before it; then `Syntax.parseTextFull`, then the driver's refusal of a C99 unit that
 read the system `<threads.h>` (`threadsHeaderIn`) and its scan of the
 preprocessed text for a GNU case range, `[slice.case-range]`, both
 before elaboration, then `Elab.elaborate`, after which the driver's other checks run on the
@@ -636,15 +638,17 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
 
 /-- The system `<threads.h>` that a C99 unit reads, if any: the first (by
 its spelling) of `files` (each a file whose contents the built-in
-preprocessor read while preprocessing the unit's primary input, the
-input itself not among them, with its identity, `fileIdentity`, taken
+preprocessor read while preprocessing the unit's primary input, not
+counting the initial load of that input, `readMain`, though a later read
+of the same file, by `-include` say, counts; with its identity, `fileIdentity`, taken
 just before and just after the read, a second entry when the two differ
 (`threadsReadHook`); one that does not resolve stands for itself, by
 its spelling) whose identity is among `sysHeaders` (those of `threads.h`
 in the host's system include directories, the probed `#include <...>`
-search list, probed with `CPATH` and `C_INCLUDE_PATH` cleared, so that
-their directories, which the later include search can still use, are
-not among them: `threadsSysHeaders`), which lean-cc refuses (decision 70(b);
+search list, probed with `CPATH` and `C_INCLUDE_PATH` cleared, which so
+contribute no entries to it, though a directory the probe lists anyway,
+`/usr/include` named in `CPATH` too, say, is still one of them:
+`threadsSysHeaders`), which lean-cc refuses (decision 70(b);
 docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
 thread support library (C11 7.26), which C99 does not have, so C99
 supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
