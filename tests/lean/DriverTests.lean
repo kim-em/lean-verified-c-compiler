@@ -3294,6 +3294,177 @@ private def buildHostArgs (args : List String) : Option (Array (Array String)) :
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
+-- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
+-- identity is that of `threads.h` in a system include directory, in a C99
+-- dialect only; reported by its spelling.
+private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/include/threads.h"]
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/include/stdio.h", "/usr/include/stdio.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
+  some "/usr/include/threads.h"
+#guard threadsHeaderIn ⟨.c99, true⟩ sysHeaders [("threads.h", "/usr/local/include/threads.h")] == some "threads.h"
+-- Two matching reads: the first by spelling, not by read order, nor by
+-- identity.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/z/threads.h", "/usr/include/threads.h"), ("/a/threads.h", "/usr/local/include/threads.h")] ==
+  some "/a/threads.h"
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/local/include/threads.h", "/usr/local/include/threads.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
+  some "/usr/include/threads.h"
+#guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
+  threadsHeaderIn d sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+-- Another file, whatever its name.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/home/u/inc/threads.h", "/home/u/inc/threads.h"), ("/usr/include/sys/threads.h", "/usr/include/sys/threads.h"),
+   ("threads.h", "/home/u/threads.h")] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders [] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ [] [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+
+/-- Identities resolve spellings (`threadsSysHeaders`, `fileIdentity`;
+Codex's third review of PR #500): in a scratch directory with a system directory `sys` holding
+`threads.h`, a symbolic link `alias` to it and a user directory `user`
+with its own `threads.h`, whether each case is refused. -/
+def threadsIdentity : IO (List Bool) := do
+  let d ← scratchDir "thrid"
+  try
+    IO.FS.createDirAll (d ++ "/sys"); IO.FS.createDirAll (d ++ "/user"); IO.FS.createDirAll (d ++ "/empty")
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "sys", d ++ "/alias"] }
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let r (sys : Array String) (fs : List String) : IO Bool := do
+      let sh ← threadsSysHeaders c99 sys
+      let ids ← fs.mapM fun f => return (f, (← fileIdentity f).getD f)
+      return (threadsHeaderIn c99 sh ids).isSome
+    return [← r #[d ++ "/sys"] [d ++ "/sys/./threads.h"],
+      ← r #[d ++ "/sys/"] [d ++ "/user/../sys/threads.h"],
+      ← r #[d ++ "/alias"] [d ++ "/sys/threads.h"],
+      ← r #[d ++ "/sys"] [d ++ "/alias/threads.h"],
+      ← r #[d ++ "/empty", d ++ "/sys"] [d ++ "/user/threads.h"],
+      ← r #[d ++ "/empty"] [d ++ "/sys/threads.h"],
+      (← threadsSysHeaders ⟨.c17, false⟩ #[d ++ "/sys"]).length > 0]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_identity : True := by
+  run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
+  trivial
+
+/-- The read hook (`threadsReadHook`) and the pass around it
+(`withThreadsCheck`; Codex's fourth to sixth reviews of PR #500), in a
+scratch directory with a system directory `sys` and a user directory
+`user`, each with a `threads.h`, a probed directory `sys2` whose
+`threads.h` links to `sys`'s, a second probed directory `sys3` with its
+own `threads.h`, and a symbolic link `alias.h`: whether every link was
+made; whether the check refuses (1) the alias to the user header, read
+unchanged; (2) the alias retargeted from the system header to the user
+one during its read, and (3) the reverse; (4) whether a lookup after
+the read of (2) names the user header (so that (2) tells the snapshot
+from a late lookup); (5) whether a read that returns none is pushed;
+(6) whether a pass that retargets the probed `sys2/threads.h` to the
+user header before reading the system one is refused (the probed
+identities taken before the pass), (7) a fresh lookup then naming the
+user header; (8) whether a read of the second probed header is
+refused. -/
+def threadsHook : IO (List Bool) := do
+  let d ← scratchDir "thrhk"
+  try
+    for sub in ["/sys", "/user", "/sys2", "/sys3"] do IO.FS.createDirAll (d ++ sub)
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    IO.FS.writeFile (d ++ "/sys3/threads.h") "int thr_sys3;\n"
+    let lnOk ← IO.mkRef true
+    let ln (t l : String) : IO Unit := do
+      let o ← IO.Process.output { cmd := "ln", args := #["-sfn", t, l] }
+      if o.exitCode != 0 then lnOk.set false
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let alias := d ++ "/alias.h"
+    let user := (← fileIdentity (d ++ "/user/threads.h")).getD ""
+    ln (d ++ "/sys/threads.h") (d ++ "/sys2/threads.h")
+    let sys ← threadsSysHeaders c99 #[d ++ "/sys2", d ++ "/sys3"]
+    let readThen (after? : Option String) (p : String) : IO (Option ByteArray) := do
+      let c ← IO.FS.readBinFile p
+      if let some t := after? then ln t alias
+      pure (some c)
+    let run (before : String) (after? : Option String) : IO Bool := do
+      ln before alias
+      let ids ← IO.mkRef #[]
+      discard <| threadsReadHook sys ids (readThen after?) alias
+      return (threadsHeaderIn c99 sys (← ids.get).toList).isSome
+    let r1 ← run (d ++ "/user/threads.h") none
+    let r2 ← run (d ++ "/sys/threads.h") (some (d ++ "/user/threads.h"))
+    let late := (← fileIdentity alias) == some user
+    let r3 ← run (d ++ "/user/threads.h") (some (d ++ "/sys/threads.h"))
+    let ids ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids (fun _ => pure none) (d ++ "/sys/threads.h")
+    let pushed := !(← ids.get).isEmpty
+    let fresh ← IO.mkRef false
+    let (_, h?) ← withThreadsCheck c99 #[d ++ "/sys2"] fun hook => do
+      ln (d ++ "/user/threads.h") (d ++ "/sys2/threads.h")
+      fresh.set ((← fileIdentity (d ++ "/sys2/threads.h")) == some user)
+      hook (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys/threads.h")
+    let ids3 ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids3 (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys3/threads.h")
+    let second := (threadsHeaderIn c99 sys (← ids3.get).toList).isSome
+    return [← lnOk.get, r1, r2, r3, late, pushed, h?.isSome, ← fresh.get, second]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_hook : True := by
+  run_tac do expectEq (← threadsHook) [true, false, true, true, true, false, true, true, true]
+  trivial
+
+/-- The intake under the host preprocessor (`--cpp=external`), which
+reports no files read, of an include-free unit, with no dependency
+variable (the environment given is empty) and a host compiler that
+does not exist (`hostCC`): in a C99 dialect refused before any probe
+(`threadsUnknownRefusal`); in C17 the probe of that compiler fails.
+With a host compiler that runs `gcc` with the dependency variables
+unset, accepted in C17. -/
+def externalThreads (dl : LeanCFrontend.Dialect) (realCc : Bool) : IO String := do
+  let d ← scratchDir "thrx"
+  try
+    let f := d ++ "/m.c"
+    IO.FS.writeFile f "int main(void) { return 0; }\n"
+    let cc := d ++ "/cc"
+    IO.FS.writeFile cc "#!/bin/sh\nexec env -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES gcc \"$@\"\n"
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", cc] }
+    let hostCC := if realCc then cc else d ++ "/no-such-cc"
+    match ← frontendSlice { dialect := dl, cpp := .external, hostCC } f (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e == threadsUnknownRefusal f then "unknown"
+        else if e.contains "probe failed" then "probe" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The external C99 refusal comes before the refusals of a macro prefix
+map and of a dependency variable (`frontendSliceFull`'s first check). -/
+def externalThreadsFirst : IO (Bool × Bool) := do
+  let fo : LeanCFrontend.Options := { dialect := ⟨.c99, false⟩, cpp := .external, hostCC := "/nonexistent/cc" }
+  let f := "/nonexistent/m.c"
+  let a ← frontendSliceFull fo f (fun _ => pure none) ["-fmacro-prefix-map=a=b"]
+  let b ← frontendSliceFull fo f (fun v => pure (if v == "DEPENDENCIES_OUTPUT" then some "x.d" else none))
+  let isU (r : Except String Intake) := match r with | .error e => e == threadsUnknownRefusal f | .ok _ => false
+  return (isU a, isU b)
+
+theorem external_threads : True := by
+  run_tac do expectEq (← externalThreadsFirst) (true, true)
+  run_tac do expectEq (← externalThreads ⟨.c99, false⟩ false) "unknown"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ false) "probe"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"
+  trivial
+
+-- Through the options of each accepted spelling (`frontendOptions`), and
+-- the default: refused exactly when `editionOf` gives C99.
+private def threadsRefusedAt (args : List String) : Option Bool :=
+  match parse args with
+  | .error _ => none
+  | .ok o => match frontendOptions o with
+    | .error _ => none
+    | .ok fo => some (threadsHeaderIn fo.dialect sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")]).isSome
+#guard (knownStd.filter (!c23Std.contains ·)).all fun s =>
+  threadsRefusedAt [s!"-std={s}", "-c", "x.c"] == some (editionOf (some s) == some .c99)
+#guard threadsRefusedAt ["-c", "x.c"] == some false
+#guard (knownStd.filter fun s => editionOf (some s) == some .c99).length == 3
 -- The profile a compile helper uses is the dialect's, whatever the
 -- options' codegen profile (`Options.cProfile`).
 #guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99
