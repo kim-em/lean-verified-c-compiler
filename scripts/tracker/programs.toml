@@ -680,6 +680,17 @@ run = true
 witness = "d72-sequencing"
 
 [[program]]
+name = "ptrdiff"
+title = "First occurrences (pointer subtraction)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["ptrdiff.c"]
+link = true
+run = true
+witness = "ptr-diff"
+
+[[program]]
 name = "rgb"
 title = "Alpha blending (seven parameters)"
 kind = "classic"
