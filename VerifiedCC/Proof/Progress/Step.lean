@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Jumps
+import VerifiedCC.Frontend.TypedFacts
 
 /-!
 # A state satisfying the invariant is not stuck
@@ -64,11 +65,11 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
       by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · obtain ⟨m₁, r, hto⟩ := hr
-        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-        obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
-        exact ⟨_, _, .retOut hne hto hcl⟩
+      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
+          exact ⟨_, _, .retOut hne hto hcl⟩
+        · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
       · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
   | expr e c k a stk m =>
@@ -238,7 +239,27 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
               cases hblk'
               exact ⟨_, _, .initZero hsub hnv hn hblk hal hle⟩
             · cases h₁
-          | string => simp [Typed.initStep] at h₁
+          | string path units count =>
+            obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts h₁
+            replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
+              rw [hU.target, comps_of_unit hP]; exact hsub
+            replace hva : volAbove (L.comps a.unit) ty path.toList = false := by
+              rw [comps_of_unit hP]; exact hva
+            obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
+            rw [hlv] at hlv'
+            cases hlv'
+            rw [hty, hU.target, comps_of_unit hP] at hsz
+            obtain ⟨sz, hsz', hle⟩ := fits_bound (X := ctxOf P a) hf hsz
+            rw [hsty] at hsz'
+            simp only [objSize, scalarSize, Option.map_some, Option.some.injEq] at hsz'
+            obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
+            rw [hb] at hb'
+            cases hb'
+            obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)
+            rw [hblk] at hblk'
+            cases hblk'
+            exact ⟨_, _, .initString (q := .mk (.int ek) qs al) hsub hsty rfl hnv hva hc hn hblk hal
+              (by rw [hU.target]; simp only [unitSize]; rw [← hsz'] at hle; simpa [ctxOf, hU.target] using hle)⟩
     | «break» =>
       obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩

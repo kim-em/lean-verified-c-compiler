@@ -386,11 +386,14 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     rw [hU.target, comps_of_unit hP] at hsub
     have := (hsteps _ (List.mem_cons_self ..)).zero hsub
     rw [hv] at this; cases this
-  | initString =>
-    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
-    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_cons_self ..)
-    simp [Typed.initStep] at h₁
+  | @initString b ty path units count rest k a stk m off sty q n ek blk _ _ _ _ _ _ _ hblk =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
+    obtain ⟨hm', hkp⟩ := hm.pres (pres_update
+      (blk' := Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n)) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
+      .inl ⟨fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩⟩
   | @initStoreBF _ _ _ _ _ _ a _ _ _ _ hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
@@ -652,6 +655,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
     exact hm₃.recordEv _
   | retOutUB => trivial
+  | retOutShareUB => trivial
   | trap => trivial
   -- The environment.
   | extRet _ hops hof hp =>
@@ -678,6 +682,9 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
     exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
   | envBad => trivial
+  | initZeroVolUB => trivial
+  | initZeroBFUB => trivial
+  | envPlaceUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS =>
     simp [SInvAt, GoodSAt, Typed.stmt] at hs
@@ -691,6 +698,8 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmUB => trivial
   | asmVolUB => trivial
   | asmS0UB => trivial
+  | asmPlaceUB => trivial
+  | asmS0PlaceUB => trivial
   | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmStoreUB => trivial
   | asmRetVolUB => trivial
