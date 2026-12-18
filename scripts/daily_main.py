@@ -278,7 +278,7 @@ def observed_whole(name, status, log):
     with failures) and has a FAIL line for every failure it counts."""
     if name != "tests":
         return True
-    if cut_short(status) or log.saturated() or not log.summary:
+    if cut_short(status) or log.saturated() or not log.summary or "(areas:" in log.summary:
         return False
     passed, failed = map(int, re.match(r"(\d+) passed, (\d+) failed", log.summary).groups())
     return passed > 0 and failed <= log.nfails and status == ("1" if failed else "0")
@@ -317,6 +317,8 @@ def tests_failures(log, status, norm):
         out.append(("tests", "tests: tests/run.sh failed without a FAIL line", [f"exit status {status}"] + tail))
     if passed == 0:
         out.append(("tests", "tests: tests/run.sh passed no test", [log.summary]))
+    if "(areas:" in log.summary:
+        out.append(("tests", "tests: tests/run.sh ran only some areas", [log.summary]))
     return out
 
 

@@ -198,7 +198,7 @@ if [ -n "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -n "${DAILY_MAIN_REV:-}" ]; then
 else
   fetched=0
   for i in 1 2 3; do
-    if timeout -k 1m 10m git -C "$repo" fetch -q --no-auto-maintenance --no-write-fetch-head --no-tags --no-prune \
+    if timeout -k 1m 10m git -C "$repo" fetch -q --no-auto-maintenance --no-write-fetch-head --no-write-commit-graph --no-tags --no-prune --refmap= \
          origin '+refs/heads/main:refs/remotes/origin/main'; then fetched=1; break; fi
     sleep 60
   done
@@ -215,7 +215,7 @@ is_daily_wt() {
   [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" = "$wt" ] \
     && [ "$(readlink -f "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")" = "$common" ] \
     && gd=$(git -C "$wt" rev-parse --path-format=absolute --git-dir 2>/dev/null) \
-    && [ "$(readlink -f "$(cat "$gd/gitdir" 2>/dev/null)")" = "$wt/.git" ]
+    && [ "$(cd "$gd" && readlink -f "$(cat gitdir 2>/dev/null)")" = "$wt/.git" ]  # (relative to $gd, if relative)
 }
 if [ "$clear" = 1 ] && [ -e "$wt" ] && ! is_daily_wt; then
   # Not a worktree of $repo any more (pruned, half made, another clone's): remake it.
@@ -255,7 +255,15 @@ refresh() {
 refresh
 # ran_suite RUN: whether RUN's suite got as far as the tests (a result or
 # a skip recorded for them).
-ran_suite() { grep -q -E $'^tests\t([0-9]+|skip)\t' "$1/checks.tsv" 2> /dev/null; }
+ran_suite() { [ "$(grep -c -E $'^tests\t([0-9]{1,3}|skip)\t.' "$1/checks.tsv" 2> /dev/null)" = 1 ] \
+  && [ "$(grep -c $'^tests\t' "$1/checks.tsv")" = 1 ]; }
+# cand_run RUN: RUN is the run the candidate made, new since it started,
+# at the launcher's revision, and its suite got as far as the tests.
+cand_run() {
+  [ -n "$1" ] && [ "$(dirname "$1")" = "$state/runs" ] && [ -f "$1/meta.json" ] && ! grep -qxF "$(basename "$1")" <<< "$before" \
+    && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["rev"] != sys.argv[2])' "$1/meta.json" "$rev" \
+    && ran_suite "$1"
+}
 
 # --- Main's version of this script, if it has one that differs from the
 #     running one and parses: run as a candidate, still under this lock,
@@ -271,6 +279,7 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
     # symbolic link to the installed one, switched in one rename.
     ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
     cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=
+    before=$(ls -1 "$state/runs")  # the runs before the candidate's
     # The installed version's directory (it may be main's, when another
     # version runs by hand) is never removed or rewritten.
     active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
@@ -286,8 +295,7 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
     # Installed only on proof of a report of a suite that ran: the
     # candidate names its run, which has report.json and the tests' row.
     # (Its own run: the one it announced on starting it, at this revision.)
-    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ "$pr" = "$crun" ] && [ -f "$pr/report.json" ] && ran_suite "$pr" \
-       && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["rev"] != sys.argv[2])' "$pr/meta.json" "$rev"; then
+    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ "$pr" = "$crun" ] && cand_run "$pr" && [ -f "$pr/report.json" ]; then
       # Older versions go only once the switch is made.
       if ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh"; then
         active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
@@ -306,7 +314,7 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
     # followed by another: its run is reported as it is (below, if it was
     # not), and this version's run reports only why (a setup failure).
     # Otherwise the worktree is checked (and restored) again first.
-    if [ "$clear" = 1 ] && [ -n "$crun" ] && [ -f "$crun/meta.json" ] && ran_suite "$crun"; then
+    if [ "$clear" = 1 ] && cand_run "$crun"; then
       echo "daily-main: main's version ran the suite (run $(basename "$crun")); not running it again"
       have=
     else
@@ -375,6 +383,15 @@ echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 #     only what it needs (no inherited CC_UNDER_TEST, seed ranges or the
 #     like), and its cache directory is keyed by tests/MANIFEST, so a pin
 #     change starts a fresh one.
+# The toolchains the suite uses (main's, and the lake area's pin) must be
+# installed already: the suite installs none into the shared elan home.
+if [ -n "$have" ]; then
+  for tc in "$(cat "$wt/lean-toolchain" 2> /dev/null)" "$(sed -n 's/^lake_tc=//p' "$wt/tests/run.sh" | head -1)"; do
+    [ -n "$tc" ] || continue
+    [ -d "${ELAN_HOME:-$HOME/.elan}/toolchains/$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')" ] \
+      || { err "the toolchain $tc is not installed (elan toolchain install $tc): the suite is not run"; have=; }
+  done
+fi
 if [ -n "$have" ]; then
   mh=$(sha256sum "$wt/tests/MANIFEST" | cut -c1-16)
   for d in "$state"/bench-cache*; do [ "$d" = "$state/bench-cache-$mh" ] || [ ! -e "$d" ] || rmtree "$d"; done
@@ -382,6 +399,7 @@ if [ -n "$have" ]; then
   envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
         LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
   [ -n "${LANG:-}" ] && envs+=(LANG="$LANG")
+  [ -z "${ELAN_HOME:-}" ] || envs+=(ELAN_HOME="$ELAN_HOME")  # the one checked above
   # In the background, so that a signal to this script is handled at
   # once (by `wait`), not when the suite ends.
   trap 'systemctl --user stop "$unit.scope"; wait; [ ! -d "$run/tmp" ] || rmtree "$run/tmp"; exit 2' INT TERM HUP

@@ -323,6 +323,9 @@ try:
     check("an exit status other than 0 or 1 after the summary is a failure",
           rep and "tests: tests/run.sh exited 2 after its summary" in rep["new"], new(rep))
 
+    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed (areas: scripts)"]))
+    check("a run of some areas only is a failure, and no baseline",
+          rep and rep["new"] == ["tests: tests/run.sh ran only some areas"] and "tests" not in rep["complete"], new(rep))
     # --- Setup, a gate check, a suite that stopped part way, repeats.
     report(make_run())
     gone = ["audit", "spec-imports", "pipefail-lint", "mutation-check-test", "tracker-test", "tests"]
