@@ -15,6 +15,7 @@ winter), as titles give it.
 
 A run directory holds:
   meta.json       {"rev", "subject", "date", "wt", "state"}
+  state.txt       "setup", then "suite" while the suite runs, then "done"
   setup.txt       one line per setup error (missing if none)
   plan.txt        the checks the suite was to run, one name per line
                   (missing if the suite never started)
@@ -24,8 +25,9 @@ A run directory holds:
 
 A failure is identified by its key, one line of text: "setup: MESSAGE";
 "build: MODULE failed" for each target Lake reports failing; "NAME: LINE"
-for each FAIL line of a check (tests/run.sh is the check "tests"); and
-otherwise "NAME: COMMAND failed". Lines are normalised: the worktree's, the
+for each FAIL line of a check (tests/run.sh is the check "tests"); and for
+a failing check otherwise "NAME: COMMAND failed (output DIGEST)", DIGEST an
+order-independent fingerprint of its other output lines (digits left out). Lines are normalised: the worktree's, the
 run's and the state directory's paths, the suffixes of mktemp names in
 temporary directories and user-space addresses are replaced. The same key
 twice in one run is numbered (" [2]").
@@ -51,6 +53,7 @@ import argparse
 import collections
 import datetime
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -68,7 +71,6 @@ TAIL_LINES = 15
 KEY_CHARS = 1500
 MAX_FAILS = 5000
 MAX_TARGETS = 1000
-MAX_ERRORS = 1000
 
 
 def cut_short(status):
@@ -86,69 +88,110 @@ def clip(s, n=LINE_CHARS):
     return s if len(s) <= n else s[: n - 3] + "..."
 
 
-def lines_of(f, chunk=8192):
-    """The lines of F, each cut to KEY_CHARS characters plus a digest of the
-    whole line when longer, reading at most CHUNK characters at a time."""
+def lines_of(f, norm, limit=1 << 20):
+    """The normalised lines of F. A line longer than KEY_CHARS is cut there
+    and given a digest of the whole normalised line (of its first LIMIT
+    characters, and of the raw rest beyond them)."""
     while True:
-        part = f.readline(chunk)
+        part = f.readline(limit)
         if not part:
             return
-        if part.endswith("\n") or len(part) < chunk:
-            yield part.rstrip("\n")
-            continue
-        head, h = part, hashlib.sha256(part.encode(errors="replace"))
-        while True:
-            more = f.readline(chunk)
-            h.update(more.encode(errors="replace"))
-            if not more or more.endswith("\n") or len(more) < chunk:
-                break
-        yield head[:KEY_CHARS] + " ...#" + h.hexdigest()[:12]
+        rest = None
+        if not part.endswith("\n") and len(part) == limit:
+            rest = hashlib.sha256()
+            while True:
+                more = f.readline(limit)
+                rest.update(more.encode(errors="replace"))
+                if not more or more.endswith("\n") or len(more) < limit:
+                    break
+        l = norm(part.rstrip("\n"))
+        if len(l) > KEY_CHARS or rest:
+            h = hashlib.sha256(l.encode(errors="replace"))
+            if rest:
+                h.update(rest.digest())
+            l = l[:KEY_CHARS] + " ...#" + h.hexdigest()[:12]
+        yield l
+
+
+def h60(s):
+    return int(hashlib.sha256(s.encode(errors="replace")).hexdigest()[:15], 16)
+
+
+class Kept:
+    """A bounded, order-independent selection of lines: the BOUND lines
+    with the smallest hashes are kept; the rest are counted and summed into
+    a digest, so that the same lines in any order give the same result."""
+
+    def __init__(self, bound):
+        self.bound, self.heap, self.n, self.sum = bound, [], 0, 0
+
+    def add(self, l):
+        self.n += 1
+        h = h60(l)
+        self.sum = (self.sum + h) % (1 << 60)
+        item = (-h, l)
+        if len(self.heap) < self.bound:
+            heapq.heappush(self.heap, item)
+        elif item > self.heap[0]:
+            heapq.heapreplace(self.heap, item)
+
+    def lines(self):
+        return sorted((l for _, l in self.heap), key=h60)
+
+    def overflow(self):
+        """(count, digest) of the lines left out."""
+        kept = sum(-x for x, _ in self.heap) % (1 << 60)
+        return self.n - len(self.heap), (self.sum - kept) % (1 << 60)
 
 
 class Log:
-    """One pass over a log, keeping bounded parts of it: its FAIL lines, its
-    error lines, the targets Lake reports failing, its last lines, and its
-    summary (tests/run.sh's last line, "N passed, M failed..."). Past each
-    bound, an order-independent digest of what is left out is kept, so that
-    a change there is still a change."""
+    """One pass over a log, keeping bounded parts of it: its FAIL lines and
+    the targets Lake reports failing (Kept), its first error lines and last
+    lines (for display), an order-independent fingerprint of its other
+    lines (digits left out: line numbers and counts move), and its summary
+    (tests/run.sh's last line)."""
 
     def __init__(self, path, norm=lambda s: s):
-        self.fails, self.errors, self.failed_targets = [], [], []
-        self.over = {"FAIL lines": [0, 0], "error lines": [0, 0], "failed targets": [0, 0]}
-        self.tail = collections.deque(maxlen=TAIL_LINES)
-        self.summary = None
+        self.fails, self.targets = Kept(MAX_FAILS), Kept(MAX_TARGETS)
+        self.errors, self.tail = [], collections.deque(maxlen=TAIL_LINES)
+        self.print_sum, self.summary = 0, None
         try:
             f = open(path, errors="replace")
         except OSError:
             return
         with f:
-            for l in lines_of(f):
+            for l in lines_of(f, norm):
+                if not l.strip():
+                    continue
                 if l.startswith("FAIL "):
-                    self.keep(self.fails, MAX_FAILS, "FAIL lines", norm(l))
-                elif re.search(r"error|fail|FAIL|Error|sorry", l):
-                    self.keep(self.errors, MAX_ERRORS, "error lines", norm(l))
+                    self.fails.add(l)
+                else:
+                    self.print_sum = (self.print_sum + h60(re.sub(r"\d+", "#", l))) % (1 << 60)
+                    if len(self.errors) < DETAIL_LINES and re.search(r"error|fail|Error|sorry", l):
+                        self.errors.append(clip(l))
                 m = re.match(r"✖ \[\d+/\d+\] \S+ (\S+)", l)
-                if m:
-                    self.keep(self.failed_targets, MAX_TARGETS, "failed targets", m.group(1))
-                if l.strip():
-                    self.tail.append(l)
-        if self.tail and re.fullmatch(r"\d+ passed, \d+ failed.*", self.tail[-1]):
+                if m and m.group(1) not in {x for _, x in self.targets.heap}:
+                    self.targets.add(m.group(1))
+                self.tail.append(l)
+        if self.tail and re.fullmatch(r"\d+ passed, \d+ failed( \(areas: [a-z,-]+\))?", self.tail[-1]):
             self.summary = self.tail[-1]
 
-    def keep(self, lst, bound, what, l):
-        if len(lst) < bound:
-            lst.append(l)
-        else:
-            o = self.over[what]
-            o[0] += 1
-            o[1] = (o[1] + int(hashlib.sha256(l.encode()).hexdigest()[:15], 16)) % (1 << 60)
+    def fail_lines(self):
+        return self.fails.lines()
 
-    def overflow(self, name):
-        return [(name, f"{name}: {n} more {what} past the first {b} (digest {d:015x})", [f"{n} {what} not listed"])
-                for (what, (n, d)), b in zip(self.over.items(), (MAX_FAILS, MAX_ERRORS, MAX_TARGETS)) if n]
+    def nfail(self):
+        return self.fails.n
+
+    def overflow(self, name, kept, what):
+        n, d = kept.overflow()
+        return [(name, f"{name}: {n} more {what} past the first {kept.bound} (digest {d:015x})",
+                 [f"{n} {what} not listed"])] if n else []
+
+    def fingerprint(self):
+        return f"{self.print_sum:015x}"[:12]
 
     def detail(self):
-        pick = self.errors[:DETAIL_LINES] if self.errors else list(self.tail)
+        pick = self.errors if self.errors else list(self.tail)
         return [clip(l) for l in pick] or ["(no output)"]
 
 
@@ -171,12 +214,13 @@ class Normaliser:
         # component ending in a mktemp suffix (.XXXXXX or -XXXXXX, six to
         # twelve letters and digits, not all digits) or tmpXXXXXXXX
         # (Python's); gcc's ccXXXXXX names keep their LTRANS suffixes.
-        s = re.sub(r"(<run>/tmp/)[^/\s:'\"),]+", r"\1XXXXXX", s)
+        s = re.sub(r"(/cc)[A-Za-z0-9]{6}(?=\.)", r"\1XXXXXX", s)
+        s = re.sub(r"(<run>/tmp/)(?!ccXXXXXX\.)[^/\s:'\"),]+", r"\1XXXXXX", s)
         s = re.sub(r"((?:^|[\s'\"(=:])(?:/var)?/tmp/(?:[^/\s:'\"),]*?[.-]|tmp))(?![0-9]+(?:[/\s:'\"),]|$))[A-Za-z0-9_]{6,12}(?=[/\s:'\"),]|$)",
                    r"\1XXXXXX", s)
-        s = re.sub(r"(/cc)[A-Za-z0-9]{6}(?=\.)", r"\1XXXXXX", s)
-        # mktemp's default template, a whole path component anywhere.
-        s = re.sub(r"(/tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
+        # mktemp's default template (tmp.XXXXXX, and bench/fetch.sh's
+        # .tmp.XXXXXX), a whole path component anywhere.
+        s = re.sub(r"(/\.?tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
         # User-space addresses (ASLR): twelve hexadecimal digits from 0x55,
         # 0x56 or 0x7f. Other hexadecimal values are data and are kept.
         s = re.sub(r"\b0x(?:55|56|7f)[0-9a-f]{10}\b", "0xADDR", s)
@@ -189,6 +233,7 @@ def collect(run):
     run = Path(run)
     meta = json.loads((run / "meta.json").read_text())
     norm = Normaliser(meta, run)
+    collect.summary = None
     fails = []  # (source, key, detail)
     complete, seen_sources = {"setup"}, {"setup"}
     for l in read_small(run / "setup.txt"):
@@ -214,13 +259,14 @@ def collect(run):
             continue
         seen_sources.add(name)
         log = Log(run / "logs" / f"{name}.log", norm)
-        cut = cut_short(status)
+        if name == "tests":
+            collect.summary = log.summary
         fails += check_failures(name, status, cmd, log, norm)
-        if cut:
+        if cut_short(status):
             fails.append((name, f"{name}: did not run to the end"
                           + (" (the suite stopped before it finished)" if status is None else f" (exit status {status})"),
                           [clip(l) for l in log.tail] or ["(no output)"]))
-        elif name != "tests" or log.summary:
+        elif observed_whole(name, status, log):
             complete.add(name)
     out = {}
     for source, key, detail in fails:
@@ -240,32 +286,49 @@ def read_small(p, limit=1 << 20):
         return []
 
 
-def fingerprint(lines):
-    """A digest of a check's error lines, digits left out (line numbers and
-    counts move), so that another error is another failure."""
-    h = hashlib.sha256("\n".join(sorted(re.sub(r"\d+", "#", l) for l in lines)).encode())
-    return h.hexdigest()[:12]
+GATES = {"statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint"}
+
+
+def observed_whole(name, status, log):
+    """Whether a check that ran to its end observed everything it checks,
+    so that its failures can be a baseline: the gate scripts exit 2 when
+    they cannot check; the tests need their summary, with a FAIL line for
+    every failure it counts."""
+    if name in GATES and status == "2":
+        return False
+    if name == "tests":
+        if not log.summary:
+            return False
+        failed = int(re.match(r"\d+ passed, (\d+) failed", log.summary).group(1))
+        return failed <= log.nfail()
+    return True
 
 
 def check_failures(name, status, cmd, log, norm):
     if name == "tests":
         return tests_failures(log, status, norm)
-    out = [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in log.fails]
-    if name == "build":
-        out += [(name, f"build: {t} failed", log.detail()) for t in dict.fromkeys(log.failed_targets)]
-    out += log.overflow(name)
-    if not cut_short(status) and status != "0" and not out:
-        # No FAIL line or failing target: the error lines' fingerprint
-        # tells one failure from another.
-        out.append((name, f"{name}: {cmd} failed (output {fingerprint(log.errors or [norm(l) for l in log.tail])})",
-                    [f"exit status {status}"] + log.detail()))
+    out = [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in log.fail_lines()]
+    out += log.overflow(name, log.fails, "FAIL lines")
+    if cut_short(status) or status == "0":
+        return out
+    if name == "build" and log.targets.n:
+        out += [(name, f"build: {t} failed", log.detail()) for t in log.targets.lines()]
+        out += log.overflow(name, log.targets, "failed targets")
+        return out
+    # Otherwise the rest of its output, fingerprinted, tells one failure
+    # from another.
+    what = "could not check" if name in GATES and status == "2" else "failed"
+    if out and not log.print_sum:  # nothing but FAIL lines
+        return out
+    out.append((name, f"{name}: {cmd} {what} (output {log.fingerprint()})", [f"exit status {status}"] + log.detail()))
     return out
 
 
 def tests_failures(log, status, norm):
-    out = [("tests", "tests: " + l[5:].strip(), [clip(l)]) for l in log.fails] + log.overflow("tests")
+    out = [("tests", "tests: " + l[5:].strip(), [clip(l)]) for l in log.fail_lines()]
+    out += log.overflow("tests", log.fails, "FAIL lines")
     tail = [clip(l) for l in log.tail] or ["(no output)"]
-    last = norm(log.tail[-1]) if log.tail else "(no output)"
+    last = log.tail[-1] if log.tail else "(no output)"
     if cut_short(status):
         return out
     if not log.summary:
@@ -277,7 +340,7 @@ def tests_failures(log, status, norm):
     passed, failed = int(m.group(1)), int(m.group(2))
     if status not in ("0", "1"):
         out.append(("tests", f"tests: tests/run.sh exited {status} after its summary", tail))
-    nfail = len(log.fails) + log.over["FAIL lines"][0]
+    nfail = log.nfail()
     if failed > nfail:
         out.append(("tests", "tests: the summary counts more failures than there are FAIL lines", [log.summary] + tail))
     if status == "0" and failed:
@@ -344,22 +407,17 @@ def issue_body(meta, run, items, totals, base):
         "",
     ]
     keys = list(items)
-    # The key hashes of this issue's failures always go in whole; if they
-    # do not fit, the issue holds fewer failures and the rest are left.
-    while len("\n".join(head)) + 13 * len(keys) + 400 > MAX_BODY and len(keys) > 1:
+    # Every failure in the issue is named (at most 200 characters) and its
+    # key hash is in the marker; failures that do not fit are left for the
+    # next issue.
+    def size(ks):
+        return sum(len(clip(k, 200)) + 14 for k in ks) + len("\n".join(head)) + 600
+    while size(keys) > MAX_BODY - 2000 and len(keys) > 1:
         keys = keys[: len(keys) * 3 // 4]
     more = n - len(keys)
     marker = KEYS_MARK + " ".join(key_hash(k) for k in keys) + KEYS_END
     end = ([f"{more} more are left for the next run's issue.", ""] if more else []) + [marker]
-    budget = MAX_BODY - len("\n".join(head + end)) - 200
-    # Then the names, as many as fit, and the details, whole blocks only, so
-    # that no fence is left open.
-    names = []
-    for k in keys:
-        if sum(len(x) + 1 for x in names) + 320 > budget // 2:
-            names.append(f"(and {len(keys) - len(names)} more: see the logs)")
-            break
-        names.append(clip(k, 300))
+    names = [clip(k, 200) for k in keys]
     tail = ["## The failures in this issue", ""] + fence(names) + [""] + end
     budget = MAX_BODY - len("\n".join(head + tail)) - 100
     detail, used = [], 0
@@ -420,18 +478,23 @@ def report(args):
     failures, complete, seen_sources = collect(run)
     earlier = reported_runs(state, run)
     new, base = compare(failures, seen_sources, earlier)
-    tl = Log(run / "logs" / "tests.log")
-    totals = (f"tests/run.sh: {tl.summary}" if tl.summary else "tests/run.sh: no summary") + \
+    summary = collect.summary
+    totals = (f"tests/run.sh: {summary}" if summary else "tests/run.sh: no summary") + \
         f"; {len(failures)} failure{'s' if len(failures) != 1 else ''} in all"
     # What to file: the failures earlier runs could not file first, then
     # this run's new ones.
     pending = load_pending(state)
+    # Keys this run filed before it stopped short of its report (replayed).
+    journal = run / "filed.json"
+    done = set(json.loads(journal.read_text())) if journal.is_file() else set()
     items = {}
     for k, e in pending.items():
+        if k in done:
+            continue
         src = e.get("source")
         items[k] = dict(e, today=(k in failures) if src in complete or k in failures else None)
     for k in new:
-        if k not in items:
+        if k not in items and k not in done:
             items[k] = dict(failures[k], run=run.name, date=meta["date"], rev=meta["rev"], today=True)
     rep = {"rev": meta["rev"], "date": meta["date"], "complete": sorted(complete), "seen": sorted(seen_sources),
            "failures": failures, "new": new, "baseline": base, "issue": None, "filed": []}
@@ -454,6 +517,7 @@ def report(args):
                 if r.returncode != 0:
                     raise RuntimeError(f"gh issue create failed: {r.stderr.strip()[:500]}")
                 rep["issue"] = r.stdout.strip()
+                save(journal, sorted(done | set(keys)))
                 msg.append(f"filed {rep['issue']}: {title}")
             filed = keys
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:

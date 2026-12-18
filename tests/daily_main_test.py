@@ -360,7 +360,10 @@ try:
     big2 = big[:-1] + ["other"]
     r, rep = report(make_run(tests=tests_out(*big2)))
     check("a change among FAIL lines past the bound is still new",
-          rep and len(rep["new"]) == 1 and "more FAIL lines past the first" in rep["new"][0], new(rep))
+          rep and 1 <= len(rep["new"]) <= 2 and any(k == "tests: other" or "more FAIL lines past the first" in k for k in rep["new"]),
+          new(rep))
+    r, rep = report(make_run(tests=tests_out(*reversed(big2))))
+    check("the same FAIL lines past the bound in another order are not new", rep and rep["new"] == [], new(rep))
     report(make_run())
     long1 = "L" * 20000 + "first"
     long2 = "L" * 20000 + "second"
@@ -380,6 +383,11 @@ try:
         f.write("{}")
     r, rep = report(run)
     check("a run that filed and stopped before its report does not file again on replay",
+          len(created()) == before + 1 and rep is not None and rep["unfiled"] == [], rep and rep["issue"])
+    os.remove(os.path.join(run, "report.json"))
+    os.remove(os.path.join(run, "filed.json"))
+    r, rep = report(run)
+    check("nor without its journal, when an open issue lists the batch",
           len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
     open_issues()
 
@@ -400,12 +408,17 @@ try:
     r, rep = report(make_run(tests=tests_out(*many)))
     b = created()[-1]["body"] if created() else ""
     m = re.search(r"<!-- daily-main keys: ([0-9a-f ]*) -->", b)
-    check("400 new failures: one body under 65536 characters with every key hash",
-          len(b) < 65536 and m and len(m.group(1).split()) == 400 and rep and rep["unfiled"] == [], len(b))
+    k = len(m.group(1).split()) if m else 0
+    names = b.split("## The failures in this issue")[-1]
+    check("400 long new failures: one body under 65536 characters; every failure in it is named and hashed, the rest left",
+          len(b) < 65536 and 0 < k <= 400 and rep and len(rep["unfiled"]) == 400 - k
+          and names.count("case ") == k, (len(b), k))
     opens = re.findall(r"^(`{3,})text$", b, re.M)
     closes = re.findall(r"^(`{3,})$", b, re.M)
     check("and every fence in it is closed by its own delimiter", len(opens) > 0 and opens == closes, (opens[:3], closes[:3]))
-    report(make_run())
+    while rep and rep["unfiled"]:
+        r, rep = report(make_run())
+    check("later runs file the rest", rep and rep["unfiled"] == [], rep and len(rep["unfiled"]))
     huge = [f"huge {i}: " + "y" * 300 for i in range(4800)]
     before = len(created())
     r, rep = report(make_run(tests=tests_out(*huge)))
@@ -414,8 +427,10 @@ try:
     k = len(m.group(1).split()) if m else 0
     check("4800 new failures: an issue with as many as fit, the rest unfiled",
           rep and 0 < k < 4800 and len(rep["unfiled"]) == 4800 - k and len(b) <= 65536, (k, rep and len(rep["unfiled"]), len(b)))
+    left = len(rep["unfiled"]) if rep else 0
     r, rep = report(make_run(tests=tests_out(*huge)))
-    check("and the next run files the rest", len(created()) == before + 2 and rep["unfiled"] == [] if rep else False,
+    check("and the next run files the next batch, oldest first", rep and 0 < len(rep["unfiled"]) < left
+          and set(rep["filed"]) <= set(json.load(open(os.path.join(state, "runs", sorted(os.listdir(os.path.join(state, "runs")))[-2], "report.json")))["unfiled"]),
           rep and len(rep["unfiled"]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
