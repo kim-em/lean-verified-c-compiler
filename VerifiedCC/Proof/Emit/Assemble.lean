@@ -112,7 +112,8 @@ def CallBodySim (E : ECtx) : Prop :=
 /-- **Every body position simulates** (`BodySim`): the instructions
 (`simAt_instr_bodyM`), the calls, and the terminators. -/
 theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
-    (hSW : StoreWritable E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hC : CallBodySim E) : BodySim E := by
+    (hSW : StoreWritable E) (hNF : NoFlt E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hC : CallBodySim E) :
+    BodySim E := by
   intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   subst hcode hterm
   cases hd : b.body.drop k with
@@ -127,8 +128,11 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
     · exact hC s ctl h a i is _ stk m l b k hcall hb hd rfl hhp hdf hMA hi hbody
-    · refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
-        (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hhp hdf hMA hb hd rfl hbody hi.2).toI
+    · obtain ⟨un, hu, hf⟩ := hbody.2.2.2.frameOK.1
+      have hnf : i.isFlt = false :=
+        hNF _ un _ hu hf _ (block_mem hb) i (List.mem_of_mem_drop (by rw [hd]; exact List.mem_cons_self))
+      refine (simAt_instr_bodyM hP hN hSW (fun f args ret he => hcall (.inl ⟨f, args, ret, he⟩))
+        (fun g args ret he => hcall (.inr ⟨g, args, ret, he⟩)) hnf hhp hdf hMA hb hd rfl hbody hi.2).toI
 
 /-- **`CallBodySim` from the calls' lemmas** (`simAt_call_body`,
 `simAt_callInd_body`). -/
@@ -145,6 +149,7 @@ structure EmitHyps (E : ECtx) : Prop where
   tramp : TrampPlaced E
   slots : SlotsNodup E
   store : StoreWritable E
+  noFlt : NoFlt E
   callBody : CallBodySim E
   paramsFit : ParamsFit E
   envAgree : EnvAgree E
@@ -154,7 +159,7 @@ structure EmitHyps (E : ECtx) : Prop where
 
 theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
   entryCont_of_body hP H.term H.paramsFit H.shape
-    (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
+    (bodySim_of hP H.term H.tramp H.slots H.store H.noFlt H.envAgree.stackLo H.callBody)
 
 /-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
 or after a call. -/
@@ -164,7 +169,7 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
   intro s ctl h a code term stk m hi hm
   obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.noFlt H.envAgree.stackLo H.callBody
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
@@ -320,12 +325,13 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
       f.params.length ≤ Backend.X64.argRegs.length)
-    (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
+    (hSW : StoreWritable E) (hNF : NoFlt E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
   tramp := hT
   slots := slotsNodup_of_ok hOk
   store := hSW
+  noFlt := hNF
   callBody := callBodySim_of hP
     { direct := callDirect_of hFL, indirect := hCI, noUndefInternal := hNU
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
@@ -383,6 +389,6 @@ theorem emitCorrect_of_gaps
       (callArgs_of he hl) (callIndArgs_of he hl) (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
-      (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
+      (noFlt_of he hl) (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

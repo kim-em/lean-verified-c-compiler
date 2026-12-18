@@ -448,6 +448,7 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
       (Enc.of_all (by cases cc <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
   | call f args ret => exact enc_callSeq _ _ _ _
   | callInd f args ret => exact enc_callIndSeq _ _ _ _
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest => exact Enc.nil
 
 theorem enc_jumpTo (l : Kraken.Label) : Enc (jumpTo l) :=
   Enc.cons (encB_leaLabel _ _) (Enc.one (by decide +kernel))

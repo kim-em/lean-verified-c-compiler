@@ -1548,7 +1548,8 @@ a comparison the negation rule of section 4 applies: eliminating that
 - new instructions: `fbin f op dst a b`, `fsqrt f dst a`, `cvtff`,
   `cvtif (w ∈ {32, 64})`, `cvtfi (w ∈ {32, 64})`, `u64tof`, `ftou64`,
   and `fsetcc f c dst a b` with `c ∈ {oeq, une, ogt, oge}`. There is
-  also `Term.fbr`, keeping flags fused (D4);
+  also `Term.fbr`, keeping flags fused (D4), a later optional rule (see
+  "As built" below);
 - `<` and `<=` are `ogt`/`oge` with the operands swapped;
 - `fneg` and `fabs` are integer operations on the bits (`xor` or `btc`,
   `and` or `btr`, with the sign mask), so no `%xmm`, constant pool or
@@ -1560,6 +1561,35 @@ a comparison the negation rule of section 4 applies: eliminating that
   Binary32 patterns are zero-extended imm32 stores to the low half with
   the high half zeroed, or the same GPR path. There is no `.rodata`
   pool, so the fragments stay label-closed.
+
+**As built: selection (#692, S1).** `Mx` has `fbin`, `fneg`, `fcvt`,
+`itof`, `ftoi`, `fsetcc` and `ftest` on 64-bit virtual registers
+(`Mx.lean`). Their semantics (`Mx/Sem.lean`) are the IR's flat bit
+functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
+`C.fltCmp`, `C.fltTruth`, `intToFltS` and `fltToIntS`. `fsetcc` takes
+the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
+swapped operands is emission's (S2). A floating constant is an
+immediate of its bits (`fconstCode`), and `fneg` is its own instruction
+until emission lowers it to the sign-bit operation above. `ftoi` out of
+the integer type's range, or of a NaN or an infinity, is undefined in
+`Mx` (`.wrong`) exactly where it is in C (C17 6.3.1.4p1) and the flat
+semantics has no value, so `Select.correct`'s backward simulation never
+needs it to run (`ftoi_sound`). Each floating signature has a baseline
+rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
+floating result and a floating return, which go to S2 with the rest of
+the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating
+branch (a branch tests the integer result of `fcmp` or `ftruth`), so the
+baseline needs none.
+
+There is one register bank. A floating vreg is an ordinary 64-bit vreg,
+binary32 zero-extended, so register allocation and the frame are
+unchanged: floating values spill to the same 8-byte slots, which need no
+16-byte alignment (S2 checks this against the emitted sequences).
+`%xmm13`–`%xmm15` are emission scratch, live only within one
+instruction's sequence, never across instructions or calls. Emission
+refuses the floating instructions (`Emit.unitChecks`) until S2, and the
+pipeline's `funcFltFree` keeps them out of the selected code
+(`selectWith_noFlt`). S3 drops `funcFltFree`.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -2337,8 +2367,13 @@ it to be closed.
    change.
 4. IR types, `Expr`, `Instr`, `lower` and its proof.
 5. The bridge's chunk cases.
-6. `Mx`, `select` and `emit`, with the sequences, the stepping lemmas
-   (R1, or local ones) and `classify_scalar_agrees`.
+6. `Mx`, `select` and `emit`, with the sequences and the stepping lemmas
+   (R1, or local ones). `classify_scalar_agrees`, which this step used
+   to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
+   classifier itself (section 11). The split is #692's: S1 is `Mx` and
+   selection of the floating operations (section 9, "As built"); S2 is
+   emission, the floating ABI at calls, returns and parameters, and the
+   unsigned 64-bit sequences; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

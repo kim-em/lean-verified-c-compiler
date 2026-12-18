@@ -7,9 +7,11 @@ this design. The baseline measurement (section 9), a shell script and
 its measured table, was a separate PR, #184. What milestone 7 leaves
 open, and where each item now lives:
 
-* the refused signatures of the coverage check (6.2), the floating
-  operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
-  the floats slice (PLAN.md milestone 4), not by this milestone;
+* the refused signatures of the coverage check (6.2): decision 41
+  (PLAN.md, *The compiler*), to be emptied by the floats slice (PLAN.md
+  milestone 4), not by this milestone. The floating operations left the
+  list in #692's S1 (6.2, *As implemented*); a call's floating result
+  and a floating return remain, for S2;
 * floating temporaries are not renamed by construction (3.4), so a unit
   with a floating temporary defined twice (`SsaTests.floatTwice`), or
   whose definition does not dominate one of its reachable uses
@@ -1625,23 +1627,25 @@ the terminators) or `.refused s` with `s : RSig`; `sigOf` is a class
 `FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`
 (`AFixed`), covering its own signature. **Refusal.** `RSig` is the type
 of the signatures selection does not lower, and `Sigs.refused` lists
-them: the floating-point operations (`fconst`, `fneg`, `fcmp`,
-`ftruth`, `itof`, `ftoi`, `farith`, `fconv` at each format), a call
-(direct or indirect) whose signature returns a floating value, and the
-return of a floating value. Selection stays total with no error type:
-the tiler gives a refused expression a placeholder tile that computes
-nothing, a refused instruction no code, and a refused return a
-placeholder `trap`. The pipeline never runs these, since it refuses a
+them: a call (direct or indirect) whose signature returns a floating
+value, and the return of a floating value. (Until #692's S1 it also
+listed the floating-point operations, `fconst`, `fneg`, `fcmp`,
+`ftruth`, `itof`, `ftoi`, `farith` and `fconv` at each format; they are
+table signatures now, each with a baseline rule over `Mx`'s floating
+instructions, docs/design/FLOATS.md section 9.) Selection stays total
+with no error type: the tiler gives a refused instruction no code, and
+a refused return a placeholder `trap`. The pipeline never runs these, since it refuses a
 unit with such a node before selection (`FuncExtra.fltFree`, part of
 `ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
 `refuses_iff` (a signature is tagged refused exactly when it is one of
-`Sigs.refused`) is proved over every `RSig`, and `refused_expr_selected`,
+`Sigs.refused`) is proved over every `RSig`, and
 `refused_instr_selected` and `refused_term_selected` check the
-selector's actual output at each refused node. The refused
-signatures are exactly what that check refuses by a node's own
-constructor and recorded types: `fltFree_expr`, `fltFree_instr` and
-`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
-`termFltFree` as "no node has a refused signature" and, besides, no
+selector's actual output at each refused node. The refused signatures
+and the floating operations' table signatures (`OpSig.isFltOp`) are
+exactly what that check refuses by a node's own constructor and recorded
+types: `fltFree_expr`, `fltFree_instr` and `fltFree_term` in the tests
+state `exprFltFree`, `instrFltFree` and `termFltFree` as "no node has a
+refused or floating operation's signature" and, besides, no
 floating type where no signature records one (a call's parameter types,
 an edge's argument types); `funcFltFree` adds the function's and its
 blocks' parameter types. A floating temporary, `set`, `load`, `store`
@@ -1723,10 +1727,15 @@ settled details:
 * Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
   register (`toReg`) at once, so that a constant child's move comes
   right after the child's code, as the tiles before the rules had it.
-* `Legal i` is `ShapeExtra`'s fact on a single instruction: it has no
-  floating operation (`instrFltFree`) and a `ptrDiff`'s scale is in
-  `(0, 2 ^ 63)` (`ScaleLegal`, replacing the per-tile `ScaleOk`).
-  `ExprSound` likewise assumes `exprFltFree`.
+* `Legal i` is `ShapeExtra`'s fact on a single instruction: a
+  `ptrDiff`'s scale is in `(0, 2 ^ 63)` (`ScaleLegal`, replacing the
+  per-tile `ScaleOk`). Until #692's S1 it also asked for no floating
+  operation (`instrFltFree`), and `ExprSound` for `exprFltFree`; the
+  rules are sound on floating operations now.
+* `Rule.flt_ok`: a rule whose pattern has no floating constructor has
+  code with no floating `Mx` instruction, so a unit with no floating
+  operation selects to one emission takes (`selectWith_noFlt`,
+  `Proof/Select/FltCode.lean`).
 * `RuleSound` is stated for sources whose flat step is defined: the
   register discipline that bounds an undefined source's code is
   `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`

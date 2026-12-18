@@ -479,7 +479,12 @@ units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed layout,
 and an initial memory that maps the stack (`Bridge.InitRel`'s
 `stackMapped`), the units selected with optional rules `opt` refine the
 flat `Cfg` semantics. Each rule carries its own proofs (`Rules.Rule`), so
-there is no hypothesis on `opt`. -/
+there is no hypothesis on `opt`.
+
+Floating operations are covered too. The one place a float rule's code
+can go wrong (`.wrong`) is `ftoi` on an out-of-range value, and there the
+flat step already goes wrong: that conversion is undefined in the C source
+(C17 6.3.1.4p1), so refinement asks nothing of it (`ftoi_sound`). -/
 theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :

@@ -376,7 +376,9 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
-  /-- No floating point (selection does not take it yet). -/
+  /-- No floating point: selection does not take floating values at calls,
+  returns and parameters yet, nor emission the floating instructions
+  (docs/design/FLOATS.md, section 16, step 6). -/
   fltFree : funcFltFree f = true
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
