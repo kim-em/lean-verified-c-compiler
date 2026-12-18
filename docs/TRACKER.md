@@ -404,7 +404,8 @@ it has no diagnostic, so its count is 0 and the programs it lists are
 what it records); with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
-and `__builtin_floorl`, which goes to `frontend`) are separate rows.
+and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
+pins, where the second goes to `frontend`) are separate rows.
 `tests/tracker_test.py` checks that every intake code in the Lean sources
 has a catch-all rule, so a new code fails the tests until it is mapped.
 The frontend's own refusals that the programs hit have unblockers of
@@ -416,16 +417,24 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `return-void-expr` (`stmt.return-value`). Since lean-c-frontend
 `f8a2f9da` (#526), three of them are no longer blocked by the frontend:
 - `math-builtins`: `copysign`, the roundings to an integral value and
-  Clang's elementwise minimum and maximum are now nodes, which the intake
-  refuses (`slice.builtin`) until lvcc's semantics has rules for them
-  (#536). Their `slice.builtin` messages go to the same unblocker. The
+  Clang's elementwise minimum and maximum are now nodes, and the runtime
+  uses that finish elaboration as such nodes reach the intake, which
+  refuses them (`slice.builtin`) until lvcc's semantics has rules for them
+  (#536). A use in a static initialiser, such as
+  `double x = __builtin_floor(1.25);`, is the frontend's
+  `init.not-constant` before the intake, under `frontend`. Their
+  `slice.builtin` messages go to the same unblocker. The
   elementwise ones are nodes only with the frontend's
   `Options.elementwiseBuiltins`, which the driver does not set: through
-  `lean-cc` an undeclared `__builtin_elementwise_minimum(x, y)` still gets
+  `lean-cc` a direct call `__builtin_elementwise_minimum(x, y)` with no
+  visible declaration still gets
   the frontend's `unsupported.builtin` and goes to `frontend`, and #536
   covers it once the option is on.
 - `flexible-init`: GCC's static initialiser of a flexible array member now
-  elaborates, and the intake refuses it (`slice.init`, `GlobalInit.flexCount`)
+  elaborates, and the intake refuses one that gives at least one element
+  (`slice.init`, `GlobalInit.flexCount ≠ 0`, also for elements of no bytes;
+  the structure type is refused on its own under `slice.type`, so an
+  explicitly empty `{1, {}}` gets only that)
   until lvcc's semantics models its extent (#537). The frontend still
   refuses the other forms. `unsupported.flexible-init`, which goes to
   `flexible-init`, is for forms such as a nested member or a compound
@@ -434,12 +443,17 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   `frontend`.
 - `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
   `__extension__` region, a system header), the frontend elaborates
-  returning a `void` expression to `e; return;` (lean-c-frontend#231),
-  which the intake admits. `stmt.return-value` now refuses only what C17
-  6.8.6.4p1 forbids outside those contexts (an ISO dialect, or a non-`void` value; tests/intake/accept/return-void-expr.c,
-  which tests/run.sh checks under `-std=c17` and `-std=gnu17`), and the intake's
-  `slice.return-void`, on the raw node the frontend no longer gives, is
-  defensive.
+  returning a `void` expression to `e; return;` (lean-c-frontend#231).
+  The lowered form bypasses the intake's defensive `slice.return-void`,
+  and its expression is checked as any other (`return
+  (void)__builtin_fabs(1.0);` still gets `slice.expr`). In GNU C17,
+  lean-cc accepts such a unit (tests/intake/accept/return-void-expr.c,
+  which tests/run.sh also checks under `-std=c17`, where it is refused).
+  `stmt.return-value` refuses what C17 6.8.6.4p1 forbids outside those
+  contexts (an ISO dialect, or a non-`void` value). One known gap: under
+  `-std=c17`, the driver's overflow pass elaborates again with no system
+  headers (`Driver/Overflow.lean`), so a system header's GNU void return
+  can be refused there with `stmt.return-value` before the intake.
 
 The rows stay.
 

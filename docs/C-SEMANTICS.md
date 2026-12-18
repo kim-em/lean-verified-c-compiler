@@ -848,13 +848,16 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack`, the embedder's, and `__builtin_copysign`, the
+(`__builtin_va_arg_pack`, the embedder's other than a declared
+`__builtin_alloca`, which has rules of its own, `Red.allocaUnfold` and
+`Step.alloca`, and `__builtin_copysign`, the
 roundings to an integral value and Clang's elementwise minimum and maximum,
 lean-c-frontend#230, #195; the elementwise ones are nodes only with the
 frontend's `Options.elementwiseBuiltins`, which the driver does not set,
-so from the driver an undeclared use of one is the frontend's
-`unsupported.builtin`, and a use of one the program declares as a
-function is an ordinary call) are
+so from the driver a direct call of the undeclared name is the frontend's
+`unsupported.builtin`, another use of the undeclared name, such as
+`sizeof __builtin_elementwise_minimum`, is `expr.undeclared`, and a call
+of one the program declares as a function is an ordinary call) are
 outside the slice (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated.
 At the builtin's own position the execution is stuck, not undefined in an
@@ -922,7 +925,8 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, and the embedder's builtins
+`__builtin_va_arg_pack_len`, and the embedder's builtins other than a
+declared `__builtin_alloca` (`Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
@@ -2838,7 +2842,8 @@ values (`frontend_refused`).
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
-`Builtin.sqrt`) are the floating builtins with a node and a rule. For
+`Builtin.sqrt`) are the real floating builtins with a node and a rule,
+`Red.fltBuiltin` (`__builtin_complex` has its own, *Complex types*). For
 them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
@@ -2907,9 +2912,10 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `maximum`, `minimumnum` and `maximumnum` (`Builtin.elementwise`), which
   are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
   only with the frontend's `Options.elementwiseBuiltins`, which the driver
-  does not set (from the driver an undeclared use is `unsupported.builtin`,
-  and a use of one the program declares as a function is an ordinary
-  call). Where each one
+  does not set (from the driver a direct call of the undeclared name is
+  `unsupported.builtin`, another use of it, such as
+  `(void)&__builtin_elementwise_maximum`, is `expr.undeclared`, and a call
+  of one the program declares as a function is an ordinary call). Where each one
   gets stuck (outside the semantics, not undefined) differs:
   - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
     (`nodes_without_rule_kids`), so the operand is evaluated first, and

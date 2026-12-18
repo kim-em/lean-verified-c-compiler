@@ -391,7 +391,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and the intake refuses it (slice.init, lvcc's semantics: #537); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and the intake refuses it when it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
@@ -402,7 +402,7 @@ milestone = ""
 prs = []
 issues = [536]
 frontend_issues = [230]
-note = "since lean-c-frontend f8a2f9da these are nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); the elementwise ones only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it they are the frontend's unsupported.builtin, under frontend); the unsupported.builtin rule here stays for older pins"
+note = "since lean-c-frontend f8a2f9da their runtime uses elaborate to nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); a static initialiser's use is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
 
 [[unblocker]]
 id = "return-void-expr"
@@ -658,7 +658,8 @@ unblocker = "aggregates"
 # lean-c-frontend's stmt.return-value refuses a return with an expression
 # in a void function where C17 6.8.6.4p1 forbids it. Since f8a2f9da (#231)
 # a GNU dialect elaborates returning a void expression to `e; return;`,
-# which the intake admits; slice.return-void refuses the raw node, which
+# which bypasses slice.return-void (its expression is checked as any
+# other); slice.return-void refuses the raw node, which
 # the frontend no longer gives (defensive): two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
