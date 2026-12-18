@@ -860,7 +860,8 @@ The model:
   in `--loader-only` too, PR 21's ninth review), checked only when the
   dynamic loader applies it, to a file with a program interpreter or to
   a shared object (`ET_DYN` without one, which `ld.so` protects when it
-  loads it; `relroRanges`): a static `ET_EXEC` file's startup applies no
+  loads it; `relroRanges`): for a static `ET_EXEC` file, the supported
+  startup is trusted to apply no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
   does, is refused by the reader for its `R_X86_64_IRELATIVE`
   relocations); and `.dynamic`, whose `DT_DEBUG` value the loader

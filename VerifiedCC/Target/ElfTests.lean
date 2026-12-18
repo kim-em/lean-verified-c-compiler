@@ -2254,8 +2254,9 @@ def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
       else p }
 
 /-- `farL n base` with a second name `far_alias` for `far` (a global
-alias, same address), our `.data` word naming `far_alias` when
-`mention`: aliases are told apart by name (#550's eighth review). -/
+alias, same address and size), our `.data` word naming `far_alias` when
+`mention`: a reference by the alias alone is detected (#550's eighth
+review). -/
 def farLAlias (n base : Nat) (mention : Bool) : Link.Linked :=
   let L := farL n base
   { L with
@@ -2266,15 +2267,18 @@ def farLAlias (n base : Nat) (mention : Bool) : Link.Linked :=
         { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far_alias"), 8⟩] }
       else p }
 
-/-- `farL 8 0x405000` with our `.data` moved to `0x404ff8` holding the
-`sz`-byte word `far - .` (8, which fits), its sole mention of `far`
-(#550's eighth review). -/
+/-- `farL 8 0x405000` with our `.data` moved to `0x404ff8`, after our
+`.bss` in the piece list so that the pieces stay in address order,
+holding the `sz`-byte word `far - .` (8, which fits), its sole mention
+of `far` (#550's eighth and ninth reviews). -/
 def farLNarrow (sz : Nat) : Link.Linked :=
   { farL 8 0x405000 with
-    pieces := (farL 8 0x405000).pieces.map fun p =>
-      if p.kind == .data && !p.foreign then
-        { p with base := 0x404ff8, dirs := [⟨.word sz (.sub (.label "far") .before_current_instruction), sz⟩] }
-      else p }
+    pieces := (farL 8 0x405000).pieces.flatMap fun p =>
+      if p.kind == .data && !p.foreign then []
+      else if p.kind == .bss && !p.foreign then
+        [p, { foreign := false, kind := .data, base := 0x404ff8,
+              dirs := [⟨.label "counter", 0⟩, ⟨.word sz (.sub (.label "far") .before_current_instruction), sz⟩] }]
+      else [p] }
 
 /-- The RIP-relative operand naming `far`. -/
 def farRip : AddrExpr :=
@@ -2372,7 +2376,8 @@ theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 2)) [.relro 0x405000 0x406000]
   -- `far` as the first operand of a binary instruction (`cmpq $1,
   -- far(%rip)`), and as the right operand of a label difference
-  -- (`.long counter - far`).
+  -- (`.long counter - far`, a predicate-level expression: GNU `as`
+  -- refuses it with `far` undefined in the unit).
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.cmp (.mem farRip) (.imm (.int64 1))) false) 8)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.label "counter") (.label "far")))) [.relro 0x405000 0x406000]
   -- An object enclosing the whole range, and one straddling its end.
