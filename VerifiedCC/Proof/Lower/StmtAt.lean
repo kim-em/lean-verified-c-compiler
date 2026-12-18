@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.InitString
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.CallSearch
+import VerifiedCC.Proof.Lower.SliceFacts
 
 /-!
 # The statement simulation at the flag
@@ -132,5 +133,24 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     fun _ h => nomatch h⟩
+
+/-- **The setting at the flag `fl`, from the lowering**: units that
+lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
+facts of their definitions, results and objects (`sliceFacts_setting`). -/
+theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
+  obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
+  have ht := SF.lowerAt_units hl
+  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf⟩
+
+/-- **The lowering at the flag `fl` refines its C sources**: units that
+lower at `fl` and link, run from a startup memory of their C sources,
+refine them. At `false` this is `Lower.correct`'s conclusion; at `true`
+it covers the floats slice, with `Typed` and `Scoped` from the lowering
+itself (`lowerAt fl` runs `sourceCheckAt fl`). -/
+theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
+    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀) :
+    Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
+  refinesAt (settingAt hl hwf) hm (objPos_init hl (SF.lowerAt_units hl) hm)
 
 end VerifiedCC.Proof.Lower
