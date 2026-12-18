@@ -1006,20 +1006,21 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction, `DefCovered`), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). So does `ArgsInAt`: without `unread` a call in's arguments are `ArgsAt`'s, a stack slot lying wholly below `top`, and the readable/unreadable split arrives with `unread`. | yes | no |
 | C1 | **The C side.** `AbiVal.unread`, `C.Event.callInUncovered` and `C.Event.forbidden`; the shape rule (`AbiShape`, `AbiVal.shape`, `tyShape`, `CallInShape`, `RetShape`), under which a response of the wrong shape is impossible rather than the environment's violation; `DefCovered` as the call-in gate (`EnvViolation.callInUncovered`, and a premise of `Step.callIn`, `callInVol` and `callInUB`, which loses its aggregate and enum premises, now vacuous). `ArgsReadable` is gone: the shape rule takes the argument count and `OfAbiList` the values. `Proof/CStep/AbiEvents` proves that no C step produces `forbidden` or an `unread` value, and that a `callInUncovered` step goes to `envWrong`. Tests in `C/SemTestsAbiShape` and the slices' tests, with mutants. Done (this section's first PR). | yes | no |
 | C1′ | The inner chain's environment rules (Lc, Cfg, Mx) and their preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11). C1 alone breaks them; C1 and C1′ land together. | no | no |
+| C2b | **`%al` before calls out, done early** (coordinator's split (ii)): `alZero` (`xor eax, eax`) before every `call`, direct or indirect, ours or foreign (`Backend/X64/Frame.lean`), proved against the current semantics (`CallState.al` at the call instruction, with `Proof.Emit.al_zero_of_rax` for its low byte; `CallState.al_pushed` at the linked call target, which for an import can be a PLT entry), and the classifier's layout of the slice's INTEGER arguments (`Target/AbiClassify.lean`: `classify_ints`, `argsAt_of_regs`, `alOk_of_al_zero`, for `callOut`'s `ArgsAt` and `AlOk`) and result (`retAt_of_rax`, for `RetAt` at `extRet` and `retOut`). Done (PR #484). | no | no |
 | C2 | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, the canonical `callIn`, `SigCovered`'s direction, `top`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, `Lift`'s `Option` bytes (§2), the cuts of §3, the boundary, the `xchg` tag (§7), the `AbiMatch` cases for `callInUncovered`, `unread` (`ArgsInAt`) and `AccsMatch.forbidden`, Correctness via `RefinesBy`, the closed model, the compiler refusing calls out that are not `SigCovered .outbound`, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. It must compose with CHOICE-ORACLE.md §6, which threads the choice oracle through the same statements; whichever lands second rebases. | yes | **yes** |
 | C2a | How C2 and C2′ land (coordinator's ruling during their planning), part 1: `Access` with its width and `Option` bytes, `liftAccesses` and its lemma, the `xchg` tag on `X64Event.mem` and its matching rule `AccsMatch.xchg`, `ArgsInAt` with `unread`, `AbiMatch`'s `callInUncovered` case and `AccsMatch.forbidden`. Unused by the statements. Setting the tag on a decoded `xchg` with a memory operand is C2c's. | yes | no |
-| C2b | Part 2: the emitter's `%al` with its proof against today's semantics, and the classifier lemmas for `ArgsAt`/`AlOk`. | no | no |
 | C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, removing `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4; the separate link-time arity gates are C3's), with the Correctness.lean diff (ledger 88, approved) as its last commit. | yes | **yes** |
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
-| C2′ | The emitter setting `%al` before every call (`AlOk` is checked on every call from C2 on; Codex's fifth review of PR #230) with its proof, the emission-proof migration and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230). | no | no |
+| C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
 A and B can be reviewed while C is in progress. D, E and F are independent
 of each other after C. Hello world with `printf` needs A, B, C and D. PR C is
-L, and lands as C1 and C1′ (the C side, with the inner chain), then C2 and
-C2′ (the switch, with the emission proofs); the others are S or M.
+L, and lands as C1 and C1′ (the C side, with the inner chain), C2b (`%al`
+before calls and the classifier lemmas, early), then C2 and C2′ (the
+switch, with the emission proofs); the others are S or M.
 
 ## 11. Proofs that break (PR C)
 
@@ -1028,8 +1029,13 @@ These sizes are lines in the file, not lines to change.
 - **`Proof/Emit`, the boundary cases:**
   - `SimCall` (1158): the `extCall` step becomes `callOut`, with obligations
     `ArgsAt`, `AlOk`, alignment and `df`. It is restated through `argBytes`
-    and the classifier's layout of scalars, reusing `ClassifyAgree`'s lemmas,
-    which move here.
+    and the classifier's layout of scalars: for INTEGER arguments, C2b's
+    `Target/AbiClassify.lean` (`classify_ints`, `argsAt_of_regs`,
+    `alOk_of_al_zero`) with `CallState.al_pushed` for `%al` in the pushed
+    state; any of `ClassifyAgree`'s lemmas still needed move here. The
+    return cases take `RetAt` for a present INTEGER result from
+    `retAt_of_rax` (`RetAt none` is `True`, immediate): a foreign result at
+    `extRet` in `SimEnv` (`emitSim_extRet`), ours at `retOut` in `SimRet`.
   - `SimRet` (490), `SimCallIn` (541), `SimEnv` (235), `SimEntry` (866) and
     `SimTerm` (612): labels and `retState`/`argState`. The callIn rule no
     longer has `e ∈ entries`. The source side covers a call in at a non-entry
