@@ -2895,10 +2895,11 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
 # intake's refusal rather than failing the frontend's checker; with no
-# attribute both are pruned and the unit is accepted.
+# attribute both are pruned and the unit is accepted (hg's computed goto
+# would be refused if it were kept).
 mkdir -p "$out/lav-sys"
 printf 'static inline void hf(void) { static void *t __attribute__((used)) = &&L; L: ; }\n' > "$out/lav-sys/lavu.h"
-printf 'static inline void hg(void) { static void *t = &&L; L: ; }\n' > "$out/lav-sys/lavp.h"
+printf 'static inline void hg(void) { static void *t = &&L; goto *t; L: ; }\n' > "$out/lav-sys/lavp.h"
 printf '#include <lavu.h>\nint main(void) { return 0; }\n' > "$out/lav-used.c"
 printf '#include <lavp.h>\nint main(void) { return 0; }\n' > "$out/lav-pruned.c"
 if C_INCLUDE_PATH="$out/lav-sys" "$cc" -fsyntax-only "$out/lav-used.c" 2>"$out/s1.err"; then
@@ -2915,7 +2916,8 @@ else fail "intake: lav-pruned.c: $(head -3 "$out/s1.err")"; fi
 # before the intake sees its owner.
 printf 'int f(void) { goto *&&L; L: return 0; }\n' > "$out/lav-goto.c"
 if "$cc" -fsyntax-only "$out/lav-goto.c" 2>"$out/s1.err"; then fail "intake: lav-goto.c must be refused"
-elif [ "$(grep -c -E '\[slice\.[a-z-]+\]' "$out/s1.err")" = 1 ] && grep -F -- "$out/lav-goto.c:1:" "$out/s1.err" | has -F -- "[slice.computed-goto]"; then
+elif [ "$(grep -c -E '\[slice\.[a-z-]+\]' "$out/s1.err")" = 1 ] && grep -F -- "$out/lav-goto.c:1:" "$out/s1.err" | has -F -- "[slice.computed-goto]" \
+    && grep -qF "lean-cc: $out/lav-goto.c: outside the slice (1 reason above)" "$out/s1.err"; then
   pass "intake: goto *&&L is refused once, at the statement (slice.computed-goto)"
 else fail "intake: lav-goto.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(void) {\n  static _Bool b = &&L;\nL:\n  return b;\n}\n' > "$out/lav-bool.c"

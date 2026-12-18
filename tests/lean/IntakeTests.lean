@@ -272,22 +272,44 @@ private def labelHdr (attr : String) : String :=
   s!"static inline void hf(void) \{ static void *t {attr} = &&L; L: ; }\n" ++
   "# 2 \"t.c\" 2\n" ++ "int f(void) { return 0; }\n"
 
+/-- As `intakeWT?`, with whether the label address is refused and the C
+names of the functions (both arrays) and objects the kept unit has. -/
+private def intakeKept? (src : String) : Option (Bool × Bool × List String × List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, rs) := intake sys.contains p
+  some (rs.any (·.id == "slice.label-address"),
+    Check.checkWellTyped Target.x86_64_linux q matches .ok (),
+    (q.functions.toList ++ q.sharedFunctions.toList).map (·.name), q.globals.toList.map (·.name))
+
 /-- `prune` keeps the function whose label a kept object's initialiser
-takes (`labelOwner`, also when the folded bytes hold no label address,
-`static _Bool b = &&L;`): the kept
-unit still passes the frontend's checker, and the intake refuses the label
-address. With no attribute both go, and nothing is refused. -/
+takes (`labelOwner`), and only then: the kept unit still passes the
+frontend's checker, and the intake refuses the label address. The object
+is kept by a symbol attribute, or by a kept object that points to it (the
+candidate edge); the owner may be a shared-name inline body
+(`sharedFunctions`); and the folded bytes may hold no label address
+(`static _Bool b = &&L;`). With no attribute both go, and nothing is
+refused. -/
 theorem prune_keeps_label_owner : True := by
   run_tac do
-    let lab (r : Option (List String × Bool)) := r.map fun (ids, wt) => (ids.contains "slice.label-address", wt)
-    let a := lab (intakeWT? (labelHdr "__attribute__((used))"))
-    let b := lab (intakeWT? (labelHdr "__attribute__((section(\"foo\")))"))
-    let c := intakeWT? (labelHdr "")
-    let d := lab (intakeWT? ("# 1 \"/usr/include/h.h\" 1 3\n" ++
-      "static inline int hb(void) { static _Bool b __attribute__((used)) = &&L; L: return b; }\n" ++
-      "# 2 \"t.c\" 2\n" ++ "int f(void) { return 0; }\n"))
-    unless (a, b, c, d) == (some (true, true), some (true, true), some ([], true), some (true, true)) do
-      throwError m!"got {repr (a, b, c, d)}"
+    let hdr (body : String) := "# 1 \"/usr/include/h.h\" 1 3\n" ++ body ++ "# 2 \"t.c\" 2\n" ++ "int f(void) { return 0; }\n"
+    let used := intakeKept? (labelHdr "__attribute__((used))")
+    let sect := intakeKept? (labelHdr "__attribute__((section(\"foo\")))")
+    let none_ := intakeKept? (labelHdr "")
+    let bool_ := intakeKept? (hdr "static inline int hb(void) { static _Bool b __attribute__((used)) = &&L; L: return b; }\n")
+    let edge := intakeKept? (hdr ("static inline void hf(void) { static void *p = &&L; " ++
+      "static void **q __attribute__((used)) = &p; L: ; }\n"))
+    let shared := intakeKept? (hdr ("inline int hs(void) { static void *const p __attribute__((used)) = &&L; goto *p; L: return 1; }\n" ++
+      "static int g(void) __asm__(\"hs\");\nstatic int g(void) { return 2; }\n"))
+    let ok (r : Option (Bool × Bool × List String × List String)) (fn : String) (gs : List String) : Bool :=
+      match r with
+      | some (true, true, fs, gs') => fs.contains fn && gs.all gs'.contains
+      | _ => false
+    let kept := ok used "hf" ["t"] && ok sect "hf" ["t"] && ok bool_ "hb" ["b"] && ok edge "hf" ["p", "q"] && ok shared "hs" ["p"]
+    unless kept && none_ == some (false, true, ["f"], []) do
+      throwError m!"got {repr (used, sect, none_, bool_, edge, shared)}"
   trivial
 
 /-- The names in the unit's `sharedFunctions` and `sharedGlobals`, before
