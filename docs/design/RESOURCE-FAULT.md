@@ -43,8 +43,7 @@ When the placement fails, the outcome depends on the site:
   at issue here.
 * **No startup memory.** See `InitMem.placed`, `openInit` and
   `closedInit`.
-* **An inadmissible start.** See `closedInit`, `CStep.boot` and
-  `CStep.bootUB`.
+* **An inadmissible start.** See `closedInit`.
 * **An unavailable judgment.** There is no multithreaded semantics yet,
   and the open semantics refuses a thread-start event. So a failed
   `ThreadStart` is a relation that does not hold, not a transition.
@@ -123,7 +122,7 @@ has two consequences:
   * `callIn_case` already has the flat parameter stores (`hbp`) when it
     tests for a Cfg `BindParams` witness;
   * `callInFault_case`: see its `EnvResp` premise and
-    `FStep.callInFault` (the callback's frame is not allocated);
+    `FStep.callInFault`;
   * `callSim` decides `∃ CallStep` for the whole call, which covers more
     than allocation, including real contract failures of external calls,
     so that arm is reachable.
@@ -185,9 +184,7 @@ asks for a source run at some `B ≥ 2 ^ 47`.
 Rejected because:
 
 * **It does not reject what it is meant to.** The existential can pick
-  `B = 2 ^ 47`, where the source witness `.ub tr₀` (the existing
-  allocation UB) already permits a diverging target (`.diverge tr₀`
-  improves `.ub tr₀`).
+  `B = 2 ^ 47` and its existing allocation UB witness `.ub tr₀`.
 * **It changes the statement text of `RefinesAt`, `NoStuckStatement`
   and `SafeAt`.** `B` would have to be quantified, together with the
   image start's `StartupOK`.
@@ -243,10 +240,8 @@ What this means:
   Every memory the semantics reached before #309 had a bounded
   placement. Allocations are not observations: for when an allocation's
   placement premise now holds, see `Proof.CStep.alloc_consistent` and its
-  premises; the step then depends on its other premises. In a call `v(1, 1.0)` to an internal
-  variadic definition, binding used to fail and the call was `callUB`;
-  now binding succeeds, `VaCallOut` holds for the floating argument, and
-  the call is a refusal (stuck), as it is in a bounded memory. An environment allocation and
+  premises; the step then depends on its other premises (for a variadic
+  call's floating argument, see `VaCallOut`). An environment allocation and
   `ArgsMem` instead keep a bounded memory bounded (`KeepsBound`).
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocation of the units' own objects that used to be
@@ -303,8 +298,8 @@ placement. With none, a reveal can fail.
 **One quantifier for the placement fallbacks of #309.** A step that
 reveals does so inside one atomic relation (`CallStep`, `ToAbiRet` with
 its closure, `RevealMore`, `EnvOps`, `BFWrite`). A choice of addresses
-that fails part way is not a state. These fallbacks fire only when no
-choice succeeds: see `Step.callUB`, `Step.envPlaceUB`, `EnvPlaceFail`
+that fails part way is not a state. For the quantifier of each fallback,
+see `Step.callUB`, `Step.envPlaceUB` (with `EnvPlaceFail.readClosure`)
 and, for the new rules, `SemTestsRestriction1.table`.
 
 The legacy per-placement rules are different, and stay so (the
@@ -326,19 +321,9 @@ Each reveal site was checked for an undefined fallback:
 
 * **Startup.** See `StaticExprUB`, `StartupOK`, `openInit` and
   `CStep.bootUB`.
-* **Sites that already have one.** Conversions have `exprUB` and
-  `RedUB.placed` (through `exprUBSome`): a cast to `int` can have a
-  `Red` result at a low address and a `RedUB.placed` witness at one too
-  high for `int` (C17 6.3.2.3p6); see also `RedUB.ptrToIntRange`. An
-  external call's `ToAbi` and sharing closure have `callUB`, and a
-  return's `ToAbiRet` has `retOutUB`, each under its own guards (see
-  `Step.callUB`, `Step.retOutUB`). Volatile and atomic
-  accesses, including volatile read-modify-write, have `volUB`,
-  `volRMWUB`, `atomicUB` and `atomicVolUB`. Volatile initialisation,
-  explicit or of a pointer whose target needs a reveal, has `initVolUB`.
-  An explicit bit-field initialiser whose `BFWrite` fails has
-  `Step.initBFUB`, and a compound literal's `RedUB.litStoreBFUB`.
-  Aggregate nodes have `exprAggUB`. A `va_list` pointer field that needs
+* **Sites that already have one**: see `SemTestsRestriction1.table`. A
+  cast to `int` can have a `Red` result at a low address and a
+  `RedUB.placed` witness at one too high for `int` (C17 6.3.2.3p6). A `va_list` pointer field that needs
   a reveal to decode has no undefined fallback at decoding:
   `VaPtrField.none` gives `.addr 0` instead, an exception to R1b; a
   `va_arg` that then uses the field can fail and take `exprUB`.
@@ -348,9 +333,8 @@ Each reveal site was checked for an undefined fallback:
   can reach `exprUB` or `RedUB.placed`.
 * **Asm operands and accesses.** An operand's evaluation can itself
   reveal (an integer register input `(long)&x`), with the fallbacks
-  above. After every operand is evaluated, the start of the block
-  completes the placement (`RevealMore m m₀ ∧ m₀.AllPlaced`); for what
-  follows, see `AllPlaced`, `AsmArgs` and `AsmOps`.
+  above. For the start of the block, see `Mem.AllPlaced`, `Step.asmEnter`
+  and `Step.asmS0`; for what follows, `AsmArgs` and `AsmOps`.
 * **Seven sites without a fallback**, each with a new rule (for its
   premises, see the constructor):
   * `Step.retOutShareUB` (see `Mem.ExposeClosure`): it can fire with
@@ -491,8 +475,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   `CStep.bootUB`.
   For the image's memory, see `ImageMem`; the proof builds a bounded witness
   for the linked image's memory from the target layout (`StartMem`).
-  `StartupOK`'s typed-initialiser test quantifies through `Placement`,
-  and so behaves as before in bounded memories. docs/C-SEMANTICS.md's
+  For the typed initialisers, see `StartupOK`, `InitExprsOK` and
+  `StaticExprUB`. docs/C-SEMANTICS.md's
   *Restrictions*, 1, is rewritten for this, and no text is left saying
   that statics which fit alone but not together have no startup
   memory.
@@ -586,10 +570,9 @@ see OPT.md):
 * **Placements for eliminated blocks, even in bounded memories.** If a
   pass removes a private local and gives its hole to another object, the
   new target address may be impossible in every bounded source
-  placement. Where a matched reveal, comparison or alignment check
-  depends on it, the pass extends the target layout to a source
-  placement for those observations, keeping the relevant lifetime
-  intervals.
+  placement. For what a matched observation then needs, see
+  `Opt.Refines`, `Mem.PlaceWith`, `Mem.Aligned` and the reveal rules
+  (`Mem.ValidAddr`).
 * **The choice oracle's monotonicity needs boundedness.**
   CHOICE-ORACLE.md takes the placements that count to only shrink. When
   a memory loses its last bounded placement the set can grow (unbounded
@@ -750,9 +733,8 @@ with proof work between them. The steps are:
      * a comparison with a raw pointer above the bound
        (`cmp_high_false`, `cmp_high_then_reveal`;
        `rf-placewith-placement`);
-     * `ValidAddr` rejects the hole that an unrevealed local needs, in
-       the memory with the environment's block (`env_alloc_hole_invalid`;
-       `rf-validaddr-placement-env`, a second witness for the
+     * `env_alloc_hole_invalid` and `env_alloc_keeps_bound`
+       (`rf-validaddr-placement-env`, a second witness for the
        `ValidAddr` mutation);
      * an access every bounded placement aligns is aligned
        (`forced_aligned`; `rf-aligned-placement`).
