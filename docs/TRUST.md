@@ -128,9 +128,10 @@ C source, one trusts:
   there, naming it (`strangers`; an extra `site-length.h` is an error,
   not an include). The built-in preprocessor, the default, then answers a
   lookup by the directory's own name from its bundled headers in memory,
-  and reads nothing in the directory from the disk under any spelling: its
-  own, a symbolic link, `./` or `..` (`Env.frontendPath?`, `Env.onDiskIO`; the intake's
-  host is `intakeCppHost`, tested by `intake_host_disk_guard`). So the
+  and reads no header or resource in the directory from the disk under
+  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
+  `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
   bytes it reads from the directory are the bundled ones, whatever the
   directory holds. Which cache is selected (`XDG_CACHE_HOME`) can still
   change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
