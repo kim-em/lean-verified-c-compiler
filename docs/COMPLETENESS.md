@@ -80,7 +80,7 @@ of GNU builtin forms and the lock-free-query refusal (1.2.15), checked
 on the builtin's name and typed operands before the frontend lowers or
 folds them, which a direct AST client must apply itself, and the link-time
 checks (`HelperRefsOK`, among them `call_once`'s definition check); the execution-level ones (marked
-below) are hypotheses of the C17 corollary, not source-check reasons. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers until kim-em/lean-c-frontend#228 is CONCURRENCY.md 1.2.13's:
+below) are hypotheses of the C17 corollary, not source-check reasons. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers (flagged by kim-em/lean-c-frontend#228, refused as `slice.atomic` since #526) until C4c and C6 land is CONCURRENCY.md 1.2.13's:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
   ruling), each a C17-defined use, a GNU extension or a runtime
