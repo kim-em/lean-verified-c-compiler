@@ -92,50 +92,70 @@ artifact cache (`~/.cache/lake`) with outputs no other build reuses.
 
 "Inside the named test" means inside its range as Lean records it
 (#417): building a module writes its `.ilean` under
-`.lake/build/lib/lean/`, whose `decls` map gives each declaration's
-range (from its doc comment, attributes and modifiers to its last
-token, a `deriving` clause, `termination_by` and structure fields
-included) in 0-based lines and UTF-16 columns. After the baseline build
-the script reads each named test's range from its module's ilean
+`.lake/build/lib/lean/`, whose `decls` map gives the range of each
+declaration Lean records (from its doc comment, attributes and
+modifiers to the end of its last token, a `deriving` clause,
+`termination_by` and structure fields included; most declarations,
+not all: a literal-only `def` may have none) in 0-based lines and
+UTF-16 columns, and its name's position. After the baseline build the
+script reads each named test's range from its module's ilean
 (`decl_range`), and a mutant is `KILLED` if Lake reports an error in
 the test's file that starts inside that range, compared by line and
-code-point column, as Lean's messages count them. An error in any
-other file never counts for the named test: it makes the mutant
-`ELSEWHERE` (the build failed) as before. No mutation changes a test
-file, so the baseline's ranges hold for every mutant's build, whose
-test module may not elaborate far enough to write an ilean of its own.
+code-point column, as Lean's messages count them; the range is
+half-open, so an error at its end (a command written right after the
+test's last token) is not the test's. Only an error in the test's own
+file counts: a failed build with no error inside the named test is
+`ELSEWHERE`, wherever its errors are, as before. The baseline's
+ranges hold for every mutant's build, whose test module may not
+elaborate far enough to write an ilean of its own: a mutation changes
+trusted code, not a test file, except one whose test is in the file it
+changes (`la-section-decls`); there the range moves with the text its
+hunks change before it (`mutant_range`), and a hunk overlapping the
+range, or such a file holding a CR, is a setup error.
 
-The ranges are exact for every form Lean accepts: strings,
+The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
 quotations, a file's own syntax and two commands on one line (a
 column-precise range separates them). Before #417 a line-based scan
 guessed the spans and refused the forms it could not read (#409, #410,
 #411); it is gone. A named test is matched by its name's last
-components (a namespace or private prefix before them is allowed).
+components (a namespace or private prefix before them is allowed), as
+Lean prints it (a name spelled with `«»` or `_root_` is refused); a
+declaration whose range lies inside another's (a `where` or `let rec`
+helper) is no candidate. The source at the name's recorded position
+must spell the name, which catches an ilean left from an older text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
-loudly instead of being misread. A named test declared nowhere or more
-than once, a test file that cannot be read or is not UTF-8, or an
-ilean that is missing, not JSON, of another module, without `decls` or
-with a malformed range is a setup error (exit 2) after the baseline
-build, before any mutant is built.
+loudly instead of being misread. A named test with no recorded range
+or more than one candidate, a test file that cannot be read or is not
+UTF-8, or an ilean that is missing, not JSON, of another module,
+without `decls`, with a malformed record (eight natural numbers, each
+range non-empty) or not matching the source is a setup error (exit 2)
+after the baseline build, before any mutant is built. A named-test
+file that does not exist makes the baseline build itself fail
+(`BASELINE FAIL`, exit 1).
 
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,
-UTF-16 columns, Lean's lines, each refused ilean), the classifier by
-position (the range's ends, the same line before and after it, another
-file), and, end to end, ranges Lean writes (`lean -R ... -i`, no build)
-for a fixture holding the forms the scan misread (fields and `deriving`
-clauses, indented `termination_by`, two commands on a line, a string
-closed before a command, a `'"'` in an interpolation, `--` in an escaped
-identifier, a raw string, an astral character, and #410's declaration
-heads: `public`, `meta`, `class inductive`, `class abbrev`,
-`coinductive`, a doc comment on the line, `decreasing_by`),
-with Lean's messages for a copy of it with errors placed after another
+a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
+each refused ilean and name), `mutant_range`, the classifier by
+position (the range's ends, the same line before and after it,
+another file, errors in both), the driver (each mutant's own range),
+and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
+fixtures holding the forms the scan misread (fields and `deriving`
+clauses, indented `termination_by`, two commands on a line, a command
+right after a range's end, a string closed before a command, a `'"'`
+in an interpolation, `--` in an escaped identifier, a raw string, an
+astral character, a command quotation holding a `deriving` command, a
+declared token holding a quote, a raw string in an interpolation, and
+#410's declaration heads: `public`, `meta`, `class inductive`, `class
+abbrev`, `coinductive`, a doc comment on the line, `decreasing_by`),
+with Lean's messages for a copy with errors placed after another
 declaration's end on the same line; and the private copies (a
 symlinked `.lake/build`, a dangling symlink). The end-to-end checks need
-`lean` on PATH (the pinned toolchain through elan; no build): without
-it they FAIL, with a message saying so, rather than being skipped.
+`lean` on PATH, and it must be lean-toolchain's version (through elan;
+no build): otherwise they FAIL, with a message saying so, rather than
+being skipped.
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a

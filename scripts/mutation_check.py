@@ -26,13 +26,16 @@ symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
 through as real files, so no mutant's build writes outside its scratch
 directory; a dangling or cyclic symlink is refused (exit 2).
 
-A test's range is Lean's own: the range its module's .ilean records for
-the declaration (decl_range), read after the baseline build, and an
-error counts for the test if it starts inside that range, by line and
-column. A named test that is missing or declared twice, whose file
-cannot be read, or whose ilean is missing, malformed or of another
-version than ILEAN_VERSION is a setup error (exit 2) after the baseline
-build, before any mutant is built.
+A test's range is Lean's own: the half-open range its module's .ilean
+records for the declaration (decl_range), read after the baseline
+build (and moved by a mutation of the test's own file, mutant_range),
+and an error in the test's file counts for the test if it starts
+inside that range, by line and column; an error in another file never
+does. A named test with no recorded range or more than one candidate,
+whose file cannot be read, or whose ilean is missing, malformed, stale
+or of another version than ILEAN_VERSION is a setup error (exit 2)
+after the baseline build, before any mutant is built; a named-test
+file that does not exist fails the baseline build (exit 1).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6155,10 +6158,11 @@ def make_copy(dest):
 # declaration's range as the elaborator recorded it (doc comment,
 # attributes, modifiers and any `deriving` clause included), in 0-based
 # lines and UTF-16 columns. The baseline build writes them for the
-# unmutated copy; no mutation touches a test file, so the ranges hold for
-# every mutant's build. The format is pinned (ILEAN_VERSION): an ilean of
-# another version is a setup error, so a toolchain bump fails loudly
-# rather than being misread.
+# unmutated copy; a mutation changes a test's file only where the test
+# is in the trusted file it mutates (mutant_range moves the range then),
+# so the ranges hold for every mutant's build. The format is pinned
+# (ILEAN_VERSION): an ilean of another version is a setup error, so a
+# toolchain bump fails loudly rather than being misread.
 ILEAN_VERSION = 6
 
 
@@ -6184,14 +6188,31 @@ def code_point_column(text, units):
     raise SpanError(f"UTF-16 column {units} is not a character boundary of its line")
 
 
+def _ilean_record(r):
+    """An ilean v6 `decls` record: eight natural numbers, the declaration's
+    range then its name's (selection) range, each start before its end."""
+    return (isinstance(r, list) and len(r) == 8
+            and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r)
+            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7]))
+
+
 def decl_range(base, tfile, name):
-    """The range ((line, column), (line, column)) of the declaration NAME
-    (its last name components, any namespace or private prefix before
-    them) in the test file TFILE of the built tree BASE, from its
-    module's ilean: 1-based lines and 0-based code-point columns, as
-    Lean's messages give them; None if no declaration has that name.
-    SpanError if the ilean is missing, unreadable, of another version or
-    module, has no `decls`, or has more than one declaration of the name."""
+    """The range ((line, column), (line, column)), start included and end
+    excluded (Lean's ranges are half-open), of the declaration NAME in the
+    test file TFILE of the built tree BASE, from its module's ilean:
+    1-based lines and 0-based code-point columns, as Lean's messages give
+    them. NAME is matched by its last name components (any namespace or
+    private prefix before them); a declaration nested in another's range
+    (a `where` or `let rec` helper) is no candidate. None if the ilean
+    records no range for such a name (Lean records most declarations,
+    not all: a literal-only `def` may have none). SpanError if NAME is
+    spelled with `«»` or `_root_` (spell it as Lean prints it), if the
+    ilean is missing, unreadable, of another version or module, has no
+    `decls` or a malformed record, if the name has more than one
+    candidate, or if the source at the recorded name position does not
+    spell the name (a stale ilean)."""
+    if "«" in name or name.startswith("_root_."):
+        raise SpanError(f"the test name {name} is spelled with `«»` or `_root_`: spell it as Lean prints it")
     path = ilean_path(base, tfile)
     rel = os.path.relpath(path, base)
     try:
@@ -6200,7 +6221,7 @@ def decl_range(base, tfile, name):
     except (OSError, ValueError) as e:  # ValueError: not UTF-8 or not JSON
         raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
     if not isinstance(data, dict) or data.get("version") != ILEAN_VERSION:
-        v = data.get("version") if isinstance(data, dict) else None
+        v = data.get("version", "absent") if isinstance(data, dict) else "absent"
         raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
                         f"so decl_range must be checked against it (ILEAN_VERSION)")
     mod = module_of(tfile)
@@ -6209,43 +6230,98 @@ def decl_range(base, tfile, name):
     decls = data.get("decls")
     if not isinstance(decls, dict):
         raise SpanError(f"{rel} has no declaration ranges (`decls`)")
+    for full, r in decls.items():
+        if not _ilean_record(r):
+            raise SpanError(f"{rel}: the record of {full} is malformed ({r!r})")
+
+    def inside(r, q):  # r's range within q's, not q itself
+        return r is not q and (q[0], q[1]) <= (r[0], r[1]) and (r[2], r[3]) <= (q[2], q[3])
     # A private name is `_private.<module>.<n>.<name as declared>`, so it
     # also ends in `.<name>`.
-    hits = [(full, r) for full, r in decls.items() if full == name or full.endswith("." + name)]
+    hits = [(full, r) for full, r in decls.items() if (full == name or full.endswith("." + name))
+            and not any(inside(r, q) for q in decls.values())]
     if not hits:
         return None
     if len(hits) > 1:
         raise SpanError(f"{name} is declared more than once ({', '.join(sorted(h for h, _ in hits))})")
     full, r = hits[0]
-    if not (isinstance(r, list) and len(r) >= 4
-            and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r[:4])
-            and (r[0], r[1]) <= (r[2], r[3])):
-        raise SpanError(f"{rel}: the range of {full} is malformed ({r!r})")
     with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
         lines = f.read().replace("\r\n", "\n").split("\n")  # Lean's lines: a lone CR is no break
-    if r[2] >= len(lines):
-        raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile}")
-    return ((r[0] + 1, code_point_column(lines[r[0]], r[1])), (r[2] + 1, code_point_column(lines[r[2]], r[3])))
+    if max(r[2], r[6]) >= len(lines):
+        raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile} (a stale ilean?)")
+    pos = [(r[i] + 1, code_point_column(lines[r[i]], r[i + 1])) for i in (0, 2, 4, 6)]
+    if pos[2][0] != pos[3][0]:
+        raise SpanError(f"{rel}: the name of {full} spans lines (a stale ilean?)")
+    spelled = lines[r[4]][pos[2][1]:pos[3][1]].replace("«", "").replace("»", "")
+    plain = full.replace("«", "").replace("»", "")
+    if not spelled or not (plain == spelled or plain.endswith("." + spelled)):
+        raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
+                        f"(a stale ilean?)")
+    return pos[0], pos[1]
+
+
+def mutant_range(base, m, rng):
+    """The named test's range RNG (in the baseline) as it is after M's
+    hunks: the same unless M changes the test's own file, where text
+    replaced before the range moves it. A hunk overlapping the range, or
+    such a file holding a CR (whose line breaks the hunks would not see
+    as Lean does), is a SpanError."""
+    tfile = m["test"][0]
+    if m["file"] != tfile:
+        return rng
+    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+        s = f.read()
+    if "\r" in s:
+        raise SpanError(f"{m['id']} changes its test's file {tfile}, which holds a CR")
+
+    def offset(text, pos):
+        starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
+        return starts[pos[0] - 1] + pos[1]
+    a, b = offset(s, rng[0]), offset(s, rng[1])
+    for old, new in m["hunks"]:
+        i = s.find(old)
+        if i < 0 or s.count(old) != 1:
+            raise SpanError(f"{m['id']}: a hunk does not occur exactly once in {tfile}")
+        j = i + len(old)
+        if j <= a:
+            a, b = a + len(new) - len(old), b + len(new) - len(old)
+        elif i < b:
+            raise SpanError(f"{m['id']}: a hunk changes the text of its named test {m['test'][1]}")
+        s = s[:i] + new + s[j:]
+
+    def position(text, k):
+        line = text.count("\n", 0, k) + 1
+        return line, k - (text.rfind("\n", 0, k) + 1)
+    return position(s, a), position(s, b)
 
 
 def test_ranges(base, muts):
-    """The named tests' ranges in the built unmutated copy BASE, by
-    (file, name), and the setup errors: a test missing, declared twice or
-    whose ilean cannot be used."""
-    ranges, bad = {}, []
+    """Each mutation's named-test range in the built unmutated copy BASE
+    (decl_range, then mutant_range), by mutation id, and the setup
+    errors: a test missing, declared twice, whose file or ilean cannot be
+    used, or whose range a same-file mutation would change."""
+    found, ranges, bad = {}, {}, []
     for tfile, tdecl in sorted({m["test"] for m in muts}):
         try:
-            r = decl_range(base, tfile, tdecl)
+            found[(tfile, tdecl)] = decl_range(base, tfile, tdecl)
         except SpanError as e:
             bad.append(f"{tfile}: {e}")
             continue
         except (OSError, UnicodeDecodeError) as e:
             bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
             continue
-        if r is None:
-            bad.append(f"no declaration {tdecl} in {tfile}")
-        else:
-            ranges[(tfile, tdecl)] = r
+        if found[(tfile, tdecl)] is None:
+            bad.append(f"no recorded range for {tdecl} in {tfile}'s ilean (no such declaration, or Lean "
+                       f"recorded none)")
+    for m in muts:
+        r = found.get(m["test"])
+        if r is not None:
+            try:
+                ranges[m["id"]] = mutant_range(base, m, r)
+            except SpanError as e:
+                bad.append(str(e))
+            except (OSError, UnicodeDecodeError) as e:
+                bad.append(f"{m['test'][0]}: cannot be read ({getattr(e, 'strerror', None) or e})")
     return ranges, bad
 
 
@@ -6450,13 +6526,14 @@ ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
 
 def classify(rng, m, rc, out):
     """KILLED if an error in the named test's file starts inside its range
-    RNG (decl_range, from the baseline build); an error in any other file
-    never counts for the test, as before #417."""
+    RNG (half-open; test_ranges, from the baseline build); an error in
+    any other file never counts for the test, as before #417. A failed
+    build with no error inside the range is ELSEWHERE."""
     tfile, tdecl = m["test"]
     start, end = rng
     for line in out.split("\n"):
         g = ERR.match(line)
-        if g and g.group(1) == tfile and start <= (int(g.group(2)), int(g.group(3))) <= end:
+        if g and g.group(1) == tfile and start <= (int(g.group(2)), int(g.group(3))) < end:
             return "KILLED", f"{tfile}:{start[0]} {tdecl}"
     if rc != 0:
         return "ELSEWHERE", first_errors(out, 3)
@@ -7231,7 +7308,7 @@ def main(argv):
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]]), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["id"]]), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:

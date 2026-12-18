@@ -4804,11 +4804,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   whose value is the comma's (6.5.17p2: `(0, ({ ; }))` is a `void`
   expression), and the arms of a conditional when both are `void`
   (6.5.15p3). An example is a comma `(({ s; }), rest)` with a `void`
-  statement expression on the left: `stmt_expr_void_comma` checks that,
-  once its statements complete normally, the statement expression's
-  result is `void` and the comma steps to its right operand (it starts
-  at `.stmt .null`, so a body that returns, for example, is outside what
-  it exercises). (The frontend before lean-c-frontend 2ea5ed2
+  statement expression on the left: `stmt_expr_void_comma` starts where
+  its statements have completed (`.stmt .null`, with no local blocks to
+  free), fills the comma's left operand with `void`, and steps to its
+  right operand (`.src b`); a body that returns, or one with local
+  objects to free, is outside what it exercises. (The frontend before lean-c-frontend 2ea5ed2
   gave a VLA type name in an expression that shape, `(({ __vla_bound.0
   = n; }), rest)`; it now gives the node `vlaBoundExpr`,
   kim-em/lean-c-frontend#161, `frontend_vla_bound_expr`, whose rules are
