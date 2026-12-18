@@ -1914,19 +1914,23 @@ makes an object, not an executable, and is checked when it is linked
 into one. Not checked, and said so on standard error, never silently: a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
-includes none of the recorded units, or units with no code or data, or
-one that discarded every recorded unit (`--gc-sections`). A recorded unit
-a link discarded whole is no unit of the checked program: it is named on
-standard output, its record certifies nothing, and the others are
-checked (`ImageCheck.discards`; docs/DRIVER.md, *Units the link
-discarded*). That classification is not a premise of any theorem: a unit
-it calls discarded has no claim made about it, and any of its bytes
-still in the image would be foreign code, which the model never runs. A
-unit the link kept part of is refused.
+includes none of the recorded units, or units with no code or data.
 `-fvcc-require-image-check` refuses each of these (before the link
 where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
+
+A recorded unit a `--gc-sections` link discarded whole is no unit of the
+checked program: it is named on standard output, its record certifies
+nothing, and the others are checked (`ImageCheck.discards`;
+docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
+of is refused, and so is a link whose recorded units all seem discarded
+(whatever `-fvcc-require-image-check` says). The classification is not a
+premise of any theorem: a unit it calls discarded has no claim made
+about it, and any of its bytes still in the image would be foreign: code
+the model never runs, or data whose contents the model leaves open
+(foreign data, which our units read only as the interface's premises
+allow).
 
 PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.

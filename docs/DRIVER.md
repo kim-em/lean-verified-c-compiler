@@ -1084,34 +1084,58 @@ as its preprocessor does, so a replay is not refused for them.
 
 **Units the link discarded (`--gc-sections`; issue #244).** A linker
 that garbage-collects sections (GNU ld or lld with `--gc-sections`, which
-Lake always passes) can drop a recorded unit nobody refers to, and keep
-its record: the notes are not allocated, so the linker copies them
-whatever it discards. Before the check, the image's symbols are read
-against each unit (`ImageCheck.discards`, `unitDiscarded`):
+Lake's default link passes) can drop a recorded unit nobody refers to.
+Its record stays: the notes are not allocated, and unless a linker script
+discards them (*The check after the link* refuses that for the driver's
+own links), the linker copies them whatever it discards. Before the
+check, the image's symbol tables are read against each recorded unit
+(`ImageCheck.discards`, `unitDiscarded`, `discardsOf`):
 
 * every label that places one of the unit's pieces (its anchors) is a
-  symbol of the image: the unit is kept, and checked;
-* none of its anchors is, and no name the unit defines is either: the
-  link discarded the unit whole. It is no unit of the checked link: the
-  check runs over the units the link kept (the theorems' `LinkedFrom` of
-  those units), and the discarded unit is named on standard output, by
-  its record, one line each: `lean-cc: IMAGE: discarded unit PATH
-  (canonical CANONICAL, tag TAG, compiled in CWD): ...`. **A discarded
-  unit's record certifies nothing**: no theorem is about that unit in
-  this image, and nothing of it is compared with the image. A consumer
-  of a record (docs/LVCC-COMPILE.md) must check that its unit is not
-  among them;
+  symbol of the image's symbol table: the unit is kept, and checked. So
+  is a unit with a piece that starts with no label (which the placement
+  then refuses) and a unit with no pieces (declarations alone, which
+  leaves the check nothing to compare if no other unit has code or
+  data);
+* none of its anchors is, and nothing else of the unit is in either
+  symbol table either (no global or weak symbol, in `.symtab` or
+  `.dynsym`, of a name the unit defines, and no local symbol of one of
+  its other labels, its internal-linkage objects and functions, which its
+  tag qualifies): the link discarded the unit whole. It is no unit of the
+  checked link: the check runs over the units the link kept (the
+  theorems' `LinkedFrom` of those units), and the discarded unit is
+  named on standard output, by its record, one line each (a line break
+  or backslash in a field is written `\n`, `\r` or `\\`):
+  `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
+  compiled in CWD): ...`. **A discarded unit's record certifies
+  nothing**: no theorem is about that unit in this image, and nothing of
+  it is compared with the image. A consumer of a record
+  (docs/LVCC-COMPILE.md) must check that its unit is not among them;
 * anything else is refused: some anchors in the image and others not
   (the link kept part of the unit, which `LinkedFrom`, placing every
-  section of every object, cannot describe), or no anchor but one of the
-  unit's names (whether the unit was discarded cannot be told: an image
-  whose local symbols were stripped, `ld -x`, is one).
+  section of every object, cannot describe), or no anchor but another of
+  the unit's symbols (whether the unit was discarded cannot be told: an
+  image whose local symbols were stripped, `ld -x`, is one). The units
+  established as discarded are still listed before the refusal.
 
-A link that discarded every unit compares nothing: `--check-image=FILE`
-refuses it, and the driver's own link gets a note, which
-`-fvcc-require-image-check` turns into a refusal. An image without a
-symbol table is refused by the reader, as before. Units given with
-`--unit` or `--c-unit` are not read this way: each must be in the image.
+A discard is established only with a witness that the image's local
+symbols were not stripped: a kept unit one of whose anchors is a local
+symbol of the image (every C unit's `.text` anchor is). Without one (`ld
+-x` strips every local anchor), units that seem discarded are not, and
+the link is refused, as is one whose units all seem discarded (nothing
+would be compared with a model): by `--check-image=FILE`, and by the
+driver's own link, which then publishes nothing. Under `-nostdlib` the
+driver first requires a checked `main` (*The check after the link*),
+which such a link has not. An image without a symbol table is refused by
+the reader, as before. The reading assumes the symbol tables are the
+linker's own: a link that edits them unit by unit (GNU ld's
+`--retain-symbols-file` keeping one unit's anchors and not another's) is
+outside what the check defends against (*The threat model*); whatever
+it makes the check call discarded is foreign code to the model, of which
+no theorem says anything, as for an object whose note was removed
+(*Foreign code*). Units given with `--unit` or `--c-unit` are not read
+this way: each must be in the image, and nothing is listed, so a
+consumer of a record checks its unit with the records (no `--c-unit`).
 The check writes no machine-readable output; the lines on standard output
 are its listing of the discarded units.
 

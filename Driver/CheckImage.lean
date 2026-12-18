@@ -147,9 +147,11 @@ def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) :
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
-    IO (List String) := do
-  let b ← IO.FS.readBinFile path
+    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (bytes : Option ByteArray := none) : IO (List String) := do
+  let b ← match bytes with
+    | some b => pure b
+    | none => IO.FS.readBinFile path
   let envRet := envRetFor b envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
@@ -232,20 +234,27 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
 
 /-- **The units the link discarded** (`--gc-sections`;
-`ImageCheck.discards`), one flag per unit, read from the linked file
-`path`, or the problems. A file that cannot be parsed discards nothing
+`ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
+with the problems found. A file that cannot be parsed discards nothing
 here: the check reports it. -/
-def discardFlags (path : String) (units : List CompiledUnit) : IO (Except (List Problem) (List Bool)) := do
-  match VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path) with
-  | .error _ => return .ok (units.map fun _ => false)
-  | .ok f => return discards f units
+def discardFlags (b : ByteArray) (units : List CompiledUnit) : List Bool × List Problem :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .error _ => (units.map fun _ => false, [])
+  | .ok f => discards f units
+
+/-- A field of a listing line, kept on one line: a backslash and a line
+break are written `\\`, `\n` and `\r`. -/
+def oneLine (s : String) : String :=
+  s.foldl (fun acc c => acc ++ match c with
+    | '\\' => "\\\\" | '\n' => "\\n" | '\r' => "\\r" | c => c.toString) ""
 
 /-- The line, on standard output, naming a unit the link discarded by its
-record (docs/DRIVER.md, *Checking separate links*): the unit is no part
-of the checked program, and its record certifies nothing. -/
+record (docs/DRIVER.md, *Units the link discarded*): the unit is no part
+of the checked program, and its record certifies nothing. Each field is
+kept on one line (`oneLine`). -/
 def discardedLine (display : String) (d : UnitRecord.Record) : String :=
-  s!"lean-cc: {display}: discarded unit {d.path} (canonical {d.canonical}, tag {d.tag}, compiled in {d.cwd}): " ++
-    "the link kept none of its sections, so it is not checked and its record certifies nothing"
+  s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
+    s!"compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -369,6 +378,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   -- options given (`frontendArg`), which replay the unit's compilation.
   let mut cUnits : Array String := #[]
   let mut cOpts : Array String := #[]
+  -- The image's bytes, once read for the discards, so that the check
+  -- compares the same bytes.
+  let mut imageBytes : Option ByteArray := none
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -433,23 +445,27 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push d
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
-      if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
-        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
       -- The units the link discarded whole (`--gc-sections`; issue #244)
       -- are no part of the checked program: each is named, by its record,
-      -- on standard output, and the check runs over the others. A unit
-      -- the link kept part of is refused (`ImageCheck.discards`).
+      -- on standard output, and the check runs over the others, read from
+      -- the same bytes. A unit the link kept part of is refused, after the
+      -- established discards are listed (`ImageCheck.discards`).
       if !units.isEmpty then
-        let ds ← match ← discardFlags path units.toList with
-          | .ok ds => pure ds
-          | .error ps =>
-            IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
-            for p in ps do IO.eprintln s!"  {p}"
-            return 1
+        let b ← IO.FS.readBinFile path
+        imageBytes := some b
+        let (ds, ps) := discardFlags b units.toList
         for (d, gone) in recs.toList.zip ds do
           if gone then IO.println (discardedLine path d)
+        unless ps.isEmpty do
+          IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
+          for p in ps do IO.eprintln s!"  {p}"
+          return 1
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+      -- One tag per unit the check places (two units of one tag would
+      -- have ambiguous anchors), after the discarded ones are left out.
+      if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
+        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
@@ -482,7 +498,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
-          envRet start objdump ifc))
+          envRet start objdump ifc imageBytes))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

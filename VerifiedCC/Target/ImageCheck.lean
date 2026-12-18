@@ -165,9 +165,14 @@ inductive Problem where
   one of its definitions is: whether the link discarded the unit cannot
   be told (`unitDiscarded`). -/
   | discardDefined (unit : String) (name : Label)
-  /-- The link discarded every unit (`unitDiscarded`): nothing would be
-  compared with a model. -/
-  | allDiscarded
+  /-- No unit's anchors or symbols are in the image (`discardsOf`): the
+  link discarded every unit, or the image's symbols were stripped;
+  either way nothing would be compared with a model. -/
+  | allDiscarded (units : List String)
+  /-- The units `units` seem discarded, but no kept unit's local anchor
+  is in the image to witness that its local symbols were not stripped
+  (`discardsOf`). -/
+  | discardUnwitnessed (units : List String)
   /-- `LinkError.layout base`, with the two pieces it is about: the piece
   at `base` and the one before it in address order (`layoutWhy`). -/
   | layout (base : Nat) (why : String)
@@ -302,7 +307,10 @@ instance : ToString Problem where
       s!"unit {u}: the link kept the piece placed by {k} but discarded the one placed by {m} (--gc-sections?): only a whole unit may be discarded"
     | .discardDefined u n =>
       s!"unit {u}: none of the labels that place its pieces is in the image, but a symbol {n}, a name the unit defines, is: whether the link discarded the unit cannot be told"
-    | .allDiscarded => "the link discarded every lean-cc unit (--gc-sections?): nothing would be compared with a model"
+    | .allDiscarded us =>
+      s!"no symbol of any lean-cc unit is in the image ({", ".intercalate us}): the link discarded every unit (--gc-sections?) or its symbols were stripped, so nothing would be compared with a model"
+    | .discardUnwitnessed us =>
+      s!"no symbol of the lean-cc units {", ".intercalate us} is in the image, and no kept unit's local symbol is either, so whether the link discarded them (--gc-sections) or its local symbols were stripped (-x) cannot be told"
     | .layout b w => s!"link: the piece at {Elf.hex b} is out of the model's layout: {w}"
     | .noContract n => s!"our code refers to the foreign code label {n}, which has no declared contract (--foreign)"
     | .callTarget a ns d =>
@@ -381,20 +389,32 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
     | _ => throw (.anchorAmbiguous u.name l)
   pure { foreign := false, pieces, defs := u.defs, writable := u.writable, relro := [] }
 
-/-- **Whether the link discarded a unit** (`--gc-sections`; issue #244):
-`true` when none of the labels that place its pieces (`UnitPiece.anchor?`)
-names a defined symbol of the image (`syms`), whatever its binding and
-section, and neither does any name the unit defines; `false` when every
-piece has an anchor and all of them do, or when the unit has a piece
-without an anchor (`place` refuses it). Anything else is refused: some
-anchors in the image and others not (`discardPartial`: the link kept
-part of the unit, which the statements' `LinkedFrom` cannot describe:
-it places every section of every object), or no anchor but a name the
-unit defines (`discardDefined`). A discarded unit is no unit of the
-checked link: the check runs over the others (`discards`), and the
-discarded unit's code, if any were still in the image, would be foreign
-code, which the model never runs. -/
-def unitDiscarded (syms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Bool := do
+/-- The labels of a unit's pieces. -/
+def UnitPiece.labels (p : UnitPiece) : List Label :=
+  p.dirs.filterMap fun d => match d.directive with
+    | .label l => some l
+    | _ => none
+
+/-- **Whether the link discarded a unit** (`--gc-sections`; issue #244),
+from the image's defined symbols `syms` (its symbol table) and `dynsyms`
+(its dynamic symbol table). `false` (kept) when every piece has an
+anchor (`UnitPiece.anchor?`) and every anchor names a symbol of `syms`,
+of any binding, or when a piece has no anchor (`place` refuses it; this
+takes precedence over the rules below). A unit with no pieces
+(declarations alone) is kept: it has nothing to discard. `true`
+(discarded whole) when no anchor names a symbol of `syms` and nothing
+else of the unit is in either table: no defined global or weak symbol
+in `syms` or `dynsyms` of a name the unit defines (`CompiledUnit.defs`,
+its external definitions), and no defined local symbol in `syms` of a
+label of its pieces other than those names (its internal-linkage objects
+and functions, whose labels its tag qualifies). Anything else is refused: some anchors in
+the image and others not (`discardPartial`: the link kept part of the
+unit, which the statements' `LinkedFrom` cannot describe: it places
+every section of every object), or no anchor but one of the unit's
+symbols (`discardDefined`). Whether a unit discarded so is really gone
+rests on the image's symbol tables being the linker's: `discardsOf`
+asks for a witness that its local symbols were not stripped. -/
+def unitDiscarded (syms dynsyms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Bool := do
   let anchors := u.pieces.map UnitPiece.anchor?
   if anchors.any Option.isNone then return false
   let anchors := anchors.filterMap id
@@ -403,31 +423,53 @@ def unitDiscarded (syms : List Elf.Symbol) (u : CompiledUnit) : Except Problem B
   | _, none => pure false
   | some k, some m => throw (.discardPartial u.name k m)
   | none, some _ =>
-    match u.defs.find? (present ·.name) with
-    | some d => throw (.discardDefined u.name d.name)
-    | none => pure true
+    let labels := u.pieces.flatMap UnitPiece.labels
+    let ext (s : Elf.Symbol) : Bool := s.defined && s.isGlobal && u.defs.any (·.name == s.name)
+    let loc (s : Elf.Symbol) : Bool :=
+      s.defined && s.bind == Elf.STB_LOCAL && labels.contains s.name && !u.defs.any (·.name == s.name)
+    match (syms ++ dynsyms).find? ext, syms.find? loc with
+    | some s, _ => throw (.discardDefined u.name s.name)
+    | none, some s => throw (.discardDefined u.name s.name)
+    | none, none => pure true
 
-/-- **The units the link discarded** (`unitDiscarded`) of an image with
-the defined symbols `syms`, one flag per unit of `units`, in order, or
-every unit's problem. An image without a symbol table (`hasSymtab`
-false) discards nothing here: the reader refuses it
-(`Elf.Error.noSymtab`), and its units must not pass as discarded. A link
-that discarded every unit is refused (`allDiscarded`): it leaves nothing
-to compare, and an image whose local symbols were stripped (`ld -x`)
-would otherwise pass as one. -/
-def discardsOf (hasSymtab : Bool) (syms : List Elf.Symbol) (units : List CompiledUnit) :
-    Except (List Problem) (List Bool) :=
-  if !hasSymtab then .ok (units.map fun _ => false) else
-  let rs := units.map (unitDiscarded syms)
+/-- A kept unit's anchor that is a local symbol of the image (`syms`): the
+witness that the image's local symbols were not stripped (`ld -x`), so
+that a unit whose local anchors are gone was discarded. -/
+def localWitness (syms : List Elf.Symbol) (u : CompiledUnit) : Bool :=
+  u.pieces.any fun p => match p.anchor? with
+    | some l => syms.any fun s => s.name == l && s.bind == Elf.STB_LOCAL
+    | none => false
+
+/-- **The units the link discarded** (`unitDiscarded`), one flag per unit
+of `units`, in order, with the problems found. An image without a symbol
+table (`hasSymtab` false) discards nothing here: the reader refuses it
+(`Elf.Error.noSymtab`), and its units must not pass as discarded. A
+discard is established only with a witness that the image's local
+symbols were not stripped: a kept unit with a local anchor in the image
+(`localWitness`). A link that seems to have discarded every unit
+(`allDiscarded`), or some units with no such witness
+(`discardUnwitnessed`), is refused, and none of its units is flagged:
+an image linked with `-x` loses every local anchor, and its units with
+internal linkage only would otherwise pass as discarded. A unit's
+problem refuses the link, but leaves the other units' flags as they are,
+so the established discards can still be listed. -/
+def discardsOf (hasSymtab : Bool) (syms dynsyms : List Elf.Symbol) (units : List CompiledUnit) :
+    List Bool × List Problem :=
+  if !hasSymtab then (units.map fun _ => false, []) else
+  let rs := units.map (unitDiscarded syms dynsyms)
   let ps := rs.filterMap fun | .error p => some p | .ok _ => none
   let ds := rs.map fun | .ok b => b | .error _ => false
-  if !ps.isEmpty then .error ps
-  else if !units.isEmpty && ds.all id then .error [.allDiscarded]
-  else .ok ds
+  let gone := ((units.zip ds).filter (·.2)).map (·.1.name)
+  let kept := units.map fun _ => false
+  if gone.isEmpty then (ds, ps)
+  else if ds.all id then (kept, ps ++ [.allDiscarded gone])
+  else if !(units.zip rs).any (fun (u, r) => r matches .ok false && localWitness syms u) then
+    (kept, ps ++ [.discardUnwitnessed gone])
+  else (ds, ps)
 
-/-- `discardsOf` the file's symbol table. -/
-def discards (f : Elf.File) (units : List CompiledUnit) : Except (List Problem) (List Bool) :=
-  discardsOf f.hasSymtab f.definedSymbols units
+/-- `discardsOf` the file's symbol tables. -/
+def discards (f : Elf.File) (units : List CompiledUnit) : List Bool × List Problem :=
+  discardsOf f.hasSymtab f.definedSymbols (f.dynsyms.filter (·.defined)) units
 
 /-- The name of an output section kind, for diagnostics. -/
 def kindName : SecKind → String
@@ -441,23 +483,42 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
     | none => ""
   s!"{if p.foreign then "a foreign" else "our"} {kindName p.kind} piece [{Elf.hex p.base}, {Elf.hex p.hi}){sec}"
 
-/-- **Why the link's layout check refused the piece at `b`**
-(`LinkError.layout`, `Linked.wfErrors`): of the pieces `ps` in address
-order, the one at `b` and the one before it, and whether they overlap or
-are out of the section order `.text`, `.rodata`, `.data`, `.bss`. -/
-def layoutWhy (R : RawImage) (ps : List Piece) (b : Nat) : String :=
+/-- **The layout check's failing pairs** (`LinkError.layout`,
+`Linked.wfErrors`): of the pieces `ps` in address order (one stable sort),
+each adjacent pair the check refuses, in order, with why: whether they
+overlap or are out of the section order `.text`, `.rodata`, `.data`,
+`.bss`. -/
+def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortBy (·.base) ps
-  match (sorted.zip sorted.tail).find? fun (p, q) => q.base == b && !(p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank) with
-  | some (p, q) =>
-    if q.base < p.hi then s!"{pieceWhat R q} overlaps {pieceWhat R p}"
-    else s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order .text, .rodata, .data, .bss"
-  | none => "no piece there"
+  (sorted.zip sorted.tail).filterMap fun (p, q) =>
+    if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
+    else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
+    else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order .text, .rodata, .data, .bss")
 
-/-- A link error of the model as a problem: the layout's with its pieces
-(`layoutWhy`). -/
-def linkProblem (R : RawImage) (ps : List Piece) : LinkError → Problem
-  | .layout b => .layout b (layoutWhy R ps b)
-  | e => .link e
+/-- `linkProblems` from the failing pairs `bad` not yet used. -/
+def linkProblemsGo : List (Nat × String) → List LinkError → List Problem
+  | _, [] => []
+  | bad, .layout b :: es =>
+    match bad.find? (·.1 == b) with
+    | some (_, w) => .layout b w :: linkProblemsGo (bad.erase (b, w)) es
+    | none => .layout b "no refused pair of pieces there" :: linkProblemsGo bad es
+  | bad, e :: es => .link e :: linkProblemsGo bad es
+
+/-- The link errors of the model as problems: each layout error with the
+next failing pair at its address (`layoutPairs`: `wfErrors` lists them in
+that order), every other error as it is. -/
+def linkProblems (R : RawImage) (ps : List Piece) (es : List LinkError) : List Problem :=
+  linkProblemsGo (layoutPairs R ps) es
+
+theorem linkProblems_eq_nil {R : RawImage} {ps : List Piece} {es : List LinkError} :
+    linkProblems R ps es = [] ↔ es = [] := by
+  unfold linkProblems
+  cases es with
+  | nil => simp [linkProblemsGo]
+  | cons e es =>
+    simp only [reduceCtorEq, iff_false]
+    cases e <;> simp only [linkProblemsGo, reduceCtorEq, not_false_eq_true]
+    split <;> simp
 
 /-- `[lo, hi)` minus the intervals `ours` (sorted by start). -/
 def subtract (lo hi : Nat) (ours : List (Nat × Nat)) : List (Nat × Nat) :=
@@ -640,7 +701,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- recorded as `relroDropped`, whatever the foreign symbols' recorded
   -- sizes (`--unit` checks no `Open.objsFit`).
   | .ok L => pure (missing ++ (fc.relro.filter (!L.relro.contains ·)).map (fun (lo, hi) => .relroDropped lo hi), L)
-  | .error es => throw (missing ++ es.map (linkProblem R (ourPieces ++ fc.pieces)))
+  | .error es => throw (missing ++ linkProblems R (ourPieces ++ fc.pieces) es)
 
 /-- **The model of the linked file, from our units and the declared
 foreign functions** (see the module documentation), or the problems
@@ -1789,7 +1850,7 @@ theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledU
     split
     · split
       · intro h; cases h
-      · rename_i hl; intro h; cases h; have := link_error_ne_nil hl; simp_all
+      · rename_i hl; intro h; cases h; have := link_error_ne_nil hl; simp_all [linkProblems_eq_nil]
     · intro h; cases h; simp
 
 /-- A successful model is the link of the placement of our units

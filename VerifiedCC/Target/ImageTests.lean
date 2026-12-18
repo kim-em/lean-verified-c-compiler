@@ -34,15 +34,23 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   local anchor at the local symbol); an anchor naming two symbols, or
   none, or a weak symbol of the unit, is refused;
 * `discard_kept`, `discard_whole`, `discard_partial`, `discard_defined`,
-  `discard_no_anchor`, `discards_some`, `discards_no_symtab`, `discards_all` (`--gc-sections`,
-  issue #244): a unit whose anchors are all in the image is kept, one
-  with none of its anchors and none of its names there is discarded
-  whole; part of a unit kept, or a name of the unit's in the image with
-  none of its anchors, is refused; a piece without an anchor is left to
-  `place`; an image without a symbol table discards nothing; and a link
-  that discarded every unit is refused;
-* `layout_why`: the layout's diagnostic names the two pieces, their kinds
-  and ranges, and whether they overlap or are out of order;
+  `discard_local_kept`, `discard_no_anchor` (`--gc-sections`, issue #244):
+  a unit whose anchors are all in the image is kept; one with none of
+  its anchors and none of its symbols there is discarded whole (another
+  file's local symbol of one of its external names is not its symbol);
+  part of a unit kept, or a global, weak or dynamic symbol of one of its
+  names, or a local symbol of one of its labels, with none of its anchors,
+  is refused; a piece without an anchor is left to `place`, and a unit
+  with no pieces is kept;
+* `discards_some`, `discards_unwitnessed`, `discards_no_symtab`,
+  `discards_all`, `discards_listed_on_refusal`: a discard is established
+  only with a kept unit's local anchor in the image as a witness; an
+  image without a symbol table discards nothing; a link whose units all
+  seem discarded is refused; a refusal still flags the units discarded
+  whole, so that they are listed;
+* `layout_why`, `layout_why_same_base`: the layout's diagnostic names the
+  two pieces, their kinds, ranges and sections, and whether they overlap
+  or are out of order, one failing pair per error at one address;
 * `model_linkedFrom_order`, `model_link_order` (PR 21's eighth review):
   the model links our units before the foreign component, the order of
   `Main.LinkedFrom`;
@@ -324,18 +332,22 @@ theorem place_weak_anchor : True := by
 
 /-! ### Units the link discarded (`--gc-sections`, issue #244) -/
 
-/-- What `unitDiscarded` says of `aux` with the image's symbols `syms`:
-`some b` for its flag, `none` for a problem. -/
-def auxDiscarded (syms : List Elf.Symbol) : Except Problem Bool := unitDiscarded syms ImageUnits.aux
+/-- What `unitDiscarded` says of `aux` with the image's symbols `syms` and
+dynamic symbols `dyn`. -/
+def auxDiscarded (syms : List Elf.Symbol) (dyn : List Elf.Symbol := []) : Except Problem Bool :=
+  unitDiscarded syms dyn ImageUnits.aux
 
 /-- Both of `aux`'s anchors in the image: kept. -/
 theorem discard_kept : True := by
   run_tac expectEq (auxDiscarded [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]).toOption (some false)
   trivial
 
-/-- Neither anchor, nor any name `aux` defines: discarded whole. -/
+/-- Neither anchor, nor anything else of `aux`: discarded whole. A
+foreign local symbol of the name of one of `aux`'s external definitions
+(another file's `static`) is no evidence of `aux`. -/
 theorem discard_whole : True := by
   run_tac expectEq (auxDiscarded [symAt "main" 0x401000]).toOption (some true)
+  run_tac expectEq (auxDiscarded [symAt "main" 0x401000, symLocal "tally" 0x403100]).toOption (some true)
   trivial
 
 /-- The `.text` anchor kept, the `.data` one gone: refused. -/
@@ -344,11 +356,27 @@ theorem discard_partial : True := by
     | .error (.discardPartial "aux" "aux" "aux_data") => true | _ => false) true
   trivial
 
-/-- The anchors gone, but `tally`, a name `aux` defines, in the image:
-refused. -/
+/-- The anchors gone, but `tally`, a name `aux` defines, in the symbol
+table or only in the dynamic one: refused. -/
 theorem discard_defined : True := by
   run_tac expectEq (match auxDiscarded [symAt "tally" 0x403100] with
     | .error (.discardDefined "aux" "tally") => true | _ => false) true
+  run_tac expectEq (match auxDiscarded [symAt "main" 0x401000] [symAt "tally" 0x403100] with
+    | .error (.discardDefined "aux" "tally") => true | _ => false) true
+  trivial
+
+/-- `aux` with a local object `aux.state` in its `.data` piece, besides
+its anchor. -/
+def auxState : CompiledUnit :=
+  { ImageUnits.aux with
+    pieces := [{ kind := .text, dirs := [⟨.label "aux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+      { kind := .data, dirs := [⟨.label "aux_data", 0⟩, ⟨.label "aux.state", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0]⟩, 4⟩] }] }
+
+/-- The anchors and external names gone, but the local symbol of one of
+the unit's labels kept: refused. -/
+theorem discard_local_kept : True := by
+  run_tac expectEq (match unitDiscarded [symLocal "aux.state" 0x403004] [] auxState with
+    | .error (.discardDefined "aux" "aux.state") => true | _ => false) true
   trivial
 
 /-- `aux` with its `.text` piece starting with no label. -/
@@ -358,47 +386,91 @@ def auxNoTextAnchor : CompiledUnit :=
       { kind := .data, dirs := [⟨.label "aux_data", 0⟩, ⟨.byteArray ⟨#[7, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩] }] }
 
 /-- A unit with a piece that starts with no label is kept here, for
-`place` to refuse (`noAnchor`), even when its other anchors are gone. -/
+`place` to refuse (`noAnchor`), even when its other anchors are gone;
+and a unit with no pieces (declarations alone) is kept. -/
 theorem discard_no_anchor : True := by
-  run_tac expectEq (unitDiscarded [] auxNoTextAnchor).toOption (some false)
+  run_tac expectEq (unitDiscarded [] [] auxNoTextAnchor).toOption (some false)
+  run_tac expectEq (unitDiscarded [] [] { ImageUnits.aux with pieces := [] }).toOption (some false)
   trivial
 
-/-- Of `aux` and a unit named `bux` with its own anchors, only `bux` kept:
-`aux` is flagged discarded; with neither kept, the link is refused. -/
+/-- A unit `bux` whose `.text` piece is placed by the local `bux_t`. -/
 def bux : CompiledUnit :=
   { ImageUnits.aux with
     name := "bux"
-    pieces := [{ kind := .text, dirs := [⟨.label "bux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
+    pieces := [{ kind := .text, dirs := [⟨.label "bux_t", 0⟩, ⟨.label "bux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
     defs := [{ name := "bux", size := 1 }] }
 
+/-- The flags of `discardsOf`, and whether it found problems. -/
+def discardsSay (hasSymtab : Bool) (syms : List Elf.Symbol) (us : List CompiledUnit) : List Bool × List Problem :=
+  discardsOf hasSymtab syms [] us
+
+/-- `bux` kept, with its local anchor witnessing the image's local
+symbols: `aux` is discarded. -/
 theorem discards_some : True := by
-  run_tac expectEq (discardsOf true [symAt "bux" 0x401000] [ImageUnits.aux, bux]).toOption (some [true, false])
+  run_tac expectEq (discardsSay true [symLocal "bux_t" 0x401000, symAt "bux" 0x401000] [ImageUnits.aux, bux]).1 <|
+    [true, false]
+  run_tac expectEq (discardsSay true [symLocal "bux_t" 0x401000, symAt "bux" 0x401000] [ImageUnits.aux, bux]).2.isEmpty true
+  trivial
+
+/-- `bux` kept by its global symbol alone, its local anchor gone (`ld
+-x`): no witness, so `aux` is not taken for discarded, and the link is
+refused. -/
+def buxGlobal : CompiledUnit :=
+  { bux with pieces := [{ kind := .text, dirs := [⟨.label "bux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }] }
+
+theorem discards_unwitnessed : True := by
+  run_tac expectEq (match discardsSay true [symAt "bux" 0x401000] [ImageUnits.aux, buxGlobal] with
+    | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
   trivial
 
 /-- Without a symbol table no unit is discarded (the reader refuses the
 file). -/
 theorem discards_no_symtab : True := by
-  run_tac expectEq (discardsOf false [] [ImageUnits.aux, bux]).toOption (some [false, false])
+  run_tac expectEq (match discardsSay false [] [ImageUnits.aux, bux] with
+    | ([false, false], []) => true | _ => false) true
   trivial
 
+/-- Every unit gone: none flagged, the link refused. -/
 theorem discards_all : True := by
-  run_tac expectEq (match discardsOf true [symAt "main" 0x401000] [ImageUnits.aux, bux] with
-    | .error [.allDiscarded] => true | _ => false) true
+  run_tac expectEq (match discardsSay true [symAt "main" 0x401000] [ImageUnits.aux, bux] with
+    | ([false, false], [.allDiscarded ["aux", "bux"]]) => true | _ => false) true
+  trivial
+
+/-- One unit discarded, another kept in part: the discard is still
+flagged (so it is listed), and the link refused. -/
+theorem discards_listed_on_refusal : True := by
+  run_tac expectEq (match discardsSay true [symLocal "bux_t" 0x401000, symAt "bux" 0x401000, symAt "aux" 0x401020]
+      [{ ImageUnits.aux with name := "cux", pieces := [{ kind := .text, dirs := [⟨.label "cux_t", 0⟩] }], defs := [] },
+        bux, ImageUnits.aux] with
+    | ([true, false, false], [.discardPartial "aux" "aux" "aux_data"]) => true | _ => false) true
   trivial
 
 /-! ### The layout's diagnostic -/
 
-/-- A `.data` piece below a `.text` one, and two overlapping `.text`
-pieces: each named, with its kind and range. -/
 def lwText : Piece := { foreign := true, kind := .text, base := 0x401000, dirs := [blank 0x10] }
-def lwData : Piece := { foreign := false, kind := .data, base := 0x400000, dirs := [blank 8] }
+def lwRo : Piece := { foreign := true, kind := .rodata, base := 0x400000, dirs := [blank 8] }
 def lwOver : Piece := { lwText with foreign := false, base := 0x401008 }
+/-- An image with `.eh_frame` at `0x400000` and `.text` at `0x401000`. -/
+def lwImage : RawImage :=
+  { sections := [{ name := ".eh_frame", addr := 0x400000, size := 8 },
+      { name := ".text", addr := 0x401000, size := 0x20, exec := true }], symbols := [] }
 
+/-- A `.text` piece after a `.rodata` one, and two overlapping `.text`
+pieces: each named, with its kind, range and section. -/
 theorem layout_why : True := by
-  run_tac expectEq (layoutWhy ⟨[], []⟩ [lwText, lwData] 0x401000) <|
-    "a foreign .text piece [0x401000, 0x401010) comes after our .data piece [0x400000, 0x400008), against the model's section order .text, .rodata, .data, .bss"
-  run_tac expectEq (layoutWhy ⟨[], []⟩ [lwText, lwOver] 0x401008) <|
-    "our .text piece [0x401008, 0x401018) overlaps a foreign .text piece [0x401000, 0x401010)"
+  run_tac expectEq (linkProblems lwImage [lwText, lwRo] [.layout 0x401000]) <|
+    [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .rodata piece [0x400000, 0x400008) (section .eh_frame), against the model's section order .text, .rodata, .data, .bss"]
+  run_tac expectEq (linkProblems lwImage [lwText, lwOver] [.layout 0x401008]) <|
+    [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
+  trivial
+
+/-- Three pieces at one base: the two layout errors at it name the two
+failing pairs, in order, not the first one twice. -/
+theorem layout_why_same_base : True := by
+  run_tac expectEq ((linkProblems lwImage [lwText, { lwText with dirs := [blank 4] }, { lwText with dirs := [blank 2] }]
+      [.layout 0x401000, .layout 0x401000]).map toString) <|
+    ["link: the piece at 0x401000 is out of the model's layout: a foreign .text piece [0x401000, 0x401004) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)",
+     "link: the piece at 0x401000 is out of the model's layout: a foreign .text piece [0x401000, 0x401002) (section .text) overlaps a foreign .text piece [0x401000, 0x401004) (section .text)"]
   trivial
 
 /-- An anchor in a thread-local section (`SHF_TLS`, another object's TLS:
