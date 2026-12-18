@@ -117,6 +117,27 @@ if [ "$rc" -eq 1 ] && [ "$(grep -c 'not a plain int literal' "$out/constnum.log"
    && [ "$(grep -c ': cast$' "$out/constnum.log")" -eq 3 ] && ! grep -q Traceback "$out/constnum.log"
 then pass "feature const: the lexical check reports malformed numbers after a const int * cast"
 else fail "feature const: the lexical check on malformed numbers after a cast (exit $rc): $(head -3 "$out/constnum.log")"; fi
+# The generation succeeds; the base check refuses (status 1, a lexical
+# diagnostic, no traceback) and the allowance admits (status 0).
+py "$here/gen_slice.py" --seed 3 --features +strinit --size large > "$out/strinit.c"; grc=$?
+py "$here/check_slice.py" "$out/strinit.c" > "$out/strinit-base.log" 2>&1; brc=$?
+py "$here/check_slice.py" --allow strinit "$out/strinit.c" > "$out/strinit-allow.log" 2>&1; arc=$?
+if [ "$grc" -eq 0 ] && grep -q 'char s[0-9]*\[[0-9]*\] = "' "$out/strinit.c" && grep -q 'sizeof "' "$out/strinit.c" \
+   && [ "$brc" -eq 1 ] && grep -q 'string or character literal' "$out/strinit-base.log" && ! grep -q Traceback "$out/strinit-base.log" \
+   && [ "$arc" -eq 0 ]
+then pass "feature strinit: char arrays initialised from string literals, admitted lexically only with --allow strinit"; else fail "feature strinit: generator or lexical check"; fi
+# The lexical check on the programs the real slice check sees below
+# (seeds 0-119, large, +strinit,+loops,+switch): the fallback must take
+# every generated strinit form (the coordinator's ruling on #226).
+rm -f "$out/strinit-lex.log"; mkdir -p "$out/strinit-lex"; genok=1
+for s in $(seq 0 119); do
+  # A failed or empty generation fails the batch, never passes it.
+  py "$here/gen_slice.py" --seed "$s" --size large --features +strinit,+loops,+switch > "$out/strinit-lex/$s.c" \
+    && [ -s "$out/strinit-lex/$s.c" ] || { genok=0; echo "seed $s: generation failed" >> "$out/strinit-lex.log"; }
+done
+if [ "$genok" -eq 1 ] && py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c >> "$out/strinit-lex.log"
+then pass "120 large +strinit,+loops,+switch programs pass the lexical check (the seed range the real slice check takes below when it is available)"
+else fail "the strinit lexical batch failed (a generation or the lexical check): $(head -3 "$out/strinit-lex.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"; grc=$?
 py "$here/check_slice.py" "$out/voidptr.c" > "$out/voidptr-noallow.log" 2>&1; rc=$?
 # Each line with an explicit (void *) cast must be among those the check
@@ -199,7 +220,8 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +memcpy,+loops,+switch > "$out/real-slice-memcpy.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +voidptr,+loops,+switch > "$out/real-slice-voidptr.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +const,+loops,+switch > "$out/real-slice-const.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "1200 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch, with +const,+loops,+switch and with +voidptr,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +strinit,+loops,+switch > "$out/real-slice-strinit.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "1320 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch, with +voidptr,+loops,+switch, with +const,+loops,+switch and with +strinit,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -396,9 +418,28 @@ mkdir -p "$lc/nolink"; printf 'int missing(int x);\nint main(void) { return miss
 mkdir -p "$lc/uninit"; printf 'int main(void) { int x; int y = 0; if (y) { x = 1; } return x == 0; }\n' > "$lc/uninit/u.c"
 d="$out/corpus-gcc"
 if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
-   && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['counts'] == {'agree': 2, 'compile-only': 1}"; then
-  pass "corpus mode: 3 of 4 local files in the slice, 2 run and agree, 1 compile-only"
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 4, 'in_slice': 3} and d['not_in_slice'] == {'dir': 1} and d['counts'] == {'agree': 2, 'compile-only': 1}" \
+   && grep -q 'dir: 3 of 4 in the slice (1 excluded by the .* slice check)' "$d.log"; then
+  pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
+# A string-initialised array in a corpus: the real slice check takes it,
+# the lexical fallback excludes it (corpus mode keeps the base fallback,
+# never `strinit`), and the exclusion is counted and printed.
+mkdir -p "$lc/str"; printf 'char a[] = "ok";\nint main(void) { return a[0] != 111 || a[2] != 0; }\n' > "$lc/str/s.c"
+d="$out/corpus-str-lexical"
+if dt corpus --dir "$lc/str" --cc gcc --out "$d" --slice off > "$d.log" 2>&1 \
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 0} and d['not_in_slice'] == {'dir': 1} and d['counts'] == {} and d['selected'] == []" \
+   && grep -q 'dir: 0 of 1 in the slice (1 excluded by the lexical slice check)' "$d.log"; then
+  pass "corpus mode: the lexical fallback excludes a string-initialised array and counts it"
+else fail "corpus mode, lexical, string-initialised array: $(tail -2 "$d.log")"; fi
+if [ "$real_slice" -eq 1 ]; then
+  d="$out/corpus-str-real"
+  if dt corpus --dir "$lc/str" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
+     && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 1} and d['counts'] == {'agree': 1} and d['slice_check'] == 'frontend' and d['not_in_slice'] == {'dir': 0}" \
+     && grep -q 'dir: 1 of 1 in the slice (0 excluded by the real slice check)' "$d.log"; then
+    pass "corpus mode: the real slice check takes a string-initialised array, and it agrees"
+  else fail "corpus mode, real slice check, string-initialised array: $(tail -2 "$d.log")"; fi
+fi
 d="$out/corpus-fault"
 dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('disagree') == 1"; then pass "corpus mode detects a fault (sub-as-add)"
@@ -548,6 +589,18 @@ else
   if dtc run --seeds "$SEEDS" --features +const,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, const and restrict (+const,+loops,+switch): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+const,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-strinit"
+  # Zero disagreements, and some seeds agreeing: inconclusive seeds (an
+  # interpreter that answers `unsupported`, say) are counted, not passed.
+  if dtc run --seeds "$SEEDS" --features +strinit,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1 \
+     && agr=$(py -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+a = d["counts"].get("agree", 0)
+n = d["inconclusive"]
+print(f"{a} agree, {n} inconclusive")
+sys.exit(0 if a > 0 else 1)' "$d/summary.json")
+  then pass "$cut vs gcc -O0, char arrays initialised from string literals (+strinit,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
+  else fail "$cut vs gcc -O0 (+strinit,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-voidptr"
   if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, void * round trips (+voidptr,+loops,+switch): $nseeds seeds, zero disagreements"
