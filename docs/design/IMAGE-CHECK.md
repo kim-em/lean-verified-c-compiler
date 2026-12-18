@@ -296,8 +296,10 @@ side.
 `StartupEstablishes` and every admitted entry's preservation of the
 common `Inv` (top-level and nested entries alike). It also needs #236's
 yield condition on `CImplementsFrom`: each proof establishes `Inv` at
-every external call and every memory-touching assembly block it makes
-(#236, *the first exit*). This holds whether or not a callback is
+every external call and every assembly block it makes that may read
+and write memory other than its operands' (`asmMemory`: a `"memory"`
+clobber, or a basic `asm` with a non-empty template, whether or not the
+code accesses memory; #236, *the first exit*). This holds whether or not a callback is
 admissible at once, so a callback that the contract admits only later
 in the same foreign turn also starts from `Inv`, even while an outer
 call has it broken. And it needs either a

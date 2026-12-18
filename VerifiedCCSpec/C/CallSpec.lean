@@ -224,13 +224,16 @@ body). It is vacuous at a target `u d body` unless that target is a
 `CallInTarget` at `fa` in `m`, `DefCovered` holds of it, the operations
 have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
 (`OfAbiList`); it constrains such a target whether or not a call in is
-taken there (the environment's contract may forbid it). No fixture
-currently separates decoding in `m₁` from decoding in `m`: a valid
-scalar encoding decodes in either (an integer-to-pointer conversion
-always has a result; a `_Bool` argument other than 0 or 1, or a missing
-argument, decodes in neither), `Mem.EnvOps` keeps the bindings
-consistent,
-and an unrevealed block's placement is not bounded by `addrBound`. The binding depends on the whole
+taken there (the environment's contract may forbid it). `m₁` is the
+memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in,
+and it differs from `m`: decoding is the `OfAbiList` derivation, which
+need not exist (a `_Bool` argument other than 0 or 1, a missing
+argument, or a pointer encoding with no unique candidate), and the
+call's operations change what binds (`p_admits_alloc` in
+`VerifiedCC/C/SemTestsCallSpec.lean`: a recorded address no parameter
+block can take before the environment's allocation is taken by that
+allocation, so the condition holds there and fails with `m` in place
+of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) receives no `Mem` argument for. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
@@ -256,8 +259,10 @@ environment response `ev` whose operations `ops` (`envRespOps`) fail for
 want of a placement (`Mem.EnvPlaceFail`) and have no outcome
 (`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
 contract also permits the response (`ContractOK`) and the response
-passes its validation (`EnvRespOK`: its target, coverage, shape and
-decoding in `m`). The
+passes its validation (`EnvRespOK`: for a call in, its target,
+coverage, shape and decoding in `m`; for a return, its shape and
+decoding as the pending call's result; for an environment step, a
+pending call; nothing more for the other responses). The
 environment caused it: `safe` assigns the placement failure of a
 response the contract admits to the environment, and excuses it, as it
 excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
@@ -365,7 +370,9 @@ enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared objects
 at one address holding different integer bytes, no snapshot exists and
-a return has no step); every memory reachable from startup has it. -/
+a return has no step; every `MInv` memory has one, `snapOK_snapOf`).
+It holds of every state reachable from startup in a program whose units
+meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
     ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
