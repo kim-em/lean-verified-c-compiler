@@ -402,8 +402,9 @@ structure EnvSpec where
   stack, and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
-  from every other object; System V: `mmap` and `brk` return no range
-  already mapped, so never the stack or a loaded segment. An allocation
+  from every other object; System V: absent `MAP_FIXED` (which may
+  replace an existing mapping), `mmap` and `brk` return no range already
+  mapped, so never the stack or a loaded segment. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
   revealed, and over the stack, which the semantics does not know

@@ -7209,8 +7209,9 @@ environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
-disjoint from every other object; System V: `mmap` and `brk` never
-return a range already mapped, so never the stack or a loaded segment),
+disjoint from every other object; System V: absent `MAP_FIXED`, which
+may replace an existing mapping, `mmap` and `brk` never return a range
+already mapped, so never the stack or a loaded segment),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
 would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
