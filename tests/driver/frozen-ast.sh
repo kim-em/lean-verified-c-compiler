@@ -165,6 +165,19 @@ cp fa.record.json in.record.json; ln -f in.record.json in.record.link
   -o r6.o -fvcc-ast-record=in.record.link -fPIE > r6.log 2>&1 && fail "refuse: the record naming the pinned record (a hard link) accepted" \
   || { has "names one of the inputs" < r6.log && cmp -s in.record.json fa.record.json && pass "refuse: the record naming an input through a hard link" \
        || fail "refuse: record input: $(tail -1 r6.log)"; }
+# An input given as /dev/stdin, redirected from a file whose hard link is
+# the output: the alias is resolved in this process, so it is refused.
+cp fa.record.json st.record.json; ln -f st.record.json st.record.link
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=/dev/stdin --manifest=a/m.json --package=pkg \
+  -o st.record.link -fvcc-ast-record=st.rec -fPIE < st.record.json > r8.log 2>&1 && fail "refuse: an output aliasing a redirected stdin input accepted" \
+  || { has "names one of the inputs" < r8.log && cmp -s st.record.json fa.record.json && cmp -s st.record.link fa.record.json \
+       && pass "refuse: an output that is a hard link of a redirected stdin input, which is kept" || fail "refuse: stdin alias: $(tail -1 r8.log)"; }
+# A streamed input (a pipe) aliases no output: a rebuild over existing
+# outputs from a piped AST is accepted.
+cp a.o p.o; cp a.o.vcc.json p.o.vcc.json
+cat fa.ast.json | "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o p.o -fvcc-ast-record=p.o.vcc.json -fPIE > r9.log 2>&1 && cmp -s p.o a.o \
+  && pass "compile: a piped AST over existing outputs" || fail "compile: piped AST: $(tail -1 r9.log)"
 cp a.o.vcc.json old.rec; ln -f old.rec old.link
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o old.link -fvcc-ast-record=old.rec -fPIE > r7.log 2>&1 && fail "refuse: hard-linked outputs accepted" \
@@ -205,7 +218,12 @@ tamper 'r["producer"]["executableSha256"]="0"*64' t7.json
 "$cc" --check-ast-record=t7.json a.o > t7.log 2>&1 && pass "check: a frozen record from another build of lean-cc (another executable digest) replays" \
   || fail "check: provenance digest: $(tail -1 t7.log)"
 tamper 'r["producer"]["executableSha256"]="not a digest"' t8.json
-"$cc" --check-ast-record=t8.json a.o > t8.log 2>&1 && fail "check: a non-digest executable accepted" || pass "check: a frozen record's executable digest must be a digest"
+"$cc" --check-ast-record=t8.json a.o > t8.log 2>&1 && fail "check: a non-digest executable accepted" \
+  || { [ -s t8.json ] && has "version and a digest" < t8.log && pass "check: a frozen record's executable digest must be a digest" \
+       || fail "check: digest: $(tail -1 t8.log)"; }
+# ... and its replay does not hash this executable (no sha256sum needed).
+(PATH=/nonexistent "$cc" --check-ast-record=a.o.vcc.json a.o) > t9.log 2>&1 \
+  && pass "check: a frozen replay without sha256sum on PATH" || fail "check: no sha256sum: $(tail -1 t9.log)"
 
 # Until PR 6, a frozen object is refused by name where units are replayed
 # from source: a link by lean-cc and --check-image.

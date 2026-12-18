@@ -99,8 +99,19 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
              .query (.find "#pragma GCC dependency" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
              .query (.find "__has_include" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
              .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
--- `#include_next` and `#import` are inclusions.
+-- ... nor do `#embed`, `__has_embed` and `__has_include_next`.
+#guard sys #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h",
+             .query (.find "#embed" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_embed" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_include_next" "h.h" false none 3 (some "usr/h.h")),
+             .identity "usr/h.h" "sys/h.h",
+             .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
+-- `#include_next` and `#import` are inclusions: an `#include_next` from
+-- after `usr` (entry 3) finds the header through the later system entry
+-- `inc`.
 #guard sys #[.query (.find "#import" "h.h" false none 0 (some "sys/h.h"))] == #["sys/h.h"]
+#guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "inc/h.h"))] == #["inc/h.h"]
+#guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "usr/h.h"))] == #[]
 
 -- Tags: the namespace (package name and manifest digest), the root and
 -- the path all count; equal inputs give equal tags.
@@ -153,6 +164,17 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) : Except S
 #guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
   | .error e => (e.splitOn "is not the program its encoding reads back as").length == 2
   | .ok _ => false
+-- The frontend's checker runs before the pruning: a program it rejects
+-- (one function defined twice, which elaboration never gives) is refused
+-- by its diagnostic.
+def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
+  Frozen.compile { program := p, manifest := plainManifest, package := "p",
+                   record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } } { pie := 2 }
+#guard match LeanCFrontend.elaborate {} "static int g(int x) { return x; }\nint f(int x) { return x; }\n" "src/m.c" with
+  | .ok e => match compileProgram' { e.program with functions := e.program.functions ++ e.program.functions } with
+    | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
+    | .ok _ => false
+  | .error _ => false
 -- A manifest target with the supported name but other facts is refused.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
   | .error e => (e.splitOn "must be for the target").length == 2

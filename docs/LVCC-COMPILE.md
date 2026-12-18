@@ -142,9 +142,9 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). Both producers write a record only when the program, and the post-intake unit, are exactly what their encodings decode to, compared structurally (`Frozen.roundTrip`, the derived `BEq` of `Ast.Program`): a program the encoding cannot represent (an enumeration whose compatible type is a bit-field's, whose width the encoding drops, #480), or one with a type of more than 4096 nodes as a tree, for which that comparison would take exponential time, gets no record: `-c` fails after writing the object, and a frozen compile fails before writing anything; either way an earlier record at the destination is kept (docs/DRIVER.md says what to do then). |
-| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p5) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
-| `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). For a frozen unit `visibility` is always `"default"`. `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level; for `c-source`, it also seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0, and ordinary preprocessing, `-U__PIE__` say, can change them afterwards; for `frozen-ast` it selects the code model only, and is recorded in the note: the pinned elaboration had its own macros, which the manifest holds), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). For `c-source` the PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
+| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
+| `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. For `c-source`, `unit = Slice.prune (· ∈ systemFiles) ast`; for `frozen-ast`, `unit` is the frozen intake of `ast` (*Frozen units*). |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). For a frozen unit `visibility` is always `"default"`. `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level; for `c-source`, it also seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0, and ordinary preprocessing, `-U__PIE__` say, can change them afterwards; for `frozen-ast` it selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the AST the pinned preprocessing gave, which no frozen setting changes), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). For `c-source` the PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
 | `frozen` | `frozen-ast` only, in place of `source`: `noteFormat` `"vcc-unit-frozen-1"` (the object's frozen unit record), `manifest` (the manifest's digest) and `main` (the logical primary file, `Pinned.Record.main`). |
 | `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
@@ -299,7 +299,9 @@ What this does and does not establish:
   note). It takes the system-file list itself from the record, without
   recovering the preprocessor's classification, and it accepts the
   informational code-generation settings by their types and, for
-  `optLevel` and `visibility`, their spellings (check 7). A consumer that wants the guarantee about its
+  `optLevel` and `visibility`, their spellings (check 7). (A frozen
+  record's intake is replayed from its manifest and pinned record, and
+  its visibility must be `default`: *Frozen units*.) A consumer that wants the guarantee about its
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`, and the code model of
@@ -356,12 +358,16 @@ units (IMAGE-CHECK.md section 9, PR 6).
 **The unit record note.** The object carries one `.note.vcc.unit` note
 of the format `vcc-unit-frozen-1` (`UnitRecord.FrozenNote`): its tag, the
 FNV-1a hash of its printed assembly, its PIE level, the namespace, the
-root and the path. Where lean-cc replays recorded units from their
-source, it refuses a frozen unit's note by name until PR 6 replays it
-from its AST record: a checked link by lean-cc (one that runs the
-linked-image check) and `--check-image` (but `--loader-only`, which
-replays no unit). A partial link (`-r`) and an unchecked link do not
-replay notes, so they neither check nor refuse it.
+root and the path. Where lean-cc replays the image's recorded units
+from their source automatically, it refuses a frozen unit's note by name
+until PR 6 replays it from its AST record: a checked link by lean-cc (one
+that runs the linked-image check) and `--check-image` without explicit
+units (`--unit=`, `--c-unit=`, which take the place of the notes) and
+without `--loader-only`. A partial link (`-r`) replays no note, so it
+neither checks nor refuses it; an unchecked final link replays none
+either, but its check that the output carries the notes found in its
+inputs reads every note, and refuses a frozen one it did not find in the
+pre-scan (one brought in through a linker script, say).
 
 **The intake.** As the source path's, as far as the AST suffices
 (IMAGE-CHECK.md section 5, *Checks*): the target is `x86_64-linux` (the
@@ -380,19 +386,23 @@ compile whose default it would follow.
 a function of the manifest and the pinned record only, so that a check
 replays it exactly. A location's file is the lookup path the
 preprocessor used (`sys/./h.h` for `<./h.h>` found in the root `sys`).
-A file is a system file when:
+The *included files* are the primary file (`Pinned.Record.main`) and
+the paths the record shows found by an inclusion directive's search
+(`FileQuery.find` of `#include`, `#include_next` or `#import`, a hit
+whose body an include guard then skipped included; the resource and
+existence queries, `#embed`, `__has_embed`, `__has_include`,
+`__has_include_next` and `#pragma GCC dependency`, are no evidence of a
+header's inclusion role). Both rules below range over the included
+files only. An included file is a system file when:
 
-- every inclusion of it that the record shows (`FileQuery.find` of
-  `#include`, `#include_next` or `#import`; `__has_include`, `#embed`,
-  `__has_embed` and `#pragma GCC dependency` include nothing and are no
-  evidence) found it through a search entry of a root with `system`, or
-  beside its includer (a quoted include in the includer's directory)
-  where at least one other file of that directory the record names is
+- every inclusion of it found it through a search entry of a root with
+  `system`, or beside its includer (a quoted include in the includer's
+  directory) where at least one other included file of that directory is
   a system file, and all of them are (the record does not name the
   includer; the least fixed point of this rule);
-- and no lookup path with its canonical identity (the record's
+- and no included file with its canonical identity (the record's
   `identity` observations) is a user file, the primary file
-  (`Pinned.Record.main`) included, and its bytes are not the primary
+  included, and its bytes are not the primary
   file's (the record keeps their digests). A file this rule makes a user
   file is no evidence for the files beside it: the fixed point is
   recomputed without it, until no file changes.
@@ -401,8 +411,15 @@ Every other location's file is a user file: a file found through a user
 root's entry, the primary file, a file with conflicting roles, a found
 path no search entry and no includer's directory gives, and a name no
 search found (a `#line` name). **Where the classification cannot tell,
-the definition is kept**: a user file's definitions are never pruned,
-so the uncertain cases only prune less, never more. A `#line` in a user
+the definition is kept**: `Slice.prune` decides by the location of each
+prunable entry of the AST (an unused internal function or object,
+`Slice.funPrunable`, `globalPrunable`), so a user file's location is never
+pruned, and the uncertain cases only prune less, never more. An entry
+has one location: an object with internal linkage declared in a system
+header and again in a user file (`static int x;` in both, C17 6.2.2p3,
+6.9.2p2) is one entry at the header's location, and the other C names of
+a symbol (`__asm__` labels, `sharedGlobals`, `sharedFunctions`) go with
+their symbol's entry, an inline body in a user file included. A `#line` in a user
 file that names a system file's lookup path makes its definitions that
 file's: IMAGE-CHECK.md section 5 states that limitation, which
 per-definition origins (lean-c-frontend#200) remove.
@@ -542,6 +559,9 @@ foreign code).
 The consumer's proof and the compiler must use the same definitions of
 `VerifiedCCSpec`. Use one `lean-verified-c-compiler` revision for both
 the proof and the `lean-cc` that wrote the record. Checking the record
-does not establish this: the executable digest compares the checking
-binary with the record, not the consumer's definitions with the
-producer's.
+does not establish this: for `c-source` the executable digest compares
+the checking binary with the record, not the consumer's definitions with
+the producer's; for `frozen-ast` the digest is provenance, and the
+check compares the version, the toolchain and the pins, so the same
+effective definitions and resolved pins remain the consumer's premise
+(docs/design/IMAGE-CHECK.md, section 6).

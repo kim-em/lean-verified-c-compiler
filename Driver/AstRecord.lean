@@ -572,7 +572,14 @@ def main (version : String) (args : List String) : IO UInt32 := do
     let r ← IO.FS.readFile rec
     let ob ← IO.FS.readBinFile obj
     let a ← ast.mapM IO.FS.readFile
-    match checkWith r ob (← executableSha256) version a with
+    -- This executable's digest only for a record whose check compares it
+    -- (a C source's): a frozen record's is provenance, so its replay
+    -- needs no `sha256sum`.
+    let frozen : Bool := match Json.parse r with
+      | .ok j => (strField j ["producer", "input"]).toOption == some "frozen-ast"
+      | .error _ => false
+    let exe ← if frozen then pure "" else executableSha256
+    match checkWith r ob exe version a with
     | .ok h =>
       IO.println s!"lean-cc: {rec}: the AST record matches {obj}{if ast.isSome then " and the AST given" else ""} (unit SHA-256 {h})"
       return 0

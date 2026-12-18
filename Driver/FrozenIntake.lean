@@ -23,15 +23,18 @@ is the **interim classification** (IMAGE-CHECK.md section 5), a function
 of the manifest and the record alone, so it replays exactly
 (`systemFiles`):
 
-* the role of a file the record shows included (`FileQuery.find` of
-  `#include`, `#include_next` or `#import`: `includeOps`; the other
-  searches, `__has_include`, `#embed`, `__has_embed` and `#pragma GCC
-  dependency`, bring in no tokens and are no evidence) is that of the
-  search entry it was found through: system for a root with `system`,
-  user otherwise;
+* the *included files* are the primary file and the paths the record
+  shows found by an inclusion directive's search (`FileQuery.find` of
+  `#include`, `#include_next` or `#import`: `includeOps`; a hit whose
+  body an include guard skipped included). The resource and existence
+  queries (`#embed`, `__has_embed`, `__has_include`, `__has_include_next`,
+  `#pragma GCC dependency`) are no evidence of a header's inclusion
+  role. The rules below range over the included files only;
+* the role of an included file is that of the search entry it was found
+  through: system for a root with `system`, user otherwise;
 * a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if at least one other file of that directory
-  the record names is, and all of them are (the record does not name the
+  directory) is system only if at least one other included file of that directory
+  is, and all of them are (the record does not name the
   includer), by a least fixed point; otherwise user;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
@@ -43,9 +46,12 @@ of the manifest and the record alone, so it replays exactly
   rules make user is no includer's system evidence: the fixed point is
   recomputed without it until no rule removes another.
 
-User is the conservative answer: a user definition is never pruned, so
-where the classification cannot tell, the definition is kept and the
-intake only prunes less.
+User is the conservative answer: `Slice.prune` decides by the location
+of each prunable entry, so an entry at a user file's location is never
+pruned, and where the classification cannot tell, the definition is
+kept and the intake only prunes less. (An entry has one location: an
+internal object declared in a system header and again in a user file is
+one entry, at the header's; a symbol's other C names go with its entry.)
 -/
 
 namespace Driver.FrozenIntake

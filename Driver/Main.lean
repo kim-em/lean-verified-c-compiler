@@ -406,7 +406,9 @@ structure FrozenArgs where
   package : String := ""
   output : String := ""
   astRecord : String := ""
-  codegen : Codegen := {}
+  optLevel : OptLevel := .O0
+  functionSections : Bool := false
+  dataSections : Bool := false
   pie : Option Nat := none
 
 /-- The arguments of `lean-cc --compile-frozen` (docs/DRIVER.md, *Frozen
@@ -431,17 +433,17 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
       else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } rest
       else if x == "-fpie" then go { a with pie := some 1 } rest
       else if x == "-fPIE" then go { a with pie := some 2 } rest
-      else if x == "-fvisibility=default" then go { a with codegen := { a.codegen with visibility := .default } } rest
+      else if x == "-fvisibility=default" then go a rest
       else if x == "-ffunction-sections" || x == "-fno-function-sections" then
-        go { a with codegen := { a.codegen with functionSections := x == "-ffunction-sections" } } rest
+        go { a with functionSections := x == "-ffunction-sections" } rest
       else if x == "-fdata-sections" || x == "-fno-data-sections" then
-        go { a with codegen := { a.codegen with dataSections := x == "-fdata-sections" } } rest
+        go { a with dataSections := x == "-fdata-sections" } rest
       else
         let lvl : Option OptLevel := match x with
           | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
           | "-Os" => some .Os | "-Og" => some .Og | _ => none
         match lvl with
-        | some l => go { a with codegen := { a.codegen with optLevel := l } } rest
+        | some l => go { a with optLevel := l } rest
         | none => throw s!"lean-cc: --compile-frozen: '{x}' is not an option of a frozen compile (docs/DRIVER.md, *Frozen units*)"
   let a ← go {} args
   for (v, n) in [(a.ast, "--ast="), (a.record, "--pinned-record="), (a.manifest, "--manifest="),
@@ -451,6 +453,27 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
   if a.pie.isNone then
     throw "lean-cc: --compile-frozen: the PIE level must be given (-fno-pie, -fpie or -fPIE): a frozen compile has no host compile whose default it would follow"
   return a
+
+/-- Is the existing output `out` one of the files `others`, the inputs or
+the other output? Each name is resolved in this process (`IO.FS.realPath`,
+so that `/dev/stdin` or `/proc/self/fd/N` names this process's file), and
+the resolved paths are compared, then their device and inode (`stat` of
+the resolved paths, which mean the same in a child: two hard links). A
+name that does not resolve (an output not made yet, an input on a pipe)
+names no regular file the output's write could truncate, and is skipped. -/
+def frozenSameFile (out : String) (others : List String) : IO Bool := do
+  let real (p : String) : IO (Option String) := do
+    try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure none
+  let some o ← real out | return false
+  let rs ← others.filterMapM real
+  if rs.contains o then return true
+  let ident (p : String) : IO (Option String) := do
+    let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", p] }
+    return if r.exitCode == 0 then some r.stdout.trimAscii.toString else none
+  let some oi ← ident o | return false
+  for r in rs do
+    if (← ident r) == some oi then return true
+  return false
 
 /-- `lean-cc --compile-frozen ...` (docs/DRIVER.md, *Frozen units*): the
 frozen-AST compile (`Frozen.compile`) of the program `--ast=` (in the
@@ -485,17 +508,18 @@ def frozenMain (args : List String) : IO UInt32 := do
       | some x, some y => x == y
       | _, _ => false
     -- Also as one existing file by its device and inode (two hard links):
-    -- the object's write would truncate the record (`isOneOf`).
-    if same || (← isOneOf a.output [a.astRecord]) then
+    -- the object's write would truncate the record (`frozenSameFile`).
+    if same || (← frozenSameFile a.output [a.astRecord]) then
       die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
     -- No output is one of the inputs, by real path or by device and inode.
     for (d, n) in [(a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
-      if ← isOneOf d [a.ast, a.record, a.manifest] then
+      if ← frozenSameFile d [a.ast, a.record, a.manifest] then
         die s!"lean-cc: --compile-frozen: {n} {d} names one of the inputs (--ast=, --pinned-record=, --manifest=); it is not overwritten"
     for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
       if let some e ← astRecordDestRefusal? d isRec then die e
     let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
-    let settings : Frozen.Settings := { codegen := a.codegen, pie }
+    let settings : Frozen.Settings :=
+      { pie, optLevel := a.optLevel, functionSections := a.functionSections, dataSections := a.dataSections }
     let out ← match Frozen.compile input settings with
       | .ok o => pure o
       | .error e => die (if e.startsWith "lean-cc:" then e else s!"lean-cc: --compile-frozen: {e}")

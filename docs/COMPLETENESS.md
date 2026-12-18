@@ -121,11 +121,12 @@ compatible type is a bit-field's), and, before its structural comparison
 (the derived `BEq`, exponential on types shared as a graph), a program
 with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;
 three typedefs, each a pointer to a function taking 16 parameters of
-the last, reach it). Measured on #483's head over every C input reachable
-without the network (tests/intake accept, accept-env and accept-libc,
-tests/fixtures, link-image, link-units, regalloc, abi, emit, freestanding,
-difftest, complex-gcc, build-systems, bench/embench's harness and the Lake
-fixture's unit): 96 of 132 compile, every one of them also with a record,
+the last, reach it). Measured on #483 over a selected corpus of 132 C
+files (tests/intake accept, accept-env and accept-libc, tests/fixtures,
+link-image, link-units, regalloc, abi, emit, freestanding, difftest,
+complex-gcc, build-systems, bench/embench's harness and the Lake
+fixture's unit; not the inputs the test scripts generate, nor the
+fetched bench corpus): 96 of the 132 compile, every one of them also with a record,
 and the largest type tree in any of their ASTs has 9 nodes. Lifting the
 bound needs a comparison linear in the shared types (a memoised
 structural comparison of `Ast.Program`).

@@ -96,24 +96,33 @@ def roundTrip (what : String) (p : Ast.Program) : Except String String := do
     throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it (an enumeration whose compatible type is a bit-field's, say), so a record of it would not name it exactly; it is not recorded"
   return doc
 
-/-- The settings a frozen unit is compiled with: the driver's
-code-generation settings (`Codegen`) that the driver accepts for C and
-that `compile` takes (`settingsRefusal?`), the PIE level given. -/
+/-- The settings a frozen unit is compiled with: exactly those the
+frozen interface takes (docs/design/IMAGE-CHECK.md section 5, *Accepted
+configurations*): the PIE level, required, and the optimisation level and
+the section flags, which the driver takes as provenance (they select
+nothing in the backend, docs/DRIVER.md, *Code-generation settings*). The
+visibility is the default one, the only one a frozen unit is compiled
+with (`-fvisibility=` has no meaning for the theorems' units yet, #245);
+no other driver setting applies. -/
 structure Settings where
-  codegen : Codegen := {}
   /-- The effective PIE level (0, 1 or 2): of `-fno-pie`, `-fpie` or
   `-fPIE`, which a frozen compile takes explicitly (it has no host
   compile to follow). -/
   pie : Nat
+  optLevel : OptLevel := .O0
+  functionSections : Bool := false
+  dataSections : Bool := false
 
-/-- Why `compile` does not take the settings `s`, if it does not: the
-accepted configurations of docs/design/IMAGE-CHECK.md section 5, default
-visibility (`-fvisibility=` has no meaning for the theorems' units yet,
-#245) and a PIE level of 0, 1 or 2. -/
+/-- The driver's code-generation settings of `s` (the default visibility),
+as a record writes them (`AstRecord.codegenJson`). -/
+def Settings.codegen (s : Settings) : Codegen :=
+  { optLevel := s.optLevel, pie := some s.pie, functionSections := s.functionSections,
+    dataSections := s.dataSections }
+
+/-- Why `compile` does not take the settings `s`, if it does not: a PIE
+level other than 0, 1 or 2. -/
 def settingsRefusal? (s : Settings) : Option String :=
-  if s.pie > 2 then some "the PIE level is not 0, 1 or 2"
-  else if s.codegen.visibility != .default then some "only the default visibility is supported (-fvisibility= has no meaning for a frozen unit yet, #245)"
-  else none
+  if s.pie > 2 then some "the PIE level is not 0, 1 or 2" else none
 
 /-- What a frozen compile is given: the program and the pinned record of
 its elaboration (`Embed.Included`'s `elaborated.program` and `record`),

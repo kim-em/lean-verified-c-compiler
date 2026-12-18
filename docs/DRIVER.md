@@ -1394,12 +1394,15 @@ and optionally `-O…`, `-f[no-]function-sections`,
 the record are written as for `-fvcc-ast-record=` with `-c` (*How each
 step is carried out*): the object, assembled by the host `gcc` in a
 private directory, after the compile succeeded, then the record. The
-object's unit record is a frozen one (`vcc-unit-frozen-1`), which a
-checked link by lean-cc and `--check-image` (but `--loader-only`) refuse
-by name: they replay units from their source, and the replay of frozen
-units in images is PR 6 of docs/design/IMAGE-CHECK.md section 9. A
-partial link (`-r`) and a link outside the image check replay no note,
-and so neither check nor refuse it. `lean-cc --check-ast-record`
+object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
+link by lean-cc and `--check-image` without explicit units (`--unit=`,
+`--c-unit=`) and without `--loader-only` replay the image's units from
+their source and refuse it by name; the replay of frozen units in images
+is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
+replays no note, and neither checks nor refuses it; an unchecked final
+link replays none either, but its inventory of the output's notes
+(*Checking separate links*) refuses a frozen note the pre-scan did not
+find. `lean-cc --check-ast-record`
 checks a frozen unit's object against its record.
 
 ## How each step is carried out

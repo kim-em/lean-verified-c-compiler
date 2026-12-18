@@ -739,7 +739,8 @@ C
 # An earlier record at the destination is kept.
 cp fnv1a.rec bits3.rec
 "$cc" -std=gnu23 -c bits.c -o bits3.o -fvcc-ast-record=bits3.rec > r8.log 2>&1 && fail "round trip: replaced an earlier record" \
-  || { cmp -s fnv1a.rec bits3.rec && pass "round trip: the refusal keeps an earlier record's bytes" || fail "round trip: the earlier record changed"; }
+  || { has "is not the program its encoding reads back as" < r8.log && cmp -s bits.o bits3.o && cmp -s fnv1a.rec bits3.rec \
+       && pass "round trip: the refusal, after the object, keeps an earlier record's bytes" || fail "round trip: earlier record: $(tail -1 r8.log)"; }
 
 echo "ast-record: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]
