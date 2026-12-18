@@ -19014,6 +19014,18 @@ MUTATIONS += [
          hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
                  '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_DYNAMIC) }')],
          test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-once-drop1',
+         what='dynamicErrors: the tag-once count skips the first dynamic record',
+         file=ELF,
+         hunks=[('    if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")',
+                 '    if ((f.dynamic.drop 1).filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-init-ours-empty',
+         what='initFiniProblems: an empty piece of ours meets a table around it',
+         file=IMGCHECK,
+         hunks=[('  let meetsOurs (lo hi : Nat) := ours.any fun p => p.base < p.hi && lo < p.hi && p.base < hi',
+                 '  let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi')],
+         test=(IMGTESTS, 'shared_init_fini')),
 ]
 
 if __name__ == "__main__":

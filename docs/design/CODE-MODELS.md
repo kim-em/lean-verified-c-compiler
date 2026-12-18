@@ -1762,10 +1762,11 @@ Each PR is reported before it starts.
    wholly on protected pages (on a later lookup `do_lookup_x` rereads the
    `DT_SYMTAB` and `DT_STRTAB` entries of `.dynamic`, then the symbol and
    string tables, and walks the hash table and `.gnu.version` through
-   pointers cached in the `link_map` (`l_versyms` for the latter); it builds the version records from
-   `.gnu.version_d` and `.gnu.version_r` once, but walks a provider's
-   `.gnu.version_d` again when a later `dlopen` brings a consumer of
-   its versions). Two more layers: the reader requires the dynamic
+   pointers cached in the `link_map` (`l_versyms` for the latter);
+   version checking at load (`_dl_check_map_versions`) builds the version
+   records from `.gnu.version_d` and `.gnu.version_r` once, and walks a
+   provider's `.gnu.version_d` again when a later `dlopen` brings a
+   consumer of its versions). Two more layers: the reader requires the dynamic
    section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
    (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
    requires each nonempty array entry to have a relative relocation,

@@ -1381,14 +1381,14 @@ if [ -e "$so/plain.so" ]; then
   if solink lib norelro $B -Wl,-z,norelro && relocs norelro \
     && premise "norelro.so: a JUMP_SLOT" grep -qE 'R_X86_64_JUMP_SLOT' "$so/norelro.rel" \
     && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
-    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not on the pages the shared object's PT_GNU_RELRO range protects" \
+    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
       checkso norelro lib
     # The loader's view alone (`--loader-only`) refuses the slot and the
     # writable metadata too.
     if "$cc" --check-image="$so/norelro.so" --loader-only 2>"$so/err" >/dev/null; then
       fail "shared object: --loader-only on norelro.so: accepted"
     else
-      for want in "is not on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
+      for want in "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
         if grep -qF -- "$want" "$so/err"; then pass "shared object: --loader-only on norelro.so: rejected ($want)"
         else fail "shared object: --loader-only on norelro.so: missing \"$want\": $(head -3 "$so/err")"; fi
       done

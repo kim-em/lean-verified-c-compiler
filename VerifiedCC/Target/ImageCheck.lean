@@ -336,7 +336,7 @@ instance : ToString Problem where
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
     | .slotUnprotected a n =>
-      s!"the R_X86_64_JUMP_SLOT slot at {Elf.hex a} (of {n}) is not on the pages the shared object's PT_GNU_RELRO range protects: " ++
+      s!"the R_X86_64_JUMP_SLOT slot at {Elf.hex a} (of {n}) is not wholly on the pages the shared object's PT_GNU_RELRO range protects: " ++
         "the checker requires every slot of a shared object to be read-only after relocation (link with -z relro -z now)"
     | .metaWritable n lo hi =>
       s!"the dynamic loader's metadata {n} at [{Elf.hex lo}, {Elf.hex hi}) has bytes on writable pages and is not wholly on the pages PT_GNU_RELRO protects"

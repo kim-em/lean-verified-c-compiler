@@ -4473,7 +4473,7 @@ covered by the Lean tests alone.
 After the first 40, a sweep of narrowings of each of these guards
 (first-only, last-only, one-type-only, one-section-only, a dropped
 conjunct or case, a bound moved by one byte, and some endpoint and
-rounding cases) added the 134 rows from `sb-copy-weak` on, all killed by
+rounding cases) added the 136 rows from `sb-copy-weak` on, all killed by
 their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -4652,6 +4652,8 @@ their named tests.
 | `sb-loader-noverneed` | Target/ImageCheck | loaderFileProblems: .gnu.version_r is not the loader's metadata | Target/ImageTests `shared_slots` | |
 | `sb-full-nodynamic` | Target/ImageCheck | dynamicProblemsWith: .dynamic is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
 | `sb-loader-nodynamic` | Target/ImageCheck | loaderFileProblems: .dynamic is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-once-drop1` | Target/Elf | dynamicErrors: the tag-once count skips the first dynamic record | Target/ElfTests `shared_relocs` | |
+| `sb-init-ours-empty` | Target/ImageCheck | initFiniProblems: an empty piece of ours meets a table around it | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 

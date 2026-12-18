@@ -1733,7 +1733,7 @@ def soDynSegAt (a : Nat) (mem : Nat := 0x100) : Elf.Segment :=
   { index := 4, type := Elf.PT_DYNAMIC, flags := 6, offset := a, vaddr := a, filesz := 0x100, memsz := mem, align := 8 }
 
 def soSlotMsg (a : String) : List String :=
-  [s!"the R_X86_64_JUMP_SLOT slot at {a} (of labs) is not on the pages the shared object's PT_GNU_RELRO range protects: " ++
+  [s!"the R_X86_64_JUMP_SLOT slot at {a} (of labs) is not wholly on the pages the shared object's PT_GNU_RELRO range protects: " ++
     "the checker requires every slot of a shared object to be read-only after relocation (link with -z relro -z now)"]
 
 def soMetaMsg (n lo hi : String) : List String :=
@@ -2233,6 +2233,10 @@ theorem shared_init_fini : True := by
     (soInitMsg "DT_INIT" "its target 0x400fef is in no allocated executable section with file contents"))
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 8)] [(0x3000, -1)]))
     (soInitMsg "DT_INIT_ARRAY entry 0" "a negative target -1"))
+  -- An empty piece of ours inside a foreign table does not meet it.
+  run_tac do
+    let L : Linked := { fixtureL with pieces := fixtureL.pieces ++ [{ opaquePiece .data 0x3004 0 [] with foreign := false }] }
+    expectEq ((initFiniProblems (soInitF [(25, 0x3000), (27, 16)] [(0x3000, 0x401010), (0x3008, 0x401010)]) L).map toString) []
   -- Tables one byte before their section, and one byte past its end.
   run_tac do
     expectEq (soInitWhy (soInitF [(25, 0x2fff), (27, 8)] [(0x2fff, 0x401010)]))

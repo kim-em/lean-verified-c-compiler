@@ -2342,7 +2342,9 @@ theorem shared_relocs : True := by
     let g := sharedF (tags := (sharedTags.filter fun (t, _) => ![2, 7, 8, 9, 20, 23].contains t) ++ [(12, 0x400050), (12, 0x400058)])
     let g : Elf.File := { g with dynRelocs := [] }
     expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
-  -- A COPY into a zero-filled (`SHT_NOBITS`) destination.
+  -- A COPY into a section of type `SHT_NOBITS`: the section type alone
+  -- (the destination stays in the file-backed part of its load, which
+  -- the reader's `rawSection` refuses as `nobitsInFile`).
   run_tac do
     let g := sharedF (dynRel := copy5)
     let g : Elf.File := { g with sections := g.sections.map fun x => if x.name == ".dynbss" then { x with type := 8 } else x }
@@ -2460,6 +2462,9 @@ theorem shared_relocs : True := by
     for t in [12, 13, 25, 26, 27, 28] do
       for v in [0x400058, 0x400050, 0] do
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- The first occurrence the table's first record.
+        expectEq (dynErr (sharedF (tags := [(t, 0x400050)] ++ sharedTags ++ [(t, v)])))
           (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
         -- A first value 0.
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0), (t, v)])))
