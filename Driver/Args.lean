@@ -151,9 +151,9 @@ else, with none of them, the host gcc's compile default
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
 
 /-- The PIC level the compile predefines and compiles under: that of a
-last `-fpic` (1) or `-fPIC` (2) (`Codegen.pic`), else 0. The host gcc's
-default is never PIC without PIE (`Driver.hostPieLevel` refuses one), so
-it has no part here. -/
+last `-fpic` (1) or `-fPIC` (2) (`Codegen.pic`), else 0. The driver accepts only
+a non-PIC or a PIE compile default (`Driver.hostPieLevel` refuses a
+PIC-only one when it probes), so the default has no part here. -/
 def Options.picLevel (o : Options) : Nat := o.codegen.pic
 
 /-- Whether the frontend runs with the host gcc's compile default (`main`

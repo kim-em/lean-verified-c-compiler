@@ -2711,11 +2711,17 @@ def cSrcModel (args : List String) : IO String := do
       -- `main`'s body (from `main:` on) calls.
       let hi := (ls.findIdx? (· == "helper:"))
       let alias? := hi.bind fun i => if i > 0 && ls[i-1]!.startsWith ".Lv" && ls[i-1]!.endsWith "_a:" then some (ls[i-1]!.dropEnd 1).toString else none
-      let mainBody := match ls.findIdx? (· == "main:") with | some j => ls.extract j ls.size | none => #[]
+      -- `main`'s body: from `main:` to the next global label (or the end).
+      let mainBody := match ls.findIdx? (· == "main:") with
+        | some j =>
+          let rest := ls.extract (j + 1) ls.size
+          rest.extract 0 ((rest.findIdx? fun (l : String) => l.endsWith ":" && !l.startsWith ".") |>.getD rest.size)
+        | none => #[]
       let anyAlias := ls.any fun l => l.startsWith ".Lv" && l.endsWith "_a:"
+      let anyAliasCall := ls.any fun l => l.startsWith "\tcall .Lv" && l.endsWith "_a"
       return match alias? with
         | some a => if mainBody.any (· == s!"\tcall {a}") then "aliased" else "mixed"
-        | none => if anyAlias then "mixed" else "plain"
+        | none => if !anyAlias && !anyAliasCall && mainBody.any (· == "\tcall helper") then "plain" else "mixed"
     | .error e => return s!"error: {e}"
   finally
     IO.FS.removeDirAll d

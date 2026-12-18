@@ -541,7 +541,7 @@ for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2";
   if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err" \
      || [ "$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')" != "$hd " ] \
      || { "$out/fakepie/pm/pm"; [ $? != "$rc" ]; }; then
-    pm_ok=0; pm_err="$pm_err [$fl: $(head -1 "$out/fakepie/err")]"; fi
+    pm_ok=0; pm_err="$pm_err [$fl: want $hd and exit $rc; the dependency file names '$(tr ' \\' '\n\n' 2>/dev/null < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')', the program exits $("$out/fakepie/pm/pm" 2>/dev/null; echo $?); $(head -1 "$out/fakepie/err")]"; fi
 done
 [ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -fpic -fPIC): the dependency file and the program take one branch" \
   || fail "code model: -MD with mixed code-model flags:$pm_err"
