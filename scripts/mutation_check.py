@@ -765,13 +765,28 @@ MUTATIONS += [
 # --- Twenty-fourth review, semantics ---
 MUTATIONS += [
     dict(id="tgt-loaded-extent",
-         what="Loaded.extent: only the executable's start address need lie in the code (its "
+         what="Loaded.extent: only the executable's start address is bounded (its "
               "directives' sizes are not summed), so an image whose oversized directive wraps a "
-              "later instruction round onto an external's stub is loaded (review 24)",
+              "later instruction round onto an external's stub is loaded (the wrapped-directive "
+              "failure review 24 addressed)",
          file=X64,
-         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
-                 "    I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
          test=(TGTTESTS, "wrapStub_not_loaded")),
+    dict(id="x64-extent-ceiling",
+         what="Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past "
+              "the canonical lower half is loaded (#490's second review)",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 64\n")],
+         test=(TGTTESTS, "edge_not_loaded")),
+    dict(id="x64-extent-exclusive",
+         what="Loaded.extent: the bound is strict, so an executable ending exactly at 2^47 "
+              "is not loaded (#490's third review)",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum < 2 ^ 47\n")],
+         test=(TGTTESTS, "edge_loaded")),
     dict(id="src-envbad-extret",
          what="EnvViolation: a return with a bad access is a violation with no external call "
               "pending (the prerequisite becomes True), so an unsolicited return from the "
@@ -814,6 +829,7 @@ SLICE = "VerifiedCCSpec/Frontend/Slice.lean"
 INTAKE_TESTS = "tests/lean/IntakeTests.lean"
 LINKCHECK = "VerifiedCC/Target/LinkCheck.lean"
 LINKTESTS = "VerifiedCC/Target/LinkTests.lean"
+LINKLOWTESTS = "VerifiedCC/Target/LinkLowTests.lean"
 MUTATIONS += [
     dict(id="link-weak-wins",
          what="winner: a name binds to its first definition, weak or strong, so our unit's weak "
@@ -846,7 +862,7 @@ MUTATIONS += [
                  "    if p.base ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none")],
          test=(LINKTESTS, "pieces_overlap")),
     dict(id="link-rank",
-         what="wfErrors: pieces need not follow the section order .text, .rodata, .data, .bss",
+         what="wfErrors: pieces need not follow the section order (.text and .rodata, then .data, then .bss)",
          file=LINK,
          hunks=[("    if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none",
                  "    if p.hi ≤ q.base then none")],
@@ -1093,10 +1109,11 @@ MUTATIONS += [
 MUTATIONS += [
     dict(id="tgt-extent-codehi",
          what="Loaded.extent: the whole executable, data directives included, must end by codeHi "
-              "(as before PR 10's first review), so no linked program with data is loaded",
+              "(as before PR 10's first review), so no linked program whose executable runs past codeHi "
+              "(data above the code) is loaded",
          file=X64,
-         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
-                 "    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],
          test=(LINKTESTS, "fixture_loaded")),
     dict(id="tgt-ro-noncanonical",
          what="Loaded.readOnly: read-only data need only end below 2 ^ 64, outside the canonical "
@@ -18654,6 +18671,31 @@ MUTATIONS += [
          file=ELF,
          hunks=[('    else if f.relroPadding s && !r.exec then none else some r', '    else if f.relroPadding s then none else some r')],
          test=(ELFTESTS, "relro_padding_kept")),
+]
+
+# --- .text and .rodata share SecKind.rank (issue #244, ledger 86) ---
+MUTATIONS += [
+    dict(id="x64-extent-code-start",
+         what="Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47",
+                 "  extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧\n    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47")],
+         test=(LINKLOWTESTS, "fixture_loaded")),
+    dict(id="link-rank-rodata-split",
+         what="SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3')],
+         test=(LINKTESTS, "rodata_before_text")),
+    dict(id="link-rank-data-ro",
+         what="SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 0 | .data => 0 | .bss => 2')],
+         test=(LINKTESTS, "data_before_rodata")),
+    dict(id="link-rank-bss-data",
+         what="SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 1')],
+         test=(LINKTESTS, "bss_before_data")),
 ]
 
 # --- Issue #440, PR 2: distinct unresolved ambiguities that share a

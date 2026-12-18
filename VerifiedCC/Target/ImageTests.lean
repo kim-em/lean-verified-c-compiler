@@ -526,18 +526,19 @@ theorem discards_listed_on_refusal : True := by
 /-! ### The layout's diagnostic -/
 
 def lwText : Piece := { foreign := true, kind := .text, base := 0x401000, dirs := [blank 0x10] }
-def lwRo : Piece := { foreign := true, kind := .rodata, base := 0x400000, dirs := [blank 8] }
+def lwData : Piece := { foreign := true, kind := .data, base := 0x400000, dirs := [blank 8] }
 def lwOver : Piece := { lwText with foreign := false, base := 0x401008 }
 /-- An image with `.eh_frame` at `0x400000` and `.text` at `0x401000`. -/
 def lwImage : RawImage :=
   { sections := [{ name := ".eh_frame", addr := 0x400000, size := 8 },
       { name := ".text", addr := 0x401000, size := 0x20, exec := true }], symbols := [] }
 
-/-- A `.text` piece after a `.rodata` one, and two overlapping `.text`
+/-- A `.text` piece after a `.data` one (`.text` after `.rodata` is in
+order, the two sharing `SecKind.rank`), and two overlapping `.text`
 pieces: each named, with its kind, range and section. -/
 theorem layout_why : True := by
-  run_tac expectEq (linkProblems lwImage [lwText, lwRo] [.layout 0x401000]) <|
-    [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .rodata piece [0x400000, 0x400008) (section .eh_frame), against the model's section order .text, .rodata, .data, .bss"]
+  run_tac expectEq (linkProblems lwImage [lwText, lwData] [.layout 0x401000]) <|
+    [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .data piece [0x400000, 0x400008) (section .eh_frame), against the model's section order (.text and .rodata, then .data, then .bss)"]
   run_tac expectEq (linkProblems lwImage [lwText, lwOver] [.layout 0x401008]) <|
     [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
   trivial
@@ -1031,6 +1032,31 @@ theorem segment_in_rodata : True := by
   run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 6 0x402001 8]) fixtureL) [.segmentInReadOnly 1]
   run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 5 0x402000 3]) fixtureL) [.segmentInReadOnly 1]
   run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 6 0x403000 8]) fixtureL) []
+  trivial
+
+/-- `unitA` with a second `.rodata` piece below its code, at
+`0x400000`: code between two read-only pieces, which the model's layout
+allows (`.text` and `.rodata` share a rank). -/
+def sandwichL : Linked :=
+  match link [{ unitA with pieces := unitA.pieces ++
+      [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- The other direction of `LinkTests.check_code_mapped_ro` (#490's
+seventh review): with code between two read-only pieces, the model's
+`.rodata` hull `[0x400000, 0x402003)` holds the code, so the full
+check's segment rule refuses the executable segment mapping it
+(`roSegmentProblems`), where the section comparison alone does not
+(`LinkCheck.check` passes `sandwichImage`; #490's eighth review). -/
+def sandwichImage : RawImage :=
+  { sections := { name := ".rodata.lo", addr := 0x400000, size := 1, bytes := ⟨#[0x00]⟩ } ::
+      [textS, rodataS, dataS, bssS], symbols := syms }
+
+theorem segment_code_in_rodata_hull : True := by
+  run_tac expectEq (sandwichL.hull .rodata) (0x400000, 0x402003)
+  run_tac expectEq (check sandwichL sandwichImage) []
+  run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 4 0x402000 3]) sandwichL) [.segmentInReadOnly 0]
   trivial
 
 /-- `unitA` with a weak alias `mainAlias` of `main`, which a strong

@@ -1363,6 +1363,161 @@ if FAKE_OBJDUMP_SED='s/x/x/' check "$out/a.out" --objdump="$src/fake-objdump.sh"
   pass "objdump through the wrapper unchanged: passes"
 else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 
+# lld (issue #244): lean-cc's objects linked by LLVM's lld, which places
+# `.rodata` below `.text` (the two share `SecKind.rank`) and pads the
+# RELRO region with `.relro_padding` (`Elf.File.relroPadding`), each
+# image checked from its records and run; skipped without lld. The host
+# links use the host clang and libraries with the ld.lld on PATH (LLD 18
+# or later), or the Lean toolchain's when there is none. The Lake-profile cases are plain-C
+# links with Lake's layout flags (not its full link line): the
+# toolchain's clang with its sysroot and its own ld.lld and
+# --gc-sections, plus -z now (eager binding), a PIE and a -no-pie link
+# (docs/DRIVER.md).
+lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
+lld=$(command -v ld.lld || true)
+# lld writes `.relro_padding` from LLD 18 on: an older ld.lld on PATH
+# gives way to the toolchain's (#490's eighth review).
+lldmajor() { LC_ALL=C "$1" --version 2>/dev/null | sed -n 's/.*LLD \([0-9][0-9]*\)\..*/\1/p' | head -n 1; }
+if [ -n "$lld" ]; then lv=$(lldmajor "$lld"); [ -n "$lv" ] && [ "$lv" -ge 18 ] || lld=""; fi
+[ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
+if [ -z "$lld" ]; then
+  echo "SKIP link-image: lld: no ld.lld (LLD 18 or later) on PATH or in the Lean toolchain"
+else
+  ld2="$out/lld"; mkdir -p "$ld2"
+  np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
+  # The units' objects, built once, only when a group runs.
+  lldobjs_done=0
+  lldobjs() {
+    [ "$lldobjs_done" = 1 ] && return; lldobjs_done=1
+    for u in lld-a lld-b; do
+      "$cc" -c -fno-pie "$src/$u.c" -o "$ld2/$u.np.o" && "$cc" -c -fPIE "$src/$u.c" -o "$ld2/$u.pie.o" \
+        || fail "lld: lean-cc -c $u.c"
+    done
+  }
+  # lldrun NAME TYPE GC ER LINK-COMMAND...: the link's layout is lld's
+  # (a nonempty `.relro_padding`, `SHT_NOBITS`, ending where
+  # `PT_GNU_RELRO` ends; `.rodata` below `.text`), its ELF type is TYPE
+  # (EXEC or DYN), with GC=1 lld_gc_unused is collected, with ER=1
+  # `.rela.text` keeps a relocation of `sum` at the call's displacement field, both
+  # units' records are kept, the check from the records passes silently,
+  # and the program writes exactly "4\n" and exits 0.
+  lldrun() {
+    local name=$1 ty=$2 gc=$3 er=$4 st; shift 4
+    if ! "$@" -o "$ld2/$name" > "$ld2/$name.log" 2>&1; then fail "lld: $name: the link failed: $(head -3 "$ld2/$name.log")"; return; fi
+    if ! LC_ALL=C readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1 || ! LC_ALL=C readelf -l -W "$ld2/$name" > "$ld2/$name.seg" 2>&1; then
+      fail "lld: $name: readelf failed: $(head -3 "$ld2/$name.sec" "$ld2/$name.seg")"; return; fi
+    local pad pa ps re ro tx
+    pad=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".relro_padding" && $2 == "NOBITS" { print $3, $5 }')
+    pa=${pad% *}; ps=${pad#* }
+    # The hex fields are added by bash (mawk has no strtonum).
+    re=$(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$ld2/$name.seg")
+    [ -n "$re" ] && re=$(( ${re% *} + ${re#* } ))
+    if [ -z "$pad" ] || [ $((16#$ps)) -eq 0 ] || [ -z "$re" ] || [ $((16#$pa + 16#$ps)) -ne "$re" ]; then
+      fail "lld: $name: no nonempty SHT_NOBITS .relro_padding ending with PT_GNU_RELRO (padding ${pad:-none}, RELRO end ${re:-none})"; return; fi
+    ro=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".rodata" { print $3 }')
+    tx=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".text" { print $3 }')
+    if [ -z "$ro" ] || [ -z "$tx" ] || [ $((16#$ro)) -ge $((16#$tx)) ]; then fail "lld: $name: .rodata (${ro:-none}) is not below .text (${tx:-none})"; return; fi
+    if ! LC_ALL=C readelf -h "$ld2/$name" | has -E "Type: +$ty "; then fail "lld: $name: not of ELF type $ty"; return; fi
+    if [ "$gc" = 1 ]; then
+      local syms
+      if ! syms=$(nm "$ld2/$name" 2>&1); then fail "lld: $name: nm failed: $syms"; return; fi
+      if has -E ' lld_gc_unused$' <<< "$syms"; then fail "lld: $name: --gc-sections did not collect lld_gc_unused"; return; fi
+      if ! has -E ' R lld_gc_kept$' <<< "$syms"; then fail "lld: $name: lld_gc_kept (retained) is missing: lld-gc.o was not linked"; return; fi
+    fi
+    if [ "$er" = 1 ]; then
+      # The call's displacement field is one byte past the call's
+      # opcode (objdump's address of the `call <sum>`); the relocation
+      # must be at that field, not merely name sum.
+      local ca rl ok=0 r
+      ca=$(LC_ALL=C objdump -d --no-show-raw-insn "$ld2/$name" | awk '$2 == "call" && $NF ~ /^<sum>$/ { sub(":", "", $1); print $1; exit }')
+      rl=$(LC_ALL=C readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
+        | awk '$3 ~ /^R_X86_64_(PLT32|PC32)$/ && $5 == "sum" { print $1 }')
+      if [ -n "$ca" ]; then for r in $rl; do [ $((16#$r)) -eq $((16#$ca + 1)) ] && ok=1; done; fi
+      if [ "$ok" != 1 ]; then
+        fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of sum at the call's displacement (call at ${ca:-none}; relocations of sum at ${rl:-none})"; return; fi
+    fi
+    if ! LC_ALL=C readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1; then fail "lld: $name: readelf -p failed: $(head -3 "$ld2/$name.rec")"; return; fi
+    if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
+    if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
+      fail "lld: $name: $(head -3 "$ld2/$name.chk")"; return
+    fi
+    "$ld2/$name" > "$ld2/$name.out"; st=$?
+    if [ "$st" -eq 0 ] && cmp -s "$ld2/$name.out" <(printf '4\n'); then pass "lld: $name: checked from its records, runs"
+    else fail "lld: $name: wrote '$(od -c "$ld2/$name.out" | head -2)' with status $st, not 4 and a newline and 0"; fi
+  }
+  # The host clang must take --ld-path (clang 12 and later), else the
+  # host group is skipped; a clang that takes it but cannot link with
+  # lld is a failure, with its diagnostic.
+  printf 'int main(void) { return 0; }\n' > "$ld2/probe.c"
+  if ! command -v clang > /dev/null; then echo "SKIP link-image: lld: no clang on PATH for the host-library links"
+  elif ! clang -fuse-ld=lld --ld-path="$lld" -### "$ld2/probe.c" -o "$ld2/probe" > /dev/null 2>&1; then
+    echo "SKIP link-image: lld: the clang on PATH does not take --ld-path (clang 12 and later)"
+  elif ! clang -fuse-ld=lld --ld-path="$lld" "$ld2/probe.c" -o "$ld2/probe" > "$ld2/probe.log" 2>&1; then
+    fail "lld: clang --ld-path=$lld cannot link a probe: $(head -3 "$ld2/probe.log")"
+  else
+    lldobjs
+    lldrun lld-np EXEC 0 0 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now "${np[@]}"
+    lldrun lld-pie DYN 0 0 clang -fuse-ld=lld --ld-path="$lld" -pie -Wl,-z,now "${pie[@]}"
+    lldrun lld-np-er EXEC 0 1 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
+  fi
+  if [ -n "$lp" ] && [ -x "$lp/bin/clang" ] && [ -x "$lp/bin/ld.lld" ]; then
+    lldobjs
+    lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -L"$lp/lib" -L"$lp/lib/glibc")
+    # A foreign object with a function nothing calls in its own section:
+    # --gc-sections must collect it. The control links it without
+    # --gc-sections and must keep it, so its absence below is collection,
+    # not a missing input.
+    gcc -c -O2 -fPIC -ffunction-sections "$src/lld-gc.c" -o "$ld2/lld-gc.o" || fail "lld: gcc -c lld-gc.c"
+    if "${lk[@]}" -no-pie -Wl,-z,now "${np[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared -o "$ld2/lake-nogc" > "$ld2/lake-nogc.log" 2>&1 \
+        && nm "$ld2/lake-nogc" 2>/dev/null | has -E ' T lld_gc_unused$'; then
+      pass "lld: lake-nogc: without --gc-sections the link keeps lld_gc_unused"
+    else fail "lld: lake-nogc: the control link does not keep lld_gc_unused: $(head -3 "$ld2/lake-nogc.log")"; fi
+    lldrun lake-pie DYN 1 0 "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared
+    lldrun lake-np EXEC 1 0 "${lk[@]}" -no-pie -Wl,-z,now -Wl,--gc-sections "${np[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared
+    # A recorded unit --gc-sections discards whole (gc-unused.c, nothing
+    # refers to it) is no unit of the checked link: the check lists it by
+    # its record on standard output, alone, and passes over the units the
+    # link kept, as for GNU ld's links below (#467); the program runs.
+    if env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fPIE "$src/gc-unused.c" -o "$ld2/gc-unused.pie.o"; then
+      if "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" "$ld2/gc-unused.pie.o" -lc -lc_nonshared -o "$ld2/lake-pie-gc" > "$ld2/lake-pie-gc.log" 2>&1; then
+        gw=0
+        python3 -I "$src/record-line.py" "$ld2/gc-unused.pie.o" "$ld2/lake-pie-gc" "$src/gc-unused.c" > "$ld2/lake-pie-gc.want" || gw=1
+        "$cc" --check-image="$ld2/lake-pie-gc" > "$ld2/lake-pie-gc.chk" 2> "$ld2/lake-pie-gc.err"; gk=$?
+        "$ld2/lake-pie-gc" > "$ld2/lake-pie-gc.out"; gs=$?
+        if [ "$gw" = 0 ] && [ -s "$ld2/lake-pie-gc.want" ] && [ "$gk" = 0 ] && [ ! -s "$ld2/lake-pie-gc.err" ] \
+           && cmp -s "$ld2/lake-pie-gc.want" "$ld2/lake-pie-gc.chk" && [ "$gs" = 0 ] && cmp -s "$ld2/lake-pie-gc.out" <(printf '4\n'); then
+          pass "lld: lake-pie-gc: the unit --gc-sections discarded whole is listed, the kept units pass, runs"
+        else fail "lld: lake-pie-gc: record line $gw, check exit $gk, run exit $gs: $(head -3 "$ld2/lake-pie-gc.err") $(head -3 "$ld2/lake-pie-gc.chk")"; fi
+      else fail "lld: lake-pie-gc: the link failed: $(head -3 "$ld2/lake-pie-gc.log")"; fi
+    else fail "lld: lean-cc -c -fPIE gc-unused.c"; fi
+    # The second unit's record is replayed: the same image with that
+    # record's source path renamed (same length) is refused, naming it.
+    if [ -f "$ld2/lake-np" ]; then
+      perl -pe 's{/lld-b\.c\0}{/lld-q.c\0}g' "$ld2/lake-np" > "$ld2/lake-np-q" && chmod +x "$ld2/lake-np-q"
+      if "$cc" --check-image="$ld2/lake-np-q" > "$ld2/lake-np-q.chk" 2>&1; then
+        fail "lld: lake-np-q: an image whose second record names a missing source must be refused"
+      elif has 'lld-q\.c' < "$ld2/lake-np-q.chk"; then pass "lld: lake-np-q: the second unit's record is replayed (a renamed source is refused, by name)"
+      else fail "lld: lake-np-q: $(head -3 "$ld2/lake-np-q.chk")"; fi
+      # Both records replayable, but the first byte of the second unit's
+      # `sum` changed in the image: refused, so `sum` is compared as
+      # lld-b's code, not taken for a foreign function.
+      local_sum=$(nm "$ld2/lake-np" | awk '$3 == "sum" { print $1 }')
+      local_tx=$(LC_ALL=C readelf -S -W "$ld2/lake-np" | sed -n 's/^ *\[ *[0-9]*\] //p' | awk '$1 == ".text" { print $3, $4 }')
+      if [ -n "$local_sum" ] && [ -n "$local_tx" ]; then
+        off=$(( 16#$local_sum - 16#${local_tx% *} + 16#${local_tx#* } ))
+        if cp "$ld2/lake-np" "$ld2/lake-np-b" && b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ') && [ -n "$b" ] \
+            && printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none \
+            && ! cmp -s "$ld2/lake-np" "$ld2/lake-np-b"; then
+          if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
+            fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
+          elif has -F "decoder at $(printf '0x%x' $(( 16#$local_sum )))" < "$ld2/lake-np-b.chk"; then
+            pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused at sum)"
+          else fail "lld: lake-np-b: refused, but not at sum: $(head -3 "$ld2/lake-np-b.chk")"; fi
+        else fail "lld: lake-np-b: cannot prepare the changed image"; fi
+      else fail "lld: lake-np-b: no sum or .text in lake-np"; fi
+    fi
+  else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
+fi
 
 
 # --gc-sections (issue #244): a recorded unit the link discarded whole is
@@ -1372,7 +1527,7 @@ else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 # listed), and so is a link whose units all seem discarded, and one whose
 # local symbols were stripped (ld -x): the anchors are gone but either the
 # units' names are not, or no kept unit witnesses the local symbols. The
-# links are GNU ld's (-fuse-ld=bfd); lld's are in PR 1's fixtures. The
+# links are GNU ld's (-fuse-ld=bfd); lld's whole discard is lake-pie-gc above. The
 # compiles leave CPATH and C_INCLUDE_PATH unset, so that each record's
 # directory is / (absolute sources, no relative include path).
 gc="$out/gc"; mkdir -p "$gc"
