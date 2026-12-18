@@ -880,8 +880,9 @@ class Program:
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
         # procgroup.run_group: in a process group (session) of its own,
-        # which is killed and reaped, every member (the leader, then the
-        # rest for up to 5 s), when the step exits, times out or
+        # which is killed and reaped, every member (the leader, then an
+        # attempt at the rest, for up to procgroup.REAP_BOUND), when the
+        # step exits, times out or
         # is cancelled, so that no compiler or generator it started keeps
         # running (or writing into GENDIR) after it. Its
         # output goes to files, not pipes, so the wait is for the step
