@@ -53,7 +53,6 @@ import argparse
 import collections
 import datetime
 import hashlib
-import heapq
 import json
 import os
 import re
@@ -117,44 +116,21 @@ def h60(s):
     return int(hashlib.sha256(s.encode(errors="replace")).hexdigest()[:15], 16)
 
 
-class Kept:
-    """A bounded, order-independent selection of lines: the BOUND lines
-    with the smallest hashes are kept; the rest are counted and summed into
-    a digest, so that the same lines in any order give the same result."""
-
-    def __init__(self, bound):
-        self.bound, self.heap, self.n, self.sum = bound, [], 0, 0
-
-    def add(self, l):
-        self.n += 1
-        h = h60(l)
-        self.sum = (self.sum + h) % (1 << 60)
-        item = (-h, l)
-        if len(self.heap) < self.bound:
-            heapq.heappush(self.heap, item)
-        elif item > self.heap[0]:
-            heapq.heapreplace(self.heap, item)
-
-    def lines(self):
-        return sorted((l for _, l in self.heap), key=h60)
-
-    def overflow(self):
-        """(count, digest) of the lines left out."""
-        kept = sum(-x for x, _ in self.heap) % (1 << 60)
-        return self.n - len(self.heap), (self.sum - kept) % (1 << 60)
-
-
 class Log:
     """One pass over a log, keeping bounded parts of it: its FAIL lines and
-    the targets Lake reports failing (Kept), its first error lines and last
-    lines (for display), an order-independent fingerprint of its other
-    lines (digits left out: line numbers and counts move), and its summary
-    (tests/run.sh's last line)."""
+    the targets Lake reports failing (up to a bound; past it the log is
+    saturated), its first error lines and last lines (for display),
+    order-independent fingerprints of its other lines (digits left out:
+    line numbers and counts move), and its summary (tests/run.sh's last
+    line)."""
 
     def __init__(self, path, norm=lambda s: s):
-        self.fails, self.targets = Kept(MAX_FAILS), Kept(MAX_TARGETS)
+        self.fails, self.targets = [], []
+        self.nfails = 0
         self.errors, self.tail = [], collections.deque(maxlen=TAIL_LINES)
-        self.print_sum, self.summary = 0, None
+        self.diag_sum = self.other_sum = 0
+        self.summary = None
+        seen_targets = set()
         try:
             f = open(path, errors="replace")
         except OSError:
@@ -164,31 +140,42 @@ class Log:
                 if not l.strip():
                     continue
                 if l.startswith("FAIL "):
-                    self.fails.add(l)
-                else:
-                    self.print_sum = (self.print_sum + h60(re.sub(r"\d+", "#", l))) % (1 << 60)
-                    if len(self.errors) < DETAIL_LINES and re.search(r"error|fail|Error|sorry", l):
-                        self.errors.append(clip(l))
+                    self.nfails += 1
+                    if len(self.fails) <= MAX_FAILS:
+                        self.fails.append(l)
+                elif not l.startswith("PASS "):
+                    h = h60(re.sub(r"\d+", "#", l))
+                    self.other_sum = (self.other_sum + h) % (1 << 60)
+                    if re.search(r"error|fail|Error|sorry", l):
+                        self.diag_sum = (self.diag_sum + h) % (1 << 60)
+                        if len(self.errors) < DETAIL_LINES:
+                            self.errors.append(clip(l))
                 m = re.match(r"✖ \[\d+/\d+\] \S+ (\S+)", l)
-                if m and m.group(1) not in {x for _, x in self.targets.heap}:
-                    self.targets.add(m.group(1))
+                if m and m.group(1) not in seen_targets and len(self.targets) <= MAX_TARGETS:
+                    seen_targets.add(m.group(1))
+                    self.targets.append(m.group(1))
                 self.tail.append(l)
         if self.tail and re.fullmatch(r"\d+ passed, \d+ failed( \(areas: [a-z,-]+\))?", self.tail[-1]):
             self.summary = self.tail[-1]
 
-    def fail_lines(self):
-        return self.fails.lines()
+    def saturated(self):
+        return len(self.fails) > MAX_FAILS or len(self.targets) > MAX_TARGETS
 
-    def nfail(self):
-        return self.fails.n
+    def fail_keys(self, name):
+        """The keys of its FAIL lines (and failing targets), or, saturated,
+        one key saying so: past the bounds no line-by-line comparison is
+        made, and the observation is no baseline."""
+        if len(self.fails) > MAX_FAILS:
+            return [(name, f"{name}: more than {MAX_FAILS} FAIL lines", [f"{self.nfails} FAIL lines; see the logs"])]
+        return [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in self.fails]
 
-    def overflow(self, name, kept, what):
-        n, d = kept.overflow()
-        return [(name, f"{name}: {n} more {what} past the first {kept.bound} (digest {d:015x})",
-                 [f"{n} {what} not listed"])] if n else []
+    def target_keys(self):
+        if len(self.targets) > MAX_TARGETS:
+            return [("build", f"build: more than {MAX_TARGETS} targets failed", ["see the logs"])]
+        return [("build", f"build: {t} failed", self.detail()) for t in self.targets]
 
     def fingerprint(self):
-        return f"{self.print_sum:015x}"[:12]
+        return f"{(self.diag_sum or self.other_sum):015x}"[:12]
 
     def detail(self):
         pick = self.errors if self.errors else list(self.tail)
@@ -291,56 +278,56 @@ GATES = {"statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-li
 
 def observed_whole(name, status, log):
     """Whether a check that ran to its end observed everything it checks,
-    so that its failures can be a baseline: the gate scripts exit 2 when
-    they cannot check; the tests need their summary, with a FAIL line for
-    every failure it counts."""
-    if name in GATES and status == "2":
+    so that its failures can be a baseline: not saturated; the gate scripts
+    exit 2 when they cannot check; the tests need a summary that counts
+    some test, agrees with the exit status (0, or 1 with failures) and has
+    a FAIL line for every failure it counts."""
+    if log.saturated() or (name in GATES and status == "2"):
         return False
     if name == "tests":
         if not log.summary:
             return False
-        failed = int(re.match(r"\d+ passed, (\d+) failed", log.summary).group(1))
-        return failed <= log.nfail()
+        passed, failed = map(int, re.match(r"(\d+) passed, (\d+) failed", log.summary).groups())
+        return passed > 0 and failed <= log.nfails and status == ("1" if failed else "0")
     return True
 
 
 def check_failures(name, status, cmd, log, norm):
     if name == "tests":
         return tests_failures(log, status, norm)
-    out = [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in log.fail_lines()]
-    out += log.overflow(name, log.fails, "FAIL lines")
-    if cut_short(status) or status == "0":
+    out = log.fail_keys(name)
+    if name == "build":
+        out += log.target_keys()  # also from a build cut short
+    if cut_short(status) or status == "0" or (name == "build" and log.targets):
         return out
-    if name == "build" and log.targets.n:
-        out += [(name, f"build: {t} failed", log.detail()) for t in log.targets.lines()]
-        out += log.overflow(name, log.targets, "failed targets")
+    # Otherwise its diagnostics (or, with none, the rest of its output),
+    # fingerprinted, tell one failure from another; beside FAIL lines only
+    # if it printed diagnostics of its own.
+    if out and not log.diag_sum:
         return out
-    # Otherwise the rest of its output, fingerprinted, tells one failure
-    # from another.
     what = "could not check" if name in GATES and status == "2" else "failed"
-    if out and not log.print_sum:  # nothing but FAIL lines
-        return out
     out.append((name, f"{name}: {cmd} {what} (output {log.fingerprint()})", [f"exit status {status}"] + log.detail()))
     return out
 
 
 def tests_failures(log, status, norm):
-    out = [("tests", "tests: " + l[5:].strip(), [clip(l)]) for l in log.fail_lines()]
-    out += log.overflow("tests", log.fails, "FAIL lines")
+    out = log.fail_keys("tests")
     tail = [clip(l) for l in log.tail] or ["(no output)"]
     last = log.tail[-1] if log.tail else "(no output)"
     if cut_short(status):
         return out
     if not log.summary:
-        # Stopped before its summary: the key keeps its last line, so that
-        # another reason to stop is another failure.
-        out.append(("tests", "tests: tests/run.sh stopped before its summary: " + last, [f"exit status {status}"] + tail))
+        # Stopped before its summary: the key keeps its last line and a
+        # fingerprint of the rest, so that another reason to stop is another
+        # failure.
+        out.append(("tests", f"tests: tests/run.sh stopped before its summary: {last} (output {log.fingerprint()})",
+                    [f"exit status {status}"] + tail))
         return out
     m = re.match(r"(\d+) passed, (\d+) failed", log.summary)
     passed, failed = int(m.group(1)), int(m.group(2))
     if status not in ("0", "1"):
         out.append(("tests", f"tests: tests/run.sh exited {status} after its summary", tail))
-    nfail = log.nfail()
+    nfail = log.nfails
     if failed > nfail:
         out.append(("tests", "tests: the summary counts more failures than there are FAIL lines", [log.summary] + tail))
     if status == "0" and failed:
@@ -503,6 +490,8 @@ def report(args):
         try:
             if args.no_issue:
                 raise RuntimeError("--no-issue")
+            if done:
+                raise RuntimeError("this run filed its issue before it stopped; the rest wait for the next run")
             body, keys = issue_body(meta, run, items, totals, base)
             hashes = {key_hash(k) for k in keys}
             covered = [num for num, hs in open_issue_hashes(args.slug) if hashes <= hs]

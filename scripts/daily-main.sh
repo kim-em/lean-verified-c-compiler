@@ -22,8 +22,8 @@
 #    so nothing it started outlives the run.
 # 3. Compares the failures with the earlier runs under
 #    $DAILY_MAIN_STATE/runs and, for new ones, files one issue on
-#    kim-em/lean-verified-c-compiler ("Daily main run DATE AEDT: N new
-#    failures"), unless an open issue of this script's already lists them
+#    kim-em/lean-verified-c-compiler ("Daily main run DATE TIME AEDT: N new
+#    failures", AEST in winter), unless an open issue of this script's already lists them
 #    all (scripts/daily_main.py; --no-issue files none and leaves them for
 #    the next run). A run left unreported (the host stopped) is reported by
 #    the next one first. If the report step itself fails, one issue says so.
@@ -102,8 +102,12 @@ mkdir -p "$state/runs" "$bin" || exit 2
 # One run at a time: the rest of this script runs under flock(1), which
 # holds the lock itself (-o: the run's processes do not inherit it, so none
 # left behind can keep it).
+# A signal to this, the entry point, goes to the whole process group (the
+# run, a candidate, the suite's processes), whose traps stop the suite.
 if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
-  DAILY_MAIN_LOCKED=1 flock -n -o -E 75 "$state/lock" bash "$self" "$@"; rc=$?
+  trap 'trap - INT TERM HUP; kill -TERM 0; wait; exit 2' INT TERM HUP
+  DAILY_MAIN_LOCKED=1 flock -n -o -E 75 "$state/lock" bash "$self" "$@" &
+  wait "$!"; rc=$?
   if [ "$rc" = 75 ]; then
     # Recorded, so that the next run reports it rather than a day passing
     # unseen.
@@ -132,17 +136,30 @@ scope_prefix=daily-main-$(printf '%s' "$state" | sha256sum | cut -c1-8)
 #     be using the worktree) and scratch.
 #     If one cannot be listed or stopped, the worktree is left alone and
 #     the suite not run; the report says why.
-clear=1
-if units=$(systemctl --user list-units --all --plain --no-legend "$scope_prefix-*.scope"); then
-  while read -r u _; do
-    [ -n "$u" ] || continue
-    echo "daily-main: stopping $u, left by an earlier run"
-    systemctl --user stop "$u"
-    if systemctl --user is-active --quiet "$u"; then err "cannot stop $u, left by an earlier run"; clear=0; fi
-  done <<< "$units"
-else
-  err "cannot list the scopes of earlier runs (systemctl --user list-units failed)"; clear=0
-fi
+# scope_gone UNIT: whether systemd confirms that UNIT is not running (a
+# failed query is no confirmation).
+scope_gone() {
+  local st
+  st=$(systemctl --user show -p ActiveState --value "$1") || return 1
+  [ "$st" = inactive ] || [ "$st" = failed ] || [ -z "$st" ]
+}
+# clear_scopes: stop the scopes earlier runs left; clear=0 unless each is
+# confirmed stopped.
+clear_scopes() {
+  local units u
+  clear=1
+  if units=$(systemctl --user list-units --all --plain --no-legend "$scope_prefix-*.scope"); then
+    while read -r u _; do
+      [ -n "$u" ] || continue
+      echo "daily-main: stopping $u, left by an earlier run"
+      systemctl --user stop "$u"
+      scope_gone "$u" || { err "cannot confirm that $u, left by an earlier run, has stopped"; clear=0; }
+    done <<< "$units"
+  else
+    err "cannot list the scopes of earlier runs (systemctl --user list-units failed)"; clear=0
+  fi
+}
+clear_scopes
 if [ "$clear" = 1 ]; then for d in "$state"/runs/2*/tmp; do [ ! -d "$d" ] || rmtree "$d"; done; fi
 
 # --- origin/main, and the worktree at it.
@@ -200,22 +217,26 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Each version lives in its own directory; $bin/daily-main.sh is a
     # symbolic link to the installed one, switched in one rename.
     ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
-    cand=$bin/$ver; rm -rf "$cand"; mkdir -p "$cand" \
-      && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" \
-      || { echo "daily-main: could not copy main's version" >&2; exit 2; }
-    echo "daily-main: running main's version of this script"
-    proof=$bin/proof.$$; rm -f "$proof"
-    DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof bash "$cand/daily-main.sh" "$@"; crc=$?
+    cand=$bin/$ver; proof=$bin/proof.$$; crc=staging; pr=
+    if rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
+       && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" && rm -f "$proof"; then
+      echo "daily-main: running main's version of this script"
+      DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof bash "$cand/daily-main.sh" "$@"; crc=$?
+      pr=$(cat "$proof" 2> /dev/null); rm -f "$proof"
+    fi
     # Installed only on proof of a report: the candidate names its run,
     # and that run has report.json.
-    pr=$(cat "$proof" 2> /dev/null); rm -f "$proof"
     if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ -f "$pr/report.json" ]; then
       ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh" \
         || echo "daily-main: could not install main's version" >&2
       for d in "$bin"/v-*; do [ "$d" = "$cand" ] || [ "$d" = "$here" ] || rm -rf "$d"; done
       exit "$crc"
     fi
-    err "main's version of scripts/daily-main.sh exited $crc without a report; the installed version ran instead"
+    if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
+    else err "main's version of scripts/daily-main.sh exited $crc without naming a reported run; the installed version ran instead"; fi
+    # Whatever it left running is stopped before this version goes on.
+    clear_scopes
+    [ "$clear" = 1 ] || have=
   else
     err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
   fi
@@ -229,8 +250,9 @@ for f in "$state"/skipped.*; do
   skips+=("$f")
 done
 
-# --- Runs left unreported (the host stopped part way), oldest first.
-for d in "$state"/runs/2*; do
+# --- Runs left unreported (the host stopped part way), oldest first,
+#     once no scope of theirs can still be writing to them.
+[ "$clear" = 1 ] && for d in "$state"/runs/2*; do
   [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
   echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
   python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue
@@ -243,11 +265,11 @@ while ! mkdir "$run" 2> /dev/null; do i=$((i+1)); [ "$i" -le 9 ] || exit 2; run=
 id=$(basename "$run")
 mkdir "$run/logs" && echo setup > "$run/state.txt" || exit 2
 [ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt" || exit 2
-[ "${#skips[@]}" = 0 ] || rm -f "${skips[@]}"
 date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")
 python3 -I -c 'import json,os,sys; json.dump(dict(rev=sys.argv[1], subject=sys.argv[2], date=sys.argv[3], wt=sys.argv[4], state=sys.argv[5]), open(sys.argv[6] + ".tmp", "w")); os.replace(sys.argv[6] + ".tmp", sys.argv[6])' \
   "$rev" "$subject" "$date_aedt" "$wt" "$state" "$run/meta.json" || exit 2
+[ "${#skips[@]}" = 0 ] || rm -f "${skips[@]}"  # now in this run's setup.txt
 echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 
 # --- The suite, unless the worktree is not at main. Its environment is
@@ -269,7 +291,7 @@ if [ -n "$have" ]; then
     -- env -i "${envs[@]}" bash "$self" --suite "$wt" "$run" "$state/bench-cache-$mh" &
   wait "$!"; src=$?
   systemctl --user stop "$unit.scope" 2> /dev/null
-  ! systemctl --user is-active --quiet "$unit.scope" || err "the suite's scope $unit.scope is still running after stop"
+  scope_gone "$unit.scope" || err "cannot confirm that the suite's scope $unit.scope has stopped"
   trap - INT TERM HUP
   [ -s "$run/plan.txt" ] || err "the suite did not start (systemd-run exited $src)"
   [ "$src" = 0 ] || [ ! -s "$run/plan.txt" ] || err "the suite's scope exited $src"

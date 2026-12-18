@@ -68,7 +68,7 @@ else:
 """)
 os.chmod(gh, 0o755)
 env = dict(os.environ, DAILY_MAIN_GH=gh)
-CHECKS = ["fetch", "build", "statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint",
+CHECKS = ["fetch-c-testsuite", "fetch-actionlint", "build", "statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint",
           "mutation-check-test", "tracker-test", "tests"]
 counter = [0]
 
@@ -114,7 +114,7 @@ def make_run(tests=None, failing=(), logs=None, skip_after_build=False, setup=()
             f.write("\n".join(CHECKS) + "\n")
     rows, rc = [], rc or {}
     for c in CHECKS:
-        if skip_after_build and c not in ("fetch", "build"):
+        if skip_after_build and c not in ("fetch-c-testsuite", "fetch-actionlint", "build"):
             rows.append(f"{c}\tskip\t(the build failed)")
             continue
         if c == "tests":
@@ -290,10 +290,14 @@ try:
     # --- tests/run.sh without FAIL lines, or with a summary that disagrees.
     r, rep = report(make_run(tests=["lean-cc not built; run lake build"], rc={"tests": 1}))
     check("tests/run.sh stopping before its summary is a failure, keyed by its last line",
-          rep and "tests: tests/run.sh stopped before its summary: lean-cc not built; run lake build" in rep["new"], new(rep))
+          rep and any(k.startswith("tests: tests/run.sh stopped before its summary: lean-cc not built; run lake build (output ")
+                      for k in rep["new"]), new(rep))
     r, rep = report(make_run(tests=["lean-cc is not up to date with the sources"], rc={"tests": 1}))
     check("another reason to stop is another failure",
-          rep and "tests: tests/run.sh stopped before its summary: lean-cc is not up to date with the sources" in rep["new"], new(rep))
+          rep and any("lean-cc is not up to date with the sources (output " in k for k in rep["new"]), new(rep))
+    r, rep = report(make_run(tests=["dep_pins: checkout A is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
+    r, rep = report(make_run(tests=["dep_pins: checkout B is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
+    check("the same last line after other diagnostics is another failure", rep and len(rep["new"]) == 1, new(rep))
     r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc={"tests": 2}))
     check("tests/run.sh failing without a FAIL line is a failure",
           rep and "tests: tests/run.sh failed without a FAIL line: 1 passed, 0 failed" in rep["new"], new(rep))
@@ -355,15 +359,23 @@ try:
     r, rep = report(make_run(failing=["pipefail-lint"], logs={"pipefail-lint": ["pipefail-lint: a.sh:25: pipe into grep -q", "pipefail-lint: b.sh:31: pipe into grep -q"]}))
     check("the same errors at other line numbers are not new", rep and rep["new"] == [], new(rep))
     report(make_run())
+    report(make_run(tests=tests_out("before saturation")))
     big = [f"o{i}" for i in range(dm.MAX_FAILS + 3)]
     r, rep = report(make_run(tests=tests_out(*big)))
-    big2 = big[:-1] + ["other"]
-    r, rep = report(make_run(tests=tests_out(*big2)))
-    check("a change among FAIL lines past the bound is still new",
-          rep and 1 <= len(rep["new"]) <= 2 and any(k == "tests: other" or "more FAIL lines past the first" in k for k in rep["new"]),
-          new(rep))
-    r, rep = report(make_run(tests=tests_out(*reversed(big2))))
-    check("the same FAIL lines past the bound in another order are not new", rep and rep["new"] == [], new(rep))
+    check("past the bound of FAIL lines: one failure saying so, and no baseline",
+          rep and rep["new"] == [f"tests: more than {dm.MAX_FAILS} FAIL lines"] and "tests" not in rep["complete"], rep and rep["new"])
+    r, rep = report(make_run(tests=tests_out("before saturation", "after saturation")))
+    check("after saturation, compared with the run before it",
+          rep and rep["new"] == ["tests: after saturation"], new(rep))
+    blog = ["✖ [1/9] Building VerifiedCC.Slow (2.3s)", "error: VerifiedCC/Slow.lean:1:1: bad"]
+    r, rep = report(make_run(failing=["build"], logs={"build": blog}, rc={"build": 124}, skip_after_build=True))
+    check("a build cut short still reports the module it saw failing",
+          rep and "build: VerifiedCC.Slow failed" in rep["new"] and "build" not in rep["complete"], new(rep))
+    r, rep = report(make_run(failing=["check-axioms"], logs={"check-axioms": ["FAIL check-axioms rejected probeGood", "PASS one"]}))
+    r, rep = report(make_run(failing=["check-axioms"], logs={"check-axioms": ["FAIL check-axioms rejected probeGood", "PASS one", "PASS two", "progress 3"]}))
+    check("passing lines and progress beside an unchanged FAIL line are nothing new", rep and rep["new"] == [], new(rep))
+    r, rep = report(make_run(tests=["PASS a", "---", "0 passed, 0 failed"], rc={"tests": 0}))
+    check("a summary that passes nothing is no baseline", rep and "tests" not in rep["complete"], rep and rep["complete"])
     report(make_run())
     long1 = "L" * 20000 + "first"
     long2 = "L" * 20000 + "second"
@@ -377,7 +389,7 @@ try:
     before = len(created())
     run = make_run(tests=tests_out("stopped: after filing"))
     r, rep = report(run)
-    open_issues((2000, created()[-1]["title"], created()[-1]["body"]) if len(created()) > before else (0, "", ""))
+    filed_issue = (2000, created()[-1]["title"], created()[-1]["body"]) if len(created()) > before else (0, "", "")
     os.remove(os.path.join(run, "report.json"))
     with open(os.path.join(state, "pending.json"), "w") as f:
         f.write("{}")
@@ -386,6 +398,7 @@ try:
           len(created()) == before + 1 and rep is not None and rep["unfiled"] == [], rep and rep["issue"])
     os.remove(os.path.join(run, "report.json"))
     os.remove(os.path.join(run, "filed.json"))
+    open_issues(filed_issue)
     r, rep = report(run)
     check("nor without its journal, when an open issue lists the batch",
           len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
@@ -404,7 +417,7 @@ try:
     # --- Large failure lists stay within GitHub's body limit, fences closed;
     #     what does not fit is left for the next run's issue.
     report(make_run())
-    many = [f"case {i}: " + "x" * 300 for i in range(400)]
+    many = [f"case {i}: " + "x" * 300 + " ``` " for i in range(400)]
     r, rep = report(make_run(tests=tests_out(*many)))
     b = created()[-1]["body"] if created() else ""
     m = re.search(r"<!-- daily-main keys: ([0-9a-f ]*) -->", b)
@@ -412,12 +425,17 @@ try:
     names = b.split("## The failures in this issue")[-1]
     check("400 long new failures: one body under 65536 characters; every failure in it is named and hashed, the rest left",
           len(b) < 65536 and 0 < k <= 400 and rep and len(rep["unfiled"]) == 400 - k
-          and names.count("case ") == k, (len(b), k))
+          and m and {dm.key_hash(f"tests: {x}".rstrip()) for x in many if f"tests: {x}"[:197] in names} == set(m.group(1).split()), (len(b), k))
     opens = re.findall(r"^(`{3,})text$", b, re.M)
     closes = re.findall(r"^(`{3,})$", b, re.M)
     check("and every fence in it is closed by its own delimiter", len(opens) > 0 and opens == closes, (opens[:3], closes[:3]))
-    while rep and rep["unfiled"]:
+    for _ in range(5):
+        if not (rep and rep["unfiled"]):
+            break
+        left = len(rep["unfiled"])
         r, rep = report(make_run())
+        if rep and len(rep["unfiled"]) >= left:
+            break
     check("later runs file the rest", rep and rep["unfiled"] == [], rep and len(rep["unfiled"]))
     huge = [f"huge {i}: " + "y" * 300 for i in range(4800)]
     before = len(created())
@@ -427,10 +445,11 @@ try:
     k = len(m.group(1).split()) if m else 0
     check("4800 new failures: an issue with as many as fit, the rest unfiled",
           rep and 0 < k < 4800 and len(rep["unfiled"]) == 4800 - k and len(b) <= 65536, (k, rep and len(rep["unfiled"]), len(b)))
-    left = len(rep["unfiled"]) if rep else 0
-    r, rep = report(make_run(tests=tests_out(*huge)))
-    check("and the next run files the next batch, oldest first", rep and 0 < len(rep["unfiled"]) < left
-          and set(rep["filed"]) <= set(json.load(open(os.path.join(state, "runs", sorted(os.listdir(os.path.join(state, "runs")))[-2], "report.json")))["unfiled"]),
+    older = set(rep["unfiled"]) if rep else set()
+    fresh = [f"fresh {i}: " + "z" * 300 for i in range(150)]
+    r, rep = report(make_run(tests=tests_out(*huge, *fresh)))
+    check("and the next run files the older pending failures first, ahead of new ones",
+          rep and rep["filed"] and set(rep["filed"]) <= older and any(k.startswith("tests: fresh") for k in rep["unfiled"]),
           rep and len(rep["unfiled"]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
