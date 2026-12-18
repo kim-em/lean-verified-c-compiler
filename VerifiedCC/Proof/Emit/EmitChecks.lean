@@ -49,11 +49,6 @@ theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitCheck
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
   exact h.1.1.1.1.2
 
-theorem unitChecks_decls {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
-    ∀ d ∈ un.decls, d.sig.params.length ≤ argRegs.length := by
-  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact fun d hd => (h.1.1.1.2 d hd).1
-
 /-- Every defined object's alignment is a positive power of two. -/
 theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ g ∈ un.globals, ∀ items, g.init = some items → 0 < g.align ∧ 2 ^ Nat.log2 g.align = g.align := by
@@ -137,13 +132,6 @@ theorem callArgs_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : 
   have hu' : ms[u]? = some un := hu
   have h := unitChecks_callArgs (unitChecks_of he hl hu') fn hf (l, b) (block_mem hb) _ (List.mem_of_getElem? hk)
   simpa [callArgsOk] using h
-
-/-- **A declared function has at most six parameters**. -/
-theorem declsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
-      d.sig.params.length ≤ Backend.X64.argRegs.length :=
-  fun _ _ d hu hd => unitChecks_decls (unitChecks_of he hl hu) d hd
 
 /-! ## The linked program's directives -/
 

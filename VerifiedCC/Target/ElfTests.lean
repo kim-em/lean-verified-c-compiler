@@ -2102,10 +2102,10 @@ theorem pie_abs_code : True := by
   trivial
 
 def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
-def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+def alignF : Open.Iface := { extNames := [], objs := [("o", 4, 8192)], objAligns := [], vols := [] }
 /-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
 only in `objAligns` (#169's fourth review). -/
-def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
+def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192, 1)], vols := [] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
