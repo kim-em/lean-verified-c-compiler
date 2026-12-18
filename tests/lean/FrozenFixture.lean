@@ -15,7 +15,10 @@ what `lean-cc --compile-frozen` takes: the program's canonical encoding
 the program itself, so a fixture never stands for another program) and the pinned record
 (`OUT.record.json`, `Pinned.Record.render`). A test tool only: it stands in
 for a Lean package's `include_c`, whose `Embed.Included` is the same
-program and record.
+program and record. It serves the test fixtures' manifests, which have no
+`toolchain` root: it binds the roots with `Pinned.load` and no toolchain
+directory, which `include_c` supplies (the Lean sysroot) and this tool
+does not.
 -/
 
 open LeanCFrontend

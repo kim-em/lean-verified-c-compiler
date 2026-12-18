@@ -248,7 +248,9 @@ file the process runs even if its path was replaced meanwhile; else
 `IO.appPath`), by the
 host's `sha256sum` (coreutils): the executable is large (about 150 MB),
 which `Sha256.hashBytes` takes seconds for. Not trusted for soundness:
-the record names the compiler, and the check compares it with its own.
+the record names the compiler, and the check of a C source record
+compares it with its own (a frozen record's is provenance: its check
+does not hash the executable).
 lean-cc must be run directly: started through the dynamic loader, the
 process's executable is the loader (outside the threat model,
 docs/DRIVER.md). -/
@@ -567,7 +569,8 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   | .inr (m, r) => checkFrozen j m r p q doc notes
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
-  -- not otherwise checked: they change no compiled code).
+  -- not otherwise checked, as they change no compiled code, but for a
+  -- frozen record's visibility, which `checkFrozen` requires default).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false

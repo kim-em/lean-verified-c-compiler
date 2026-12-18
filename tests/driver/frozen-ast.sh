@@ -73,6 +73,9 @@ else fail "check: replay alone: $(tail -3 k0.log)"; fi
 if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then
   pass "check: --check-ast-record with --ast= the elaborated AST"
 else fail "check: --ast: $(tail -3 k1.log)"; fi
+[ "$(member a.o.vcc.json producer.executableSha256)" = "$(sha256sum < "$cc" | cut -c1-64)" ] \
+  && pass "record: a frozen record's producer.executableSha256 is the lean-cc executable's" \
+  || fail "record: frozen executable digest"
 [ "$(member a.o.vcc.json producer.input)" = frozen-ast ] && [ "$(member a.o.vcc.json intakeInputs.kind)" = pinned-record ] \
   && [ "$(member a.o.vcc.json frozen.main)" = src/m.c ] && [ "$(member a.o.vcc.json config.unitTag.root)" = src ] \
   && [ "$(member a.o.vcc.json config.unitTag.path)" = m.c ] \
@@ -215,6 +218,13 @@ cp fa.ast.json ud.ast.json; ln -f ud.ast.json ud.o
 [ "$ud" -ne 0 ] && has "names one of the inputs" < r13.log && cmp -s ud.o fa.ast.json \
   && pass "refuse: the unlinked descriptor input, with another file named as its link shows it" \
   || fail "refuse: unlinked descriptor input, '(deleted)' file: $(tail -1 r13.log)"
+# The manifest too: an output that is a hard link of it is refused.
+cp a/m.json mf.json; ln -f mf.json mf.link; rm -f mf.rec
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=mf.json --package=pkg \
+  -o mf.link -fvcc-ast-record=mf.rec -fPIE > r15.log 2>&1 && fail "refuse: -o aliasing the manifest accepted" \
+  || { has "names one of the inputs" < r15.log && cmp -s mf.json a/m.json && [ ! -e mf.rec ] \
+       && pass "refuse: an output that is a hard link of the manifest, which is kept, no record written" \
+       || fail "refuse: manifest alias: $(tail -1 r15.log)"; }
 # A regular input whose device and inode cannot be found (stat failing
 # for it alone) is refused, the input kept.
 mkdir -p fk-stat; realstat=$(command -v stat)
@@ -468,7 +478,10 @@ gate 'r["producer"]["executableSha256"]="g"*64' g17.json "version and a digest" 
 # The frozen replay's profile.
 gate 'r["config"]["profile"]["overflow"]="wrapping"' g18.json "profile is not one this lean-cc compiles under" "a frozen record with an unsupported profile"
 gate 'r["config"]["profile"]["std"]="c99"' g19.json "another edition of C than its manifest's dialect" "a frozen record whose profile's edition is not its manifest dialect's"
-# The object's note: none, two, and each field changed alone (the
+# The object's note: none, two, and each of its tag, hash, namespace,
+# root and path changed alone in the object (its PIE level is tested by
+# the record's, above, and its format word by the frozen reader's guards,
+# tests/lean/FrozenTests.lean) (the
 # record's object digest and size made the new object's).
 LC_ALL=C objcopy --dump-section .note.vcc.unit=note.bin a.o dump.o && [ -s note.bin ] || fail "check: cannot extract a.o's note"
 notecase() { # notecase OBJ JSON EXPECT LABEL
@@ -503,7 +516,7 @@ tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 # A frozen record's executable digest is provenance: another build of the
 # same sources and pins replays it.
 tamper 'r["producer"]["executableSha256"]="0"*64' t7.json
-"$cc" --check-ast-record=t7.json a.o > t7.log 2>&1 && pass "check: a frozen record from another build of lean-cc (another executable digest) replays" \
+"$cc" --check-ast-record=t7.json a.o > t7.log 2>&1 && pass "check: a frozen record whose executable digest is substituted (another well-formed digest) replays" \
   || fail "check: provenance digest: $(tail -1 t7.log)"
 tamper 'r["producer"]["executableSha256"]="not a digest"' t8.json
 "$cc" --check-ast-record=t8.json a.o > t8.log 2>&1 && fail "check: a non-digest executable accepted" \

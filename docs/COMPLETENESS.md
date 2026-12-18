@@ -52,7 +52,8 @@ Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
 with a letter or `_`, not `__vcc_…`); the driver chooses them from the
 file's stem with the hash of the resolved path appended, sanitized as
-a whole to such a label (`Driver.CUnit.sanitizeTag`, `CUnit.tagOf`:
+a whole to such a label (for a C source; a frozen unit's tag hashes its
+logical namespace, root and path instead, `Frozen.tagOf`) (`Driver.CUnit.sanitizeTag`, `CUnit.tagOf`:
 `d-x.c` gives `d_x_…`, `9x.c` gives `u_9x_…`, `__vcc.c` gives
 `u___vcc_…`; distinct within one invocation,
 `CUnit.uniqueTag`). A tag that is not is a driver error, not a branch of
@@ -88,7 +89,7 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
 * the AST record's round trip (`Frozen.roundTrip`, docs/LVCC-COMPILE.md,
   *The record*): the writers refuse to record a program whose encoding
   does not decode to it (given it in memory: `Frozen.compile` and
-  `AstRecord.toJson`), or with a type of more than 4096 nodes as a tree
+  `AstRecord.toJson`), or with a type-table entry of more than 4096 nodes as a tree
   (also `-fvcc-ast-record=` and `--compile-frozen`) (*Current behaviour*). Not a branch of
   `compileUnit`: `-c` without a record compiles a unit that passes the
   source intake and compilation otherwise.
@@ -128,7 +129,10 @@ compiles the program its `--ast=` input decodes to, whose width is
 already lost), and, before its structural comparison
 (the derived `BEq`, which can take time exponential in the size of a
 type graph with shared parts, and linear in the tree of one without), a program
-with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;
+with a type-table entry of more than 4096 nodes as a tree (the bound is
+per entry of the encoding's type table, which a function declaration's
+inline signature is not: its return and parameter types are entries, so
+it can expand to more; `Frozen.maxTypeTree`;
 three typedefs, each a pointer to a function taking 16 parameters of
 the last, reach it). Measured on #483 over a selected corpus of 132 C
 files (tests/intake accept, accept-env and accept-libc, tests/fixtures,

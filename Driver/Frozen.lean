@@ -85,7 +85,7 @@ not. A program the encoding cannot represent (an enumeration whose
 compatible type is a bit-field's, `IntKind.bits`, whose width the
 encoding drops) is refused: the record names a program by its encoding, and two programs
 with one encoding would have one identity (`AstRecord.identity`). A
-program with a type of more than `maxTypeTree` nodes as a tree is refused
+program with an entry of its encoding's type table of more than `maxTypeTree` nodes as a tree is refused
 too, before the comparison, which can take time exponential in the size of the shared type
 graph (a type with no shared parts takes time linear in its tree). -/
 def roundTrip (what : String) (p : Ast.Program) : Except String String := do
@@ -93,7 +93,7 @@ def roundTrip (what : String) (p : Ast.Program) : Except String String := do
   let j ← (Json.parse doc).mapError (s!"{what}: its encoding does not parse: {·}")
   let sizes ← (typeTreeSizes j).mapError (s!"{what}: {·}")
   if sizes.any (· > maxTypeTree) then
-    throw s!"{what} has a type of more than {maxTypeTree} nodes as a tree (a chain of typedefs of function types, say), which the comparison of the program with its encoding read back cannot afford; it is not recorded"
+    throw s!"{what} has a type (an entry of its encoding's type table) of more than {maxTypeTree} nodes as a tree (a chain of typedefs of function types, say), which the comparison of the program with its encoding read back cannot afford; it is not recorded"
   let q ← (Ast.JsonCodec.decodeString doc).mapError fun e => s!"{what}: its encoding does not decode: {e.msg}"
   unless q == p do
     throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it (an enumeration whose compatible type is a bit-field's, say), so a record of it would not name it exactly; it is not recorded"
