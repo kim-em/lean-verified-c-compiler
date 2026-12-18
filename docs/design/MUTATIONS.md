@@ -6516,7 +6516,8 @@ obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
-mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
+mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
+in `VerifiedCC/Proof/CallSpec/EnvClosed.lean`, a proof there) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
@@ -6565,10 +6566,12 @@ judges it: with an outcome of the whole operation list, the definition
 an uncovered target in that outcome; with a violation, an uncovered
 target in the memory before the operations.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
-mutated in #496, with the proofs that the semantics keeps the baseline
-invariant and a user-invariant test of `KeepsInv.yield`
-(`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. `cs-minv-bounded` mutates `MInv` itself, its
+mutated with the proofs that the semantics keeps the baseline invariant
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
+callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
+fixtures (below).
+`cs-minv-bounded` mutates `MInv` itself, its
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
 `died_not_minv` and `cons_not_minv`; `cs-minv-bounded-live` and
@@ -6618,7 +6621,7 @@ its own fixture and mutant in #519.
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
-| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (`h_keeps_of`, the kill site, excludes it by the depth guard; `h_keeps_flag`'s second call of `h` is that scenario); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |
@@ -6653,3 +6656,92 @@ its own fixture and mutant in #519.
 | `cs-minv-bounded-next` | C/MInv | MInv: only the slot next need be empty, so a block above next, whose identifier a later allocation would reuse, is allowed | C/SemTestsMInv `gap_not_minv` | not measured |
 | `cs-minv-cons-nocon` | C/MInv | MInv: the placement need not agree with the recorded comparisons | C/SemTestsMInv `con_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
+
+The proofs that the semantics keeps `Mem.EnvClosed`
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add five mutants: three
+name general proofs there, and `cs-keepsinv-yield` and `cs-startup-nook`
+name the fixtures `y_breaks_priv` and `startup_needs_ok` (`int x; int *p
+= &x + 2;`, whose startup establishes `False` only through the startup
+checks) of `SemTestsCallSpec`, which does not import the proofs,
+so a mutant that breaks a proof still reaches it. All the identifiers
+of both tables were run together (`python3 scripts/mutation_check.py
+-j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
+each killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-yields-asm` | C/CallSpec | Yields: an asm event with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) is classified as yielding | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
+| `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
+| `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+| `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
+
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): a yield of a later invocation does not count;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
