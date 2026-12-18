@@ -69,10 +69,10 @@ theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := r
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
   unfold commit; split
   · rename_i i
-    by_cases hc : m.ambChoice i = none
-    · have : (m.withExt d).ambChoice i = none := hc
+    by_cases hc : m.choiceOf i = none
+    · have : (m.withExt d).choiceOf i = none := hc
       simp only [hc, this, ↓reduceIte]; rfl
-    · have : (m.withExt d).ambChoice i ≠ none := hc
+    · have : (m.withExt d).choiceOf i ≠ none := hc
       simp only [hc, this, ↓reduceIte]
   · rfl
 

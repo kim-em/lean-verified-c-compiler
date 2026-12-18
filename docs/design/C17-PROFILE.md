@@ -1255,18 +1255,20 @@ folded program never reaches the slice).
 short of refusing common programs keeps out, each waiting for a ruling
 or its agreed fix;
 docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
-*The profile and its costs*' less-defined table): among them a
-`__builtin_memcpy` through a pointer read from an object or returned by
-a call, aimed past a member of a
-structure or union holding a pointer, where the gap is a later
-relational comparison of reloaded pointers that are distinct, unresolved
-ambiguous pointers sharing a candidate under which it is defined (the
-direct forms are
-`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
-relational comparisons of distinct unresolved ambiguous pointers that
-share a candidate under which the comparison is defined, which
-the byte, member and union views through converted pointers can reach
-(#440).
+*The profile and its costs*' less-defined table): among them
+`__builtin_expect`'s erased sequencing (#358).
+
+**Resolved by #440 PR 2**: relational comparisons of distinct unresolved
+ambiguous pointers that share a candidate still live after `Mem.norm` at the comparison (docs/C-SEMANTICS.md restriction 3), which a `__builtin_memcpy`
+aimed past a member through a reloaded pointer and the byte, member and
+union views through converted pointers could reach, are defined as TS
+6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
+`ambUpLow`, `ambLowUp`); member accesses to a union with at least two members that contains a pointer at any depth and
+guarded copies to or from pointer-bearing objects stay refused by
+`slice.ptr-bytes` (docs/C-SEMANTICS.md, *The decision-72 refusals*), and
+integer-to-pointer conversions (`(int *)n`) by `slice.conv`, retained
+intake restrictions, until #440 PR 3 (`slice.pun` and the other
+`slice.conv` refusals stay).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
