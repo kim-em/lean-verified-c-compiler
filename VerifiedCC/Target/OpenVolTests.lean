@@ -694,18 +694,25 @@ def xchgMemI : Instr := .regular .W64 .W64 (.xchg (.mem
 /-- `xchg rdi, rax`, a register `xchg`. -/
 def xchgRegI : Instr := .regular .W64 .W64 (.xchg (.reg (.low .rdi .W64)) (.low .rax .W64)) false
 
+/-- `xchg [rip + msg], al`, a one-byte memory `xchg` of read-only data
+(`msg`, in `.rodata`). -/
+def xchgRoI : Instr := .regular .W64 .W8 (.xchg (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "msg") .after_current_instruction, seg := none })
+    (.low .rax .W8)) false
+
 /-- A unit whose code is a memory `xchg` at `0x400f00`, a register `xchg`
-at `0x400f07` and the load `mov rax, [rip + counter]` at `0x400f0a`
-(`LinkTests.loadI`), linked with `LinkTests.libc`. -/
+at `0x400f07`, the load `mov rax, [rip + counter]` at `0x400f0a`
+(`LinkTests.loadI`), a `ret` and the `xchg` of read-only data at
+`0x400f12`, linked with `LinkTests.libc`. -/
 def xchgText : Link.Piece where
   foreign := false
   kind := .text
   base := 0x400f00
   dirs := [⟨.label "main", 0⟩, ⟨.instr xchgMemI, 7⟩, ⟨.instr xchgRegI, 3⟩, ⟨.instr LinkTests.loadI, 7⟩,
-    ⟨.instr LinkTests.retI, 1⟩]
+    ⟨.instr LinkTests.retI, 1⟩, ⟨.instr xchgRoI, 7⟩]
 
 def xchgUnitA : Link.Component :=
-  { LinkTests.unitA with pieces := xchgText :: LinkTests.unitA.pieces.tail, defs := { name := "main", size := 18 } :: LinkTests.unitA.defs.tail }
+  { LinkTests.unitA with pieces := xchgText :: LinkTests.unitA.pieces.tail, defs := { name := "main", size := 25 } :: LinkTests.unitA.defs.tail }
 
 def xchgLink : Except (List Link.LinkError) Link.Linked := Link.link [xchgUnitA, LinkTests.libc] LinkTests.envRetL
 
@@ -771,5 +778,239 @@ theorem hwFault_keeps_read (I : Image) (s : MachineState) (ctl : List Ctl) (h : 
     Step I (.run s ctl h) (some (.mem (xchgAt I.base s.pc) [.read 16 2 (some [3, 4])])) (.failHw s f) := by
   have hs := Step.hwFault ho hni hf hout hg hne (h := h)
   simpa [memLabel, lift_read_bytes _ none h0 h1] using hs
+
+/-! ### The linked `xchg`, run -/
+
+/-- The link of `xchgUnitA`: the directives at the two memory `xchg`s,
+the addresses of `counter` and `msg`, the hulls of the code and the
+read-only data, and the table. -/
+theorem xchg_run_facts :
+    (match xchgLink with
+      | .ok L => decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x400f12)).map (·.directive) = [.instr xchgRoI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x400f12)).map (·.size) == [7] &&
+          L.addr "counter" == some (Int64.ofNat 0x403000) &&
+          L.addr "msg" == some (Int64.ofNat 0x402000) &&
+          L.hull .text == (0x400f00, 0x401020) &&
+          L.hull .rodata == (0x402000, 0x402003) && (L.ofKind .rodata).isEmpty == false &&
+          L.relro == []
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem xchg_run_at (L : Link.Linked) (hL : xchgLink = .ok L) :
+    L.exe.directivesAtAddress (Int64.ofNat 0x400f00) = [⟨.label "main", 0⟩, ⟨.instr xchgMemI, 7⟩] ∧
+      L.exe.directivesAtAddress (Int64.ofNat 0x400f12) = [⟨.instr xchgRoI, 7⟩] ∧
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧
+      L.exe.labels.label? "msg" = some (Int64.ofNat 0x402000) ∧ L.hull .text = (0x400f00, 0x401020) ∧
+      L.hull .rodata = (0x402000, 0x402003) ∧ L.ofKind .rodata ≠ [] ∧ L.relro = [] := by
+  have h := xchg_run_facts
+  have h0 := xchg_link_dirs
+  rw [hL] at h h0
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h h0
+  obtain ⟨⟨⟨⟨⟨⟨⟨hd, hn⟩, ha⟩, hm⟩, hh⟩, hr⟩, hk⟩, hre⟩ := h
+  obtain ⟨⟨⟨⟨⟨h1, n1⟩, -⟩, -⟩, -⟩, -⟩ := h0
+  refine ⟨?_, ?_, (L.addr_eq _).trans ha, (L.addr_eq _).trans hm, hh, hr, (fun h => by rw [h] at hk; cases hk), hre⟩
+  · rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), h1, n1]; rfl
+  · rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), hd, hn]; rfl
+
+/-- The address each memory `xchg` names: `rip + (l - .)`, with `rip`
+after the instruction, is `l`'s. -/
+theorem xchg_addr :
+    BitVec.zeroExtend 64 (BitVec.ofInt Width.W64.bits
+        ((Int64.ofNat 0x400f00 + Int64.ofNat 0 + Int64.ofNat 7).toInt + 0 +
+          (Int64.ofNat 0x403000 - (Int64.ofNat 0x400f00 + Int64.ofNat 0 + Int64.ofNat 7)).toInt)) =
+      BitVec.ofNat 64 0x403000 ∧
+    BitVec.zeroExtend 64 (BitVec.ofInt Width.W64.bits
+        ((Int64.ofNat 0x400f12 + Int64.ofNat 7).toInt + 0 +
+          (Int64.ofNat 0x402000 - (Int64.ofNat 0x400f12 + Int64.ofNat 7)).toInt)) =
+      BitVec.ofNat 64 0x402000 := by
+  decide
+
+/-- The accesses of the linked memory `xchg` of `counter`, zero before
+the step, with `rax` `0x1122334455667788`: the read of its eight bytes,
+then the write of `rax`'s. -/
+def xchgAccs : List Access :=
+  [.read 0x403000 8 (some (List.replicate 8 0)),
+    .write 0x403000 8 (some [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11])]
+
+/-- **Kraken runs the linked memory `xchg`** (Codex's second review of
+PR #558): `xchg [rip + counter], rax` at `0x400f00` of `xchgLink`, with
+`rax` `0x1122334455667788` and `counter`'s eight bytes mapped, writable
+and zero. The open process steps by `Step.exec`, labelled with the
+instruction's `xchg` tag and its read and write (`xchgAccs`). -/
+theorem linked_xchg_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : xchgLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x400f00)
+    (hoc : OurCode (image L st F) s.pc) (hni : ¬ InnerRet ctl s.pc)
+    (hrax : s.data.regs.get (Reg.low Reg64.rax Width.W64) = 0x1122334455667788#64)
+    (hm0 : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte s.data.dmem a = some 0) :
+    ∃ s', Step (image L st F) (.run s ctl h) (some (.mem (xchgAt (image L st F).base s.pc) xchgAccs)) (.run s' ctl h) := by
+  obtain ⟨hat, -, hl, -, hh, hr, -, hre⟩ := xchg_run_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x400f00 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hf : X64.Fetch (image L st F).base s.pc := by
+    rw [hpc]
+    refine ⟨⟨⟨.instr xchgMemI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+    · rw [he, hat]; simp
+    · exact ⟨xchgMemI, rfl⟩
+    · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · cases hi
+      · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · intro _ _ _ _; rfl
+      · exact absurd rfl (hn xchgMemI)
+    · rw [he, hat] at hd
+      rw [hcode.1, hcode.2]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl <;> decide
+  have hrb : Proof.Emit.readBytes (byte s.data.dmem) 0x403000 8 = some (List.replicate 8 0) := by
+    unfold Proof.Emit.readBytes
+    simp (disch := decide) only [List.range, List.range.loop, List.mapM_cons, List.mapM_nil, hm0]
+    rfl
+  have hm : X64.SpanMapped s.data.dmem (sp 0x403000 0x403008) := fun a h1 h2 => by rw [hm0 a h1 h2]; rfl
+  have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
+    refine ⟨hm, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
+    simp only [image, Link.Linked.toImage, hh, hr, hre, List.append_nil] at hr'
+    split at hr'
+    · cases hr'
+    · simp only [List.mem_singleton] at hr'
+      subst hr'
+      simp [sp] at h1 h2 hr1 hr2
+      omega
+  have ho : ∃ s', OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.next s') [.read (sp 0x403000 0x403008), .write (sp 0x403000 0x403008)] ∧
+      s'.data.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 (0x1122334455667788#64).toInt := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, xchgMemI]
+    refine ⟨?s, OutA.execOk ?hx ?hk, ?hd⟩
+    case hx =>
+      show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    case hk =>
+      simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.set,
+        MachineData.store, MachineData.linear, AddrExpr.interp, ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+      rw [xchg_addr.1, require_access_eq' _ _ _ (by decide)]
+      refine .readOk hm ?_
+      simp only [show Width.W64.bytes = 8 from rfl, Proof.Emit.loadInt_some hrb]
+      rw [require_access_eq' _ _ _ (by decide)]
+      refine .writeOk hw ?_
+      simp only [hrax]
+      exact .done _
+    case hd => rfl
+  obtain ⟨s', ho, hd⟩ := ho
+  have hbytes : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte s'.data.dmem a =
+      (Proof.Emit.bytesOf 0x1122334455667788#64)[a - 0x403000]? := by
+    intro a h1 h2
+    rw [hd, Proof.Emit.byte_storeInt8 _ 0x403000 _ (by decide) a, ite_eq_left_of_eq_true _ _ (eq_true ⟨h1, h2⟩)]
+  have hlift : liftAccesses s.data.dmem (some s'.data.dmem)
+      [.read (sp 0x403000 0x403008), .write (sp 0x403000 0x403008)] = xchgAccs := by
+    simp (disch := decide) [liftAccesses, Abi.liftFrom, Abi.liftAccess, Abi.accByte, Abi.writesAt, sp,
+      DataAccess.span, List.range, List.range.loop, hbytes, hm0, xchgAccs]
+    decide
+  exact ⟨s', hlift ▸ Step.exec hoc hni hf ho⟩
+
+/-- A context with `counter`'s eight bytes volatile. -/
+def counterVol : Abi.Ctx := { addr := fun _ => none, volRanges := [(0x403000, 0x403008)] }
+
+/-- **The linked `xchg`'s label matches one volatile write** (Codex's
+second review of PR #558): the label of `linked_xchg_step`, with the
+memory `xchg`'s tag, is the volatile write of `rax`'s value to `counter`;
+the same read and write with the tag of another instruction are not. -/
+theorem linked_xchg_matches (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : xchgLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x400f00)
+    (hoc : OurCode (image L st F) s.pc) (hni : ¬ InnerRet ctl s.pc)
+    (hrax : s.data.regs.get (Reg.low Reg64.rax Width.W64) = 0x1122334455667788#64)
+    (hm0 : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte s.data.dmem a = some 0) :
+    (∃ s', Step (image L st F) (.run s ctl h) (some (.mem (xchgAt (image L st F).base s.pc) xchgAccs)) (.run s' ctl h)) ∧
+      Abi.EvMatch counterVol (.mem (xchgAt (image L st F).base s.pc) xchgAccs)
+        [.vol true 0x403000 (.mk 64 0x1122334455667788)] ∧
+      ¬ Abi.EvMatch counterVol (.mem false xchgAccs) [.vol true 0x403000 (.mk 64 0x1122334455667788)] := by
+  refine ⟨linked_xchg_step L st F hL s ctl h hpc hoc hni hrax hm0, ?_, ?_⟩
+  · have ht := (xchg_tags L hL st).1
+    have hb : (image L st F).base = L.toImage st := rfl
+    rw [hb, hpc, ht]
+    exact .mem (.xchg rfl .nil rfl rfl (by decide))
+  · intro hm
+    cases hm with
+    | one h => exact (h : False).elim
+    | mem h =>
+      cases h with
+      | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+      | xchg hx => cases hx
+
+/-- **The linked `xchg` of read-only data faults after its read**
+(Codex's second review of PR #558): `xchg [rip + msg], al` at
+`0x400f12` of `xchgLink`, with `msg`'s first byte `b` mapped. The read
+is granted and the write refused (`msg` is in `.rodata`), so the open
+process steps to `failHw` with the refused write, labelled by the read
+alone, with the byte before the step. -/
+theorem linked_xchg_ro_fault (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : xchgLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x400f12)
+    (hoc : OurCode (image L st F) s.pc) (hni : ¬ InnerRet ctl s.pc) {b : BitVec 8}
+    (hb : byte s.data.dmem 0x402000 = some b) :
+    Step (image L st F) (.run s ctl h) (some (.mem (xchgAt (image L st F).base s.pc) [.read 0x402000 1 (some [b])]))
+      (.failHw s (.noWrite (sp 0x402000 0x402001))) := by
+  obtain ⟨-, hat, -, hl, hh, hr, hk, hre⟩ := xchg_run_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x400f00 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hf : X64.Fetch (image L st F).base s.pc := by
+    rw [hpc]
+    refine ⟨⟨⟨.instr xchgRoI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+    · rw [he, hat]; simp
+    · exact ⟨xchgRoI, rfl⟩
+    · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      subst hd
+      decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      subst hd
+      exact absurd rfl (hn xchgRoI)
+    · rw [he, hat] at hd
+      rw [hcode.1, hcode.2]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      subst hd; decide
+  have hm : X64.SpanMapped s.data.dmem (sp 0x402000 0x402001) := fun a h1 h2 => by
+    have : a = 0x402000 := by simp [sp] at h1 h2; omega
+    subst this; rw [hb]; rfl
+  have hro : ¬ ((image L st F).base.perms s.data.dmem).write (sp 0x402000 0x402001) := by
+    rintro ⟨-, hw⟩
+    refine hw 0x402000 (by simp [sp]) (by simp [sp]) ⟨(0x402000, 0x402003), ?_, by decide, by decide⟩
+    simp [image, Link.Linked.toImage, hh, hr, hre, hk]
+  have ho : OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.fault (.noWrite (sp 0x402000 0x402001))) [.read (sp 0x402000 0x402001)] := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, xchgRoI]
+    refine OutA.execOk ?_ ?_
+    · show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    simp only [Operation.interp, RegOrMem.interp, MachineData.load, MachineData.set,
+      MachineData.store, MachineData.linear, AddrExpr.interp, ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+    rw [xchg_addr.2, require_access_eq' _ _ _ (by decide)]
+    refine .readOk hm ?_
+    have hl1 : Mem.loadInt s.data.dmem (BitVec.ofNat 64 0x402000) Width.W8.bytes = some (Int.ofBytes ([b].map UInt8.ofBitVec)) :=
+      Proof.Emit.loadInt_some (by simp [Proof.Emit.readBytes, List.range, List.range.loop, hb])
+    simp only [hl1]
+    rw [require_access_eq' _ _ _ (by decide)]
+    exact .writeBad hro
+  have hng : ¬ X64.GuardFault (image L st F).base s.data.dmem (.noWrite (sp 0x402000 0x402001)) := by
+    rintro ⟨⟨a, h1, h2, h3, -⟩, -⟩
+    have : a = 0x402000 := by simp [sp] at h1 h2; omega
+    subst this; rw [hb] at h3; cases h3
+  have hs := Step.hwFault hoc hni hf ho (fun hg => hng hg.1) (by simp) (h := h)
+  simpa [memLabel, liftAccesses, Abi.liftFrom, Abi.liftAccess, Abi.accByte, Abi.writesAt, sp, DataAccess.span,
+    List.range, List.range.loop, hb] using hs
 
 end VerifiedCC.Target.OpenVolTests

@@ -938,6 +938,22 @@ def nowhereL : Linked :=
   { fixtureL with pieces := fixtureL.pieces.map fun p =>
       if !p.foreign && p.kind == .text then { p with dirs := p.dirs ++ [⟨.instr callNowhere, 5⟩] } else p }
 
+/-- The fixture's program with a data word holding the address of
+`nowhere`, which nothing defines, appended to our `.data` piece. -/
+def wordNowhereL : Linked :=
+  { fixtureL with pieces := fixtureL.pieces.map fun p =>
+      if !p.foreign && p.kind == .data then { p with dirs := p.dirs ++ [⟨.word 8 (.label "nowhere"), 8⟩] } else p }
+
+/-- A data word's label is a mention (Codex's second review of PR #558):
+with no address it is refused and named (`declsFit` (e)), by the map's
+addresses too. -/
+theorem declsFit_word_checked : True := by
+  run_tac expectEq (wordNowhereL.pieces.length) fixtureL.pieces.length
+  run_tac expectEq (Open.declsFit wordNowhereL helperIface) false
+  run_tac expectEq (ifaceProblems wordNowhereL helperIface) [.declsFit [] [] ["nowhere"]]
+  run_tac expectEq (ifaceProblems wordNowhereL helperIface (addrOfMap (labelMap wordNowhereL))) [.declsFit [] [] ["nowhere"]]
+  trivial
+
 /-- A declared foreign function defined in foreign `.text` with a
 function symbol that labels it passes; one whose symbol is not a function
 (`objL`), or whose address is inside a foreign `.text` piece that does not
