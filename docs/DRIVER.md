@@ -1693,7 +1693,7 @@ its AST record, given with `--ast-record=REC`, never from source; with
 `--certificate=CERT` every unit note the image carries must be a frozen
 one (an object without a note is foreign code, *Foreign code*), in the image once
 (without it, two copies of one object are judged by the copy and
-placement checks above), compared with the
+placement checks above); the kept ones are compared with the
 certificate's programs and profiles in the image's order
 (docs/LVCC-COMPILE.md, *Checking an image of frozen units*).
 

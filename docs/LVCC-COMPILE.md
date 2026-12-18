@@ -774,12 +774,16 @@ user.
    the discarded record (within a checked image the tag identifies it,
    two distinct records with one tag being refused), but do not identify
    the consumer's object: two compiles from one path and directory whose
-   options change nothing in the assembly share them all, so the consumer compares its object's
+   options change nothing in the assembly share them all, so in the
+   object-record workflow the consumer compares its object's
    `.note.vcc.unit` descriptor with the image's records (which names the
    note; item 2 ties the proof to the saved AST record, not to the AST
    the image check's replay builds, so the consumer establishes that the
    replayed AST and options are its theorem inputs, or `LinkedFrom` for
-   its original inputs directly); with `--c-unit`, every piece of
+   its original inputs directly), while in the certificate workflow,
+   with no object, the check ties the kept replays to the certificate
+   and the consumer's handoff ties the certificate to the proof (item 2),
+   so what remains is the reconstructed link model, below; with `--c-unit`, every piece of
    each given unit must be placed in the image, and nothing is listed;
    docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
@@ -787,8 +791,8 @@ user.
    shows its own agree; with source records and explicit units the image
    check does not read the JSON AST records (a frozen unit's it reads,
    given with `--ast-record=`, and with `--certificate=` it establishes
-   the replayed programs' identity with the proof's itself: *Checking an
-   image of frozen units*). It is a premise for a link outside that
+   the kept replays' identity with the certificate's programs, which the
+   handoff ties to the proof's: *Checking an image of frozen units*). It is a premise for a link outside that
    check, including a Lake link outside its checked configurations
    (*What they do not give*, below; docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).

@@ -2917,9 +2917,10 @@ kinds of the inputs; PR 21's ninth and tenth reviews).
 `lean-cc --check-image=FILE --c-unit=FILE.c...` checks an image against
 given sources, and `lean-cc --check-image=FILE` alone against its records
 (tests/run.sh does, for the fixtures linked by `ld`). Its frozen units
-are replayed from their AST records (`--ast-record=`), and with
-`--certificate=` compared, in the image's order, with a certificate's
-programs and profiles (`Driver.ImageCert`; docs/LVCC-COMPILE.md,
+are replayed from their AST records (`--ast-record=`), every visible
+frozen note's, and with `--certificate=` the kept ones (a unit the link
+discarded whole is not) compared, in the image's order, with a
+certificate's programs and profiles (`Driver.ImageCert`; docs/LVCC-COMPILE.md,
 *Checking an image of frozen units*): an executed check, trusted as the
 run of every image check is, whose reader and comparison are trusted
 tooling, not kernel facts (docs/design/IMAGE-CHECK.md section 6, *Trust
