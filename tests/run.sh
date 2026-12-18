@@ -4402,14 +4402,15 @@ EOF
       ra=$(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$lk/now.seg")
       rlo=$(( ${ra% *} & ~0xfff )); rhi=$(( (${ra% *} + ${ra#* }) & ~0xfff ))
       if [ "$rlo" -lt "$rhi" ]; then
-        sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' "$lk/now.sec" > "$lk/now.secidx"
+        local scan=0
+        sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' "$lk/now.sec" > "$lk/now.secidx" || scan=1
         awk -v lo="$rlo" -v hi="$rhi" '
           function hx(s,  n, i) { sub(/^0x/, "", s); n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
           FNR == NR { sec[$1] = $2; next }
           $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && sec[$7] == ".data.rel.ro" && $8 != "__dso_handle" {
             v = hx($2); z = ($3 ~ /^0x/) ? hx($3) : $3 + 0
-            if (z > 0 && v < hi && v + z > lo) print $8 }' "$lk/now.secidx" "$lk/now.sym" > "$lk/now.relobjs"
-        if grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
+            if (z > 0 && v < hi && v + z > lo) print $8 }' "$lk/now.secidx" "$lk/now.sym" > "$lk/now.relobjs" || scan=1
+        if [ "$scan" = 0 ] && grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
       fi
     fi
     if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \

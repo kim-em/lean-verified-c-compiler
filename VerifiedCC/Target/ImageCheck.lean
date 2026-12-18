@@ -1286,7 +1286,11 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- objects may. What must not happen is a write our code may make,
     -- by the source semantics, to a protected byte: one needs a pointer
     -- with provenance for a writable block whose in-bounds bytes include
-    -- it, however the pointer was obtained. No such block exists. Our
+    -- it, however the pointer was obtained. No such block has its bytes
+    -- there at the addresses the image gives its blocks (a source
+    -- placement the image cannot have, as when an internal block's
+    -- address is revealed elsewhere than its link address, is outside the
+    -- guarantee: docs/C-SEMANTICS.md, *Restrictions*, 9). Our
     -- objects are in our pieces, which the range may not meet (above);
     -- automatic storage is on the stack, apart from the image. A block of
     -- a declaration a unit keeps (`C.unitSyms`; under any name the

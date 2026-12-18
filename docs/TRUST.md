@@ -1843,7 +1843,11 @@ executables*) passes the linked-image check when the reader
     semantics, to a protected byte: one needs a pointer with provenance
     for a writable block whose in-bounds bytes include it, however the
     pointer was obtained (from foreign memory, from the environment, or
-    rebuilt by our code). No such block exists. Our objects are in our
+    rebuilt by our code). No such block has its bytes there at the
+    addresses the image gives its blocks (a source placement the image
+    cannot have, as when an internal block's address is revealed
+    elsewhere than its link address, is outside the guarantee:
+    docs/C-SEMANTICS.md, *Restrictions*, 9). Our objects are in our
     pieces, which the range may not meet (above); automatic storage is
     on the stack, apart from the image. A block of a declaration a unit
     keeps (`C.unitSyms`: an unused declaration contributes none; a unit

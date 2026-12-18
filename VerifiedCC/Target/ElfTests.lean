@@ -2253,6 +2253,29 @@ def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
         { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.loadI, 7⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.word 4 w, 4⟩] }
       else p }
 
+/-- `farL n base` with a second name `far_alias` for `far` (a global
+alias, same address), our `.data` word naming `far_alias` when
+`mention`: aliases are told apart by name (#550's eighth review). -/
+def farLAlias (n base : Nat) (mention : Bool) : Link.Linked :=
+  let L := farL n base
+  { L with
+    symbols := L.symbols ++ [{ name := "far_alias", func := false, size := n }]
+    pieces := L.pieces.map fun p =>
+      if p.foreign && p.base == base then Link.opaquePiece .data base (max n 8) [("far", 0), ("far_alias", 0)]
+      else if mention && p.kind == .data && !p.foreign then
+        { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far_alias"), 8⟩] }
+      else p }
+
+/-- `farL 8 0x405000` with our `.data` moved to `0x404ff8` holding the
+`sz`-byte word `far - .` (8, which fits), its sole mention of `far`
+(#550's eighth review). -/
+def farLNarrow (sz : Nat) : Link.Linked :=
+  { farL 8 0x405000 with
+    pieces := (farL 8 0x405000).pieces.map fun p =>
+      if p.kind == .data && !p.foreign then
+        { p with base := 0x404ff8, dirs := [⟨.word sz (.sub (.label "far") .before_current_instruction), sz⟩] }
+      else p }
+
 /-- The RIP-relative operand naming `far`. -/
 def farRip : AddrExpr :=
   { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }
@@ -2344,9 +2367,20 @@ theorem relro_foreign_objects : True := by
   -- An SSE load (`addsd far(%rip), %xmm0`), a symbolic immediate
   -- (`movq $far, %rax`), and 1- and 2-byte PC-relative words.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem farRip))) 8)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "far"))) false) 10)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 1 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 2 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "far"))) false) 7)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 1)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 2)) [.relro 0x405000 0x406000]
+  -- `far` as the first operand of a binary instruction (`cmpq $1,
+  -- far(%rip)`), and as the right operand of a label difference
+  -- (`.long counter - far`).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.cmp (.mem farRip) (.imm (.int64 1))) false) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.label "counter") (.label "far")))) [.relro 0x405000 0x406000]
+  -- An object enclosing the whole range, and one straddling its end.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 0x1010 0x404ff8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 2 0x405fff)) [.relro 0x405000 0x406000]
+  -- Aliases: the one our units mention is refused; unmentioned, both pass.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 true)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 false)) []
   -- A function of size 0 our code calls is no object.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
   -- By its extent, not its start: one straddling the range's start is
