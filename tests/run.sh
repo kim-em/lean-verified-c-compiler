@@ -2361,7 +2361,9 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
 pa_at() { PA_P="$1: error: " PA_C="[$2]" awk 'index($0, ENVIRON["PA_P"]) == 1 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { f = 1 } END { exit !f }' "$out/s1.err"; }
 # pa_codes lists the codes of all error lines in order; pa_kinds the kind
 # (written attribute or preprocessor query) of each placement refusal.
-pa_codes() { grep -F 'error: ' "$out/s1.err" | grep -oE '\[[a-z.-]+\]$' | tr '\n' ' '; }
+pa_codes() { awk 'index($0, "error: ") > 0 { if (match($0, /\[[^][]+\]$/)) printf "%s ", substr($0, RSTART); else printf "[uncoded] " }' "$out/s1.err"; }
+# pa_verdict: the driver's closing verdict for file $1.
+pa_verdict() { PA_F="lean-cc: $1: " awk 'index($0, ENVIRON["PA_F"]) == 1 { v = substr($0, length(ENVIRON["PA_F"]) + 1) } END { print v }' "$out/s1.err"; }
 pa_kinds() { grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | sed -E 's/.*error: the (attribute|preprocessor query) .*/\1/' | tr '\n' ',' ; }
 pa_n() { PA_T="$2" PA_C="[$1]" awk 'index($0, "error: ") > 0 && index($0, ENVIRON["PA_T"]) > 0 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { n++ } END { print n + 0 }' "$out/s1.err"; }
 printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
@@ -2448,16 +2450,17 @@ else [ "$(pa_n slice.placement-attribute "the attribute 'common'")" -ge 1 ] && !
   && pass "intake: common after a pointer's '*' is refused under -w, with no frontend warning shown" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
 printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ... 1: return 1; default: return x; } }\nint main(void) { return pick(0) - 1; }\n' > "$out/pa-first.c"
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
-else [ "$(pa_codes)" = "[slice.case-range] " ] \
+else [ "$(pa_codes)" = "[slice.case-range] " ] && [ "$(pa_verdict "$out/pa-first.c")" = "outside the slice (1 reason above)" ] \
   && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
 # The TLS fixture's two refusals, both reported.
 if "$cc" -fsyntax-only "$root/tests/intake/reject/placement-ptr-tls-model.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-tls-model.c must be refused"
-else [ "$(pa_n slice.placement-attribute "the attribute 'tls_model'")" = 1 ] && [ "$(pa_n slice.global "")" -ge 1 ] \
+else [ "$(pa_n slice.placement-attribute "the attribute 'tls_model'")" = 1 ] && [ "$(pa_n slice.global "the global 'x' is thread-local")" = 1 ] \
+  && case "$(pa_codes)" in "[slice.global] [slice.placement-attribute] "|"[slice.placement-attribute] [slice.global] ") true;; *) false;; esac \
   && pass "intake: placement-ptr-tls-model.c reports both the pointer attribute and the thread-local object" || fail "intake: placement-ptr-tls-model.c: $(head -3 "$out/s1.err")"; fi
-printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
+printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\n__attribute__((destructor)) static void fini(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
 if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
-else [ "$(pa_codes)" = "[unsupported.attribute] " ] \
-  && pass "intake: a frontend error (an unsupported constructor) is the only refusal reason, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
+else [ "$(pa_codes)" = "[unsupported.attribute] [unsupported.attribute] " ] && [ "$(pa_verdict "$out/pa-ctor.c")" = "rejected by lean-c-frontend" ] \
+  && pass "intake: the frontend's two errors (an unsupported constructor and destructor) are the only refusal reasons, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
 # Attribute feature queries on the refused attributes are refused (a
 # guard could otherwise select, under the built-in preprocessor, a branch
 # GCC does not), each with the query named; a plain __has_attribute the
@@ -2466,7 +2469,7 @@ else [ "$(pa_codes)" = "[unsupported.attribute] " ] \
 # refused name, 'aligned' and a function hint after '*'.
 pa_q() { # file, std, expected query text
   if "$cc" -std="$2" -fsyntax-only "$out/$1.c" 2>"$out/s1.err"; then fail "intake: $1.c (the query $3) must be refused"
-  else [ "$(pa_n slice.placement-attribute "the preprocessor query $3 is outside the slice")" = 1 ] \
+  else [ "$(pa_n slice.placement-attribute "the preprocessor query $3 is outside the slice")" = 1 ] && [ "$(pa_codes)" = "[slice.placement-attribute] " ] \
     && pass "intake: $1.c, the query $3, is refused" || fail "intake: $1.c: $(head -3 "$out/s1.err")"; fi
 }
 printf '#if __has_attribute(noinit)\n__attribute__((noinit))\n#endif\nint x;\nint main(void) { return x; }\n' > "$out/pa-q1.c"
@@ -2533,6 +2536,12 @@ elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(__noinit__) is outside")" = 1 ] \
   && [ "$(pa_n slice.placement-attribute "")" = 2 ]; then pass "intake: noinit and __noinit__ queries are each refused once"
 else fail "intake: pa-qsp.c: $(head -3 "$out/s1.err")"; fi
+# A guard on GCC's version, which the built-in preprocessor (GNU C 4.2.1)
+# skips: the written retain and the query behind it are not seen, and the
+# unit is accepted (the documented boundary).
+printf '#if __GNUC__ >= 11\nint x __attribute__((retain));\n#if __has_attribute(noinit)\n#endif\n#else\nint x;\n#endif\nint main(void) { return x; }\n' > "$out/pa-gv.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-gv.c" 2>"$out/s1.err"; then pass "intake: retain and a query behind a GCC-version guard the frontend skips are not seen"
+else fail "intake: pa-gv.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # The seven plain __has_attribute exceptions, together, are accepted.
 printf '#if __has_attribute(section) && __has_attribute(used) && __has_attribute(weak) && __has_attribute(alias) && __has_attribute(visibility) && __has_attribute(tls_model) && __has_attribute(gnu_inline)\n#else\n#error the frontend answers 1\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qx.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qx.c" 2>"$out/s1.err"; then pass "intake: the seven plain __has_attribute exceptions are accepted"

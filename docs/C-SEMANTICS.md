@@ -11210,7 +11210,12 @@ no definition, C17 6.9p5), in the code that accesses a thread-local
 object (`tls_model`, under `-fPIC`; such an object is refused anyway,
 `[slice.global]`), or in which branch of the unit is compiled (a feature
 query). `lean-cc` refuses, as
-`[slice.placement-attribute]` (`Driver/PlacementAttr.lean`):
+`[slice.placement-attribute]` (`Driver/PlacementAttr.lean`), the
+following; the two written-attribute cases are looked for in every
+`__attribute__((...))` group and C23 `[[gnu::...]]` one of the
+preprocessed unit, system headers included, except inside the arguments
+of a C23 attribute that the frontend keeps as unparsed tokens (which GCC
+ignores with its arguments; a `*` there is no pointer declarator):
 
 * `noinit`, `persistent` and `retain`, which the frontend discards
   wherever they are written (with at most a warning, and none in some
@@ -11219,12 +11224,8 @@ query). `lean-cc` refuses, as
   object in `.noinit` or `.persistent`, or flags the section of an
   object or function `SHF_GNU_RETAIN` (possibly a section of its own,
   such as `.data.x`), where `lean-cc` would place it as it places any
-  other (when GCC honours them is not modelled): every one in a
-  `__attribute__((...))` group or a C23 `[[gnu::...]]` one of the
-  preprocessed unit, system headers included, whether or not GCC would
-  honour it there, except inside the arguments of a C23 attribute that
-  the frontend keeps as unparsed tokens (which GCC ignores with its
-  arguments);
+  other (when GCC honours them is not modelled): every one, whether or
+  not GCC would honour it there;
 * after a pointer declarator's `*` (any `*` of several), where the
   frontend keeps only `aligned`, the symbol attributes `section`,
   `used`, `common`, `nocommon`, `weak`, `alias`, `tls_model` and
