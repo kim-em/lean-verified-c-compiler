@@ -1300,8 +1300,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       is its PR 2, ahead of the call-local refinement theorem, PR 3, which
       is proved against it, and `toImage`, PR 4). Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
-      today's contracts, and the specifications that read environment
-      memory follow when the memory-aware slice lands. The scalar
+      today's contracts and already read the memory around the call
+      (`Mem.envView`, as the landed `flag_observed` fixture does), and
+      the specifications that need memory-dependent response permissions
+      or #237's shared view follow when the memory-aware slice lands. The scalar
       admission condition (`CallAdmits`, `VerifiedCCSpec/C/CallSpec.lean`)
       asks that, at every covered target, for every outcome of the
       `callIn`'s operations and every successful decoding of its
@@ -1481,8 +1483,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`VerifiedCCSpec/C/Step.lean`, `State.wrong`), which the LTS reports
       as `ub` and a behaviour as `Beh.ub` (`VerifiedCCSpec/Sem/Behaviour.lean`),
       distinct from a stuck state (`LTS.Stuck` excludes `ub`). The
-      refinement theorem applies to unsafe sources too: `Beh.Improves`
-      permits any target behaviour that extends a trace prefix at which
+      refinement theorem applies to unsafe sources too: `Beh.ImprovesBy`
+      permits any target behaviour that extends a trace prefix (matched
+      through the ABI relation, `HasPrefixBy`) at which
       the source reaches `Beh.ub`, so deviations justified by the source
       start only after undefined behaviour, and after it any continuation
       is permitted (`SafeAt` also admits continuations after an
@@ -1704,7 +1707,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       successful `ToAbiList`, so they use `ExtPreOK`: `pre` at every
       `ExposeClosure` outcome from the call's memory, vacuous when there
       is none (#237's ruling); a call such as `f(1.0L, buf)` with a
-      precondition on `buf` is still outside the domain, not UB. The check of a proposed
+      precondition on `buf` is still outside the domain, not UB. The
+      exposure there must also take, as roots, the live pointer
+      fragments of every argument whose layout is known, as `ToAbi.agg`
+      exposes them (`ValReach` does not look inside `.agg` values), so
+      that `f(1.0L, s)` with `s.p` pointing to a local buffer the
+      precondition reads is outside the domain too, and likewise for
+      `CallReady` beside an aggregate of unknown layout; the fixture
+      passes the pointer in a real aggregate member to both guards. The check of a proposed
       `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
       the memory of the waiting state immediately before that response,
       so it includes environment steps that wrote or freed memory after
@@ -1776,8 +1786,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`envBad`), as is an operation list with a classified violation
       (`Mem.EnvBadOps`, freeing the callee's block, say), a call in
       whose shape fits but whose arguments do not decode (`.unread` for
-      a covered pointer parameter, no `OfAbiList`), and one to an
-      address with no eligible target once its operations succeed;
+      a covered pointer parameter, no `OfAbiList`), one to an
+      address with no eligible target once its operations succeed, and
+      one whose eligible target is outside the ABI relation's domain
+      (not `DefCovered`), whose event is `callInUncovered` (no
+      arguments, so no shape or contract check), the target judged after
+      successful operations or before an `EnvBadOps` list;
       binding failure after decoding is the units' UB
       (`callInUB`), which `CallAdmits` rules out; a permitted
       read that cannot place what it exposes takes the placement
@@ -1853,9 +1867,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`; its `free` needs #699's
       allocator origin to tell a `malloc` block from announced writable
-      static storage with the same layout, C17 7.22.3.3p2, so until
-      that lands the exit uses a restricted profile with no foreign
-      static announcements) checked against the pinned
+      static or mapped storage with the same layout, C17 7.22.3.3p2, so
+      until that lands the exit uses a restricted profile whose only
+      writable announcements are the results of `malloc` and `calloc`:
+      no foreign static storage and no other announced mapping) checked against the pinned
       headers (`<stdlib.h>`, `<string.h>` and `<stdio.h>` with their
       transitive closure, in the one shared pinned header tree of the
       EmitC fixtures' prerequisite below, published before this exit), and `SafeStatement` applied to a hello world under it,
@@ -2082,9 +2097,11 @@ frontend, report it to `lean-c-frontend` as an issue.
           actual `lld` invocation, or puts `--no-gc-sections` last. The
           exit test checks that an unreferenced compiled section
           survives, and that `-ffunction-sections` and `-fdata-sections`
-          really split sections (per-symbol emission and placement in the
-          checked object model, which knows only the canonical section
-          names today, are prerequisites), so accepting the flags as
+          really split sections (per-symbol emission, a section and anchor
+          per emitted function or object, is a prerequisite: the emitter
+          produces only `.text`, `.rodata`, `.data` and `.bss` today,
+          while the image check already places pieces by anchor and
+          extent and classifies sections by their flags), so accepting the flags as
           no-ops cannot pass it. A model of partial-unit discards, with
           its refinement proof, is later work.
 
@@ -2367,7 +2384,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       still derives each foreign function's arity from the unit's
       prototypes (`ForeignFn.arity`, `arityProblems`) until PR C3 removes
       that requirement, so the completed declaration must feed that
-      derivation too (an unprototyped one gives `noArity`); no new
+      derivation too (without it, and without the standalone checker's
+      explicit `--foreign=NAME:N`, a foreign function that wins
+      resolution has no arity and `Link.link` reports `noArity`); no new
       full-signature input is needed. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
       contracts belong downstream (*Components*), so the emitted-C
@@ -2419,10 +2438,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
         with nine pointer parameters (three on the stack), and the
         regression uses that generated signature. Foreign calls above six
-        arguments also meet the link-time arity gates
-        (`Linked.wfErrors`' `LinkError.arity`, `noArity`) and the legacy
-        `X64.Boundary.arity` premise of the open path, which PR C3 and
-        #552 remove (`docs/design/ABI-MATCH.md`), a further prerequisite
+        arguments also meet the link-time arity gates, two separate
+        sites: `Linked.wfErrors`' `LinkError.arity` for a foreign
+        function whose arity metadata exceeds six (a complete
+        twelve-argument prototype of `lean_apply_11`), and `Link.link`'s
+        `noArity` for a mentioned foreign function that wins resolution
+        with no arity metadata, at any arity; and the legacy
+        `X64.Boundary.arity` premise of the open path. PR C3 removes both
+        gates and #552 the premise (`docs/design/ABI-MATCH.md`), a further prerequisite
         of the checked bootstrap: the generated `Driver/VisAttr.c` calls
         the runtime's `lean_apply_11` with twelve arguments, exercised
         beside the compiled-to-compiled witness;
