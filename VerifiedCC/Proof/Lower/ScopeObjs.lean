@@ -428,7 +428,7 @@ theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack 
   | nil => exact .refl _
   | read h _ ih => exact (funBack_readOK h).trans ih
   | write h1 _ _ ih => exact (funBack_update_of h1.1 (by rfl)).trans ih
-  | @alloc m _ _ n _ blk _ _ hb _ _ ih =>
+  | @alloc m _ _ n _ blk _ _ hb _ _ _ ih =>
     refine ((funBack_alloc m n 1 [] true .envHeap).trans (funBack_update_of hb (by rfl))).trans ih
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih

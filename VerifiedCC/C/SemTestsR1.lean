@@ -86,7 +86,7 @@ consistent placement. -/
 theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
   intro pl hc
-  have h := (hc.1 b blk hb).1
+  have h := (hc.1.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
 
@@ -449,7 +449,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -565,7 +565,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre log [.int 0] Mem.empty) :
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std log [.int 0] Mem.empty) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
@@ -593,9 +593,10 @@ theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, by simp [h₄]⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
+    have hle := (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    exact ⟨h0, hpos, Block.fits_of_le h0 hpos hle (by simp [h₄]), by simp [h₄]⟩
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
     have key : ∀ x y s s' : Nat, x ≠ y → s ≤ 16 → s' ≤ 16 →

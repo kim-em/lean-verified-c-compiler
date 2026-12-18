@@ -125,8 +125,10 @@ describe what this compiler targets. No code-model flag: the step's
 `__pie__`, `__PIE__`, `__pic__` and `__PIC__` are gcc's own default,
 which the frontend's follow (`Options.hostPieLevel`,
 `Frontend.pieMacros`), so a plan (`-###`) needs no probe of it (#187's
-fourth review). A user's `-mtune=`, `-fpie` or `-fno-pie` comes later
-and wins; any other `-march=` is rejected by the parser. -/
+fourth review). A user's `-mtune=` comes later and wins; so does a code-model flag
+(any of the eight `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`) in the steps that take the user's preprocessing options
+(`cppUser`), not in the assembly of generated text; any other `-march=` is rejected by the parser. -/
 def hostBaseline (_o : Options) : Array String :=
   #["-march=x86-64", "-mtune=generic"]
 
@@ -142,10 +144,18 @@ extra arguments of this step (output, dependency-file names, `-E` output
 options), the command and its arguments. -/
 abbrev CppCommand := Options → Input → Array String → String × Array String
 
+/-- The dialect the host preprocessor is given for C when the user gives
+none, directly or forwarded: GNU17, the frontend's default and the
+edition C17's (`editionOf none`), not the host's default, which is
+GNU23 from GCC 15. -/
+def defaultCStd (o : Options) : Array String :=
+  if o.std.isNone && !(((parseCppForwarded o.cppFwd.toList).toOption.getD []).any fun a => (a.name?.getD "").startsWith "-std=") then #["-std=gnu17"]
+  else #[]
+
 /-- The host `gcc` as the C preprocessor; for C, with the frontend's
-profile macros (`profileCppArgs`). -/
+profile macros (`profileCppArgs`) and the default dialect (`defaultCStd`). -/
 def hostCpp : CppCommand := fun o i extra =>
-  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
+  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then defaultCStd o ++ profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
 
 /-- One step of a build. -/
@@ -471,6 +481,13 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
     throw "lean-cc: -E or -x required when input is from standard input"
   if o.output.isSome && ins.size > 1 && !o.depsOnly then
     throw "lean-cc: cannot specify -o with -E and multiple files"
+  -- C source is preprocessed in a dialect of an edition lean-cc
+  -- implements, as it is compiled (`cEdition`), and so is preprocessed
+  -- C (`.i`): lean-cc checks its dialect and delegates to GCC, which
+  -- skips preprocessing of this input (its output is empty; its
+  -- compile is refused in `compileToAsm`); assembly
+  -- with preprocessing (`.S`) is the host's.
+  if ins.any (fun i => i.lang == .c || i.lang == .cpp_output) then discard <| cEdition o
   let out := match o.output with | some f => #["-o", f] | none => #[]
   let mut p : Plan := {}
   for i in ins do
@@ -614,8 +631,9 @@ def pieLevelIn : List (Option String) → Option Nat
   | _ => none
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
-its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0, from
-`pieDump?` of `args`. A default of `-fpic` or
+its `__PIE__` given none of the eight code-model flags (`-f[no-]pie`,
+`-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`), or 0, from `pieDump?` of
+`args`. A default of `-fpic` or
 `-fPIC` without PIE (`__PIC__` without `__PIE__`), which no supported
 host has, is refused, and a failure of gcc's is this driver's. -/
 def hostPieLevel (args : Array String := #[]) : IO Nat := do

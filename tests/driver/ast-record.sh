@@ -68,13 +68,14 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["format"] == "vcc-ast-record" and r["version"] == 2
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
 assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
+assert r["config"]["profile"]["std"] == "c17"
 assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
@@ -97,6 +98,13 @@ else fail "record: asmSha256 ($(tail -2 s.log))"; fi
 # --- The check accepts the record with its object.
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o > k1.log 2>&1 && has "matches fnv1a.o" < k1.log \
   && pass "check: the record matches its object" || fail "check: rejects its own object ($(tail -2 k1.log))"
+# A unit of the C99 edition (`-std=c99`): its profile names it, and the
+# check accepts it.
+"$cc" -std=c99 -c fnv1a.c -o fnv1a99.o -fvcc-ast-record=fnv1a99.rec > c99.log 2>&1 \
+  && [ "$(py 'import json; print(json.load(open("fnv1a99.rec"))["config"]["profile"]["std"])')" = c99 ] \
+  && "$cc" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has "matches fnv1a99.o" < k99.log \
+  && pass "check: a C99 unit's record names the C99 edition and matches its object" \
+  || fail "check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))"
 # With the AST given: the record's elaborated AST.
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
@@ -232,6 +240,10 @@ refused_by "a unit document not in canonical form (digest right)" "unit document
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
+refused_by "a profile with no edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["std"]'
+refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
+refused_by "a profile of another edition than its dialect's (C99 for GNU17)" "another edition of C than its dialect selects" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c99"'
+refused_by "a profile of another edition than its dialect's (C17 for C99)" "another edition of C than its dialect selects" fnv1a99.rec fnv1a99.o 'r["config"]["profile"]["std"] = "c17"'
 # Each provenance field the note records, changed alone.
 for f in path canonical cwd noWarnings cppArgs cpath cIncludePath; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
@@ -241,24 +253,24 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 1.0-style passes; a
+# The numeric members by value: each spelled 2.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (2.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":1," in s
-open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":2," in s
+open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
-refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
+refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
 refused_by "a fractional PIE level in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
 refused_by "PIE level 3 in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = 3'
 # Each level's record, explicitly (not the host default's): both of its
@@ -272,6 +284,48 @@ for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
     pass "check: a $fl record (both levels $n) and its object"
   else fail "check: a $fl record ($(tail -2 lv$n.log; [ -e lv$n.chk ] && tail -2 lv$n.chk))"; fi
 done
+# The PIC levels (CODE-MODELS.md section 10, PR 6a): a -fpic and a
+# -fPIC record (PIE level 0, PIC level 1 or 2; the unit defines an
+# external function, so its assembly has the pic model's aliases), each
+# checked; then each field at its boundaries, the order of check 6, and
+# check 7's comparisons of each field alone.
+for pc in "-fpic:1" "-fPIC:2"; do
+  fl=${pc%%:*} n=${pc##*:}
+  rm -f pc$n.log pc$n.chk
+  if "$cc" "$fl" -c fnv1a.c -o pc$n.o -fvcc-ast-record=pc$n.rec > pc$n.log 2>&1 && [ -s pc$n.rec ] &&
+     py "import json; r = json.load(open('pc$n.rec')); c, s = r['config']['codegen'], r['source']; assert (c['pie'], c['pic'], s['pie'], s['pic']) == (0, $n, 0, $n), (c, s)" &&
+     "$cc" "$fl" -S fnv1a.c -o pc$n.s >> pc$n.log 2>&1 && grep -qE '^\.Lv[^ ]*_a:' pc$n.s &&
+     "$cc" --check-ast-record=pc$n.rec pc$n.o > pc$n.chk 2>&1 && has "matches pc$n.o" < pc$n.chk; then
+    pass "check: a $fl record (PIE level 0, PIC level $n, both fields; aliases in its assembly) and its object"
+  else fail "check: a $fl record ($(tail -2 pc$n.log; [ -e pc$n.chk ] && tail -2 pc$n.chk))"; fi
+done
+refused_by "no PIC level in codegen" "the record has no member 'config.codegen.pic'" pc2.rec pc2.o 'del r["config"]["codegen"]["pic"]'
+refused_by "a fractional PIC level in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 1.5'
+refused_by "PIC level null in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = None'
+refused_by "PIC level \"2\" in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = "2"'
+refused_by "PIC level 3 in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 3'
+refused_by "PIC level -1 in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = -1'
+refused_by "PIC level true in codegen" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = True'
+refused_by "PIC level 2 with PIE level 1 in codegen" "the record's nonzero PIC level needs PIE level 0" pc2.rec pc2.o 'r["config"]["codegen"]["pie"] = 1'
+# The levels are checked before the assembly digest.
+refused_by "PIC level 3 and another assembly digest" "the record's PIC level is not 0, 1 or 2" pc2.rec pc2.o 'r["config"]["codegen"]["pic"] = 3; r["object"]["asmSha256"] = "0" * 64'
+# Another PIC level, the same model and assembly: check 7 compares each
+# field with the object's unit record, alone.
+refused_by "PIC level 1 in codegen, the object's 2" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'assert r["config"]["codegen"]["pic"] == 2; r["config"]["codegen"]["pic"] = 1'
+refused_by "source.pic 1, the object's 2" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'assert r["source"]["pic"] == 2; r["source"]["pic"] = 1'
+refused_by "no source.pic" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'del r["source"]["pic"]'
+refused_by "source.pic \"2\"" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'r["source"]["pic"] = "2"'
+refused_by "a fractional source.pic" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'r["source"]["pic"] = 2.5'
+# The PIC levels by value: 2.0 and 20e-1 are 2.
+rm -f r.log
+if mutate pc2.rec pcnum.rec 'pass' && py '
+s = open("pcnum.rec").read()
+for k, v in [("\"pic\":2,", "\"pic\":2.0,"), ("\"pic\":2,", "\"pic\":20e-1,")]:
+    assert k in s, k; s = s.replace(k, v, 1)
+open("pcnum.rec","w").write(s)' && "$cc" --check-ast-record=pcnum.rec pc2.o > r.log 2>&1 && has "matches pc2.o" < r.log; then
+  pass "check: the PIC levels spelled otherwise (2.0, 20e-1) pass"
+elif [ -e r.log ]; then fail "check: PIC levels by value ($(tail -2 r.log))"
+else fail "check: PIC levels by value: the record could not be respelled (its \"pic\":2, members not found)"; fi
 # The PIE level missing from codegen: refused, not defaulted.
 refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
 # A string or Boolean level is not taken for 1.
@@ -297,13 +351,13 @@ if "$cc" -fno-pie -D__PIE__=2 -c dpie.c -o dpie.o -fvcc-ast-record=dpie.rec > dp
 else fail "check: -fno-pie -D__PIE__=2 ($(tail -2 dpie.log; [ -e dpie.chk ] && tail -2 dpie.chk))"; fi
 # source.pie alone changed (to another valid level): the object's unit
 # record differs.
-refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
+refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
 # Another supported level in codegen with the same code model and
 # assembly (the -fpie record above, its level 1 made 2): check 7 refuses it.
-refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
+refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
 # Both of the record's levels changed: the object's unit record still differs.
-refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
-refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
+refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
+refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '
@@ -424,7 +478,9 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":2,/"version":3,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the edition" "another version" \
+  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.

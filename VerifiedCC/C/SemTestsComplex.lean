@@ -698,7 +698,7 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
   have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
   have hal : (cObj 16).Aligned ((cObj 16).norm (.blk 0 0)) 8 := fun pl hc => by
-    have h := (hc.1 0 _ rfl).1
+    have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simpa [blk0] using h
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
@@ -721,7 +721,7 @@ theorem complexPart_lvalue_f32 (X : Ctx) (hX : X.L.target = T) :
   have hs : scalarSize X.L.target wLv.ty.ty = some 8 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target wLv.ty.ty = some 4 := by rw [hX]; rfl
   have hal : (cObj 8).Aligned ((cObj 8).norm (.blk 0 0)) 4 := fun pl hc => by
-    have h := (hc.1 0 _ rfl).1
+    have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simp [blk0] at h
     omega
@@ -745,7 +745,7 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
     rw [hX] at hal
     have e : scalarAlign T zLv.ty.ty = some 8 := rfl
     rw [e] at hal; cases hal
-    have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+    have hc := SemTests.placement_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
       (by decide) (by simp [blk0])
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
@@ -786,7 +786,7 @@ theorem packed_charcast_ub (m' : Mem) (v : Val) :
     rcases ha with ha | ha | ha
     · cases ha
     · exact absurd ha (by decide)
-    · have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+    · have hc := SemTests.placement_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
         (by decide) (by simp [blk0])
       have e : ptrAlign T Pu (.mk (.complex .double) { const := true } none) = 8 := rfl
       rw [e] at ha
@@ -1441,7 +1441,7 @@ theorem complexPart_amb_steps (X : Ctx) (hX : X.L.target = T) :
       (by decide) (by simp [blk0])
   · exact .inl fun pl hc => by
       have hb : ambMem.blocks 1 = some (blk0 16 8 (.object true) .unit none false) := by simp [ambMem]
-      have h := (hc.1 1 _ hb).1
+      have h := (hc.1.1 1 _ hb).1
       have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
       rw [hn]; simpa [Mem.locOf, blk0] using h
   · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
@@ -1602,7 +1602,7 @@ theorem cplx_access_one (o : Option Nat) :
   intro m
   have hres : Mem.Resolve m (m.norm (.blk 0 0)) (Chunk.cplx .f64).size 8 0 0 :=
     .blk rfl rfl rfl (Nat.le_refl 16) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags m (l.map fun _ => .int 0) m := by
@@ -1903,7 +1903,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
   have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags (cObj 16) (l.map fun _ => .int 0) (cObj 16) := by
@@ -1929,7 +1929,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   obtain ⟨m', hs⟩ := (cplx_access_one none).2
   have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
@@ -1997,7 +1997,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
-    (hpre : (E.contract "f").pre log vs m.envView) {kids' fps'}
+    (hpre : (E.contract "f").pre (L.profile u₀).std log vs m.envView) {kids' fps'}
     (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧
@@ -2038,6 +2038,7 @@ theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (lo
   | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
   | envBad h => exact hns h.1
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
@@ -2473,7 +2474,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
         · simp [Mem.alloc, Mem.update, Mem.empty, h1] at hb'
       · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
   refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) ?al) rfl rfl) .nil, ?_⟩
-  case al => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al => intro pl hc; exact (hc.1.1 0 _ rfl).1
   have hx : ∀ (m : Mem) (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
     intro m ns
     induction ns with
@@ -2481,7 +2482,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
     | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
   have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat) = .c64 one64 two64 := by
     decide
-  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
+  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1.1 0 _ rfl).1) rfl ?_
   rw [← hv]
   exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
 
@@ -2674,7 +2675,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         subst hb'; decide
       · exact absurd rfl hne
   have hal : ((mF.alloc 16 8 [] (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
-    have h := (hc'.1 1 _ rfl).1
+    have h := (hc'.1.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
     (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl

@@ -76,9 +76,11 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-fno-strict-overflow", "x.c"]
 #guard rejected ["-ffast-math", "x.c"]
 #guard rejected ["-Ofast", "x.c"]
--- The profile (docs/DRIVER.md, *The profile*): flags that ask for less
--- defined semantics than the one profile are compiled under it (sound by
--- refinement); `-fwrapv` needs a profile value that does not exist yet.
+-- The profile (docs/DRIVER.md, *The profile*): each choice field has one
+-- value, and flags that ask for less defined semantics are compiled under
+-- it (sound by refinement); `-fwrapv` needs a profile value that does not
+-- exist yet. These tests use the default dialect, so the edition is C17
+-- (`Profile.base`); `-std=c99` gives the same choices at C99.
 #guard (cg ["-ffp-contract=fast", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-ffinite-loops", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-fno-finite-loops", "-fstrict-aliasing", "-fno-strict-aliasing", "x.c"]).map (·.profile) ==
@@ -101,8 +103,9 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-gsplit-dwarf", "x.c"]
 #guard rejected ["-fbogus", "x.c"]
 #guard rejected ["-ansi", "x.c"]
-#guard (msg ["-fPIC", "x.c"]).startsWith "lean-cc: '-fPIC' is not supported: position-independent code"
-#guard (msg ["-shared", "x.o"]).startsWith "lean-cc: '-shared' is not supported: position-independent code"
+#guard (msg ["-shared", "x.o"]).startsWith "lean-cc: '-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link"
+#guard msg ["-static-pie", "x.o"] == "lean-cc: '-static-pie' is not supported: lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
+#guard (msg ["-symbolic", "x.o"]).startsWith "lean-cc: '-symbolic' is not supported: symbolic binding (-symbolic) is not modelled"
 #guard (msg ["-Wl,-soname,x,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-soname,x,-shared' is not supported"
 #guard (msg ["-Xlinker", "--shared", "x.o"]).startsWith "lean-cc: '-Xlinker --shared' is not supported"
 #guard (msg ["-fstack-protector", "x.c"]).endsWith "silently drop the protection"
@@ -331,12 +334,13 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 -- The flags `leanc --print-cflags` gives at v4.37.0 (the x86-64 Linux
 -- distribution's wrapper; the include path a placeholder), with the
 -- release build's `-O3 -DNDEBUG`, which the Lake fixture's custom target
--- passes itself: all accepted by the verified backend except `-fPIC`
--- (PIC PR 6) and `-fvisibility=hidden` (#245).
+-- passes itself: all accepted by the verified backend except
+-- `-fvisibility=hidden` (#245); `-fPIC` is accepted (PIC level 2, PIC
+-- PR 6a).
 private def leancFlags : List String :=
   ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
    "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
-#guard msg (leancFlags ++ ["f.c"]) == "lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
+#guard (cg ((leancFlags.filter (· != "-fvisibility=hidden")) ++ ["x.c"])).map (fun c => (c.pie, c.pic)) == some (some 0, 2)
 #guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
 #guard refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"]) ==
   some "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles 'f.c' does not implement it (docs/DRIVER.md, Code-generation settings)"
