@@ -314,8 +314,7 @@ Each reveal site was checked for an undefined fallback:
   premises, see the constructor):
   * `Step.retOutShareUB` (see `Mem.ExposeClosure`): it can fire with
     `return 0`.
-  * `Step.asmPlaceUB` and
-    `Step.asmS0PlaceUB` (no operands).
+  * `Step.asmPlaceUB` and `Step.asmS0PlaceUB`.
   * `Step.initZeroVolUB`. The zero initialisation of a volatile scalar
     at a subobject path reveals the containing block, which need not be
     an array (`init_zero_vol_full_ub`). In C17,
