@@ -30,6 +30,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -137,7 +139,7 @@ theorem labelRun_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {l l' : Krak
 /-- A section of one of our objects, placed at its base, is a linked piece. -/
 theorem our_piece {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     {u : Nat} {o : Obj} (ho : objs[u]? = some o) (hstrong : ∀ d ∈ o.defs, d.weak = false)
     {j : Nat} (hj : j < o.sections.length) :
@@ -170,7 +172,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ (o : Obj) (b : List Nat) (j base : Nat) (A G C : List Link.SDir),
@@ -198,7 +200,7 @@ theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ p a, LabelRunIn L (symLabel (optsOf os u) g.name) g.size p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
@@ -233,7 +235,7 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fi : Nat} {fn : Mx.Func} (hfn : un.funcs[fi]? = some fn) :
     ∃ p, LabelRunIn L (symLabel (optsOf os u) fn.name) 1 p ∧ p.foreign = false ∧ p.kind = .text := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
