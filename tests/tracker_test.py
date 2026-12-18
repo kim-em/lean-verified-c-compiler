@@ -363,14 +363,9 @@ check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart
       and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
 
 # The decision-72 refusals (#279) reach their own unblockers, with no
-# earlier rule shadowing them: one message of each, both of slice.ptr-bytes.
+# earlier rule shadowing them: one message of each (slice.ptr-bytes is
+# lifted, #440 PR 3).
 d72_msgs = [
-    ("slice.ptr-bytes", "a member access to a union of two or more members that holds a pointer: a pointer "
-     "could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
-    ("slice.ptr-bytes", "a __builtin_memcpy that copies to or from an object holding a pointer, other than between "
-     "objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the "
-     "member within a structure or union holding a pointer: a pointer's bytes could come from an integer's "
-     "(docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
     ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
      "an access through it from one to the representation of the union's other members, where C17 has distinct "
      "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
