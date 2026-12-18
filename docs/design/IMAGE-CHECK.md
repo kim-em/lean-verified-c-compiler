@@ -630,8 +630,13 @@ which a downstream workspace could override. The record's `pins`
 not evidence of what it used. So the consumer's gate takes a trusted
 premise: the replaying `lean-cc` was built from that revision's sources
 unmodified, with exactly its pinned dependency checkouts
-(`scripts/check-pins.sh`). Then its `compileObj` is the theorem's
-`Compile.compileObj`, and the consumer's resolved pins equal those pins.
+(`scripts/check-pins.sh`), and the consumer's proof and its `toImage`
+instance are checked against the same unmodified sources: the theorem's
+`Compile.compileObj` is defined outside `VerifiedCCSpec`, so a local
+change on either side breaks the correspondence. Then the replay's
+`compileObj` is the one in the theorem the consumer instantiates, and
+the consumer's resolved pins equal those pins. `check-pins.sh` checks
+pin strings, not this equality, which stays trusted.
 A modified or overridden build establishes placement only for its own
 compiler, not the `LinkedFrom` that `toImage` takes.
 
