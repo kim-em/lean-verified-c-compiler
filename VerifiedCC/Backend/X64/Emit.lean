@@ -34,9 +34,12 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   unit's global symbol definitions.
 
 Both come from one list of `EItem`s per section, so they cannot drift
-apart. The asm library's checker (`Program.check`) is then run, and its
-failure is emission's one error branch (`emit_check`, to prove: it never
-fails on an `Mx.Ok` unit).
+apart. The asm library's checker (`Program.check`) is then run, then
+emission's checks (`unitChecks`) and the distinctness of the symbol
+definitions; each failure is an internal error (see `emit`). None
+happens under the premises of `Proof.Emit.Emit.total'` (see it),
+among them the checker's specification `CheckSpec` (proved by
+`Proof.Emit.checkSpec`).
 
 Data: a defined object goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
@@ -334,17 +337,19 @@ values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
 passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
 every direct call of an external function the unit does not define has
-its declaration's widths (`callDeclared`), and every function the unit
-declares has at most six parameters (the
-declarations are those the unit uses, and slice 1 has no function
-pointers, so each is called, and `Bounds` bounds the call) and no
+its declaration's widths (`callDeclared`), and every entry of
+`u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
+keeps the declarations the unit uses, and `Bounds.check` bounds each)
+and no
 floating type (emission passes everything in the INTEGER registers, so
 a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
 floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
 again here so that `emit` refuses such a unit on its own). Each
-failure is an internal error, owed by `Emit.total`. -/
+failure is an internal error. `Emit.total` and `Emit.total'` take
+`unitChecks` as a premise; `Main.total_intake` proves it of the
+compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
@@ -739,9 +744,10 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
-rejects the program (`emit_check`: never, on an `Mx.Ok` unit), the
-unit fails `unitChecks`, or a symbol definition is named twice (never
-when the checker accepts, `emitUnit_defNames`; `Object.Models` needs it). -/
+rejects the program, the unit fails `unitChecks`, or a symbol
+definition is named twice (see `emitUnit_defNames`; `Object.Models`
+needs distinct names). None is taken under
+the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
