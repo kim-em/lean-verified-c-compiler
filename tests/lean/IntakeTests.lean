@@ -1553,8 +1553,9 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
 -- Conversions between object pointers and integer types, both ways, are
 -- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
--- integer type of the slice, signed or not, and `void *`, and in a static
--- initializer.
+-- integer type of the slice, signed or not, and `void *`; in a static
+-- initializer an integer-to-pointer one (a retained pointer-to-integer one
+-- is refused, below).
 #guard ids? "long f(int *p) { return (long)p; }" == some []
 #guard ids? "unsigned char f(int *p) { return (unsigned char)p; }" == some []
 #guard ids? "int *f(unsigned long n) { return (int *)n; }" == some []
@@ -1579,12 +1580,22 @@ private def withGen : ExprNode → Bool → ExprNode
 -- replicating one, are refused; one in layout order is admitted.
 #guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
 #guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
+-- Each direction alone, in an automatic object's initialiser; a static
+-- one is checked as its values.
+#guard ids? "int x; int f(void) { unsigned long v[2] = { [1] = (unsigned long)&x, [0] = 1 }; return v[0] == 1; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int *v[2] = { [1] = (int *)16, [0] = 0 }; return v[0] == 0; }" == some ["slice.init-order"]
+#guard ids? "int x; int f(void) { unsigned long v[2] = { [0 ... 1] = (unsigned long)&x }; return v[0] == v[1]; }" == some ["slice.range"]
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
+#guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
 #guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some []
 -- `punBase` through a pointer conversion of equal alignment.
 #guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []
 #guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]
 #guard ids? "int f(void) { static int x = 7; static unsigned long t = (unsigned long)&x; return t != 0; }" == some ["slice.init"]
+-- A slice-level control (through lean-cc the frontend's `x.0` name of a
+-- block-scope static is refused, `names.symbol`); the file-scope form:
 #guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
+#guard ids? "static int x = 7; int f(void) { unsigned long t = (unsigned long)&x; return t != 0; }" == some []
 -- A conversion to a structure pointer of a conversion from an integer
 -- stays `checkBackCast`'s refusal (`directBase` is not widened).
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]

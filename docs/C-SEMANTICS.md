@@ -12200,8 +12200,11 @@ undefined, as C17 has it); an integer-to-pointer conversion takes the
 provenance TS 6010 gives the address, a live, exposed object whose
 range, one past the end included, covers it, an ambiguity between two,
 or none (`Conv.intToPtr`, `Mem.IntToPtr`;
-6.3.2.3p5, restriction 3). The comparisons of such pointers are defined
-as for reconstructed ones since #440 PR 2, and their subtraction stays
+6.3.2.3p5, restriction 3). The comparisons of such pointers follow the
+rules for pointers reconstructed from bytes (restriction 3): since #440
+PR 2 a relational comparison of distinct unresolved ambiguous pointers
+that share a candidate is defined, and one of pointers into distinct
+objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction stays
 refused by `slice.expr`. A static initializer from an integer constant
 (`int *p = (int *)16;`: 6.3.2.3p5's mapping, a bare address where no
 object is there, which 6.6p10 lets the implementation accept, as GCC
@@ -12210,7 +12213,11 @@ retains in a static initializer, as it does of an address (`unsigned
 long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
 is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
-constant there and exposes nothing): the semantics checks the
+constant there and exposes nothing; through lean-cc, the driver's
+earlier check of an integer object's static initializer with an
+identifier, `Driver.BoolInit`, refuses the scalar `unsigned long t =
+(unsigned long)&x;` first, and an aggregate member, `struct S { unsigned
+long n; } s = { (unsigned long)&x };`, reaches `slice.init`): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep the exposure it makes (`InitMem.exposedShared`), so a
 later integer-to-pointer conversion of the address could give a pointer
@@ -12238,9 +12245,15 @@ reached through another pointer (`(((struct A *)n)->c = 1) + (q->i =
 `n` the integer of `p`), which 6.5p2 does not make undefined. An element
 access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
 classified as one through a pointer held in a variable is
-(`C.elemRepr`), and admitted (`Slice.punBase`; `Slice.checkBackCast`'s
-forms are unchanged, so `(struct S *)(int *)n` stays refused). It
-reaches, as that one does, the recorded gap of a member reached through
+(`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)`,
+one pointer addition) with `q` a chain of conversions applied directly
+to the integer (`Slice.punBase`, `Slice.goodPun`); other spellings that
+may designate the same object stay refused by `slice.pun`, `*(k ? p :
+(int *)n)`, `*((int *)n + 1 + 1)` and `*&*(int *)n` (6.5.15p4, 6.5.6p8,
+6.5.3.2p3), as through a type-changing pointer conversion;
+`Slice.checkBackCast`'s forms are unchanged, so `(struct S *)(int *)n`
+stays refused. An admitted element access reaches, as one through a
+pointer variable does, the recorded gap of a member reached through
 a converted pointer (#455; *Known imprecisions*, *A byte member reached
 through a pointer* and *Union members of the same size at the same
 offset*): with `n` the integer of `&p->c`, `(*(unsigned char *)n = 1) +
@@ -12254,15 +12267,18 @@ dies) and `c17-147` (`*(unsigned *)(unsigned long)&x` of an
 uninitialised `x`), as the spellings through a pointer variable do. Where a conversion between a pointer and an integer is
 evaluated matters (a pointer-to-integer one exposes, an
 integer-to-pointer one takes the provenance of what is exposed then), so
-`Expr.readsNothing` does not count either as pure: an initialiser list
+`Expr.readsNothing` does not count either as pure: an automatic object's initialiser list
 out of layout order with one (`int *v[2] = { [1] = (int *)((unsigned
 long)a + sizeof a), [0] = (int *)(unsigned long)b };`, where the
 semantics' list order and GCC's layout order expose `b` at different
 times, 6.7.9p23) is refused by `slice.init-order`, and a GNU range
-designator replicating one (`[0 ... 1] = (int *)((unsigned long)a +
+designator replicating one in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +
 sizeof a)`, evaluated once per element here; GCC's documentation
 promises only that its side effects happen once) by `slice.range`
-(`Slice.checkReplicated`). Tests (tests/lean/IntakeTests.lean, the #440 PR
+(`Slice.checkReplicated`); a static object's initializer is checked as
+its typed and flattened values (`Slice.checkStaticInit`), where neither
+refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
+scope is admitted). Tests (tests/lean/IntakeTests.lean, the #440 PR
 3b guards). Tests:
 tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
 guards in tests/lean/IntakeTests.lean; `voidptr_outside` in

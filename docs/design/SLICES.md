@@ -982,14 +982,19 @@ access through an inline conversion from an integer
 (`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
-(`*(int *)n`) is admitted (`Slice.punBase`), and `Slice.checkBackCast`'s
+(`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`: a direct
+chain with at most one pointer addition) is admitted (`Slice.punBase`;
+`*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
 forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
 value it folds is an integer constant), and neither conversion is pure
-for the initialiser checks (`Expr.readsNothing`: an out-of-order list
-with one is `slice.init-order`'s, a GNU range replicating one
-`slice.range`'s). The
+for an automatic object's initialiser checks (`Expr.readsNothing`: an
+out-of-order list with one is `slice.init-order`'s, a GNU range
+replicating one `slice.range`'s; a static object's initializer is
+checked as its values, `checkStaticInit`). Through lean-cc, the driver's
+`Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
+long)&x;` before the slice check. The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
 guards of tests/lean/IntakeTests.lean.
