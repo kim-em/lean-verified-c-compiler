@@ -97,4 +97,29 @@ theorem not_exprConflict_of_reads {r : RExpr} (h : Reads r.touched) : ¬ ExprCon
   exact conflict_reads (hk _ (List.mem_of_getElem? hi)) (hk _ (List.mem_of_getElem? hj)) hcf
 
 
+/-! ### Positions in a node -/
+
+theorem plugRet_single_eq {nd : ExprNode} {ty : QualType} {k r₀ x r' : RExpr} (h : PlugRet (.op nd ty [k]) r₀ x r') :
+    (r₀ = .op nd ty [k] ∧ r' = x) ∨ ∃ k', PlugRet k r₀ x k' ∧ r' = .op nd ty [k'] := by
+  cases h with
+  | here => exact .inl ⟨rfl, rfl⟩
+  | kid hk hp =>
+    rename_i i _ _
+    match i, hk with
+    | 0, hk => simp at hk; subst hk; exact .inr ⟨_, hp, rfl⟩
+
+theorem plug_seqd_inv {nd : ExprNode} {ty : QualType} {fp : Footprint} {k r₀ x r' : RExpr}
+    (h : Plug (.seqd nd ty fp k) r₀ x r') :
+    (r₀ = .seqd nd ty fp k ∧ r' = x) ∨ ∃ k', Plug k r₀ x k' ∧ r' = .seqd nd ty fp k' := by
+  cases h with
+  | here => exact .inl ⟨rfl, rfl⟩
+  | seqd hp => exact .inr ⟨_, hp, rfl⟩
+
+theorem plugRet_seqd_inv {nd : ExprNode} {ty : QualType} {fp : Footprint} {k r₀ x r' : RExpr}
+    (h : PlugRet (.seqd nd ty fp k) r₀ x r') :
+    (r₀ = .seqd nd ty fp k ∧ r' = x) ∨ ∃ k', PlugRet k r₀ x k' ∧ r' = .seqd nd ty fp.settleCall k' := by
+  cases h with
+  | here => exact .inl ⟨rfl, rfl⟩
+  | seqd hp => exact .inr ⟨_, hp, rfl⟩
+
 end VerifiedCC.Logic
