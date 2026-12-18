@@ -806,8 +806,9 @@ unblocker = "hardening-debug"
 
 # The verified backend's other refusals (Driver/Build.lean,
 # verifiedRefusal; docs/DRIVER.md, Code-generation settings): planned
-# work, not refusals by design. A visibility other than default matters
-# for shared objects, milestone 6.
+# work, not refusals by design. A visibility other than default or hidden
+# (protected, internal; hidden is honoured, #245) matters for shared
+# objects, milestone 6.
 [[rule]]
 code = "driver.option"
 match = "^'-fvisibility=[^']*' is not supported: the verified backend that compiles "
@@ -835,6 +836,14 @@ unblocker = "tls"
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"
+
+# A string literal's label (the frontend's '.str.N', for the static array
+# of C17 6.4.5p6): the literal is what the slice refuses, not a name of
+# the program's.
+[[rule]]
+code = "names.symbol"
+match = "^the symbol '\\.str\\.[0-9]+' "
+unblocker = "strings"
 
 [[rule]]
 code = "names.*"

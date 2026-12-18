@@ -1279,6 +1279,16 @@ def unitRefs (P : Program) : List SymRef :=
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
 
+/-- The external symbols of a unit that have a `visibility` attribute,
+with whether it is hidden (`Lc.Unit.visAttrs`): the intake admits only
+the default and hidden ones (`Slice.checkAttrs`). GCC ignores the
+visibility of an internal symbol, and so does emission. -/
+def visAttrs (P : Program) : List (String × Bool) :=
+  (P.globals.toList.filterMap fun g => if g.linkage == .external then
+      g.attrs.visibility.map fun v => (g.symbol, v == .hidden) else none) ++
+    P.functions.toList.filterMap fun f => if f.linkage == .external then
+      f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
+
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
 def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
@@ -1300,7 +1310,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats
     | none => pure none
-  pure { target := P.target, syms, globals, decls, funcs }
+  pure { target := P.target, syms, globals, decls, funcs, visAttrs := visAttrs P }
 
 end Lower
 

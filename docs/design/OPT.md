@@ -500,7 +500,7 @@ level (a unit compiled in the same invocation uses that invocation's) (`CUnit.co
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level can fail to match. So PR 1 adds the level to the unit record and
-bumps its format word (`vcc-unit-3` to `vcc-unit-4`), so that in a
+bumps its format word (`vcc-unit-4`, since #245's visibility field, to `vcc-unit-5`), so that in a
 checked separate link an older
 record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
@@ -937,7 +937,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
     units' differing outcome counts against their own reports;
   * the replayed separate link uses level-sensitive code in both units
     and asserts that the image check ran;
-  * the fixtures naming `vcc-unit-3` move to the new word, and one keeps
+  * the fixtures naming `vcc-unit-4` move to the new word, and one keeps
     the old-format refusal;
   * a test-only pass that always refuses shows fallbacks reaching the
     report as fallbacks;

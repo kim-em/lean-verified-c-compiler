@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Args
+import VerifiedCC.C.SemTestsPlacementTactics
 
 /-!
 # Tests: `Mem.Placement` (issue #309)
@@ -46,18 +47,6 @@ def ublk (size align : Nat) : Block :=
 def memOf (bs : List Block) : Mem :=
   { blocks := fun b => bs[b]?, next := bs.length, clock := 1, vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
-
-/-- Consistency and boundedness of a memory of `memOf` by cases on its
-blocks. -/
-macro "mem_cases" : tactic => `(tactic|
-  first
-  | (refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [memOf] at hc⟩
-     · rcases b with _ | _ | _ | _ | b <;> simp [memOf] at hb <;> subst hb <;>
-         simp [rblk, ublk, Block.Fits, Mem.addrBound]
-     · rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
-         simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [rblk, ublk, Mem.addrBound])
-  | (intro b blk hb
-     rcases b with _ | _ | _ | _ | b <;> simp [memOf] at hb <;> subst hb <;> simp [rblk, ublk, Mem.addrBound]))
 
 /-! #### Two holes: a reveal cannot take the hole another block needs -/
 

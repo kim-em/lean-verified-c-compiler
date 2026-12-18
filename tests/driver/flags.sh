@@ -221,7 +221,7 @@ echo "# code-generation settings reach the backend"
 # carry out is refused before anything runs, never accepted unseen
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
 # verified backend (compileUnit).
-for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
+for f in -fvisibility=protected -fvisibility=internal -g -g3 \
          -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -235,11 +235,11 @@ for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
   else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
 for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
-         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
+         -fvisibility=default -fvisibility=hidden -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
          -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
-    && pass "$f honoured by the verified backend" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
+    && pass "$f accepted by the verified backend (emission tested elsewhere)" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
 
 # Honoured as no-ops, so the assembly is the same as without them:

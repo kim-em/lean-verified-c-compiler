@@ -57,7 +57,8 @@ docs/design/SLICES.md).
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
-  `visibility`, `used`). An initialiser's folding evaluated no floating
+  `used`) but a visibility, the default or hidden (`protected` and
+  `internal` are outside). An initialiser's folding evaluated no floating
   operation whose result C does not fix (`GlobalInit.freeFloat`), and
   gives no element of a flexible array member (`GlobalInit.flexCount`, a
   GNU extension). Their
@@ -2082,9 +2083,12 @@ def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floa
         reject "slice.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
 
 def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
-  if a == {} then ok else
+  -- A visibility alone, the default or hidden, is in the slice
+  -- (`C.Linked.WF.noObjAttrs`: it does not change the C semantics of an
+  -- executable); `protected` and `internal` are not.
+  if a == {} || a == { visibility := some .default } || a == { visibility := some .hidden } then ok else
     reject "slice.attribute" loc
-      s!"{what} has symbol attributes (section, alias, weak, visibility or used), outside the slice"
+      s!"{what} has symbol attributes (section, alias, weak, used, or a visibility other than default or hidden), outside the slice"
 
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
@@ -3963,7 +3967,9 @@ GCC emits a `used` one whether or not the unit refers to it (code outside
 C, an `asm` statement say, may), and one in a `section` (`.init_array`,
 say) is reached through the section, not a symbol. So a definition with
 any symbol attribute is kept, and the slice then checks it (it refuses
-the attribute, `checkAttrs`) rather than leaving it out of the object
+the attribute, `checkAttrs`, but for a default or hidden visibility,
+which makes nothing reachable and keeps such a definition only as a
+conservative choice) rather than leaving it out of the object
 silently (issue #132's follow-up, Codex's first and second reviews of
 PR #135). The frontend refuses `constructor` and `destructor` itself,
 and drops the attributes it does not keep (`retain`, `noinline`, `cold`,

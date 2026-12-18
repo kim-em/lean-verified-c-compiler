@@ -2127,3 +2127,23 @@ theorem fenv_pragma_words :
       "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
       [true, true, true, false, false, false, true, true] := by
   decide +kernel
+
+/-- Units with visibility attributes (`visibility_attrs`). -/
+private def visSrcs : List String :=
+  ["__attribute__((visibility(\"hidden\"))) int f(void) { return 0; }",
+    "__attribute__((visibility(\"default\"))) int v = 1; int f(void) { return v; }",
+    "__attribute__((visibility(\"hidden\"))) int v = 1; int f(void) { return v; }",
+    "__attribute__((visibility(\"protected\"))) int f(void) { return 0; }",
+    "__attribute__((visibility(\"internal\"))) int v = 1; int f(void) { return v; }",
+    "__attribute__((visibility(\"hidden\"), weak)) int f(void) { return 0; }"]
+
+/-- **Visibility attributes** (#245, `checkAttrs`): `default` and
+`hidden` alone are in the slice; `protected` and `internal`, and a
+visibility with another attribute, are not. -/
+theorem visibility_attrs : True := by
+  run_tac do
+    let r := visSrcs.map ids?
+    unless r == [some [], some [], some [], some ["slice.attribute"], some ["slice.attribute"],
+        some ["slice.attribute"]] do
+      throwError m!"got {repr r}"
+  trivial

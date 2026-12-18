@@ -307,7 +307,7 @@ redistributed: nothing; fetched at test time by "bench/fetch.sh inih" (the night
 used-by: tests/build-systems/run.sh (the pinned Meson project of milestone 5, docs/TESTING.md, *Build systems*)
 note: kind tool, not bench: it is test input. The harness copies the unpacked tree and runs Meson there (-Ddefault_library=static -Dwith_INIReader=false: the C library only, as a static library), with gcc (the control) and with CC=lean-cc.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
-note: Waits for the verified backend's -fvisibility=hidden (its meson.build asks for gnu_symbol_visibility 'hidden') and for the language slices (ini.c uses structs, for loops, const and string literals).
+note: Waits for the language slices (ini.c uses structs, for loops, const and string literals); its -fvisibility=hidden (meson's gnu_symbol_visibility 'hidden') is honoured since #245.
 fetch: e79216260d5dffe809bda840be48ab0eec7737b2bb9f02d2275c1b46344ea7b7 inih-r58.tar.gz https://github.com/benhoyt/inih/archive/refs/tags/r58.tar.gz
 unpack: inih-r58.tar.gz
 select: 9ae3b39e83e9158e44b67733baa3bb2d84e80efdcfb14a5820210a42c7abdf7f inih-r58/LICENSE.txt
@@ -430,6 +430,207 @@ note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetche
 file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
 file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
 tree: 9a3cd8b7256cd11bc8c8b50dc2e988ee536ba938445532dc98e6c256cb1dd4b6
+
+[b-con-crypto]
+kind: tool
+upstream: https://github.com/B-Con/crypto-algorithms
+revision: git cfbde48414baacf51fc7c74f275190881f037d32 (master, 2015-04-27)
+licence: LicenseRef-public-domain
+licence-evidence: README.md at the revision: "This code is released into the public domain free of any restrictions. The author requests acknowledgement if the code is used, but does not require it."; each source file's header names its author (Brad Conte) and has a disclaimer, no licence; read by hand
+redistributed: nothing; fetched by "bench/fetch.sh b-con-crypto" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml programs "bcon-md5", "bcon-sha1", "bcon-sha256", "bcon-md2", "bcon-arcfour", "bcon-base64", "bcon-rot13" (each one algorithm's .c with a driver of ours) and "bcon-aes", "bcon-blowfish", "bcon-des" (compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: Brad Conte's basic implementations of standard algorithms (his credit, as the README requests, is in each program row's title). The *_test.c files are not used: they pass BYTE * where const char * is expected, a constraint violation (C17 6.5.2.2p2) that GCC only warns about.
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 525d7b38eb549e52b21f6fc5e21362b912d66912aa458a5e4819f9427fc8f477 b-con-crypto-cfbde48414baacf51fc7c74f275190881f037d32.tar.gz https://github.com/B-Con/crypto-algorithms/archive/cfbde48414baacf51fc7c74f275190881f037d32.tar.gz
+unpack: b-con-crypto-cfbde48414baacf51fc7c74f275190881f037d32.tar.gz
+select: e3e04bbc27f68266c02af3a3ef6cb5e1bd217a3c92f2893b66d9f2220f732460 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/README.md
+select: c97df0fa155b7b421a9ea8815f0e6ff9c64b2a2096a3cfd445b7e288a126aa84 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/md5.c
+select: 374c758fcc838bb4c23f591e284be41bb67d059cfa0dbd65997d65fee81c3e07 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/md5.h
+select: 7e5965e83bcafc361e31aff99136ba5ebae338448d4d33496e11e071ec437029 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/sha1.c
+select: b76cc80cfc7a760150f2d0047ad39673d472d09900115bf8361b4e30f398f5b8 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/sha1.h
+select: 4cbc93d30c28cee2a056d6f52cbce6e66ff9450f1d712ee4f59761b9b4486fad crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/sha256.c
+select: a946e621775fd8251624e77d19f25407c4b6074ab780027e5797b77c7acf79b5 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/sha256.h
+select: b1c31c3fe5d28a65de8e33549956dfeba7dbd74eb265b8e3b25460a1457ca9a8 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/md2.c
+select: e35ba4d34832ff54d0570e4262f6e3679978dbc9b6b48609df956e3a576adb0c crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/md2.h
+select: 1ff12d57f47ea299ccdb51bec9b23166593866895e74ac3b17db328ff46ddeb8 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/arcfour.c
+select: 560dadb506ef6e388dccd282919c67c8ef06428d6474b8329168347a0b575776 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/arcfour.h
+select: 2c6c1eb346ec85ec7e21e1eeba1ed1a349e53692408ab6cdf6644c37c4daabd6 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/base64.c
+select: f18434438b25705fd8dce08320b47dec2b7522855ba327c691accf7e0884a0f7 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/base64.h
+select: 5e5846d76e35d6db61d18226253868a13c2855842cc8e576b99790458bb47130 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/rot-13.c
+select: e424db1f39490d8e120ca566018d49e321ce6fabb096799904e9f6277270f63d crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/rot-13.h
+select: f59be01f535478a16264a82f304802a627362ca27328c35efd9af816ea0e0d45 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/aes.c
+select: 295eca4ebe89419c2d3fbd78e975aa800972986248989b6757f0a2211e21174a crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/aes.h
+select: a096d3338a43b390f801516e1461bcbcdce434188176a3c138136826989c6de6 crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/blowfish.c
+select: 44b4f981562d13a1f67600402285d81a1c0e63d0a82c8efa4279eb391aa1545d crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/blowfish.h
+select: a19af365968d4b5f4f99958b05ab50c8127e11b05e1d804a356be5a39dd1a29f crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/des.c
+select: f5c76b3d45b2083d48040270cc2f94c07dada6caabf6d6836f958e3b134ead9f crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/des.h
+
+[wjcryptlib]
+kind: tool
+upstream: https://github.com/WaterJuice/WjCryptLib
+revision: git ea5d1887671b69a0d2c8673b0cdb74572acb94ec (main, 2026-12-15)
+licence: Unlicense
+licence-evidence: UNLICENSE at the revision (the Unlicense text), and each lib/ file's header ("This is free and unencumbered software released into the public domain"; WjCryptLib_Aes.c: modified from LibTomCrypt "retaining Public Domain license"); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh wjcryptlib" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml programs "wjcrypt-aes" (lib/WjCryptLib_Aes.c with a driver of ours) and "wjcrypt-aes-modes", "wjcrypt-md5", "wjcrypt-rc4", "wjcrypt-sha1", "wjcrypt-sha256", "wjcrypt-sha512" (compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 1c8e874d0bf339e7a3386fd6831654ef0da4dcd2d42453865d81575a260e6b51 wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz https://github.com/WaterJuice/WjCryptLib/archive/ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
+unpack: wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
+select: 83752f1504f1fdc9a01fe44ba9c75cdfa1c6ce4b9394327bdd1fdedfa94c2bc8 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/UNLICENSE
+select: b85591c7c41ae377389312f9e302febfa65ab7b523a3d51227d349fc8e4884d6 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Aes.c
+select: 3e47f27013abc45da2582fadb3857651b3200a814432a66ec7dd2582ab9e06a3 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Aes.h
+select: f7b8bff99da3218e52d64abaf7fe409039d5140ac617f1c6bdd4c3c18f13446b WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_AesCbc.c
+select: 392d3c4558cbc67f8db5596f392d9524282d4440a1e588b3e9f4c3b54a0ee7d8 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_AesCtr.c
+select: 6489dee6db0d281fcac76b8bf892516ad582318d7ee328483062b07fd2b1e1d2 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_AesOfb.c
+select: 6964cc08bd4a0d5e2e6a580afec7f9aa5e4e351952b96f2fb7c4f143878bc588 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Md5.c
+select: f3a536d6a8e0a6ff141ee57bc9e9d4e2fba01d32e18a1761ecc7273c03c2b4ec WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Rc4.c
+select: 4ef73a7cae05c648ebda482a5221b96f01b6986d040ab3bcc9bb4fb3570ab7f4 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Sha1.c
+select: ef7bc86d50fa2b0eea22ffd5dfb505ea5e5345cedd16871b2594b2c9824442f7 WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Sha256.c
+select: 31b02de2fea8c2583fb2b21c0763ede9c3a018d8a69a9284df8b469ab72b998f WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib/WjCryptLib_Sha512.c
+
+[siphash]
+kind: tool
+upstream: https://github.com/veorq/SipHash
+revision: git 32d067603b93b47828700880649198e0bfbbcffa (master, 2026-03-07)
+licence: CC0-1.0 OR MIT OR Apache-2.0 WITH LLVM-exception
+licence-evidence: README.md at the revision ("It is multi-licensed under CC0, MIT, Apache 2.0 with LLVM exceptions", linking LICENSE_CC0, LICENSE_MIT and LICENSE_A2LLVM, whose texts are those licences); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh siphash" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml programs "siphash" and "halfsiphash" (compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 6f2894aec513151018c3654d9614fcf10c0f5943cd6e3ca376468a24cd8190de siphash-32d067603b93b47828700880649198e0bfbbcffa.tar.gz https://github.com/veorq/SipHash/archive/32d067603b93b47828700880649198e0bfbbcffa.tar.gz
+unpack: siphash-32d067603b93b47828700880649198e0bfbbcffa.tar.gz
+select: 5537d4d10b76b81b6e8dfd8b644480a4b1efa332fbb0cdb61126c5be781ef7b4 SipHash-32d067603b93b47828700880649198e0bfbbcffa/LICENSE_CC0
+select: f2e682acda10fead70f7a72918f5b229db02aaea32769a62c1378654e942bc98 SipHash-32d067603b93b47828700880649198e0bfbbcffa/LICENSE_MIT
+select: acac485105b9aaac29d5ba5ac9de8a4a32800db356016d87417141a8a89db979 SipHash-32d067603b93b47828700880649198e0bfbbcffa/LICENSE_A2LLVM
+select: 8ece505c9a72eee0d9c2659f7d2c3477c6552658890e0d5889a5fa1433c66d11 SipHash-32d067603b93b47828700880649198e0bfbbcffa/README.md
+select: 94b6c1f3a24072a8a5afc4fea7fb9e95c5fc2e99657b6b712d991029ffdaa88c SipHash-32d067603b93b47828700880649198e0bfbbcffa/siphash.c
+select: 096b33b69e7858c2da392bf45341ee09d41cda781cf523b16c3c78e606c8301c SipHash-32d067603b93b47828700880649198e0bfbbcffa/halfsiphash.c
+
+[blake2]
+kind: tool
+upstream: https://github.com/BLAKE2/BLAKE2
+revision: git ed1974ea83433eba7b2d95c5dcd9ac33cb847913 (master, 2023-02-12)
+licence: CC0-1.0 OR OpenSSL OR Apache-2.0
+licence-evidence: README.md at the revision ("All code is triple-licensed under the CC0, the OpenSSL Licence, or the Apache Public License 2.0, at your choosing"), COPYING (the CC0 1.0 text), and each ref/ file's header, which says the same; read by hand
+redistributed: nothing; fetched by "bench/fetch.sh blake2" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml programs "blake2b" and "blake2s" (ref/, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: e1d1194cde9fec0f150961cca8f3d9bdf7c5a5cbe020d1cdfb962b4887793124 blake2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913.tar.gz https://github.com/BLAKE2/BLAKE2/archive/ed1974ea83433eba7b2d95c5dcd9ac33cb847913.tar.gz
+unpack: blake2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913.tar.gz
+select: a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499 BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/COPYING
+select: d4a6352fe1a045f60373abf864f3fe5567aa316b35a5979056b78bb725064338 BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/README.md
+select: e2bf9872a8f0a51711b765936d420a7f8c34797db4d938948c24f2ddbc1dc588 BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref/blake2b-ref.c
+select: 645fb0212db0d6e15a1568da210ac3f7123da1ab4330d4fc0e33312d742d569a BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref/blake2s-ref.c
+
+[monocypher]
+kind: tool
+upstream: https://github.com/LoupVaillant/Monocypher
+revision: release 4.0.3 (tag 4.0.3; GitHub's archive of the tag)
+licence: BSD-2-Clause OR CC0-1.0
+licence-evidence: LICENCE.md at the revision ("Monocypher as a whole is dual-licensed": a 2-clause BSD licence or CC-0), and src/monocypher.c's header; read by hand
+redistributed: nothing; fetched by "bench/fetch.sh monocypher" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "monocypher" (src/monocypher.c, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: a7cbae546fbdc489bca632c3747e1ceb8ca3d4bd39e2706a0916f28ccd280e50 monocypher-4.0.3.tar.gz https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.3.tar.gz
+unpack: monocypher-4.0.3.tar.gz
+select: a5781770269d2516e52ba4863f790c10a16da4089a1e81823aee19ff1e9026b0 Monocypher-4.0.3/LICENCE.md
+select: f1f838cdd483bdebe0df0ff5c5ed60535e496f769c6a2f933ac4c0b114207123 Monocypher-4.0.3/src/monocypher.c
+
+[tiny-aes]
+kind: tool
+upstream: https://github.com/kokke/tiny-AES-c
+revision: git 23856752fbd139da0b8ca6e471a13d5bcc99a08d (master, 2024-10-04)
+licence: Unlicense
+licence-evidence: unlicense.txt at the revision (the Unlicense text); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh tiny-aes" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "tiny-aes" (aes.c, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: b91c219c4ff2dd4f24750130c27045e264b52d763d3b5b2cd24230334176f820 tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz https://github.com/kokke/tiny-AES-c/archive/23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
+unpack: tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
+select: 7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d/unlicense.txt
+select: f7f78b44654efd3542b6886923dd05194286807ebcfeb078ea05d21fe901ee9e tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d/aes.c
+
+[tiny-regex]
+kind: tool
+upstream: https://github.com/kokke/tiny-regex-c
+revision: git f2632c6d9ed25272987471cdb8b70395c2460bdb (master, 2024-10-25)
+licence: Unlicense
+licence-evidence: LICENSE at the revision (the Unlicense text); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh tiny-regex" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "tiny-regex" (re.c, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: a79fe8748a56023c800a8e7356d30fee503f3e1ba4a69aca9d892b4a8bb18fa3 tiny-regex-f2632c6d9ed25272987471cdb8b70395c2460bdb.tar.gz https://github.com/kokke/tiny-regex-c/archive/f2632c6d9ed25272987471cdb8b70395c2460bdb.tar.gz
+unpack: tiny-regex-f2632c6d9ed25272987471cdb8b70395c2460bdb.tar.gz
+select: 88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd tiny-regex-c-f2632c6d9ed25272987471cdb8b70395c2460bdb/LICENSE
+select: 846f87cd2527d7e1cdacddbcfed973cf953e50ba5d3ef50b69f592ed8622a34e tiny-regex-c-f2632c6d9ed25272987471cdb8b70395c2460bdb/re.c
+
+[heatshrink]
+kind: tool
+upstream: https://github.com/atomicobject/heatshrink
+revision: release v0.4.1 (tag v0.4.1; GitHub's archive of the tag)
+licence: ISC
+licence-evidence: LICENSE at the revision ("Copyright (c) 2013-2015, Scott Vokes", then the ISC permission notice); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh heatshrink" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "heatshrink" (the encoder and decoder, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 7529a1c8ac501191ad470b166773364e66d9926aad632690c72c63a1dea7e9a6 heatshrink-v0.4.1.tar.gz https://github.com/atomicobject/heatshrink/archive/refs/tags/v0.4.1.tar.gz
+unpack: heatshrink-v0.4.1.tar.gz
+select: f41cc7241aea5951c2834ca86050c6bf094b223597830ab6e7b040d0dbd131df heatshrink-0.4.1/LICENSE
+select: 67ec42bb911790cab8e2c2ec5f8d5f81d6feb3a121609d8e8fd1381706e5484c heatshrink-0.4.1/heatshrink_encoder.c
+select: 5ced6bb057741a5772edaf46f7c8466b5da1751d7e704ffdb79eedd5aadf7821 heatshrink-0.4.1/heatshrink_decoder.c
+
+[jsmn]
+kind: tool
+upstream: https://github.com/zserge/jsmn
+revision: git 25647e692c7906b96ffd2b05ca54c097948e879c (master, 2021-10-14)
+licence: MIT
+licence-evidence: LICENSE at the revision ("Copyright (c) 2010 Serge A. Zaitsev" and the MIT permission notice); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh jsmn" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "jsmn" (jsmn.h, through a one-line unit of ours that includes it; compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 02ac62537ea34ee33b55efa41a832b78086548715298a454b6f304e29a7c9d43 jsmn-25647e692c7906b96ffd2b05ca54c097948e879c.tar.gz https://github.com/zserge/jsmn/archive/25647e692c7906b96ffd2b05ca54c097948e879c.tar.gz
+unpack: jsmn-25647e692c7906b96ffd2b05ca54c097948e879c.tar.gz
+select: 4675b94a50d2afe811c52785463c854f1156056632cce17cc7133939eac8ed55 jsmn-25647e692c7906b96ffd2b05ca54c097948e879c/LICENSE
+select: c04533e9181e1e33baceb0f55ac449b05145bb936e8c68cc77dfe0d8277514fb jsmn-25647e692c7906b96ffd2b05ca54c097948e879c/jsmn.h
+
+[branchless-utf8]
+kind: tool
+upstream: https://github.com/skeeto/branchless-utf8
+revision: git e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1 (master, 2022-08-30)
+licence: Unlicense
+licence-evidence: UNLICENSE at the revision (the Unlicense text); read by hand
+redistributed: nothing; fetched by "bench/fetch.sh branchless-utf8" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "branchless-utf8" (utf8.h, through a one-line unit of ours that includes it; compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: 05bada80ba66f34667b466205f976e87f1458c204e63e3b6c98d077649a5f2e6 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz https://github.com/skeeto/branchless-utf8/archive/e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
+unpack: branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
+select: 7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1/UNLICENSE
+select: 41fe757626fd43b7f70ea6286bb6acf7f1cf942759e9ecef2868e448740d5b34 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1/utf8.h
+
+[sha-2]
+kind: tool
+upstream: https://github.com/amosnier/sha-2
+revision: git 565f65009bdd98267361b17d50cddd7c9beb3e6c (master, 2024-10-21)
+licence: Unlicense OR 0BSD, except comments and pseudocode reproduced from Wikipedia's SHA-2 article (sha-256.c says so; Wikipedia text is CC BY-SA)
+licence-evidence: LICENSE.md at the revision ("Except as otherwise noted (below and/or in individual files), this project is licensed under the Unlicense or the Zero Clause BSD license, at your option", with both texts); sha-256.c's header ("Comments from pseudo-code at https://en.wikipedia.org/wiki/SHA-2 are reproduced here. When useful for clarification, portions of the pseudo-code are reproduced here too."); read by hand. Fetched and compiled, never redistributed.
+redistributed: nothing; fetched by "bench/fetch.sh sha-2" in the tracker workflow and local collect runs only
+used-by: scripts/tracker/programs.toml program "amosnier-sha256" (sha-256.c, compiled only) (the software tracker, docs/TRACKER.md)
+note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
+fetch: ea938fb64a04891ffd4a46b4c75ddd82d6ea3a22d85eac1cd9f2baf794d09f53 sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz https://github.com/amosnier/sha-2/archive/565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz
+unpack: sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz
+select: 506de94a03e23bbc34e32a8b628b56688ac7c33672982388822816887727f1ac sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c/LICENSE.md
+select: 7a74437adc78576b8faff060f9573ba88a6da798914f45d263c75b149add3d27 sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c/sha-256.c
 
 # RETAINED TEST CASES
 #

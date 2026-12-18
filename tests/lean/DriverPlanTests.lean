@@ -330,7 +330,13 @@ private def refusal (args : List String) : Option String :=
 `none` on a parse failure too). -/
 private def honoured (args : List String) : Bool := (ok args).isSome && refusal args == none
 #guard honoured ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"]
-#guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
+-- Default and hidden visibility are honoured (#245); protected and internal are not.
+#guard honoured ["f.c", "-fvisibility=hidden"]
+#guard honoured ["f.c", "-fvisibility=hidden", "-fvisibility=default"]
+#guard (refusal ["f.c", "-fvisibility=protected"]).map (·.startsWith "lean-cc: '-fvisibility=protected' is not supported") == some true
+#guard (refusal ["f.c", "-fvisibility=internal"]).map (·.startsWith "lean-cc: '-fvisibility=internal' is not supported") == some true
+#guard (cg ["-fvisibility=hidden", "x.c"]).map (·.hidden) == some true
+#guard (cg ["-fvisibility=hidden", "-fvisibility=default", "x.c"]).map (·.hidden) == some false
 -- Per-function and per-object sections are layout requests, honoured as
 -- no-ops (one section of each kind per unit; the split is #244's).
 #guard honoured ["f.c", "-ffunction-sections"]
@@ -380,22 +386,23 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 -- The flags `leanc --print-cflags` gives at v4.37.0 (the x86-64 Linux
 -- distribution's wrapper; the include path a placeholder), with the
 -- release build's `-O3 -DNDEBUG`, which the Lake fixture's custom target
--- passes itself: all accepted by the verified backend except
--- `-fvisibility=hidden` (#245); `-fPIC` is accepted (PIC level 2, PIC
--- PR 6a).
+-- passes itself: all accepted by the verified backend, `-fPIC` (PIC
+-- level 2, PIC PR 6a) and `-fvisibility=hidden` (#245) included.
 private def leancFlags : List String :=
   ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
    "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
 #guard (cg ((leancFlags.filter (· != "-fvisibility=hidden")) ++ ["x.c"])).map (fun c => (c.pie, c.pic)) == some (some 0, 2)
 #guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
-#guard refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"]) ==
-  some "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles 'f.c' does not implement it (docs/DRIVER.md, Code-generation settings)"
-#guard honoured ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"])
+#guard honoured ((leancFlags.filter (· != "-fPIC")) ++ ["-fPIE", "f.c"])
+#guard honoured (leancFlags ++ ["f.c"])
+-- The whole set together: PIC level 2 and hidden visibility, neither
+-- clearing the other.
+#guard (cg (leancFlags ++ ["x.c"])).map (fun c => (c.pie, c.pic, c.hidden)) == some (some 0, 2, true)
 -- `-O3` is recorded as given; that it means `-O2` (no optional
 -- optimisation is specific to it) is checked on the assembly
 -- (tests/driver/flags.sh).
-#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map (·.optLevel) == some .O3
-#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map
+#guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map (·.optLevel) == some .O3
+#guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map
   (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
