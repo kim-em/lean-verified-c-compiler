@@ -16,7 +16,9 @@ of the copy gives the byte of the pointee's address while the pointee
 lives (`Mem.intByte`), and is indeterminate once the pointee's lifetime
 ends, so a comparison with an earlier read of the same byte is
 undefined. In C17 the copied character keeps its value (6.2.6.1p4,
-7.24.1p3, 7.24.2.1p2), so the comparison is defined and gives 1.
+7.24.1p3, 7.24.2.1p2), and on the pinned target, where a pointer value
+has one representation, the earlier read saw the same byte, so the
+comparison is defined and gives 1.
 
 The program, with `local` placed at `0x1234` (`memcpy`, C17 7.24.2.1,
 written with its GNU builtin counterpart):
@@ -357,7 +359,8 @@ theorem promote_undef_no_step (fe : Bool) (fp : Footprint) (m : Mem) :
 /-- **The use**: whatever the lvalue conversion of `saved` gives once
 `local` is dead (`lost_frag_dead`), the redex of its promotion to `int`
 (6.3.1.1p2) has no step, and the `==` redex has none with an `undef`
-left operand; so `saved == before`, which C17 defines as 1, has a stuck redex
+left operand; so `saved == before`, which C17 defines as 1 on the
+pinned target (one representation per pointer value), has a stuck redex
 of the slice (`RedInSlice`), which `Step.exprUB` makes undefined. -/
 theorem lost_frag_use_no_step (fe : Bool) (f₂ : Footprint) (a b : Ast.Expr) :
     (∀ r m', Red ctxA loadR lfDead r m' → ∃ v fp, r = .val v fp ∧

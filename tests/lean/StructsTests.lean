@@ -713,6 +713,20 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
   some ["slice.ptr-bytes"]
 #guard accepted "int f(void) { unsigned char saved, before; { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
+-- The two checks of the entry: an operand not converted to `void *` gets
+-- `slice.expr` and passes the pairwise check; the range check applies
+-- whatever the other operand's form; `&*` and a subscript of a cast
+-- end the chain (`slice.pun` refuses them).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; void *d = &saved; __builtin_memcpy(d, &p, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; struct S { int *p; } s; int f(int i) { void *d = &saved; __builtin_memcpy(d, &(&s.p)[i], 1); return 0; }" ==
+  some ["slice.expr", "slice.ptr-bytes"]
+#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i], 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &*(unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.pun"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &((unsigned char *)&p)[0], 1); return 0; }" ==
+  some ["slice.pun"]
 -- The other operand paths the entry names as admitted: a `void *` read
 -- from an object, and character and `void` pointers returned by calls.
 #guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"

@@ -50,7 +50,7 @@ exceptions, which need not be all, are
 docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
 indeterminate value* among them, and the blocking rows of its
 less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
-programs stay admitted until their fix lands), with one of the
+admitted spellings stay admitted until their fix lands), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
 C17 leaves undefined, and every choice among unspecified outcomes, is
@@ -1268,7 +1268,8 @@ tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
 character read of a pointer object's own byte, while it still holds the
 pointer's fragment, after its pointee's lifetime ends, or of a copy of
 it `__builtin_memcpy` made then, while the copy still holds the
-fragment), on the same fix. The driver test
+fragment, once the fragment's pointer, normalised, is into a dead
+block), on the same fix. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
