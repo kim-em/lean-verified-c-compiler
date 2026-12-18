@@ -227,7 +227,7 @@ is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
-(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2894 registered at this revision; 46
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2901 registered at this revision; 46
 constants of the repository are roots, all the parser descriptors and
 macro handlers that its quoting macros generate.
 
