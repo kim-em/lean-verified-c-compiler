@@ -140,4 +140,141 @@ theorem step_calls {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c 
   case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
   case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
   case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _›)
+/-- The callee of every ready call in `r` is a non-variadic definition of
+the units with no volatile parameter. -/
+def CallsInternal (L : Linked) (m : Mem) (r : RExpr) : Prop :=
+  ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+      d.type.variadic = false ∧ hasVolParam body = false
 
+/-- **A call into the units** (`CallStep.internal`): the only call steps
+of an expression whose ready calls are all internal. -/
+theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont}
+    {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
+    (hi : CallsInternal L m r) (hs : CallStep L E log r c k a stk m l s) :
+    l = none ∧ ∃ fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs,
+      Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
+      blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+      BindParams L (Act.start u d body) m body.params.toList vs a' m' bs ∧
+      s = .stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m' := by
+  cases hs with
+  | internal hp hv _ hn hb _ hk hf _ _ _ _ _ hbind =>
+    exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hn, hb, hk, hf, hbind, rfl⟩
+  | internalVol hp hv _ hn hb _ hk hf _ _ _ _ hvol =>
+    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hvol'] at hvol
+  | internalVa hp hv _ hn hb _ hk hf hva =>
+    obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
+  | external hp hv _ hn hb _ hk =>
+    obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    rw [hk] at hk'; cases hk'
+/-- The block a parameter `p` gets, allocated in `m`. -/
+abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem × BlockId :=
+  m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)
+
+/-- **Binding one integer parameter**: a fresh block, holding the
+argument converted to the parameter's type. -/
+theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} {a' : Act} {m' : Mem}
+    {bs : List BlockId} {sz n : Nat} {sg : Bool} {al : Nat}
+    (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target p.var.type.ty = some sz)
+    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
+    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al) :
+    bs = [m.next] ∧ a' = a.bind p.var.name m.next ∧ m' = storeMem (paramAlloc L a m p sz).1 m.next n x := by
+  cases h with
+  | cons hsz' hacc' _ hin hrest =>
+    rw [hsz] at hsz'; cases hsz'
+    rw [hacc] at hacc'; cases hacc'
+    rw [hev] at hin
+    cases hrest
+    exact ⟨rfl, rfl, initialise_cell_inv hcell hin⟩
+  | consFlt => cases ‹FltConv _ _ _ _›
+
+/-- The parameter binding of `bindParams_one` exists, given a placement. -/
+theorem bindParams_one_exists {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int}
+    {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target p.var.type.ty = some sz)
+    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
+    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al)
+    (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl) :
+    BindParams L a m [p] [.int v] (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x)
+      [m.next] := by
+  have hin := initialise_cell (s := sg) hcell x
+  rw [← hev] at hin
+  exact .cons hsz hacc hpl hin .nil
+/-! ### Returns -/
+
+/-- **A return into a caller of the units** (`Step.retInternal`): the
+callee's blocks die and the value fills the caller's hole. -/
+theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {a : Act} {e : RExpr}
+    {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
+    (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
+    (hs : Step L E log (.ret v k a (.internal e c k' a' :: stk) m) l s) :
+    l = none ∧ ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k' a' stk (m.freeAll k.scopes) := by
+  cases hs with
+  | retInternal _ hp => exact ⟨rfl, _, _, hp, rfl⟩
+  | retIndetUB h => exact absurd hpass h
+  | retOut hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutShareUB hne => exact absurd rfl (hne _ _ _ _ _)
+  | retNoreturnUB h => exact absurd h hnr
+
+theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}
+    {a : Act} {e : RExpr} {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem}
+    (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
+    (hex : ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e')
+    (h : ∀ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' → Exec L E log Q (.expr e' c k' a' stk (m.freeAll k.scopes))) :
+    Exec L E log Q (.ret v k a (.internal e c k' a' :: stk) m) := by
+  obtain ⟨fp, e', hp⟩ := hex
+  refine .step ⟨_, .retInternal hpass hp⟩ (fun l s hs => (step_retInternal hpass hnr hs).1) fun s hs => ?_
+  obtain ⟨-, fp', e'', hp', rfl⟩ := step_retInternal hpass hnr hs
+  exact h _ _ hp'
+/-! ### Expressions with calls -/
+
+/-- **An expression with calls runs to its value** (the cut rule for
+expressions): from every expression state whose expression meets `P`,
+every execution reaches `Q`, if a done expression's state does, every
+redex of an expression not done is inert or a call, a step exists, an
+ordinary step keeps `P` and decreases `μ`, and every call returns, its
+execution reaching an expression state that meets `P` with a smaller
+`μ`. Unsequenced operands that both call are covered: each call is one
+of these steps, in whichever order they come. -/
+theorem exec_calls {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {c : ExprCont} {k : Cont}
+    {a : Act} {stk : List Frame} (P : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)
+    (hdone : ∀ m r, P m r → r.done.isSome → Exec L E log Q (.expr r c k a stk m))
+    (hshape : ∀ m r, P m r → r.done = none →
+      (∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀) ∧ (∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀) ∧
+      ¬ ExprConflict r ∧
+      (∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+        (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s))
+    (hprog : ∀ m r, P m r → r.done = none → ∃ s, Step L E log (.expr r c k a stk m) none s)
+    (hred : ∀ m r, P m r → r.done = none → ∀ r₀ x r' m', Plug r r₀ x r' → Inert L a m r₀ → Red ⟨L, a⟩ r₀ m x m' →
+      P m' r' ∧ μ r' < μ r)
+    (hcall : ∀ m r, P m r → r.done = none → ∀ l s, CallStep L E log r c k a stk m l s →
+      l = none ∧ Exec L E log (fun s' => Q s' ∨ ∃ m' r', s' = .expr r' c k a stk m' ∧ P m' r' ∧ μ r' < μ r) s) :
+    ∀ m r, P m r → Exec L E log Q (.expr r c k a stk m) := by
+  intro m r
+  induction hμ : μ r using Nat.strongRecOn generalizing m r with
+  | _ n ih =>
+    intro hP
+    cases hd : r.done with
+    | some fp => exact hdone m r hP (by simp [hd])
+    | none =>
+      obtain ⟨hp, hpr, hnc, hcs⟩ := hshape m r hP hd
+      have hcls := fun {l s} (hs : Step L E log (.expr r c k a stk m) l s) => step_calls hp hpr hnc hd hc hcs hs
+      refine .step (hprog m r hP hd) (fun l s hs => ?_) fun s hs => ?_
+      · rcases hcls hs with ⟨hl, -⟩ | hcs'
+        · exact hl
+        · exact (hcall m r hP hd l s hcs').1
+      · rcases hcls hs with ⟨-, r₀, x, r', m', hpl, hi, hr, rfl⟩ | hcs'
+        · obtain ⟨hP', hlt⟩ := hred m r hP hd r₀ x r' m' hpl hi hr
+          exact ih _ (hμ ▸ hlt) m' r' rfl hP'
+        · refine (hcall m r hP hd none s hcs').2.bind fun s' hs' => ?_
+          rcases hs' with hq | ⟨m', r', rfl, hP', hlt⟩
+          · exact .done hq
+          · exact ih _ (hμ ▸ hlt) m' r' rfl hP'
+
+end VerifiedCC.Logic
