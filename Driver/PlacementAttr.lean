@@ -10,8 +10,12 @@ import LeanCFrontend.Frontend
 GCC has attributes that change where an object (or a function) is
 placed in the object file, or how its symbol is emitted. The pinned
 lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`), which
-the intake refuses on every definition and on every declaration that a
-definition refers to (`[slice.attribute]`), and applies `common` and
+the intake refuses on the elaborated symbol entries it checks
+(`[slice.attribute]`: every definition, and every declaration that a
+definition refers to; with GNU `__asm__` names, the entry the frontend
+keeps for the symbol, so the attribute on another declaration of it is
+not seen there, and a reference through that other name is refused
+instead, `[slice.asm-shared]`), and applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
 symbol, which `[slice.global]` refuses), except when they are written in
 the pointer part of a declarator, after a `*`: there the frontend's
@@ -308,7 +312,9 @@ on its version and dialect (GCC 11.5 and 14 answer 1 to
 `__has_attribute(noinit)`; GCC 11.5 answers 0 to
 `__has_c_attribute(gnu::section)` under `-std=c17`, which the frontend
 answers 1). A guard on such a query can so select a different branch
-under `lean-cc` than under GCC, one the scan never sees. The driver
+under `lean-cc` than under GCC, one the scan never sees. Other queries
+in the set agree (both answer 0 to `__has_c_attribute(retain)`); the
+refusal covers the whole set, not only the queries known to differ. The driver
 records the queries the preprocessor makes (its `Host.query?`, which
 answers none of them, so the frontend's own answers stand) and refuses,
 conservatively, a unit that makes any attribute query on a name of
@@ -316,7 +322,14 @@ conservatively, a unit that makes any attribute query on a name of
 (`queryRefused`). The one exception is a plain `__has_attribute(a)` to
 which the frontend answers 1, as GCC 11.5 and 14 do in every dialect
 (`section`, `used`, `weak`, `alias`, `visibility`, `tls_model`,
-`gnu_inline`): glibc's `<sys/cdefs.h>` asks `__has_attribute (__used__)`. -/
+`gnu_inline`): glibc's `<sys/cdefs.h>` asks `__has_attribute (__used__)`.
+
+Malformed input that GCC rejects can be refused here too, a refusal of
+a unit outside GCC's language as well: the recorded query is the
+operand's tokens joined (`__has_attribute(ret ain)` is recorded as
+`__has_attribute(retain)`), and an `__attribute__` keyword where the
+pinned parser reads an attribute name
+(`__attribute__((__attribute__((retain))))`) is scanned as a group. -/
 
 /-- The attribute that a recorded feature query `q` (`op(arg)`, as the
 preprocessor writes it, `Engine.query`) asks about, when the driver

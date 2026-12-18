@@ -173,9 +173,12 @@ while keeping the unit well typed (#368).
   attribute. GCC accepts such units. The only exception is a plain
   `__has_attribute(a)` that the frontend answers 1, as GCC 11.5 and 14
   do in every dialect (glibc's `__has_attribute (__used__)`). The
-  refusal is conservative: the frontend's preprocessor can answer these
-  queries differently from GCC, depending on GCC's version and
-  dialect, so the unit could select a different branch
+  refusal is conservative and covers the whole set, including queries
+  both answer alike (`__has_c_attribute(retain)`, 0 in both): the
+  frontend's preprocessor answers some queries of the set differently
+  from GCC, depending on GCC's version and dialect
+  (`__has_attribute(noinit)`: 0, GCC 11.5 and 14: 1), so a unit could
+  select a different branch
   (`tests/run.sh`, `pa-q-*`; docs/C-SEMANTICS.md, *Restrictions of the
   supported domain*). Lifting it means answering each query as the
   pinned GCC does.

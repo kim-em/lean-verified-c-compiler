@@ -11120,8 +11120,10 @@ ignores with its arguments), `[slice.placement-attribute]`
 (`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
 unit that an earlier check of the driver refuses reports only that;
 `section` and `used`, which the frontend keeps, are refused by the
-intake on definitions and on declarations that a definition refers to,
-`[slice.attribute]`, and `common` and `nocommon` are applied by the
+intake on the elaborated symbol entries it checks, `[slice.attribute]`
+(definitions, and declarations that a definition refers to; with GNU
+`__asm__` names, the entry the frontend keeps for the symbol, a
+reference through another name being refused as `[slice.asm-shared]`), and `common` and `nocommon` are applied by the
 frontend, the intake refusing a resulting common symbol,
 `[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
 `aligned` while GCC attaches them to the declaration (and honours most
@@ -11130,9 +11132,11 @@ refuses them, and the other symbol attributes the frontend keeps
 elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
 too, `[slice.placement-attribute]`; and so, conservatively, is any
 `__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute` query
-on one of these attributes, which the built-in preprocessor can answer
-differently from GCC (by GCC's version and dialect), so that a guard
-could select a different branch, except a plain `__has_attribute` that
+on one of these attributes, a set in which the built-in preprocessor
+answers some queries differently from GCC (by GCC's version and dialect:
+it answers `__has_attribute(noinit)` with 0, GCC 11.5 and 14 with 1),
+so that a guard could select a different branch, though it answers
+others as GCC does (`__has_c_attribute(retain)`, 0 in both), except a plain `__has_attribute` that
 the frontend answers 1, as GCC 11.5 and 14 do); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) whose type is volatile-qualified or an array

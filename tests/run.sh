@@ -2447,6 +2447,16 @@ for q in "__has_cpp_attribute(section)" "__has_attribute(gnu::section)" "!__has_
   printf '#if %s\n# define ATTR __attribute__((section(".bank")))\n#else\n# define ATTR\n#endif\nint *ATTR x;\nint main(void) { return x == 0; }\n' "$q" > "$out/$n.c"
   pa_q "$n" c17 "${q#!}"
 done
+# A query-only unit whose answer GCC shares (0) is refused too: the rule covers the whole set.
+printf 'int main(void) { return __has_c_attribute(retain); }\n' > "$out/pa-q3.c"
+pa_q pa-q3 gnu17 "__has_c_attribute(retain)"
+# Each distinct query once, a macro-supplied __gnu__::__retain__ among them.
+printf '#define R __gnu__::__retain__\n#if __has_attribute(R) || __has_cpp_attribute(noinit) || __has_attribute(R)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-q4.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q4.c" 2>"$out/s1.err"; then fail "intake: pa-q4.c must be refused"
+elif [ "$(grep -cF -- "the preprocessor query __has_attribute(__gnu__::__retain__) is outside the slice" "$out/s1.err")" = 1 ] \
+  && [ "$(grep -cF -- "the preprocessor query __has_cpp_attribute(noinit) is outside the slice" "$out/s1.err")" = 1 ] \
+  && [ "$(grep -cF -- "[slice.placement-attribute]" "$out/s1.err")" = 2 ]; then pass "intake: pa-q4.c reports each distinct query once"
+else fail "intake: pa-q4.c: $(head -4 "$out/s1.err")"; fi
 printf '#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*' and a plain __has_attribute answered 1 are accepted"
 else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
