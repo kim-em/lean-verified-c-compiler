@@ -7110,7 +7110,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/LowerTests.lean", 697, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 331, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 332, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
