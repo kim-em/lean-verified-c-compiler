@@ -1757,20 +1757,11 @@ inductive Step : State → Option Event → State → Prop
   is in progress. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
-  /-- A call whose operands are evaluated but which cannot be made
-  (no `CallStep`) is undefined; for when, see `CallStep` and
-  `CallUBGuard` (C11 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause
-  for a contract's precondition; docs/C-SEMANTICS.md, *Restrictions*, 1). A call that passes a `long double` to
-  or from the environment is outside the domain (`FltCallOut`: no rule),
-  not undefined, and so is a call to a variadic definition of the units
-  with a floating argument or parameter, or a structure or union result
-  (`VaCallOut`). So is a call that could be made but for a structure or
-  union argument whose padding layout is unknown (`AggsLaidOut`,
-  `CallReady`), or that passes one to the environment as a variadic
-  argument (`ExtVarAggs`): no rule passes or binds it. Not while a
-  read-modify-write is in progress (`RExpr.rmwOpen`): the call, which does
-  not start then (`call`), is not judged on the memory between its read
-  and its store. -/
+  /-- For when a call whose operands are evaluated is undefined, see
+  `CallStep`, `CallUBGuard`, `FltCallOut` and `VaCallOut` (C11 6.5.2.2p1,
+  p6, p9, 6.3.2.3p8; the library's clause for a contract's precondition;
+  docs/C-SEMANTICS.md, *Restrictions*, 1), and for a read-modify-write in
+  progress, `RExpr.rmwOpen`. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       CallUBGuard L E log a.unit m args fty kids →
@@ -2159,8 +2150,8 @@ inductive Step : State → Option Event → State → Prop
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
-  /-- The resource fallback of an `asm` block's start (`asmEnter`,
-  `asmS0`; see `Mem.AllPlaced`; explicit restriction: docs/C-SEMANTICS.md,
+  /-- The resource fallback of an `asm` block's start (`asmEnter`; see
+  `Mem.AllPlaced`; explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309). -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
