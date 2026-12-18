@@ -10023,9 +10023,10 @@ are about the open semantics `openLTS` in an environment `E`.
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
   have no step: `retOut` converts the result (`ToAbiRet`, which exposes
-  a pointer result's block), frees the callee's scopes, then shares the
-  live blocks the environment and the result reach, transitively
-  (`ExposeClosure`), and sharing a block needs a placement for it; where
+  the block a pointer result points to, if any: a null pointer has
+  none), frees the callee's scopes, then shares the live blocks the
+  environment and the result reach, transitively, that are still
+  private (`ExposeClosure`), and sharing a block needs a placement for it; where
   it holds of the memory the closure starts from, nothing is left to
   share for a result that is no pointer (the call itself may break it
   before, by exposing a private block). The
@@ -10035,8 +10036,10 @@ are about the open semantics `openLTS` in an environment `E`.
   makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
   call, a return to the environment, an `asm` block with `asmMemory`)
   or by the environment's operations at a waiting state, which keep it;
-  the idle steps keep the memory (`good_star`). So every function keeps
-  it (`keepsInv_envClosed`), and `CImplements` asks only `CallInTotal`
+  the idle steps keep the memory (`good_star`). So every call
+  re-establishes it at the yields and the return `KeepsInv` observes
+  (`keepsInv_envClosed`; a running function may break it in between),
+  and `CImplements` asks only `CallInTotal`
   (`cImplements_of_total`). An `asm` block without `asmMemory`
   shares nothing, so it waits in a memory that need not satisfy it, and
   no callback is admissible there.
@@ -10054,7 +10057,10 @@ specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { wh
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
 the precondition; `hg_not_h_at_64` puts
-another function's block at the address `SymAddr` is asked about.
+another function's block at the address `SymAddr` is asked about;
+`p_admits` admits a call to `void p(int n)` that binds `n`, and
+`p_admits_used` needs the admission condition, at a memory where `n`'s
+object has no placement, so the call is undefined at entry.
 `SemTestsCallSpecCb.lean` has callbacks and environment turns, and
 imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
 `pq_nested` takes only the invocation's own return for `post` (`int p()

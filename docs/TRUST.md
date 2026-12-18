@@ -873,19 +873,24 @@ are written to be read.
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`) and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies
-    `Inv`, not only reachable ones. So a function that reads or writes
-    memory needs a real `Inv` that describes it: with only
-    `Mem.EnvClosed`, the private state it reads may hold anything.
+    `Inv`, not only reachable ones. So a proof needs the memory facts
+    the function relies on, from the precondition (which sees the
+    memory before the call's operations), from `Inv` (of shared or
+    private blocks), or from both: with only `Mem.EnvClosed` and no
+    precondition, the state it reads may hold anything.
     `KeepsInv` asks for `Inv` at each `Yields` event inside the
     invocation (an external call, or an `asm` block with `asmMemory`;
-    not one with only memory operands; nested callbacks' included, even where the contract forbids
+    a memory operand alone does not make one, an `asm` block whose
+    only accesses are its operands is none; nested callbacks' included,
+    even where the contract forbids
     callbacks) and at the invocation's own return (a nested callback's
     return is its own specification's); the environment's operations
     after a handoff may change memory, and a callback's `Inv` premise is
     on the outcomes of its own operations. `CImplements` still needs
     `Mem.EnvClosed`: a return converts its result (`ToAbiRet`, which
-    exposes a pointer result's block), frees the callee's scopes, then
-    shares what the environment and the result reach, transitively
+    exposes the block a pointer result points to, if any), frees the
+    callee's scopes, then shares the live blocks the environment and the
+    result reach, transitively, that are still private
     (`Step.retOut`'s `ExposeClosure`), which needs a placement for each
     block it shares, and an arbitrary memory need not allow one; where
     the environment reaches only shared blocks in the memory the closure
@@ -894,8 +899,9 @@ are written to be read.
     every waiting state reachable from startup where a callback is
     admissible, so it costs a user nothing (proved:
     `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
-    `startupEstablishes_envClosed`); `CImplementsFrom` is for stronger
-    invariants of the user's (a private `static` the function reads);
+    `startupEstablishes_envClosed`); `CImplementsFrom` is for
+    invariants of the user's (the contents of a `static` the function
+    reads, which the precondition may instead describe);
   - the call's response is permitted by the environment's contract
     (`ContractOK`, the same check the `callIn` steps make); the
     precondition and the scalar admission condition `CallAdmits` (for a
@@ -916,17 +922,21 @@ are written to be read.
   - there is no separate visibility configuration parameter (the
     per-unit profile is part of `Linked`): the statements are
     about a supplied `Linked` under `openLTS`, with no `Linked.WF`
-    premise; the plain link `srcOf` takes no configuration and needs the
-    plain-link conditions (`Linked.WF`'s `noFunAttrs`), and units with
-    attributes are linked through `Linked.Resolves`.
+    premise; the plain link `srcOf` takes no configuration (it copies
+    the units' ASTs and the profiles their options select), and its
+    `Linked` starts only under the plain-link conditions plain
+    `openInit` checks (`Linked.WF`, with the attribute guards
+    `noFunAttrs` and `noObjAttrs`); for units with attributes the
+    statements are about the resolved `Linked` (`Linked.Resolves`).
 
   Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
   return 7; }` is proved; a wrong specification, a `_Noreturn` return,
   a trap, a process end, a stuck return, a broken invariant and a
   diverging loop are rejected; the invariant is taken after the call's
-  operations, and the precondition assumed; another function's block at
-  the address is not the symbol's; an `asm` block that breaks an
-  invariant before yielding is rejected),
+  operations, and the precondition and the admission condition
+  assumed; a call that binds a parameter is admitted; another
+  function's block at the address is not the symbol's; an `asm` block
+  that breaks an invariant before yielding is rejected),
   `VerifiedCC/C/SemTestsCallSpecCb.lean` (a nested callback's return is
   not the invocation's; undefined behaviour at entry and inside a
   callback is rejected; fresh operations at a reused depth and a

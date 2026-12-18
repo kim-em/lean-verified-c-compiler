@@ -6197,33 +6197,45 @@ environment-progress premise in `Sem/Progress.lean`): the invocation's
 extent (`invDepth`, `InCall`), the fields of `CallInTotal`,
 `KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
 `SymAddr` and each of its three clauses, `CallAdmits` and its
-`DefCovered` premise, the precondition, the
-invariant after the call's operations; not `ContractOK`: the `callIn`
-steps check it, and a response it refuses reaches `.envWrong` by
-`Step.envBad`, which has no further step, so the obligations hold of it
-vacuously and dropping the premise changes no conclusion), the
-turns and progress of `total`. Each is
-killed by a test of `VerifiedCC/C/SemTestsCallSpec.lean` that shows the
-bug: a rejection (a wrong result, a `_Noreturn` return, a stuck return,
-a return breaking an invariant, a trap, a process end, a diverging loop,
-an invariant the operations establish, another callable function at the
-address), a specification with a false precondition (`h_pre_false`),
-a positive fixture (`fn_symAddr`, `h_admits_any`), or, for the stack,
-the step inversion that needs it (`stepOut`). `cs-admits-none` makes
+`DefCovered` premise, the precondition, the invariant after the call's
+operations), and the turns and progress of `total`. `ContractOK` has
+none: a response it refuses either has no entry step (the arguments'
+shape fails, `CallInShape`, or an operation has neither an outcome nor
+a violation, such as a read that does not match memory) or reaches
+`.envWrong` (`Step.envBad`), which has no further step, so no
+obligation applies and dropping the premise changes no conclusion.
+Each mutation is killed by a test of
+`VerifiedCC/C/SemTestsCallSpec.lean` that shows the bug: a rejection (a
+wrong result, a `_Noreturn` return, a stuck return, a return breaking
+an invariant, a trap, a process end, a diverging loop, an invariant the
+operations establish, another callable function at the address), a
+specification with a false precondition (`h_pre_false`), a positive
+fixture (`fn_symAddr`, `h_admits_any`, `admits_uncovered`), or, for
+`CallerStack`, the step inversion that needs it (`stepOut`). The
+premises' use in `CImplementsFrom` is tested apart from the predicates:
+`cs-cimpl-symaddr-drop` by `no_h_vacuous`, `cs-cimpl-callerstack-drop`
+by `h_seven` (whose proof needs the stack's top frame to be no internal
+one), `cs-cimpl-admits-drop` by `p_admits_used` (`void p(int n)`, whose
+argument decodes in a memory where `n`'s object has no placement, so
+the call in is undefined at entry, `Step.callInUB`, and only the failed
+admission condition makes the statement hold). `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
 (`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
-premise: `admits_uncovered` is a call in to `void cb(enum u x)`, whose
-argument decodes in a memory with no placement, so no binding exists
-(`uc_decodes_no_bind`). `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and
-`StartupEstablishes` are mutated with the proofs that the semantics
-keeps the baseline invariant (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`,
-below) and a user-invariant test of `KeepsInv.yield` (`y_breaks_priv`); the return
-of a nested callback (`CallInTotal.ret`'s `invDepth` premise) with the
-callback fixtures stacked on it. The 21 identifiers of the table were
-run together (`python3 scripts/mutation_check.py -j 4` followed by the
-21 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the
-named test.
+premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
+a decoding of its argument as the predicate quantifies over it (the
+`callInUncovered` event itself decodes none), in a memory with no
+placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
+the environment's violation where its operations have an outcome or a
+violation of their own, and has no step where an operation has neither.
+`KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
+mutated with the proofs that the semantics keeps the baseline invariant
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
+`invDepth` premise) with the callback fixtures (below). The 23
+identifiers of the table were run together (`python3
+scripts/mutation_check.py -j 4` followed by the 23 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6244,10 +6256,12 @@ named test.
 | `cs-symaddr-onedef` | C/CallSpec | SymAddr: one of several definitions of the symbol will do | C/SemTestsCallSpec `hh_not_symAddr` | not measured |
 | `cs-cimpl-symaddr-drop` | C/CallSpec | CImplementsFrom: every call in is taken for a call of the symbol | C/SemTestsCallSpec `no_h_vacuous` | not measured |
 | `cs-admits-none` | C/CallSpec | CallAdmits: no call whose arguments decode for a covered target is admitted, so CImplements says nothing of them | C/SemTestsCallSpec `h_admits_any` | not measured |
-| `cs-admits-uncovered` | C/CallSpec | CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation | C/SemTestsCallSpec `admits_uncovered` | not measured |
+| `cs-admits-uncovered` | C/CallSpec | CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation or has no step | C/SemTestsCallSpec `admits_uncovered` | not measured |
 | `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
 | `cs-cimpl-pre-drop` | C/CallSpec | CImplementsFrom: the precondition is not assumed | C/SemTestsCallSpec `h_pre_false` | not measured |
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
+| `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
 
 The proofs that the semantics keeps `Mem.EnvClosed`
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add four mutants: three
@@ -6264,3 +6278,48 @@ each killed by the named test.
 | `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
 | `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
 | `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 14 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: these mutants
+break `h_total` or `g_diverges` there first, which `mutation_check.py`
+would count as `ELSEWHERE`. Its tests are:
+
+* a nested callback (`int p() { asm ("nop"); return 7; }`, whose block
+  calls `q` back, which returns 8, in an environment that allows only
+  that), where `pq_nested` gives the return field from `p`'s
+  `CallInTotal` for the specification that allows everything;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post`, `ends` and `trap` receive. The 14 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 14
+identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the named
+test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: undefined behaviour at the entry callIn is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecObs `x_ends_rejected` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecObs `x_trap_rejected` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the pending depth count, so an operation idling for ever has progress | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only an unbroken run of turns fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
