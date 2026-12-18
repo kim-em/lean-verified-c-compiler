@@ -339,10 +339,10 @@ else
     rm -f "$work/v.s" "$work/v.o" "$work/v.code"
     # shellcheck disable=SC2086
     why=
-    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why=$(head -1 "$out/cg.err")
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why="a compile failed: $(head -1 "$out/cg.err")"
     elif [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ]; then why="no assembly or no object"
     elif ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
-    elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why=$(tail -1 "$out/cg.err")
+    elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
     elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
     [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }

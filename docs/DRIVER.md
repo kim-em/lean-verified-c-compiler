@@ -873,13 +873,17 @@ unless it already has an artifact for that key (with Lake's artifact
 cache, switching back to an earlier compiler can reuse that compiler's
 object; `lake --old` falls back to modification times when a hash
 differs, `checkHashUpToDate'`). The key holds the source's contents, not
-its path, so with the artifact cache on, an object built in one checkout
+its path (`inputTextFile` hashes the text, `computeTextFileHash`), so with the artifact cache on, an object built in one checkout
 can be reused for the same file in another: the path the object records
 (`__FILE__`, and the source path in its unit record,
 `.note.vcc.unit`) is then the first checkout's. A lakefile that needs
-the object's recorded path to be its own builds with
-`LAKE_ARTIFACT_CACHE=false`, or adds the path to the trace (an
-`extraDepTrace` of the path's text). The `-I` path is a `weakArgs`, as Lake advises for
+the object's recorded path to be its own adds the path to the
+dependency key (an `extraDepTrace` of the path's text), which holds
+whatever the cache setting. Turning the cache off instead is weaker:
+a package's own `enableArtifactCache := true` takes precedence over
+`LAKE_ARTIFACT_CACHE=false`, and an object already restored into the
+build directory stays up to date (its key unchanged) until it is
+rebuilt. The `-I` path is a `weakArgs`, as Lake advises for
 system-dependent paths: `weakArgs` contribute nothing to the trace, so
 the pattern treats the include path as a place for equivalent inputs,
 and pointing it at another directory with another header does not
@@ -914,12 +918,14 @@ area `lake`). **The C file must not include `lean.h`** today:
 `lean-cc` refuses it, for its atomic types (`[profile.atomics]`,
 atomics being milestone 9). At `v4.37.0`, with GCC 11.5's headers on
 x86-64 Linux,
-the first diagnostic is in `<stdatomic.h>`, which `lean.h` includes, on
-`typedef _Atomic _Bool atomic_bool` (C17 7.17.6, 6.7.3); the first in
+the first error (after `[attr.ignored]` warnings in `lean/mimalloc.h`) is in `<stdatomic.h>`, which `lean.h` includes, on
+`typedef _Atomic _Bool atomic_bool` (C17 7.17.6, 6.7.3); the first atomic declaration written in
 `lean.h` itself is `lean_thunk_object`'s `_Atomic(lean_object *)
-m_value` (6.7.2.4). The intake would also
-refuse its `noreturn` declarations (`LEAN_NORETURN`, GCC's
-`__attribute__((noreturn))`; the milestone-14 plan of #236). The subset
+m_value` (6.7.2.4). Independently of the atomic types, the slice
+refuses a `noreturn` function (`LEAN_NORETURN`, GCC's
+`__attribute__((noreturn))`; the milestone-14 plan of #236) that the
+unit references: a call of `lean_internal_panic`, say, though its
+prototype alone is accepted. The subset
 tested is C that takes and returns scalars across the FFI (`UInt32` is
 `uint32_t`), as the test's functions do; helpers of other C types the
 intake takes are not excluded.

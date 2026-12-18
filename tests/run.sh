@@ -2849,10 +2849,11 @@ lake_githash=8ace68f13a4e75a6379035dc8cb6366221ca8c1d
 lean_str() { local v=${1//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
 # A Lean array literal of the arguments, each a string literal.
 lean_arr() { local s="" f; for f in "$@"; do s="$s${s:+, }$(lean_str "$f")"; done; printf '#[%s]' "$s"; }
-# lake_tree DIR: the digest of an installed toolchain's tree (tests/MANIFEST,
+# lake_tree_py: a Python program whose output, for an installed toolchain's
+# directory DIR (its argument), is the digest of its tree (tests/MANIFEST,
 # tree:).
-lake_tree() {
-  python3 -I - "$1" <<'PY'
+lake_tree_py() {
+  cat <<'PY'
 import hashlib, os, sys
 root = os.path.realpath(sys.argv[1]); h = hashlib.sha256()
 for d, ds, fs in os.walk(root):
@@ -2882,11 +2883,24 @@ lake_area() { # LK: the scratch directory, made by the caller
   # leaves its scratch files there, and without an inherited shared
   # library path (a lake env's), which could load another Lean's.
   # It runs in a session of its own (setsid), so that the trap can stop
-  # its whole process tree, and the watchdog kills what outlives its
-  # TERM by 30 seconds.
+  # its whole process tree (lake_stop), and the watchdog kills what
+  # outlives its TERM by 30 seconds; when it returns, whatever of the
+  # session is left (a descendant stuck after the watchdog's signal) is
+  # killed too.
   lake_bg() {
     setsid env -u LD_LIBRARY_PATH TMPDIR="$lk/tmp" timeout -k 30 900 "$@" &
-    lake_pid=$!; wait "$lake_pid"; local rc=$?; lake_pid=; return "$rc"; }
+    lake_pid=$!; wait "$lake_pid"; local rc=$?
+    kill -KILL -- -"$lake_pid" 2>/dev/null; lake_pid=; return "$rc"; }
+  # lake_stop: TERM to the running command's session, or to the command
+  # itself while it has not yet made one (before setsid), up to 30
+  # seconds for it to end, then KILL to both.
+  lake_stop() {
+    [ -n "$lake_pid" ] || return 0
+    kill -TERM -- -"$lake_pid" 2>/dev/null || kill -TERM "$lake_pid" 2>/dev/null
+    local i=0
+    while { kill -0 -- -"$lake_pid" || kill -0 "$lake_pid"; } 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    kill -KILL -- -"$lake_pid" 2>/dev/null; kill -KILL "$lake_pid" 2>/dev/null
+    wait "$lake_pid" 2>/dev/null; lake_pid=; }
   # Throwaway builds: outputs stay in the scratch package, not Lake's
   # shared artifact cache. What would make Lake use another compiler,
   # linker or Lean than the pinned toolchain's is cleared: a global
@@ -2897,13 +2911,18 @@ lake_area() { # LK: the scratch directory, made by the caller
     lake_bg env -C "$lk/pkg" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \
       -u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run "$lake_tc" "$@"; }
   # The pinned toolchain, installed by elan when missing: before any of
-  # it runs, every file: of its record in tests/MANIFEST (the licence
-  # files and the executables the test runs) has its recorded sha256;
-  # then its commit is the recorded one, and the flags of its leanc are
+  # it runs, the licence files (the file: lines of its record in
+  # tests/MANIFEST) have their recorded sha256, and the whole installed
+  # tree (executables, libraries, headers and the rest) has the
+  # record's tree: digest; then its commit is the recorded one, and the flags of its leanc are
   # the set this area expects: the include path, which Lake's pattern
   # passes as weakArgs, then the rest (traceArgs), each one argument.
+  # elan's home, resolved once (a relative ELAN_HOME would name another
+  # directory from the package's), for every elan command of the area.
   local lean_prefix cflags githash want_sum got_sum rel
-  lean_prefix="${ELAN_HOME:-$HOME/.elan}/toolchains/$(printf '%s' "$lake_tc" | sed 's|/|--|; s|:|---|')"
+  ELAN_HOME=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}") || { fail "lake: cannot resolve elan's home"; return; }
+  export ELAN_HOME
+  lean_prefix="$ELAN_HOME/toolchains/$(printf '%s' "$lake_tc" | sed 's|/|--|; s|:|---|')"
   lake_bg elan toolchain install "$lake_tc" > "$lk/err" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: elan cannot install $lake_tc (exit $r): $(tail -1 "$lk/err")"; return; fi
   if ! awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^file: /{print $2, $3}' "$root/tests/MANIFEST" > "$lk/files" \
@@ -2914,12 +2933,15 @@ lake_area() { # LK: the scratch directory, made by the caller
     if [ "$got_sum" != "$want_sum" ]; then
       fail "lake: the toolchain's $rel has sha256 '${got_sum:-unreadable}', not the recorded $want_sum (tests/MANIFEST)"; return; fi
   done < "$lk/files"
-  # The whole installed tree (lake_tree: every file, its path, whether it
+  # The whole installed tree (lake_tree_py: every file, its path, whether it
   # is executable and its sha256, and every symbolic link and its target,
   # in path order), as the record's tree: line.
   local want_tree got_tree
   want_tree=$(awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^tree: /{print $2}' "$root/tests/MANIFEST")
-  got_tree=$(lake_tree "$lean_prefix") || got_tree=unreadable
+  lake_tree_py > "$lk/tree.py"
+  lake_bg python3 -I "$lk/tree.py" "$lean_prefix" > "$lk/tree" 2> "$lk/err"; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: cannot compute the installed toolchain's tree digest (exit $r): $(tail -1 "$lk/err")"; return; fi
+  got_tree=$(cat "$lk/tree")
   if [ -z "$want_tree" ] || [ "$got_tree" != "$want_tree" ]; then
     fail "lake: the installed toolchain's tree digest is '$got_tree', not the recorded '${want_tree:-none}' (tests/MANIFEST)"; return; fi
   local printed
@@ -3025,8 +3047,8 @@ lean_lib Fx
 -- lean-cc (here, a launcher of it) for this target only, through
 -- buildO's compiler argument; the named file's digest is in the trace,
 -- so a change of that digest (other bytes) changes the object's
--- dependency key (Lake's default mode; lake --old goes by modification
--- times): with no artifact for the new key, as here, where the artifact
+-- dependency key (Lake's default mode; lake --old falls back to
+-- modification times only where a hash differs): with no artifact for the new key, as here, where the artifact
 -- cache is off, Lake recompiles.
 target fx.o pkg : FilePath := do
   let cc : FilePath := $(lean_str "$launcher")
@@ -3107,10 +3129,7 @@ else
   lake_pid=
   lake_clean() { [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lake_dir"; }
   lake_sig() {
-    if [ -n "$lake_pid" ]; then
-      kill -TERM -- -"$lake_pid" 2>/dev/null; local i=0
-      while kill -0 -- -"$lake_pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-      kill -KILL -- -"$lake_pid" 2>/dev/null; wait "$lake_pid" 2>/dev/null; fi
+    lake_stop
     lake_clean; trap - HUP INT TERM; kill -"$1" $$; }
   trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
   # A shell exit inside the area (set -u, say) removes it too.
