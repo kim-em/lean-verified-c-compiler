@@ -6764,7 +6764,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 58, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 655, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 658, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
