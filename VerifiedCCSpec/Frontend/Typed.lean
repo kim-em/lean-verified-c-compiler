@@ -439,7 +439,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .incDec _ _ l k ct _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l && qIsIntTy ct &&
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _, fl => lvalue X l fl && isPtr l && QualType.slice? ty == tyOf l
-  | .call fn args fty, fl => callee X fn && funTypeOk fty fl && retMatches fty ty fl &&
+  | .call fn args fty _, fl => callee X fn && funTypeOk fty fl && retMatches fty ty fl &&
       args.size == fty.params.length && argList X args.toList fty.params fl && calleeCompat X fty fn
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
@@ -491,10 +491,13 @@ def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
 
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
-value of its type; a zero initialisation zeroes an object of the slice
-(a scalar, a structure or union, or an array of either) with no volatile
-part (`C.hasVolatile`: the slice has no volatile objects, and zeroing one
-is a volatile write, `C.Step.initZeroVol`). -/
+value of its type; a zero initialisation's subobject satisfies
+`!C.hasVolatile` (see there; for the rule see `C.Step.initZero`; for the
+intake's refusals see `Slice.checkObjTy`
+for a volatile-qualified object and `Slice.checkCompObj` for an
+aggregate with a volatile member); a string step's array is
+`fits` and admitted by `Slice.strArrOk` (see there; for the semantic
+rule see `C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool
   | .store path e, false => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
@@ -508,7 +511,10 @@ def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) �
   | .zero path, _ => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
-  | .string _ _ _, _ => false
+  -- An array initialised from a string literal (`C.Step.initString`).
+  | .string path units count, _ => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count
+    | none => false
 
 mutual
 /-- The ranges of the `case` labels of a statement, outside nested
@@ -621,7 +627,7 @@ def nodeLocals : ExprNode → List String
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
       exprLocals c ++ exprLocals t ++ exprLocals e
-  | .call f args _ => exprLocals f ++ exprArrLocals args
+  | .call f args _ _ => exprLocals f ++ exprArrLocals args
   | .builtin _ args _ _ => exprArrLocals args
   | .compoundLit _ _ | .stmtExpr _ _ _ => []
 

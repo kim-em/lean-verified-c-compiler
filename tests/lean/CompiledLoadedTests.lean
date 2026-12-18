@@ -677,8 +677,8 @@ theorem hnil (b : Nat) (m : DataMem) : Open.EnvMem TI b m [] [] m [] :=
 /-- From the call of `g`: the call out, its return, `add rsp, 8`, `ret`
 and the return to the environment, a final state. -/
 theorem cc_tail {sd : MachineData} (hr : sd.regs = R3z) (hm : sd.dmem = ccMem) (hf : sd.df = false) :
-    ∃ t, Star (Open.lts TI) (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 [])
-      [.extCall "g" [], .extRet none [], .retOut none] t ∧ (Open.lts TI).final t := by
+    ∃ sn t, Star (Open.lts TI) (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 [])
+      [.extCall "g" [], .extRet none [], .retOut none sn] t ∧ (Open.lts TI).final t := by
   have hA : (sd.regs.get64 .rsp).toNat = 0x11008 + 8 := by rw [hr]; decide
   have hP : (pushed sd raG).regs = R4 := by
     show sd.regs.set64 .rsp (sd.regs.get64 .rsp - 8) = R4
@@ -716,9 +716,9 @@ theorem cc_tail {sd : MachineData} (hr : sd.regs = R3z) (hm : sd.dmem = ccMem) (
         rfl
       · show s6.data.regs.set64 .rsp (s6.data.regs.get64 .rsp + 8) = R6
         rw [hs6.1]; decide)
-  have h5 : Open.Step TI (.run s7 ctl0 []) (some (.retOut none)) (.wait s7 [] []) :=
+  have h5 : Open.Step TI (.run s7 ctl0 []) (some (.retOut none (byte s7.data.dmem))) (.wait s7 [] []) :=
     Open.Step.retOut (by rw [hs7.2.2.2]; decide) (by rw [hs7.1]; unfold Saved.Holds sv0; decide) hs7.2.2.1
-  exact ⟨_, Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2 (Star.step (L := Open.lts TI) h3
+  exact ⟨_, _, Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2 (Star.step (L := Open.lts TI) h3
     (Star.step (L := Open.lts TI) h4 (Star.step (L := Open.lts TI) h5 (Star.refl (L := Open.lts TI) _))))), trivial⟩
 
 theorem ra0_foreign_cc : Open.ForeignRet TI 0 := by
@@ -737,8 +737,8 @@ prologue reserves its frame and probes it, its two block jumps run
 `g` returns, and `f` releases its frame and returns to the environment's
 return address, a final state. -/
 theorem cc_call_return' :
-    ∃ t, Star (Open.lts TI) (Open.init ccState)
-      [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧ (Open.lts TI).final t := by
+    ∃ sn t, Star (Open.lts TI) (Open.init ccState)
+      [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none sn] t ∧ (Open.lts TI).final t := by
   have h0 : Open.Step TI (Open.init ccState) (some (.callIn 0x401000 [] [])) (.run s0 ctl0 []) :=
     Open.Step.callIn (e := ⟨"f", "f", ⟨[], none⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d0) (ra := 0)
       (by simp [TI, Open.image, ccF]) ((ti_addr "f").trans cc_addrs.1) (by decide)
@@ -751,15 +751,15 @@ theorem cc_call_return' :
   obtain ⟨s6, hs6, h6⟩ := st_jmp (pc := TI.base.exe.addrOf 10) oat8 hs5 (by decide +kernel)
   obtain ⟨s6x, hs6x, h6x⟩ := st_xor hs6
   have h7 := st_call hs6x
-  obtain ⟨t, ht, hf⟩ := cc_tail hs6x.1 hs6x.2.1 hs6x.2.2.1
-  refine ⟨t, Star.step (L := Open.lts TI) h0 (Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2
+  obtain ⟨sn, t, ht, hf⟩ := cc_tail hs6x.1 hs6x.2.1 hs6x.2.2.1
+  refine ⟨sn, t, Star.step (L := Open.lts TI) h0 (Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2
     (Star.step (L := Open.lts TI) h3 (Star.step (L := Open.lts TI) h4 (Star.step (L := Open.lts TI) h5
     (Star.step (L := Open.lts TI) h6 (Star.step (L := Open.lts TI) h6x (Star.step (L := Open.lts TI) h7 ht)))))))), hf⟩
 
 /-- `cc_call_return'` for the link `ccL` of the compiler's output. -/
 theorem cc_call_return :
-    ∃ t, Star (Open.lts (Open.image ccL ccSt ccF)) (Open.init ccState)
-      [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧
+    ∃ sn t, Star (Open.lts (Open.image ccL ccSt ccF)) (Open.init ccState)
+      [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none sn] t ∧
       (Open.lts (Open.image ccL ccSt ccF)).final t :=
   ccL_eq ▸ cc_call_return'
 
@@ -773,8 +773,8 @@ theorem cc_premises {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h 
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
       Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧
-      ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))) (Open.init ccState)
-        [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧
+      ∃ sn t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))) (Open.init ccState)
+        [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none sn] t ∧
         (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))).final t :=
   ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 

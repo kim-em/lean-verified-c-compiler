@@ -549,7 +549,7 @@ anyway; section 5.3 and 7.2 give the argument.
     `consume` a `seq_cst` clear, as for any runtime order. The order
     expression itself is evaluated, its reads and side effects included,
     unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
-    the current pin, lean-c-frontend 521a0a90; at `82abe900d` one without
+    the current pin, lean-c-frontend f8a2f9da; at `82abe900d` one without
     side effects was dropped).
 15. **The folded lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
@@ -760,7 +760,7 @@ anyway; section 5.3 and 7.2 give the argument.
    block for the `atexit` list also holds its own registration, the
    loader's finalizer), where 7.22.4.2p3 requires support for at least
    32 (2.1). The `at_quick_exit` list has its own initial block, empty
-   at startup, so its first 32 registrations need no allocation and
+   before loader constructors run (earlier foreign registrations count), so its first 32 registrations need no allocation and
    cannot fail for memory (7.22.4.3p3 holds while registration is open). The shared cutoff (2.1) is part of the departure: once either exit processing finds its list empty, a registration with the other API fails too, though C17 leaves unspecified only a registration that does not happen before that API's own `exit` or `quick_exit` call (7.22.4.2p2, 7.22.4.3p2). A
    result departure: covered only as a memory-model execution (6.2).
    C-SEMANTICS anchor `c17-134`.
@@ -1924,7 +1924,7 @@ thread is started". So:
   into or just past a thread-local object that no unit declares (a function returning
   `&x` or `&x + 1` for its own `_Thread_local int x`, or either as an integer that the unit, or a contract on its behalf, converts back and uses, `docs/TRUST.md`) is outside the model, the
   environment's (`envBad`), an environment restriction (`errno` excepted,
-  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to or just past a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
+  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to or just past a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), `__h_errno_location`, `__res_state` (the `_res` macro) and `inet_ntoa`, and, whatever the arguments, `dlinfo` and `dl_iterate_phdr`, which can hand out such a pointer through an output or callback argument (`RTLD_DI_TLS_DATA`, `dlpi_tls_data`); the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
   that point as the acting thread sees them, its own still-buffered
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
@@ -2119,7 +2119,7 @@ stays excluded until `Event.exit` (6.2.4p4 gives each thread its own
 initialised object, which only source operations change). The rest of
 a thread's TLS area belongs to the library and is private to the
 environment **acting on that thread**, which may write it silently; no
-other thread's environment step may touch the library's part, except a thread-library contract's (2.2) access to the thread's descriptor at and above `fsBase` (the pinned glibc's `struct pthread`: a joiner waits on its thread-id futex), and a foreign POSIX call's on any thread whose ID foreign code holds (`pthread_getschedparam`, the foreign contract's; never unit-visible TLS, a tracked slot, the self-word, or a foreign join or detach of a thread a unit created, `docs/TRUST.md`), while a
+other thread's environment step may touch the library's part, except a thread-library contract's (2.2) access to the thread's descriptor at and above `fsBase` (the pinned glibc's `struct pthread`: a joiner waits on its thread-id futex), and a foreign POSIX call's on any thread whose ID foreign code holds (`pthread_getschedparam`), or on every thread (the `setuid` family), and the loader's copy of a foreign `dlopen`ed module's initial-exec TLS initialiser into each thread's static TLS (the foreign contract's; never unit-visible TLS, a tracked slot, the self-word, or a foreign join or detach of a thread a unit created, `docs/TRUST.md`), while a
 foreign component's own thread-local objects, which no unit declares,
 are foreign storage any thread's environment step may access (6.2.4p4);
 which bytes are which is the loaded image's static TLS layout (6.2's
@@ -2221,7 +2221,7 @@ takes as input each lifted memory operation's origin by 2.6's rule
 program's behalf and for the state
 2.6 gives the program in a call made for it, `tmpnam(NULL)`'s buffer,
 `strtok`'s saved position, a shared `errno`; `env` for the rest), and
-6.2's reuse statement assumes that classification. **Process entry is never lifted**: an
+6.2's reuse statement assumes that classification. **Exit entry is never lifted**: an
 `exitEnter` (2.1) with nothing pending (a foreign `main`'s return) takes the
 concurrent top-level contract of C4c, and one inside a pending call (a
 foreign `finish()` that calls `exit`) the concurrent contract of that call, not its lift, beside any lifted function
@@ -2305,7 +2305,7 @@ history entry and in `*pe` from then on (for `*pe`, both in `m` and, for
 ordinary storage with an atomic history, in that location's latest
 entry; for `a`, in `m` too when the entry is `a`'s latest, so 3.2's
 invariant holds, and not when it is an older one). The replacement adds no history entry, no modification-order
-position and no access for race detection; older entries keep their
+position and no access for race detection; unselected entries keep their
 `AByte.undef`. **Only the comparison resolves**: a load or an RMW's read
 copies such bytes as they are, as `Red.memcpy` does, so an uninitialised
 `_Atomic int` read by a generic load keeps the sequential
@@ -2496,6 +2496,8 @@ gives:
 The rule applies in both orders (3.3). Safety (`Sem.Safe`) then covers
 the units' races and the races of calls they make with their own
 arguments. This is decision D3.
+
+At the pin of kim-em/lean-c-frontend#228 (`f8a2f9da`), the intake's refusal of the generic helpers' generated calls is explicit: `Slice.ExprNode.forbidden?` refuses a `call` whose `generated` flag is set (`slice.atomic`; tests/lean/IntakeTests.lean checks that diagnostic, and tests/intake/reject/atomic-generated-call.c the driver profile's refusal before it), until these contracts and `HelperRefsOK` lift it.
 
 ## 3. The source memory model: lifting the sequential semantics
 
@@ -5842,6 +5844,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-142): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 179 (the stop round under ledger 92): its P2-rated items are P3 (premise refinements for glibc and loader internals, patches of the previous round's premise); all but one are applied: no unit function runs before `e_entry`; the descriptor exception covers the `setuid` family and a foreign `dlopen`'s initial-exec TLS copy; the quick-exit block counts earlier foreign registrations; `inet_ntoa`, `__res_state`, `dlinfo` and `dl_iterate_phdr` join 2.3's TLS-result refusal; "exit entry", "unselected entries", the #504 noun and TRUST's self-word reference are applied. 6.2's sketches still name `Compiler`/`Opts` (C6 states them over the concurrency entry, 6.1 and 6.2's profile hypothesis; round 161); the rest repeat earlier rounds'.
 - Round 178: part 2's new P3s (C6 gives each flagged AST occurrence its own `SiteId`, `Program.helperSites`' source coordinate for diagnostics only, with a duplicate-coordinate `#line` regression; the frontend pin is qualified as main's, applied; TRUST's `e_entry` example is a worker still live there, applied); the rest repeat earlier rounds'. Part 1 #2 and #3: C6 tests a constructor's pre-entry `atexit`, `at_quick_exit` and destructor-key `tss_create` through a unit as outside the `e_entry` premise, and a constructor's foreign `atexit` handler and null-destructor `pthread_key_create` as inside.
 - Round 177: part 1's new P3s (2.2's opaque-argument exception waives only the pointed-to storage check, the ordinary value checks stay; 6.2's representation hypothesis points to 2.2's pending-call case); part 2's #504-row noun; the rest repeat earlier rounds' (the stream closure is round 135, part 1 #5). Part 2's two `CFrontend/Elab` path P3s are declined: the branch's and origin/main's frontend pins have `LeanCFrontend/Elab/`.
 - Round 176: part 1's P3 2.1 #7 (C4c gives the narrowed key-reuse premise a negative control, a foreign deletion then a unit's reuse inside a pass, `envBad`, and a positive one, a foreign deletion with no reuse, admitted); part 2's pre-existing C17-PROFILE handoff item goes to #337; the rest repeat earlier rounds'. Also (coordinator): lvcc #483's frozen-AST path admits a surviving frontend-lowered `__atomic_*` call as an ordinary foreign call under `Contract.any`, sound with one thread; C4c and C6 revisit that reading on both the source and the frozen path, since TRUST plans each helper as one atomic step.

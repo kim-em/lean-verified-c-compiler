@@ -124,7 +124,7 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) : Mem :=
       else if b = 5 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .int 0 else .undef }
       else none,
-    next := 6, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 6, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al4 {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : blk.align = 4) :
     Mem.Aligned m (.blk b 0) 4 :=
@@ -852,7 +852,7 @@ def pMem : Mem :=
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else if b = 4 then some (blk0 4 4 (.object true) .unit (some 0x110) true)
       else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `atomic_compare_exchange_strong(&x, &e, a)` in `pMem`: `x` and `e`
 have the same address and different provenance, so they compare the same
@@ -909,7 +909,7 @@ def iMem : Mem :=
       else if b = 1 then some (ptrCellTo 3 0)
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map .int) m
   | [] => .nil
@@ -1062,7 +1062,7 @@ def bMem : Mem :=
       if b = 0 then some (blk0 1 1 (.object true) .unit none false (.int 0))
       else if b = 1 then some (blk0 1 1 (.object true) .unit none false (.int 2))
       else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al1 {m : Mem} {b : BlockId} : Mem.Aligned m (.blk b 0) 1 := by
   simp [Mem.Aligned, Nat.mod_one]
@@ -1675,8 +1675,9 @@ theorem atomic_vol_store_not_silent (E : EnvSpec) (log : List Event) (k : Cont) 
         · cases h
   | call _ hc => cases hc
 
-/-- `Step.atomicVol` makes the event and records it for the pending
-external call, as `Step.vol` does. -/
+/-- `Step.atomicVol` makes the event and records it for the nearest
+pending frame (`recordEv`: an external call or an `asm` block; here an
+external call), as `Step.vol` does. -/
 theorem step_atomicVol (E : EnvSpec) (log : List Event) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step SemTestsVolatile.L E log
@@ -2105,15 +2106,12 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h5 ‹_›
     | exact h6 ‹_› ‹_›
 
-/-- `({ char big[2^47]; })`, whose object cannot be placed
-(`SemTestsCompLit.stmt_expr_alloc_ub`). -/
+/-- A synthetic statement expression of type `int` declaring `char
+big[1UL << 47]` (see `SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
-/-- **Nor of a statement expression whose objects cannot be placed**
-(`Step.stmtExprUB`): in `x++ + ({ char big[2^47]; })` with `x++`'s store
-pending, the statement expression, which cannot start, does not make
-the expression undefined until the store is made; nothing else does
-either. -/
+/-- **Nor of a statement expression whose objects cannot be placed**:
+see `Step.stmtExprUB`. -/
 theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (m : Mem)
     (hm : ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true) :
     ¬ Step SemTestsCompLit.LS E log (.expr (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) .discard k
@@ -2183,7 +2181,7 @@ def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) g
 
 def gFn : Block := blk0 1 1 (.function (some 0) "g") .unit none false
 
-def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mG_small : Small mG := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -2192,7 +2190,7 @@ theorem mG_small : Small mG := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy
+def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy false
 
 theorem call_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m' bs, Step LG E log (.expr (.op callG intTy [.val (.ptr (.blk 2 0)) [], .val (.int 1) []]) c k actG stk mG)
@@ -2232,7 +2230,7 @@ theorem mLd_small : Small mLd := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy
+def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy false
 
 /-- **An `_Atomic long double` parameter on `x86_64_linux_ldbl64`,
 between units:** `int h(_Atomic long double x)` called as `h(0.0L)` is
@@ -2301,7 +2299,7 @@ violation (`EnvViolation`); a 64-bit argument does not have the shape
 not even a violation. -/
 def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
 
-def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `SemTestsR1.Small`, but a block may be revealed at the placement
 `small_consistent` uses (`16 * (b + 1)`). -/
@@ -2313,10 +2311,10 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, ?_⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
-        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)))
+      ((fun x : Nat => show 0 < 16 * (x + 1) by omega) b)
+      ((fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
+        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂) ?_
     · intro a ha; rcases h₄ with h₄ | h₄ <;> rw [h₄] at ha <;> cases ha; rfl
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
@@ -2355,20 +2353,26 @@ theorem callIn_atomic_param (log : List Event) :
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
-  · rintro ⟨-, hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩⟩
+  · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
     · cases hbad
     · exact hnc trivial
-    · exact hnt ⟨_, _, _, ht⟩
-    · simp only [mGs] at hb
+    · cases hops; exact hnt ⟨_, _, _, ht⟩
+    · cases hops
+      simp only [mGs] at hb
       split at hb
-      · cases hb; cases hk; cases hd; cases hops
+      · cases hb; cases hk; cases hd
         exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  · refine ⟨.inr ⟨0, _, _, ht, by decide, rfl⟩, .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩⟩
+  · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
     rintro ⟨_, _, h⟩
     cases h with
     | cons h _ => cases h
-  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+  · intro hv
+    have hsh : CallInShape LG mGs 64 [.mk 64 1] := by
+      rcases hv with ⟨hsh, -⟩ | ⟨m₁, hops, hsh, -⟩
+      · exact hsh
+      · cases hops; exact hsh
+    rcases hsh with hn | ⟨u', d', body', h', -, hsh⟩
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
       cases hsh
@@ -2448,9 +2452,10 @@ def actK : Act :=
   Act.start 0 { fd "k" .external .external (some gMainBody) with type := .mk aIntTy [] false true } gMainBody
 
 theorem retOut_atomic (log : List Event) :
-    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)))) (.wait [] Mem.empty) :=
+    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty) :=
   .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic
 double` argument is read as a `double` one is, from an SSE value
@@ -2529,7 +2534,7 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2548,7 +2553,7 @@ theorem knr_atomic_bool_bind_atomic_incoming (u : Nat) (d : FunctionDecl) (body 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2568,7 +2573,7 @@ theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody)
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
     (by vdecide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2584,7 +2589,7 @@ def fdVA : FunctionDecl := { SemTestsVarargs.fdV with type := fVA, body := some 
 def unitAV : Program := { SemTestsVarargs.unitV with functions := #[fdVA] }
 def LAV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV] }
 def callAF (a : Ast.Expr) : ExprNode :=
-  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
+  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA false
 
 def mAN : Mem :=
   ((SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1.commit (.blk 1 0) true).update 1

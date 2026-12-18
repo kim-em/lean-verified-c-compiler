@@ -138,7 +138,7 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
-  cases h <;> first | exact refl _ | exact commit _ _ _
+  cases h <;> first | exact refl _ | exact commit _ _ _ | exact (commit _ _ _).trans (commit _ _ _) | exact ofEq rfl rfl
 
 theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
@@ -170,7 +170,7 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | nil => exact refl _
   | read hr _ ih => exact (readOK hr).trans ih
   | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
-  | alloc _ _ hb _ _ ih =>
+  | alloc _ _ hb _ _ _ ih =>
     refine OwnK.trans ?_ ih
     exact (alloc _ _ _ _ _ _).trans (update hb (by rfl))
   | free hb _ _ _ _ ih => exact (free hb).trans ih

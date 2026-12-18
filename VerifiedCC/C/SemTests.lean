@@ -288,7 +288,7 @@ def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
-def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy false
 
 /-- `counter; add(40, 2);` -/
 def mainBody : FunctionBody :=
@@ -389,19 +389,27 @@ def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Na
   { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
     shared, kind, owner }
 
-def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A placement of a one-block memory at `a`. -/
 theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
   · by_cases h : b = 0
-    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, h₃, h₄⟩
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, Block.fits_of_le h₁ h₂ h₃ h₄, h₄⟩
     · simp [mem1, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
       · exact absurd (h.trans h'.symm) hne
       · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+
+/-- The placement of `consistent_one` (see `Mem.placement_of_bounded`). -/
+theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
+    (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Placement (mem1 blk) (fun _ => a) :=
+  Mem.placement_of_bounded (consistent_one blk a h₁ h₂ h₃ h₄) fun b blk' hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact h₃
     · simp [mem1, h] at hb
 
 /-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
@@ -413,7 +421,7 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
   intro h
   cases h with
   | blk _ _ _ _ hal =>
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     simp [Mem.locOf] at this
 
 /-- A byte access at offset 1 is aligned in every placement. -/
@@ -470,7 +478,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
-  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
@@ -588,7 +596,7 @@ owns, at the address it gives. -/
 theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps EnvSpec.any.imageArea Mem.empty [.alloc 16 8] m') :
     ∃ blk, m'.blocks 0 = some blk ∧ blk.shared ∧ blk.exposed ∧ blk.owner = .envHeap ∧ blk.addr = some 16 := by
   cases h with
-  | alloc _ _ hb _ hn =>
+  | alloc _ _ hb _ _ hn =>
     cases hn
     simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb ⊢
     subst hb
@@ -627,11 +635,12 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
   | extRet hal | extRetNoreturnUB hal => simp [retZeroSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, retZeroSpec] at hc
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
   { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment can call only functions shared with it. -/
 theorem callIn_unshared_rejected (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) :

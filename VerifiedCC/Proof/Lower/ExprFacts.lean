@@ -224,18 +224,18 @@ def CallReady (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
     (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
-  ∃ e₁ m₁ fn cargs fty ty kids vp vs fps X,
+  ∃ e₁ m₁ fn cargs fty gen ty kids vp vs fps X,
     Star (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) [] (.expr e₁ c k a stk m₁, log) ∧ MemEq m₁ m' ∧
-    ¬ C.ExprConflict e₁ ∧ e₁.rmwOpen = false ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') ∧
+    ¬ C.ExprConflict e₁ ∧ e₁.rmwOpen = false ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') ∧
     C.valsOf kids = some (vp :: vs, fps) ∧
-    (∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
-      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids) ∧
+    (∀ fn' cargs' fty' gen' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty' gen') ty' kids') x e'' →
+      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids) ∧
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
     Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧ DstTy dst sig.ret ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
-    ∀ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) (.hole fps.flatten) e' →
+    ∀ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- A statement other than a call instruction. -/

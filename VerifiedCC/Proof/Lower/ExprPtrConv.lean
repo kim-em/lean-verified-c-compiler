@@ -48,7 +48,7 @@ theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType
 positive element size, has no rule: it moves the pointer out of every
 object (`ptrAdd_none_of_not_offFits`). -/
 theorem ptrAdd_wrongs_big {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q : C.Ptr} {z : Int}
-    {f₁ f₂ : C.Footprint} (hw : MInv m) (hsz : 0 < sz) (hz : ¬ OffFits z) :
+    {f₁ f₂ : C.Footprint} (hw : C.MInv m) (hsz : 0 < sz) (hz : ¬ OffFits z) :
     Wrongs L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int z) f₂]) m := by
   refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
   rintro ⟨r', m', hr⟩

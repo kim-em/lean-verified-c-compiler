@@ -783,12 +783,12 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     have := scalar_access (isPtr_scalar hpx)
     exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
       (ge_lvalue hc fl x hx h₂ (by simpa [nodeRefs] using h₃))
-  | fl, _, _, _, .call fn args fty, h₁, h₂, h₃ => by
+  | fl, _, _, _, .call fn args fty _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
+    refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
       fun x hx => (argList_noAbiAt hargs x hx).2, hc.target ▸ (funType_noAbiAt hft).1⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
@@ -906,7 +906,7 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a 
   | fl, .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.incDec _ _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.ptrIncDec _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, .mk (.call _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
+  | fl, .mk (.call _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.builtin _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.vaArg _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.compoundLit _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h

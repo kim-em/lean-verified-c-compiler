@@ -9,6 +9,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsEnumFloat
@@ -698,7 +699,7 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
   have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
   have hal : (cObj 16).Aligned ((cObj 16).norm (.blk 0 0)) 8 := fun pl hc => by
-    have h := (hc.1 0 _ rfl).1
+    have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simpa [blk0] using h
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
@@ -721,7 +722,7 @@ theorem complexPart_lvalue_f32 (X : Ctx) (hX : X.L.target = T) :
   have hs : scalarSize X.L.target wLv.ty.ty = some 8 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target wLv.ty.ty = some 4 := by rw [hX]; rfl
   have hal : (cObj 8).Aligned ((cObj 8).norm (.blk 0 0)) 4 := fun pl hc => by
-    have h := (hc.1 0 _ rfl).1
+    have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simp [blk0] at h
     omega
@@ -745,7 +746,7 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
     rw [hX] at hal
     have e : scalarAlign T zLv.ty.ty = some 8 := rfl
     rw [e] at hal; cases hal
-    have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+    have hc := SemTests.placement_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
       (by decide) (by simp [blk0])
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
@@ -786,7 +787,7 @@ theorem packed_charcast_ub (m' : Mem) (v : Val) :
     rcases ha with ha | ha | ha
     · cases ha
     · exact absurd ha (by decide)
-    · have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+    · have hc := SemTests.placement_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
         (by decide) (by simp [blk0])
       have e : ptrAlign T Pu (.mk (.complex .double) { const := true } none) = 8 := rfl
       rw [e] at ha
@@ -1410,7 +1411,7 @@ theorem union_cplx_members_defined :
 start of block 1) whose choice is not made yet. -/
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 16 8 (.object true) .unit none false) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `__real__ *p` with `p` ambiguous commits it to the object after it,
 the only one that holds a whole `double _Complex` from `p`: later
@@ -1423,7 +1424,7 @@ theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' 
     rw [hX] at hsz
     have e : scalarSize T zLv.ty.ty = some 16 := rfl
     rw [e] at hsz; cases hsz
-    simp [Mem.commitAdd, Mem.commit, ambMem]
+    simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, ambMem]
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... and `__real__ *p` with `p` ambiguous does step
@@ -1435,19 +1436,19 @@ theorem complexPart_amb_steps (X : Ctx) (hX : X.L.target = T) :
   have hsz : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
   have hal : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
   refine ⟨.amb 0 1 0, .complexPartLoc (q := .blk 1 16) rfl hf hsz ?_ hal ?_ ?_, ?_⟩
-  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
     rw [hn]
     exact .ambUp (blk := blk0 16 8 (.object true) .unit none false) (by simp [ambMem]) (by simp [blk0])
       (by decide) (by simp [blk0])
   · exact .inl fun pl hc => by
       have hb : ambMem.blocks 1 = some (blk0 16 8 (.object true) .unit none false) := by simp [ambMem]
-      have h := (hc.1 1 _ hb).1
-      have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+      have h := (hc.1.1 1 _ hb).1
+      have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
       rw [hn]; simpa [Mem.locOf, blk0] using h
-  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
     rw [hn]
     exact .ambZero (by simp [Mem.isAlive, ambMem, blk0])
-  · simp [Mem.norm, Mem.commitAdd, Mem.commit, ambMem]
+  · simp [Mem.norm, Mem.choiceOf, Mem.commitAdd, Mem.commit, ambMem]
 
 /-- Invalid volatile accesses of a complex object stay undefined
 (`RedUB.volCplxLoad`, `volCplxStore`, through `Step.exprUBSome`): a
@@ -1602,7 +1603,7 @@ theorem cplx_access_one (o : Option Nat) :
   intro m
   have hres : Mem.Resolve m (m.norm (.blk 0 0)) (Chunk.cplx .f64).size 8 0 0 :=
     .blk rfl rfl rfl (Nat.le_refl 16) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags m (l.map fun _ => .int 0) m := by
@@ -1666,7 +1667,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1693,7 +1694,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1797,11 +1798,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => cases hv with | load _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
     | call _ hcs =>
-      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
-          cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty) ty kids) r' e' := by
-        intro fn args fty ty kids r' e' hp
+      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
+          cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty gen) ty kids) r' e' := by
+        intro fn args fty gen ty kids r' e' hp
         cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
-      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ _ ‹_›
     | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | volRMW _ hp hv =>
       cases hp with
@@ -1850,11 +1851,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => cases hv with | store _ _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hv
     | call _ hcs =>
-      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.assign (ex (.var (.local "z")) vcdTy) r)
-          cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (.op (.call fn args fty) ty kids) r' e' := by
-        intro fn args fty ty kids r' e' hp
+      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.assign (ex (.var (.local "z")) vcdTy) r)
+          cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (.op (.call fn args fty gen) ty kids) r' e' := by
+        intro fn args fty gen ty kids r' e' hp
         cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
-      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ _ ‹_›
     | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | volRMW _ hp hv =>
       cases hp with
@@ -1903,7 +1904,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
   have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   have hx : ∀ (l : List Nat), Mem.ExposeFrags (cObj 16) (l.map fun _ => .int 0) (cObj 16) := by
@@ -1929,7 +1930,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   obtain ⟨m', hs⟩ := (cplx_access_one none).2
   have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
-      have h := (hc.1 0 _ rfl).1
+      have h := (hc.1.1 0 _ rfl).1
       simp only [Mem.locOf, Nat.add_zero]
       simpa [blk0] using h
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
@@ -2014,30 +2015,39 @@ ABI relation's domain**, as one with a `long double` parameter
 no `abiScalar` until its SysV classes come): its event is
 `callInUncovered`, the environment's violation, with operations it
 keeps; a `callIn` there is impossible, of any arguments (`CallInShape`),
-and no step takes one. -/
+and no step takes one. The target is asked for in each memory it is
+judged in (`CallInMem`, issue #487). -/
 theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m f u d body)
-    (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L m' f u d body)
+    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
+      ∀ u' d' body', CallInTarget L m' f u' d' body' → u' = u ∧ body' = body)
     (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) :
     EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops) ∧
       ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) s := by
-  have hnc : ∀ u' d' body', CallInTarget L m f u' d' body' →
+  have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u' d' body', CallInTarget L m' f u' d' body' →
       DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
-    intro u' d' body' h
-    obtain ⟨rfl, rfl⟩ := huniq u' d' body' h
+    intro m' hm' u' d' body' h
+    obtain ⟨rfl, rfl⟩ := huniq m' hm' u' d' body' h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.complex .double) = false from rfl]⟩
-  have hns : ¬ CallInShape L m f args := by
-    rintro (hn | ⟨u', d', body', h, hc, -⟩)
-    · exact hn ⟨_, _, _, ht⟩
-    · rw [hnc _ _ _ h] at hc; cases hc
-  refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  have hns : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L m' f args := by
+    rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht m' hm'⟩
+    · rw [hnc m' hm' _ _ _ h] at hc; cases hc
+  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops) := by
+    rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
+    · exact hns m (.inl rfl) h
+    · exact hns m' (.inr h') h
+  refine ⟨.inr ⟨m₁, hops, u, d, body, ht m₁ (.inr hops), hnc m₁ (.inr hops) _ _ _ (ht m₁ (.inr hops))⟩, hnv,
+    fun s h => ?_⟩
   cases h with
-  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | envBad h => exact hns h.1
+  | callIn _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | callInVol _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | callInUB _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | envBad h => exact hnv h
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ (.inl rfl) _ _ _ h] at hc; cases hc
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
@@ -2473,7 +2483,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
         · simp [Mem.alloc, Mem.update, Mem.empty, h1] at hb'
       · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
   refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) ?al) rfl rfl) .nil, ?_⟩
-  case al => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al => intro pl hc; exact (hc.1.1 0 _ rfl).1
   have hx : ∀ (m : Mem) (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
     intro m ns
     induction ns with
@@ -2481,7 +2491,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
     | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
   have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat) = .c64 one64 two64 := by
     decide
-  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
+  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1.1 0 _ rfl).1) rfl ?_
   rw [← hv]
   exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
 
@@ -2509,10 +2519,10 @@ def actC : Act := Act.start 0 cidFd cidBody
 
 def mF : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cid") .unit none false) else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
-  .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy
+  .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy false
 
 /-- **Variadic definitions of the units** (`CallStep.internalVa`): a
 complex result is allowed (its premise excludes only structure and union
@@ -2536,7 +2546,7 @@ with a complex result. -/
 def fVC : FunType := .mk cdTy [intTy] true true
 def fdVC : FunctionDecl := { fdV with type := fVC }
 def LVC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV with functions := #[fdVC] }] }
-def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC
+def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC false
 
 /-- **A variadic definition returning a complex value is entered** on
 x86-64 (`CallStep.internalVa`, as `SemTestsVarargs.call_va_enters`):
@@ -2674,7 +2684,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         subst hb'; decide
       · exact absurd rfl hne
   have hal : ((mF.alloc 16 8 [] (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
-    have h := (hc'.1 1 _ rfl).1
+    have h := (hc'.1.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
     (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl
@@ -2990,7 +3000,7 @@ theorem frontend_atomic_cplx_param : True := by
       match p.functions.toList.find? (·.name == "g") with
       | some { body := some { body := .block _ ss, .. }, .. } =>
         match (ss.toList.findSome? fun | .ret (some e) => some e | _ => none : Option Ast.Expr) with
-        | some (.mk (.call _ args _) _ _ _) =>
+        | some (.mk (.call _ args _ _) _ _ _) =>
           unless args.size == 1 && args[0]!.ty.ty == .complex .double do
             throwError "f(1.0): the argument is not converted to double _Complex"
         | _ => throwError "g: no call returned"

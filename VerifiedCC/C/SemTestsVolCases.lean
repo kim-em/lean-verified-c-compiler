@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsStructAbi
+import VerifiedCC.C.SemTestsDeep
 
 /-!
 # A non-volatile access to a volatile object: more accesses
@@ -646,7 +647,7 @@ theorem enum_compat_cast_bytes : VolTouch XE (some uintOfE) (blk 8) 0 4 :=
 def vxMem : Mem :=
   { blocks := fun b => if b = 0 then some { SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) with volatile := [(0, 4)] }
       else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def rwInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite] #[]
 
@@ -697,6 +698,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
     intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
   intro h
   cases h with
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ hit _ hrw =>
     obtain rfl := hrs hr
     have hm := List.mem_of_getElem? hit
@@ -765,6 +767,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     simp [Chunk.size] at this; exact absurd this (by decide)
   intro h
   cases h with
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm =>
     obtain rfl := hrs2 hr; exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hd
   | exprUB hp hr => cases hp; cases hr
@@ -785,11 +788,103 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     obtain rfl := hrs2 hr
     exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
 
+/-- `SemTestsDeep.mFullR` with a 4-byte, 1-aligned object, not revealed,
+as block 1. -/
+def dupBlk : Block := { SemTestsDeep.oneBlk with size := 4 }
+def dupMem : Mem :=
+  { blocks := fun b => if b = 0 then some SemTestsDeep.fullBlk else if b = 1 then some dupBlk else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- Every `Mem.RevealMore` from `dupMem` is `dupMem`. -/
+theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupMem := by
+  suffices ∀ m m₀, Mem.RevealMore m m₀ → m = dupMem → m₀ = dupMem from fun h => this _ _ h rfl
+  intro m m₀ h
+  induction h with
+  | refl => exact id
+  | @step _ _ _ b _ hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | known => rfl
+    | fresh hb _ hn hv =>
+      rcases b with _ | _ | b
+      · simp [dupMem] at hb; subst hb; cases hn
+      · simp [dupMem] at hb; subst hb
+        obtain ⟨-, h0, h1, hd, -⟩ := hv
+        have := hd 0 SemTestsDeep.fullBlk 1 (by decide) rfl rfl trivial
+        simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk, Mem.addrBound] at h1 this
+        omega
+      · simp [dupMem] at hb
+
+theorem dup_not_placed : ¬ ∃ m₀, Mem.RevealMore dupMem m₀ ∧ m₀.AllPlaced := by
+  rintro ⟨m₀, hr, hp⟩
+  rw [revealMore_dup hr] at hp
+  have := hp 1 dupBlk rfl rfl
+  simp [dupBlk, SemTestsDeep.oneBlk] at this
+
+/-- See `asm_place_overlap_not_ub`. -/
+def dupInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .write, SemTestsAsm.oR .write] #[]
+def dupOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy]
+
+/-- **No silent step to `.wrong` for overlapping register outputs in
+`dupMem`** (see `Step.asmPlaceUB` and `AsmOutsApart`; mutant
+`rf-asmplace-apart`). -/
+theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ Step SemTestsAsm.L .any log
+      (.expr (.loc (.blk 1 0) []) (.asmOp dupInfo dupOuts #[] [some (.loc (.blk 1 0) []), none] 1) k a stk dupMem)
+      none .wrong := by
+  have hrs : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 1 0) []), none].set 1 (some (.loc (.blk 1 0) [])) =
+      rs.map some → rs = [.loc (.blk 1 0) [], .loc (.blk 1 0) []] := by
+    intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
+    obtain ⟨rfl, rfl⟩ := hh; rfl
+  have hres : dupMem.Resolve (.blk 1 0) 4 1 1 0 := .blk rfl rfl rfl (by decide) fun _ _ => Nat.mod_one _
+  intro h
+  cases h with
+  | asmPlaceUB _ hr _ hd _ =>
+    obtain rfl := hrs hr
+    have := hd 0 1 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hres
+      (hres)
+    simp [Chunk.size] at this; exact absurd this (by decide)
+  | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
+  | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
+  | allocaUB _ _ hp _ _ => cases hp
+  | callUB hp => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+
 /-- `vxMem` with an unplaced 8-byte, 2-aligned buffer as block 1. -/
 def bufBlk : Block := SemTests.blk0 8 2 (.object true) .unit none false
 def ovpMem : Mem :=
   { blocks := fun b => if b = 0 then vxMem.blocks 0 else if b = 1 then some bufBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `buf` can be placed at 32, beside `x` at 16, so every block of
+`ovpMem` can be (see `Step.asmPlaceUB`). -/
+theorem ovp_reveal : ∃ m₀, Mem.RevealMore ovpMem m₀ ∧ m₀.AllPlaced := by
+  have hc : Mem.Consistent ovpMem (fun b => if b = 0 then 16 else 32) := by
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [ovpMem] at hc⟩
+    · rcases b with _ | _ | b <;> simp [ovpMem, vxMem, bufBlk, SemTests.blk0] at hb <;> subst hb <;>
+        simp [SemTestsAsm.blkAt, Block.Fits, Mem.addrBound]
+    · rcases b with _ | _ | b <;> rcases b' with _ | _ | b' <;>
+        simp [ovpMem, vxMem, bufBlk, SemTests.blk0] at hb hb' hne <;> subst hb hb' <;> simp [SemTestsAsm.blkAt]
+  refine ⟨_, .step (.fresh (b := 1) (blk := bufBlk) (a := 32) rfl rfl rfl
+    ⟨by decide, by decide, by simp [bufBlk, SemTests.blk0, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
+      _, Mem.placement_of_bounded hc (fun b blk hb => by
+        rcases b with _ | _ | b <;> simp [ovpMem, vxMem, bufBlk, SemTests.blk0] at hb <;> subst hb <;>
+          simp [SemTestsAsm.blkAt, Mem.addrBound]), rfl⟩) .refl, ?_⟩
+  · rcases b' with _ | _ | b' <;> simp [ovpMem, vxMem] at hb' hne
+    subst hb'; simp [SemTestsAsm.blkAt] at ha'; subst ha'; simp [bufBlk, SemTests.blk0, SemTestsAsm.blkAt]
+  · intro b blk hb _
+    rcases b with _ | _ | b <;> simp [Mem.update, ovpMem, vxMem] at hb <;> subst hb <;> rfl
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)buf), "=r"(*(int *)buf),
 "=r"(*(int *)(buf + 2)), "=r"(*(int *)(buf + 2)))`. -/
@@ -837,7 +932,7 @@ theorem ovp_overlap {m₀ : Mem} (hrm : Mem.RevealMore ovpMem m₀) (hpl : m₀.
   have hres : ∀ off, (∀ pl, m₀.Consistent pl → (a + off) % 4 = 0) → off + 4 ≤ 8 →
       m₀.Resolve (.blk 1 off) 4 4 1 off := fun off h hle =>
     .blk hb1 hlive hobj (by omega) (fun pl hc => by
-      simp only [Mem.locOf, SemTestsAsm.placed hb1 ha hc]; exact h pl hc)
+      simp only [Mem.locOf, SemTestsAsm.placed hb1 ha hc.1]; exact h pl hc.1)
   have hpar : ∀ pl, m₀.Consistent pl → a % 2 = 0 := fun pl hc => by
     have := (hc.1 1 blk hb1).1; rw [SemTestsAsm.placed hb1 ha hc, hal] at this; exact this
   by_cases h4 : a % 4 = 0
@@ -864,6 +959,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hh; rfl
   intro h
   cases h with
+  | asmPlaceUB _ _ _ _ hn => exact hn ovp_reveal
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm hpl =>
     obtain rfl := hrs hr; exact ovp_overlap hrm hpl hd
   | exprUB hp hr => cases hp; cases hr
@@ -911,6 +1007,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
     obtain ⟨rfl, rfl⟩ := hh; rfl
   intro h
   cases h with
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ _ hok =>
     obtain rfl := hrs2 hr; exact mixV_not_ok hok
   | exprUB hp hr => cases hp; cases hr
@@ -976,7 +1073,7 @@ def varS : Ast.Expr := .mk (.var (.local "s")) sbTy .lvalue default
 
 /-- Block 0 with the volatile bytes `vol`. -/
 def memB (vol : List (Nat × Nat)) : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bfAt0 (vol : List (Nat × Nat)) : BFAt (XB.L.comps XB.act.unit) (memB vol) 0 0 (.blk 0 0) bfF0 0 0 :=
   ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
@@ -1061,7 +1158,7 @@ theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] 4 (.mk (.composite 0
 /-- `ap` (block 0) with its 24 bytes volatile. -/
 def vapMem : Mem :=
   { blocks := fun b => if b = 0 then some { SemTestsVarargs.blkOf 24 8 16 with volatile := [(0, 24)] } else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`va_start(*(va_list *)&ap, n)` for `volatile va_list ap`** writes
 the structure through a non-volatile lvalue, and is undefined
@@ -1394,7 +1491,7 @@ def avCas : RExpr :=
 def avMem (vol : List (Nat × Nat)) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := vol }
       else if b = 1 then some { blk 4 with volatile := [] } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem avMem_resolve (vol : List (Nat × Nat)) : (avMem vol).Resolve (.blk 0 4) 4 4 0 4 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))

@@ -65,6 +65,26 @@ theorem zeroShape_spec {T : Target} {cs : Array Composite} {q : QualType} {k es 
   · obtain ⟨sz, hs, he⟩ := Option.map_eq_some_iff.1 h
     cases he; exact .bytes hs
 
+/-- `strStores s off bs`, from fresh temporary `n`: for each piece
+(`pieceLen`) its address, then the store of its bytes. -/
+inductive StrSt (s : SlotId) : Nat → List (BitVec 8) → Nat → List St → Nat → Prop
+  | nil {off n} : StrSt s off [] n [] n
+  | cons {off bs n w co a n₁ cs n₂} : bs ≠ [] → bitsOf (8 * pieceLen bs.length) = some w →
+      OffR (.slot s) off n co a n₁ →
+      StrSt s (off + pieceLen bs.length) (bs.drop (pieceLen bs.length)) n₁ cs n₂ →
+      StrSt s off bs n
+        (co ++ [.instr (.init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1)] ++ cs) n₂
+
+/-- The zero fill of a string step whose array of `N` elements of `w`
+bytes has `count` units copied: none if `N ≤ count` (for a typed
+string step, `count = N`, when they fill it); otherwise the
+address of the rest, at `o`, and its zeroing (`ZeroL`: one store for
+one element, a loop for more). -/
+inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat → Prop
+  | none {n} : ¬ count < N → StrFill s o w count N n [] n
+  | some {n co base n₁ cs n₂} : count < N → OffR (.slot s) o n co base n₁ → ZeroL base w (N - count) n₁ cs n₂ →
+      StrFill s o w count N n (co ++ cs) n₂
+
 /-- `initStep X s ty i`. -/
 inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St → Nat → Prop
   | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
@@ -74,6 +94,11 @@ inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep 
   | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
       ZeroSize X.E.T X.E.P.composites sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
       LowIAt fl X s ty (.zero path) n (seqList (co ++ cs)) n₂
+  | string {path units count n off sty k N cs n₁ cf n₂} :
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (k, N) →
+      StrSt s off (strData (C.unitSize X.E.T k) units count) n cs n₁ →
+      StrFill s (off + count * C.unitSize X.E.T k) (C.unitSize X.E.T k) count N n₁ cf n₂ →
+      LowIAt fl X s ty (.string path units count) n (seqList (cs ++ cf)) n₂
 
 /-- `LowIAt` without the floats slice. -/
 abbrev LowI := LowIAt false
@@ -281,10 +306,70 @@ theorem run_zeroLoop {base : Expr .ptr} {es k : Nat} {s u s'} (h : (zeroLoop bas
   rw [hn₅, hn₄, hn₃, hn₂]
   exact .mk hw hk
 
+theorem run_strStores_le {sl : SlotId} : ∀ (N : Nat) {off : Nat} {bs : List (BitVec 8)} {s u s'}, bs.length ≤ N →
+    (strStores sl off bs).run s = .ok (u, s') → ∃ code, Em s s' code ∧ StrSt sl off bs s.next code s'.next := by
+  intro N
+  induction N with
+  | zero =>
+    intro off bs s u s' hl h
+    have hb : bs = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hb; rw [strStores] at h; obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .nil⟩
+  | succ N ih =>
+    intro off bs s u s' hl h
+    rw [strStores] at h
+    split at h
+    · rename_i hb; subst hb; obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .nil⟩
+    rename_i hb
+    dsimp only at h
+    rw [pieceLen_take] at h
+    split at h
+    case h_2 => exact (run_fail h).elim
+    rename_i w hw
+    obtain ⟨a, s₁, h₁, k₁⟩ := run_bind h
+    obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₁
+    obtain ⟨u', s₂, h₂, k₂⟩ := run_bind k₁
+    obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+    have hlt : (bs.drop (pieceLen bs.length)).length ≤ N := by
+      have := pieceLen_pos bs.length
+      have : bs.length ≠ 0 := by simpa using hb
+      simp only [List.length_drop]; omega
+    obtain ⟨cs, hemc, hst⟩ := ih hlt k₂
+    refine ⟨_, (hemo.trans (Em.push ho₂)).trans hemc, ?_⟩
+    rw [hn₂] at hst
+    exact .cons hb hw hoff hst
+
+theorem run_strStores {sl : SlotId} {off : Nat} {bs : List (BitVec 8)} {s u s'}
+    (h : (strStores sl off bs).run s = .ok (u, s')) : ∃ code, Em s s' code ∧ StrSt sl off bs s.next code s'.next :=
+  run_strStores_le _ (Nat.le_refl _) h
+
 theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i fl).run s = .ok (st, s')) :
     LowIAt fl X sl ty i s.next st s'.next ∧ s'.out = s.out := by
   cases i with
-  | string _ _ _ => rw [initStep] at h; exact (run_fail h).elim
+  | string path units count =>
+    rw [initStep] at h
+    split at h
+    case h_2 => exact (run_fail h).elim
+    rename_i off sty hsub
+    split at h
+    case h_2 => exact (run_fail h).elim
+    rename_i k N hk
+    obtain ⟨⟨st₁, u⟩, s₃, h₃, k₃⟩ := run_bind h
+    obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
+    obtain ⟨rfl, rfl⟩ := run_pure k₃
+    obtain ⟨u₁, s₅, h₅, k₅⟩ := run_bind h₄
+    obtain ⟨cs, hemc, hst⟩ := run_strStores h₅
+    refine ⟨?_, ho₃⟩
+    split at k₅
+    · rename_i hlt
+      obtain ⟨base, s₆, h₆, k₆⟩ := run_bind k₅
+      obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₆
+      obtain ⟨cz, hemz, hzr⟩ := run_zeroLoop k₆
+      rw [em_nil (hemc.trans (hemo.trans hemz)), hn₃]
+      exact .string hsub hk hst (.some hlt hoff hzr)
+    · rename_i hlt
+      obtain ⟨rfl, rfl⟩ := run_pure k₅
+      rw [em_nil (hemc.trans (Em.refl rfl)), hn₃]
+      exact .string hsub hk hst (.none hlt)
   | store path e =>
     rw [initStep] at h
     split at h
@@ -451,6 +536,7 @@ theorem LowStepAt.noLb {X : SCtx} {e n st n'} : LowStepAt fl X e n st n' → Low
 theorem LowIAt.noLb {X : SCtx} {sl ty i n st n'} : LowIAt fl X sl ty i n st n' → LowIAt fl X.noLb sl ty i n st n'
   | .store h₁ h₂ h₃ h₄ h₅ => .store h₁ h₂ h₃ h₄ h₅
   | .zero h₁ h₂ h₃ h₄ => .zero h₁ h₂ h₃ h₄
+  | .string h₁ h₂ h₃ h₄ => .string h₁ h₂ h₃ h₄
 
 theorem ZRun.noLb {X : SCtx} {ty} : ∀ {off es zs K}, ZRun X ty off es zs K → ZRun X.noLb ty off es zs K
   | _, _, _, _, .nil => .nil
