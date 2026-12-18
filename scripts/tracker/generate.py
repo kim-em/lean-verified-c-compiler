@@ -15,7 +15,8 @@ Run with python3 -I. Usage:
   generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
               [--repo-url URL] [--check-witnesses]
 With --check-witnesses it exits 3, after writing every page, when an
-unblocker that blocks some program is the only blocker of none.
+unblocker that blocks some program is the only blocker of none, or an
+only-blocker demo is off target.
 """
 import argparse
 import html
@@ -101,28 +102,47 @@ def load_unblockers(path):
     for r in t.get("rule", []):
         if r.get("unblocker") not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
+        if "also" in r and r["also"] is not True:
+            raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
         rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          unblocker=r["unblocker"]))
+                          unblocker=r["unblocker"], also=r.get("also") is True))
     if "unclassified" not in ubs:
         raise DataError(f"{path}: no 'unclassified' unblocker")
     return ubs, rules
 
 
+def fits(r, code, message):
+    """Whether rule R fits the diagnostic CODE/MESSAGE."""
+    c = r["code"]
+    if not (c == "*" or c == code or (c.endswith(".*") and code.startswith(c[:-1]))):
+        return False
+    if r["match"] is not None and not r["match"].search(message):
+        return False
+    return r["quoted"] is None or any(r["quoted"].search(q) for q in QUOTED.findall(message))
+
+
 def classify(code, message, rules):
-    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that fits."""
+    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that
+    fits, of those without `also`."""
     if not code:
         return "unclassified"
     for r in rules:
-        c = r["code"]
-        fits = (c == "*" or c == code or
-                (c.endswith(".*") and code.startswith(c[:-1])))
-        if not fits or (r["match"] is not None and not r["match"].search(message)):
-            continue
-        if r["quoted"] is not None and not any(r["quoted"].search(q) for q in QUOTED.findall(message)):
-            continue
-        return r["unblocker"]
+        if not r.get("also") and fits(r, code, message):
+            return r["unblocker"]
     return "unclassified"
+
+
+def classify_all(code, message, rules):
+    """The unblocker ids of the diagnostic CODE/MESSAGE: its first match
+    (classify), then each other unblocker an `also` rule that fits adds,
+    in table order."""
+    out = [classify(code, message, rules)]
+    if code:
+        for r in rules:
+            if r.get("also") and r["unblocker"] not in out and fits(r, code, message):
+                out.append(r["unblocker"])
+    return out
 
 
 # An optimisation option, in a plain spelling: -O, -O0 to -O3, -Os, -Oz,
@@ -472,14 +492,15 @@ VARIADIC_DEF = re.compile(r"^the function '([^']*)' is variadic, and a variadic 
 VARIADIC_FN = re.compile(r"^function '([^']*)' is variadic; ")
 
 
-def variadic_defs(diags):
-    """The (file, line, col, name) of each variadic definition DIAGS refuse
-    (slice.abi), with a location."""
-    out = set()
+def variadic_defs(diags, rules):
+    """{(file, line, col, name): unblocker} of each variadic definition
+    DIAGS refuse (slice.abi), with a location: the unblocker the table
+    gives that slice.abi diagnostic."""
+    out = {}
     for d in diags:
         m = VARIADIC_DEF.match(d.get("message", "")) if d.get("code") == "slice.abi" else None
         if m and d.get("file") is not None and d.get("line") is not None:
-            out.add((d.get("file"), d.get("line"), d.get("col"), m.group(1)))
+            out[(d.get("file"), d.get("line"), d.get("col"), m.group(1))] = classify(d["code"], d["message"], rules)
     return out
 
 
@@ -487,15 +508,19 @@ def reasons(p, rules):
     """{unblocker: {(code, normalised message): [diagnostics]}} of P. A
     slice.function "is variadic" refusal at the location of the slice.abi
     refusal of the same function's variadic definition is that definition's
-    (varargs-defs), not a call's."""
+    (the unblocker the table gives that slice.abi refusal: varargs-defs),
+    not a call's. A diagnostic counts under each unblocker it needs
+    (classify_all)."""
     out = {}
-    defs = variadic_defs(p.get("diagnostics", []))
+    defs = variadic_defs(p.get("diagnostics", []), rules)
     for d in p.get("diagnostics", []):
-        u = classify(d.get("code"), d.get("message", ""), rules)
+        us = classify_all(d.get("code"), d.get("message", ""), rules)
         m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
-        if m and (d.get("file"), d.get("line"), d.get("col"), m.group(1)) in defs:
-            u = "varargs-defs"
-        out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
+        key = (d.get("file"), d.get("line"), d.get("col"), m.group(1)) if m else None
+        if key in defs:
+            us = [defs[key]] + [u for u in us[1:] if u != defs[key]]
+        for u in us:
+            out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
     if program_status(p) != "refused":
         # An error or a failed link is not a refusal: its messages are shown
         # on its page, and it adds nothing to the refusal tables.
@@ -565,7 +590,7 @@ COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
 
 def check_witness_rows(results, ubs):
     """A DataError unless every demo row (a row with `witness`) names an
-    unblocker that can be witnessed, its results and their lean-cc entry
+    unblocker that can be witnessed (not unclassified, no no_demo), its results and their lean-cc entry
     are objects where present and, if its lean-cc -O1 key is present, it
     has a record with one of the collector's verdicts (collect.py). That
     holds beside missing inputs too: they take precedence in the verdict
@@ -578,7 +603,7 @@ def check_witness_rows(results, ubs):
         w = p["witness"]
         # `unclassified` is not an unblocker a demo can be written for
         # (docs/TRACKER.md), so it is no demo's witness.
-        if not isinstance(w, str) or w not in ubs or w == "unclassified":
+        if not isinstance(w, str) or w not in ubs or w == "unclassified" or "no_demo" in ubs[w]:
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         res = p.get("results", {})
         lean = res.get("lean-cc", {}) if isinstance(res, dict) else None

@@ -345,6 +345,28 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
                        rules) == "functions"
       and gen.classify("slice.function", "function 'f' is variadic; varargs are a later slice",
                        rules) == "varargs-calls")
+# Codex #642 round 2: a diagnostic whose quoted type names two restricted
+# features counts under both (`also` rules), so neither is the only
+# blocker; the first match is unchanged.
+ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
+check("classify_all: a quoted type naming two restricted features needs both unblockers",
+      ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["complex", "unsupported"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to long double _Complex' to "
+              "'pointer to char' is outside the slice") == ["complex", "unsupported"]
+      and ca_("slice.type", ty_.format("pointer to volatile __int128")) == ["volatile", "unsupported"]
+      and ca_("slice.type", ty_.format("volatile an enumerated type")) == ["volatile", "enums-abi"]
+      and ca_("slice.type", ty_.format("aligned(16) array of pointer to void")) == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
+              "'pointer to char' is outside the slice") == ["attributes"]
+      and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
+      and ca_("slice.function", "function 'volatile_x' is variadic; varargs are a later slice") == ["varargs-calls"]
+      and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
+      and ca_(None, "x") == ["unclassified"])
+p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+             diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                               file="a.c", line=1, col=1)])
+check("reasons: a diagnostic needing two unblockers is under both",
+      sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
 # A variadic definition's two refusals at its location (#335): the
 # slice.function one is the definition's, varargs-defs, not a call's; a
 # call's, elsewhere, or the same message with no slice.abi beside it, or
@@ -373,6 +395,17 @@ check("reasons: a variadic definition's slice.function refusal at its slice.abi 
                ("slice.abi", VD_.format("t"), None, None, None)) == ["varargs-calls", "varargs-defs"])
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
+# With a table that sends the slice.abi refusal elsewhere (a custom
+# --unblockers), the definition's slice.function goes with it, and no
+# unblocker the table lacks is made up.
+cru_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="frontend", also=False),
+        dict(code="slice.function", match=None, quoted=None, unblocker="frontend", also=False)]
+check("reasons: the variadic definition's slice.function goes where the table sends its slice.abi",
+      sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                              diagnostics=[dict(code="slice.function", message=VF_.format("t"), file="a.c", line=3,
+                                                col=5),
+                                           dict(code="slice.abi", message=VD_.format("t"), file="a.c", line=3,
+                                                col=5)]), cru_)) == ["frontend"])
 # lean-c-frontend's own refusals, each in its named unblocker with its
 # issue there (ledger decision 76); any other code stays in the catch-all.
 fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),
@@ -1228,7 +1261,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs compile as strict C17 (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -4072,6 +4105,7 @@ else:
                                        "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
                                        "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
                                       3600, input=None, text=True, tmpdir=ltmp_,
+                                      taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
                                       env=dict(os.environ, TMPDIR=ltmp_))
             lres_ = None
             if lr_.returncode == 0:

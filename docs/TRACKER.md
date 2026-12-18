@@ -484,6 +484,10 @@ A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
 `atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too (#335); `generate.py` counts that one under `varargs-defs` when a `slice.abi` variadic-definition message for the same function is at the same location, so a variadic definition is not counted under `varargs-calls`.
+A diagnostic whose quoted type names more than one restricted feature
+(`pointer to volatile __int128`, `long double _Complex`) counts under
+each of their unblockers: a rule marked `also` adds its unblocker beside
+the first match, so neither is the program's only blocker.
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.

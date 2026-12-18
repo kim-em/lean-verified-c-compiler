@@ -630,7 +630,7 @@ witness = "pragma"
 
 [[program]]
 name = "lcg"
-title = "The C standard's rand (a block-scope static)"
+title = "The C standard's example PRNG (a block-scope static)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"

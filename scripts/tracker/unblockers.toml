@@ -19,8 +19,8 @@
 #   issues     open issues (numbers) about it
 #   frontend_issues  lean-c-frontend issues (numbers) about it
 #   note       optional, one line shown on the page
-#   no_demo    why no program can have this unblocker as its only blocker
-#              today; every other unblocker has an only-blocker demo
+#   no_demo    why no only-blocker demo can be written for this
+#              unblocker; every other unblocker has an only-blocker demo
 #              (programs.toml `witness`), which tests/tracker_test.py runs
 #              through lean-cc
 #
@@ -35,8 +35,13 @@
 #   quoted     optional regex, searched in each quoted part of the message
 #              ('pointer to const char'), not in the text around them
 #   unblocker  the [[unblocker]] id
-# The first rule whose code, match and quoted fit wins, so specific rules come
-# before the catch-all of their code. tests/tracker_test.py checks that
+#   also       optional, true: an additional unblocker, not a candidate
+#              for the first match (below)
+# The first rule without `also` whose code, match and quoted fit wins, so
+# specific rules come before the catch-all of their code. Every `also` rule
+# that fits adds its unblocker as well: a diagnostic whose quoted type
+# names two restricted features (a 'pointer to volatile __int128') needs
+# both unblockers, so neither is its program's only blocker. tests/tracker_test.py checks that
 # every intake code in the Lean sources has a rule without `match` or
 # `quoted`.
 #
@@ -60,7 +65,7 @@ title = "Conversions to and from void * (and other pointer conversions)"
 order = 12
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [221]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -420,6 +425,45 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# The restricted features a quoted type can name, each an unblocker of its
+# own whatever the first match: a diagnostic of the intake (slice.*) whose
+# quoted type names one needs its unblocker too.
+[[rule]]
+code = "slice.*"
+quoted = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+also = true
+
+[[rule]]
+code = "slice.*"
+quoted = "_Complex"
+unblocker = "complex"
+also = true
+
+[[rule]]
+code = "slice.*"
+quoted = "\\bvolatile\\b"
+unblocker = "volatile"
+also = true
+
+[[rule]]
+code = "slice.*"
+quoted = "enumerated type|\\benum\\b"
+unblocker = "enums-abi"
+also = true
+
+[[rule]]
+code = "slice.*"
+quoted = "\\baligned\\("
+unblocker = "attributes"
+also = true
+
+[[rule]]
+code = "slice.*"
+quoted = "_Atomic"
+unblocker = "atomics"
+also = true
+
 [[rule]]
 code = "slice.function"
 match = "\\bis variadic\\b"
@@ -432,6 +476,13 @@ unblocker = "functions"
 [[rule]]
 code = "slice.string"
 unblocker = "strings"
+
+# An explicitly aligned type ('aligned(32) array of int'), first: the
+# alignment is what the slice refuses, whatever the element type.
+[[rule]]
+code = "slice.type"
+quoted = "\\baligned\\("
+unblocker = "attributes"
 
 [[rule]]
 code = "slice.type"
@@ -478,12 +529,6 @@ code = "slice.type"
 quoted = "\\benum\\b|enumerated type"
 unblocker = "enums-abi"
 
-# An explicitly aligned type ('aligned(32) array of int').
-[[rule]]
-code = "slice.type"
-quoted = "\\baligned\\("
-unblocker = "attributes"
-
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
@@ -529,6 +574,11 @@ unblocker = "bounds"
 code = "slice.conv"
 match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
+
+[[rule]]
+code = "slice.conv"
+quoted = "\\baligned\\("
+unblocker = "attributes"
 
 # A conversion from or to a type of its own unblocker: complex first
 # (its 'double' would be floats), then the unsupported types ('long
@@ -664,6 +714,11 @@ unblocker = "aggregates"
 code = "slice.init"
 match = "flexible array member elements"
 unblocker = "flexible-init"
+
+[[rule]]
+code = "slice.init"
+quoted = "\\baligned\\("
+unblocker = "attributes"
 
 [[rule]]
 code = "slice.init"
