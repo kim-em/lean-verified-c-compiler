@@ -1011,6 +1011,23 @@ found one, so the same workflow passed on a host without it and failed
 in CI. Its pyflakes integration is always off (no workflow has a
 `shell: python` step).
 
+## Daily local run of main
+
+A PR's gate runs only the areas its change touches (decision 57:b), so
+`scripts/daily-main.sh` runs the full suite on main every day at 03:00
+AEDT, by cron on the bench host. It refreshes a dedicated worktree at
+origin/main (`/var/tmp/daily-main/wt`), runs `lake build`, the gate's
+checks (statement-deps, check-axioms, audit, spec-imports,
+pipefail-lint, the mutation-check and tracker unit tests) and
+`tests/run.sh` with every area, in one user scope capped at 64G and 32
+CPUs, and compares the failures with the earlier runs'. When there are
+new ones it files one issue, "Daily main run DATE AEDT: N new failures",
+with the failing names, their first lines of output and main's revision,
+unless an open issue of the script's already lists them all
+(`scripts/daily_main.py`; `tests/daily_main_test.py` tests that step).
+Its log is `/var/tmp/daily-main/cron.log`, and each run's logs and
+`report.json` are in `/var/tmp/daily-main/runs/`, the newest 30 kept.
+
 ## Exit criteria for milestone 3
 
 These are the proposed numbers for milestone 3, with `CC_UNDER_TEST` =
