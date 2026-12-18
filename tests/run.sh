@@ -3028,8 +3028,8 @@ printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (
 grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
   && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # The placement attributes the frontend discards (noinit, persistent,
-# retain; Driver/PlacementAttr.lean) are refused under C23's [[gnu::...]]
-# spelling, in a system header (where the frontend gives no warning), on
+# retain; Driver/PlacementAttr.lean) are refused (a C23 [[gnu::...]] unit
+# meets the dialect refusal first; DriverTests covers the C23 scan), in a system header (where the frontend gives no warning), on
 # a label (where it gives none either), across an ignored pragma inside
 # the group's opener, through a macro under -c (no object is written), and
 # together with the intake's own [slice.attribute] for a kept section.
@@ -3082,10 +3082,6 @@ else pa_at "$out/pa-sec.c:4:5" slice.attribute && pa_at "$out/pa-sec.c:4:22" sli
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
   && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
   && pass "intake: retain with section is refused with both reasons, alongside a thread-local object, and the query's after the written attribute's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
-# An attribute written after a macro expansion on the same line keeps its
-# own column, and a unit gets both driver reasons
-# (a member's alignment specifier and the placement attribute) when
-# Compile.sourceCheck accepts it.
 # A byte column, not a character one: retain starts at byte 29, character 28.
 printf '/*\xc3\xa9*/ int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-utf8.c"
 if "$cc" -fsyntax-only "$out/pa-utf8.c" 2>"$out/s1.err"; then fail "intake: pa-utf8.c must be refused"
@@ -3099,10 +3095,14 @@ printf '#line 200 "generated.c"\nint x __attribute__((retain));\n#line 10 "gener
 if "$cc" -fsyntax-only "$out/pa-line2.c" 2>"$out/s1.err"; then fail "intake: pa-line2.c must be refused"
 elif [ "$(grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | cut -d: -f1-3 | tr '\n' ' ')" = "generated.c:200:22 generated.c:10:22 " ]; then pass "intake: refusals keep token order where presumed lines descend"
 else fail "intake: pa-line2.c: $(head -3 "$out/s1.err")"; fi
+# An attribute written after a macro expansion on the same line keeps its
+# own column.
 printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
   && pass "intake: retain after a macro expansion is reported at its own column" || fail "intake: pa-col.c: $(head -3 "$out/s1.err")"; fi
+# A unit gets the driver's reasons (members' alignment specifiers, the
+# placement attribute, the query) when Compile.sourceCheck accepts it.
 printf '#if __has_attribute(noinit)\n#endif\nstruct S { _Alignas(4) int n; };\nstruct T { _Alignas(4) int m; };\nint get(struct S *s, struct T *u) { return s->n + u->m; }\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-mem.c"
 if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
 else [ "$(pa_codes)" = "[slice.member-align] [slice.member-align] [slice.placement-attribute] [slice.placement-attribute] " ] && pa_at "$out/pa-mem.c:6:22" slice.placement-attribute \
