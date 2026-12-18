@@ -12769,6 +12769,14 @@ profile refusal):
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
     nothing about it from that point on.
+* *The order of an initialiser list's values* ([c17-148](#c17-148),
+  [#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)):
+  the values are evaluated in list order, and a list undefined in that
+  order but defined in another 6.7.9p23 allows (`{ (free(p), 0), *p }`,
+  `{ from_bits(n), ((void)(unsigned long)b, b) }`) is admitted; refusing
+  it means refusing lists whose values may interact, such as `{ f(),
+  g() }`.
+
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
   `long`, and to `e` itself when `e` is a `long`, so the sequencing
@@ -13493,17 +13501,25 @@ refusal.
   `from_bits` a defined function returning `(int *)n`; a pointer
   loaded from `n`'s copied bytes (`Mem.Decode.ptrInts`) beside the same
   exposing value; a foreign `from_bits` returning the bits as a pointer
-  (`OfAbi.ptr`); a foreign `read_bits(n)` reading `b[1]`, which `b`'s
+  (`OfAbi.ptr`); `unsigned long v[2] = { read_bits(n), (unsigned long)b
+  };` with a foreign `read_bits` reading `b[1]` through `n`, which `b`'s
   exposure would share first (`ExposeClosure`, `Mem.ReadOK`); `{
   (unsigned char)p, spin() }` with `p` from `(void *)256`, whose range
   error (`RedUB.ptrToIntRange`) comes first; `{ (free(p), 0UL),
   (unsigned long)p }`, where `LivePtr` fails after the free; an
   overridden `[0]` value that exposes `b`, dropped by elaboration
-  ([c17-38](#c17-38)), before a retained `[1] = (int *)n`; and, with
+  ([c17-38](#c17-38)), before a retained `[1] = (int *)n`, then `return
+  *v[1];` (the defined execution evaluates the overridden value, which
+  6.7.9p19 and its footnote allow, before the cast, p23; reordering the
+  retained values alone does not expose `b`); and, with
   no conversion in the unit, a foreign `from_bits(n)` beside `echo(b)`,
-  which shares `b` at the boundary. In each, list order reaches a
-  stuck or `wrong` state (for a pointer stored in `v[0]`, at the later
-  `*v[0]`) where the other order is defined. One guard is specific to
+  which shares `b` at the boundary. In each but `read_bits`, list order
+  reaches a stuck or `wrong` state (for a stored pointer, at its later
+  use) where the other order is defined. For `read_bits`, list order
+  makes the foreign read a violation of the environment's contract (no
+  `SharedAt` witness: `Mem.EnvBadOps.readBad`), so the open semantics
+  steps to `.envWrong` and records `Beh.envBad`, and the closed one has
+  no such response, where the other order makes the read admissible. One guard is specific to
   these witnesses: the intake refuses an integer-to-pointer conversion in
   a retained value beside another retained value that may read an object
   or have a side effect (`Slice.intToPtrSiblingAt?`, `slice.init-order`).

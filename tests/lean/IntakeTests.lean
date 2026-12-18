@@ -1619,6 +1619,8 @@ private def withGen : ExprNode → Bool → ExprNode
 -- integer-to-pointer conversion is admitted (`int *p = (int *)16;` above).
 #guard ids? "int x; struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "long t = (long)(int *)0;" == some ["slice.init"]
+#guard ids? "int x; unsigned long a[1] = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
 #guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
@@ -1662,6 +1664,8 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "unsigned f(void) { unsigned x; unsigned *q = &x; (void)q; return *(unsigned *)(unsigned long)&x + 1u; }" == some []
 -- `punBase` through a pointer conversion of equal alignment.
 #guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []
+-- One outer pointer offset either way (C17 6.5.6p8).
+#guard ids? "int f(unsigned long n) { return *((int *)n - 1); }" == some []
 #guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]
 #guard ids? "int f(void) { static int x = 7; static unsigned long t = (unsigned long)&x; return t != 0; }" == some ["slice.init"]
 -- A slice-level control (through lean-cc the frontend's `x.0` name of a

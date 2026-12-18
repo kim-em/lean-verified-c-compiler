@@ -6,7 +6,7 @@
  * `char *` (software tracker, docs/TRACKER.md).
  *
  * The void-ptr demo: its only construct outside lean-cc's intake is a
- * cast of a pointer to its own type (C17 6.5.4p5, 6.3.2.3p7), which the
+ * cast of a pointer to its own type (C17 6.5.4p5), which the
  * slice refuses as an identity pointer cast. It took over from arena.c
  * when #440 PR 3b admitted the conversions between pointers and
  * integers. It prints with putchar.
@@ -14,6 +14,8 @@
 #include <stdio.h>
 
 static void reverse(char *s, int len) {
+  if (len < 2)
+    return;
   char *lo = (char *)s;
   char *hi = (char *)s + len - 1;
   while (lo < hi) {
