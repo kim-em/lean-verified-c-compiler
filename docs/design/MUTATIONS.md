@@ -195,9 +195,10 @@ other modules may: Kraken.Parser's `asmIdentToken` is one). So is any
 mutation whose test's closure adds or expands a command outside Lean's
 own modules (`command_syntax`): a parser of the `command` category, a
 command elaborator, or a macro whose syntax kind no parser is
-registered for in another category, Lean's built-in parsers included (a
-`macro_rules` for `#check` is one; one for the term `show ... from` is
-not). The report classifies them (`commands`). A declaration such a command emits shares
+registered for in another category, Lean's built-in parsers and the
+atomic kinds of literals and identifiers (`num`, `str` and the like)
+included (a `macro_rules` for `#check` is one; one for the term
+`show ... from`, or for a numeral, is not). The report classifies them (`commands`). A declaration such a command emits shares
 the invocation's range with every other command it emits, a `#guard` or
 an `example`, and a macro can start with `theorem ` itself, which the
 declaration-head check below cannot tell from a theorem. No module in a
@@ -219,7 +220,9 @@ A `KILLED` mutant counts only if the same report on the mutant's build
 test failed, so it has no `.olean`) gives the modules between M and the
 test the baseline's records: imports and their flags, entries,
 constants, commands, roots, reach and hashes. Any difference counts, an addition,
-a removal or a changed flag alike.
+a removal or a changed flag alike, but the order of the constant lists
+(syntax constants, parsers, roots), which is the `.olean` constant
+table's hash order and which an unrelated declaration can change.
 The hashes catch a root whose value changes with no reference to M (a
 parser chosen by a tactic reading M's definition). Otherwise the mutant
 is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
@@ -266,7 +269,8 @@ mutation adds or removes a namespace.
 
 A named test's file may not hold a dynamic quotation `(p| ...)`
 (`quotation_errors`, a setup error before the build; comments and
-strings count). Lean resolves `p` as a global name at the quotation,
+strings count, and so do comments inside the quotation's head and an
+escaped name, `«foo bar»`). Lean resolves `p` as a global name at the quotation,
 through the file's own `namespace`, `open` and `export` commands, and
 falls back to a parser alias, or to none, when a nearer declaration that
 is no parser stops it. A mutation that changes no syntax can so change

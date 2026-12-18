@@ -23,8 +23,8 @@ set_option hygiene false in
 /-- The step of `x += y` with `x` at `v`, its right operand's footprint
 `fp`, when the operands do not conflict and the sum is representable
 (C17 6.5p5): it stores and yields the sum (for a concrete footprint `fp`,
-and numerals `v`, `y` and their sum `r`, each representable as an
-`int`). -/
+and numerals `v`, `y` and their sum `r` that each fit in the low byte:
+the load witness spells the stored `int` as `[r, 0, 0, 0]`). -/
 macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
   refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32)
     (m₁ := (memI $v).commit (.blk 0 0) true) (m₂ := (memI $v).commit (.blk 0 0) true)
@@ -40,7 +40,8 @@ macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
 
 set_option hygiene false in
 /-- `compoundStep` in a memory other than `memI v`, whose `int` at
-block 0 is still `v` (the memory left by a builtin's store). -/
+block 0 is still `v` (the memory left by a builtin's store; `v` and `r`
+fit in the low byte, as there). -/
 macro "compoundStepAt" v:term:max r:term:max : tactic => `(tactic| (
   refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩

@@ -132,14 +132,18 @@ def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
   return (mods, sorted.foldl (fun h (c, v) => mixHash h (mixHash (hash c) v)) 7)
 
 /-- The category of each syntax kind a parser is registered for: Lean's built-in ones,
-and those of every module's parser entries (a `syntax` declaration's kind is its
-parser's name). -/
+the atomic kinds of literals and identifiers (terms), and those of every module's parser
+entries (a `syntax` declaration's kind is its parser's name). -/
 def kindCategories (builtin : Parser.ParserCategories) (env : Environment) :
     Std.HashMap Name Name := Id.run do
   let mut m : Std.HashMap Name Name := {}
   for (c, cat) in builtin.toList do
     for (k, _) in cat.kinds.toList do
       m := m.insert k c
+  -- A literal or identifier term's node has an atomic kind, not its parser's name
+  -- (`Lean.Parser.Term.num` makes a `num` node): a macro for one is keyed by that kind.
+  for k in [identKind, strLitKind, charLitKind, numLitKind, scientificLitKind, nameLitKind] do
+    m := m.insert k `term
   for i in [0:env.header.moduleNames.size] do
     for e in Parser.parserExtension.ext.getModuleEntries env i do
       match e with

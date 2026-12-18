@@ -519,6 +519,21 @@ try:
         check("env_recheck: the reason names the module and the fields that differ (r12's P3: a flag-only change)",
               msgs[4] is not None and "M (import_flags)" in msgs[4] and "added, removed or altered" in msgs[4])
 
+        # Only the order of the constant lists differs (r21's P1: the
+        #     .olean's constant table is a hash map's order, which an
+        #     unrelated declaration can change): no difference.
+        two = rec(["M"], {"Mid.a": ["Mid"], "Mid.b": ["Mid"]}, consts=["Mid.a", "Mid.b"])
+        owt = dict(two, syntax_constants=["Mid.b", "Mid.a"], roots=["Mid.b", "Mid.a"])
+        base_o = dict(base_rep, Mid=two)
+        mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=owt)
+        check("env_recheck: syntax constants and roots in another order are the same record (r21's P1)",
+              mc.env_recheck(envt, em, {"Tst": base_o}) is None)
+        mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=dict(owt, entries=["token b", "token a"]))
+        base_o["Mid"] = dict(two, entries=["token a", "token b"])
+        r = mc.env_recheck(envt, em, {"Tst": base_o})
+        check("env_recheck: entries in another order differ (their order is Lean's registration order)",
+              r is not None and r[0] == "ENVCHANGED" and "Mid (entries)" in r[1])
+
         def env_fail(base, mods, mode="test"):
             raise mc.EnvError("no olean")
         mc.env_report = env_fail
@@ -1021,12 +1036,14 @@ try:
                      "namespace «grammar tools»\nscoped macro \"step_t\" : tactic => `(tactic| trivial)\n"
                      "end «grammar tools»\n"),
              ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
+             ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\n"),
              ("H6d", "import Lean\nopen Lean Elab Command\nelab \"noop_cmd\" : command => pure ()\n"),
              ("M6", m6),
              ("T6", "import H6\nimport M6\ntheorem named paired_with other provided True.intro okFlag\n"),
              ("T6b", "import H6b\nimport M6\ntheorem named : True := show True from trivial\n"),
              ("T6c", "import H6c\nimport M6\ntheorem named : True := trivial\n"),
-             ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n")]
+             ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6e", "import H6e\nimport M6\ntheorem named : okFlag = true := rfl\n")]
 
     def build6(srcs):
         for n, text in srcs:
@@ -1050,9 +1067,9 @@ try:
         saved_run6 = mc.run
         mc.run = lean_env6
         try:
-            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d"])
+            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e"])
             errs6 = {t: mc.env_errors(env6, reps6, [dict(id="m6", file="M6.lean", hunks=[], test=(t + ".lean", "named"))])
-                     for t in ("T6", "T6b", "T6c", "T6d")}
+                     for t in ("T6", "T6b", "T6c", "T6d", "T6e")}
         except mc.EnvError as e:
             errs6 = str(e)
         finally:
@@ -1061,7 +1078,9 @@ try:
                              ("T6b", "H6b, a `macro_rules` for the built-in term `show` and a scoped tactic macro in "
                                      "`«grammar tools»` (r19's P2-4, P3-8)", False),
                              ("T6c", "H6c, a `macro_rules` for the built-in `#check`", True),
-                             ("T6d", "H6d, a command elaborator", True)]:
+                             ("T6d", "H6d, a command elaborator", True),
+                             ("T6e", "H6e, a `macro_rules` for a numeric literal (its node kind `num`; r21's P2)",
+                              False)]:
         e = errs6.get(t) if isinstance(errs6, dict) else None
         check(f"env_errors: a test whose closure holds {what} is {'refused' if refused else 'not refused'}",
               e is not None and ((len(e) == 1 and "adds or expands a command" in e[0])
@@ -1075,7 +1094,13 @@ try:
     for n, text in [("Plain", "theorem t : True := trivial -- a `(x) in a comment is a static quotation\n"),
                     ("Dyn", "open Lean\ndef q : MacroM Syntax := `(num| 1)\n"),
                     ("Spaced", "def q := 0\n/- `( Outer.wideName | x) -/\n"),
-                    ("Cat", "open Lean\ndef q : MacroM Syntax := `(term| 1)\n")]:
+                    ("Cat", "open Lean\ndef q : MacroM Syntax := `(term| 1)\n"),
+                    ("Cm1", "def q := 0\n-- `(/- note -/ num| 1)\n"),
+                    ("Cm2", "def q := 0\n-- `(num /- note -/| 1)\n"),
+                    ("Cm3", "def q := 0\n-- `(num --x\n| 1)\n"),
+                    ("Esc", "def q := 0\n-- `(«foo bar»| 1)\n"),
+                    ("Neg", "def q := `(a - b) -- `(x) | y\n"),
+                    ("Cr", "def q := \"a\rb\"\n-- `(num| 1)\n")]:
         with open(os.path.join(qdir, n + ".lean"), "w", encoding="utf-8") as fh:
             fh.write(text)
     check("quotation_errors: a file with no dynamic quotation (a static one, `(x), aside) is not refused",
@@ -1086,6 +1111,13 @@ try:
     check("quotation_errors: one in a comment, with spaces and a dotted name, is refused too",
           len(mc.quotation_errors(qdir, "Spaced.lean")) == 1)
     check("quotation_errors: a category's quotation is refused too", len(mc.quotation_errors(qdir, "Cat.lean")) == 1)
+    for n in ("Cm1", "Cm2", "Cm3", "Esc"):
+        check(f"quotation_errors: a quotation head with a comment or an escaped name ({n}) is refused (r21's P3)",
+              len(mc.quotation_errors(qdir, n + ".lean")) == 1)
+    check("quotation_errors: static quotations and a `|` later on the line are not refused",
+          mc.quotation_errors(qdir, "Neg.lean") == [])
+    check("quotation_errors: the line after a lone CR is Lean's (r21's P3)",
+          "line 2)" in "".join(mc.quotation_errors(qdir, "Cr.lean")))
     check("quotation_errors: a file that cannot be read is refused",
           "cannot be read" in "".join(mc.quotation_errors(qdir, "Missing.lean")))
     check("quotation_errors: no registered named test's file holds a dynamic quotation",
@@ -1557,21 +1589,28 @@ try:
             a = a.left
         return a
 
+    def is_lake(a):
+        a = lead(a)
+        return (isinstance(a, ast.List) and a.elts and isinstance(a.elts[0], ast.Constant)
+                and a.elts[0].value == "lake")
+
     def lake_calls(src):
-        """Each call in SRC whose first argument is, or starts with, a list
-        starting with "lake": the called expression's source (`run`,
-        `subprocess.run`)."""
+        """Each call in SRC with an inline command list starting with
+        "lake", positional (first) or as `args=`, alone or concatenated:
+        the called expression's source (`run`, `subprocess.run`). A list
+        built in a variable first is not seen (mutation_check.py has
+        none)."""
         return [ast.unparse(n.func) for n in ast.walk(ast.parse(src))
-                if isinstance(n, ast.Call) and n.args and isinstance(lead(n.args[0]), ast.List)
-                and lead(n.args[0]).elts and isinstance(lead(n.args[0]).elts[0], ast.Constant)
-                and lead(n.args[0]).elts[0].value == "lake"]
+                if isinstance(n, ast.Call) and ((n.args and is_lake(n.args[0]))
+                                                or any(k.arg == "args" and is_lake(k.value) for k in n.keywords))]
     calls_src = lake_calls(msrc)
     check("run: every lake command of mutation_check.py goes through run (by its syntax tree: r18's pre-existing "
           "P2)", calls_src and set(calls_src) == {"run"})
     check("run: a direct subprocess.run of lake is seen by the check",
           lake_calls('subprocess.run(["lake", "build"], cwd=b)\nrun(["lake", "env"], b)\n'
-                     'subprocess.run(["lake", "build"] + mods + more, cwd=b)\n')
-          == ["subprocess.run", "run", "subprocess.run"])
+                     'subprocess.run(["lake", "build"] + mods + more, cwd=b)\n'
+                     'subprocess.run(args=["lake", "env"])\n')
+          == ["subprocess.run", "run", "subprocess.run", "subprocess.run"])
     check("run: the check sees mutation_check.py's four lake calls, the concatenated ones included (r19's P2-5)",
           len(calls_src) == 4)
 

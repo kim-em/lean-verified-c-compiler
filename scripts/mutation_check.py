@@ -6938,6 +6938,18 @@ def env_errors(base, reps, muts):
     return bad
 
 
+# A record's fields whose order is no matter: sets of constants, in the
+# order the module's constant table gives them (a hash map's, which an
+# unrelated declaration can reorder). Imports, their flags and the
+# extensions' entries keep their order, which Lean's elaboration follows.
+ENV_UNORDERED = ("syntax_constants", "parsers", "roots")
+
+
+def canon(rec):
+    """REC with its ENV_UNORDERED fields sorted."""
+    return {k: sorted(v) if k in ENV_UNORDERED and isinstance(v, list) else v for k, v in rec.items()}
+
+
 def env_recheck(scratch, m, reps):
     """For a KILLED mutant (built in SCRATCH), None if the modules between
     its mutated module and its test (env_scope, the test's own excepted:
@@ -6952,8 +6964,8 @@ def env_recheck(scratch, m, reps):
         now = env_report(scratch, mods[test]["imports"], mode="imports")
     except EnvError as e:
         return "ENVFAIL", str(e)
-    changed = [(d, [k for k in ENV_KEYS if (now.get(d) or {}).get(k) != mods[d][k]]) for d in scope
-               if now.get(d) != mods[d]]
+    changed = [(d, [k for k in ENV_KEYS if canon(now.get(d) or {}).get(k) != canon(mods[d])[k]]) for d in scope
+               if d not in now or canon(now[d]) != canon(mods[d])]
     if changed:
         return "ENVCHANGED", ("the records of " + ", ".join(f"{d} ({', '.join(ks) if d in now else 'missing'})"
                                                          for d, ks in changed)
@@ -7198,7 +7210,10 @@ def package_prefix_errors(base, tfiles):
 # A dynamic quotation `(p| ...)`: Lean resolves the parser's name p as a
 # global name, at the quotation, through the test file's own `open`,
 # `export` and `namespace` commands, and falls back to a parser alias.
-DYNAMIC_QUOTATION = re.compile(r"`\(\s*[^\s|()`]+\s*\|")
+# Between the tokens, whitespace and comments (`/- ... -/`, `-- ...`); the
+# name, dotted, its components plain or escaped (`«foo bar»`).
+_QSEP = r"(?:\s|/-.*?-/|--[^\n]*(?:\n|$))*"
+DYNAMIC_QUOTATION = re.compile(r"`\(" + _QSEP + r"(?:«[^»]*»|[^\s|()`«»/-])+" + _QSEP + r"\|", re.S)
 
 
 def quotation_errors(base, tfile):
@@ -7211,15 +7226,15 @@ def quotation_errors(base, tfile):
     imported modules catches every such resolution. No named test's file
     holds one."""
     try:
-        with open(os.path.join(base, tfile), encoding="utf-8") as f:
-            text = f.read()
+        with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+            text = f.read()  # newline="": a lone CR is no line break to Lean, nor here
     except (OSError, UnicodeDecodeError) as e:
         return [f"the named test file {tfile} cannot be read for dynamic quotations: {e}"]
     q = DYNAMIC_QUOTATION.search(text)
     if not q:
         return []
     line = text.count("\n", 0, q.start()) + 1
-    return [f"the named test file {tfile} holds a dynamic quotation ({q.group(0).strip()}, line {line}): the "
+    return [f"the named test file {tfile} holds a dynamic quotation ({' '.join(q.group(0).split())}, line {line}): the "
             f"parser it names is resolved through the file's own `open` and `export` commands, which a mutation "
             f"of a declaration can change, moving where the quotation ends; move it to a helper module"]
 
