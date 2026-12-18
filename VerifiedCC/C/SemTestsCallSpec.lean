@@ -30,7 +30,8 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
   `int y() { asm ("nop"); }`'s block, before it yields: `KeepsInv.yield`);
 * which events yield: `yields_cases`;
 * the invariant is assumed after the call's operations:
-  `h_flag_not_eight` (the operations make it true);
+  `h_flag_not_eight` (the operations make it true), and the
+  precondition is assumed: `h_pre_false`;
 * the symbol's address: `fn_symAddr`, and `hg_not_h_at_64` (another
   function's block at the address);
 * the admission condition is conditional: `h_admits_any`,
@@ -40,8 +41,8 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
   `CallInTotal.total`);
 * a trap and a process end the specification rules out are rejected:
   `t_trap_rejected` (`__builtin_trap();`: `CallInTotal.trap`),
-  `x_halt_rejected` (the environment exits during an `asm` block:
-  `CallInTotal.halt`).
+  `x_halt_rejected` (the environment exits during an `asm` block, and
+  the specification allows every outcome but that: `CallInTotal.halt`).
 
 Callbacks, executions with environment turns, specifications that
 observe the entry, memory and trace, and undefined behaviour at entry
@@ -192,30 +193,29 @@ a case analysis over `Step`; `cases_heads` runs the nested case analyses
 of the evaluation contexts and redexes. -/
 
 open Lean Meta Elab Tactic in
-/-- Case on every hypothesis whose type is an application of one of `names`, recursively (up to `fuel` rounds per goal). -/
+/-- Case on every hypothesis whose type is an application of one of `names`, recursively (up to `fuel` rounds per goal);
+a hypothesis that cannot be split is left as it is. -/
 partial def casesHeadsCore (names : Array Name) (fuel : Nat) (g : MVarId) : MetaM (List MVarId) := do
   if fuel = 0 then return [g]
-  let some (fv, _) ← g.withContext do
+  let fvs ← g.withContext do
       let lctx ← getLCtx
-      let mut found : Option (FVarId × Unit) := none
+      let mut found : Array FVarId := #[]
       for d in lctx do
         if d.isImplementationDetail then continue
         let ty ← whnfR (← instantiateMVars d.type)
         if let .const n _ := ty.getAppFn then
           if names.contains n then
-            found := some (d.fvarId, ())
-            break
+            found := found.push d.fvarId
       return found
-    | return [g]
-  try
-    let subs ← g.cases fv
-    let mut out := []
-    for s in subs do
-      out := out ++ (← casesHeadsCore names (fuel - 1) s.mvarId)
-    return out
-  catch _ =>
-    -- give up on this hypothesis: clear nothing, stop
-    return [g]
+  -- the first matching hypothesis that can be split; a failed split is
+  -- undone (`observing?` restores the state, so `g` stays open)
+  for fv in fvs do
+    if let some subs ← observing? (g.cases fv) then
+      let mut out := []
+      for s in subs do
+        out := out ++ (← casesHeadsCore names (fuel - 1) s.mvarId)
+      return out
+  return [g]
 
 open Lean Meta Elab Tactic in
 elab "cases_heads" "[" ns:ident,* "]" : tactic => do
@@ -486,10 +486,12 @@ theorem run_not_final {stk m s n} {l : List Event} (hr : Run stk m s n) :
 
 theorem not_inCall_ret {r t} : ¬ InCall (.retOut r :: t) := by simp [InCall, invDepth]
 
-/-- The executions of a call of `h` from `(.wait stk m, log)`: the entry
-event then `.envWrong`, if the call in breaks the contract; otherwise
-`h`'s activation, in the memory after the operations, then its return of
-7, in a memory `ExposeClosure` obtains from that one. -/
+/-- The executions of a call of `h` from `(.wait stk m, log)`, one of
+three: the entry event then `.envWrong`, if the call in breaks the
+contract; a prefix of `h`'s activation, in the memory after the
+operations (which may stop anywhere, at a stuck return too); or that
+activation's return of 7, to a memory `ExposeClosure` obtains from that
+one, followed by any suffix. -/
 theorem h_cases {stk m log fa args ops t c} (hs : CallerStack stk)
     (h : Star S (.wait stk m, log) (.callIn fa args ops :: t) c) :
     (t = [] ∧ c.1 = .envWrong) ∨
@@ -729,13 +731,12 @@ theorem expose_priv : Mem.ExposeClosure [.int 7] (hMem2 privBlk)
     · rfl
     · exact absurd rfl h1
 
-/-- **A broken invariant is rejected** (`KeepsInv.ret`): `h` is called
-with block 1 private and returns 7 as `retSpec seven` asks, but its
-return shares block 1, so it does not keep `PrivOne`. -/
-theorem h_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any PrivOne hSym (retSpec seven) := by
-  intro hI
-  obtain ⟨-, hK⟩ := hI [] (hMem2 privBlk) [] 64 [] [] trivial (fun _ h => by cases h; exact ⟨_, rfl, rfl⟩)
-    (h_symAddr_of (hMem2_target _)) trivial trivial (h_admits_any _ _ _ _)
+/-- **A broken invariant is rejected** (`KeepsInv.ret`): `h`, called
+from `hMem2 privBlk`, where block 1 is private (`PrivOne`), returns, and
+its return shares block 1, so the call does not keep `PrivOne`. (`h`
+never yields, so `KeepsInv.ret` is what fails.) -/
+theorem h_breaks_priv : ¬ KeepsInv LH EnvSpec.any PrivOne [] (hMem2 privBlk) [] 64 [] [] := by
+  intro hK
   obtain ⟨blk, hb, hs⟩ := hK.ret [] (some seven) _ [] _ (h_runs_from [] (hMem2_target _) .nil expose_priv) rfl rfl
   simp [Mem.update] at hb
   rw [← hb] at hs
@@ -772,18 +773,38 @@ theorem flagSet_closed : Mem.EnvClosed flagSet := fun b blk _ hb => by
     · rfl
     · exact absurd rfl h1
 
+/-- A specification only for the calls whose operations write 1 at 128
+over block 1's byte 0, asking for 8. -/
+def flagSpec : CallSpec where
+  pre e := e.ops = [.write 128 1] ∧ ∃ blk, e.mem.blocks 1 = some blk ∧ blk.contents 0 = .int 0
+  post _ r _ _ := r = some (.mk 32 8)
+  ends _ _ := False
+  trap _ _ := False
+
 /-- **The invariant is assumed after the call's operations**
-(`CImplementsFrom`): block 1's byte is 0 when the environment calls `h`,
-and the call's operations write 1 to it, so the call is one from
-`FlagOne`, and `h`, which returns 7, does not implement a specification
-asking for 8 there. -/
-theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym (retSpec (.mk 32 8)) := by
+(`CImplementsFrom`): the only calls `flagSpec` is about start with block
+1's byte 0, so `FlagOne` fails before their operations; they write 1 to
+it, so it holds after them, the calls are admitted, and `h`, which
+returns 7, does not meet `flagSpec` there. -/
+theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSpec := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] (hMem2 flagBlk) [] 64 [] [.write 128 1] trivial (fun _ h => flag_write_inv h)
-    (h_symAddr_of (hMem2_target _)) trivial trivial (h_admits_any _ _ _ _)
+    (h_symAddr_of (hMem2_target _)) trivial ⟨rfl, _, rfl, rfl⟩ (h_admits_any _ _ _ _)
   have := hT.ret [] (some seven) _ [] _ (h_runs_from [] (hMem2_target _) flag_write (expose_done flagSet_closed))
     rfl rfl
-  simp [retSpec, seven] at this
+  simp [flagSpec, seven] at this
+
+/-- A specification no call satisfies the precondition of, asking for 8. -/
+def noCallSpec : CallSpec where
+  pre _ := False
+  post _ r _ _ := r = some (.mk 32 8)
+  ends _ _ := False
+  trap _ _ := False
+
+/-- **The precondition is assumed** (`CImplementsFrom`): `h` returns 7,
+not 8, but implements `noCallSpec`, which is about no call. -/
+theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
+  fun _ _ _ _ _ _ _ _ _ _ hpre _ => hpre.elim
 
 /-! ### `_Noreturn int h() { return 7; }` -/
 
@@ -896,17 +917,28 @@ theorem g_diverges : ¬ CImplements LGd EnvSpec.any gSym anySpec := by
 /-- `h` and `g` in one unit. -/
 def LHG : Linked := { LH with units := [{ unitH with functions := #[hF, gF] }] }
 
-/-- `g`'s block at 64, and `h`'s at 80: an arbitrary memory in which
-`h`'s address is not 64. -/
+/-- `g`'s block at 64, and `h`'s at 80. -/
 def hgMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
     next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- **A call in at another function's address does not call `h`**
-(`SymAddr`): a call in at 64 in `hgMem` starts `g`. -/
-theorem hg_not_h_at_64 : ¬ SymAddr LHG hgMem hSym 64 := by
+/-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
+call in at 64 may start either. -/
+def hgMem64 : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
+      else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- A call in at 64 in `hgMem64` may start `h`. -/
+theorem hg64_h : CallInTarget LHG hgMem64 64 0 hF hBody := ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **A call in that may start another function is not a call of `h`**
+(`SymAddr`'s uniqueness): a call in at 64 in `hgMem64` may start `h`
+(`hg64_h`), but also `g`. -/
+theorem hg_not_h_at_64 : ¬ SymAddr LHG hgMem64 hSym 64 := by
   rintro ⟨u, d, body, hdefs, -, huniq⟩
   have hd : LHG.funDefs hSym = [(0, hF, hBody)] := rfl
   rw [hd] at hdefs
@@ -915,7 +947,8 @@ theorem hg_not_h_at_64 : ¬ SymAddr LHG hgMem hSym 64 := by
   rw [← hdefs.1.2.1] at hgd
   simp [gF, hF, fd] at hgd
 
-/-- ... while a call in at 80 does. -/
+/-- With `g`'s block at 64 and `h`'s at 80 (`hgMem`), a call in at 80
+calls `h`. -/
 theorem hg_h_at_80 : SymAddr LHG hgMem hSym 80 := by
   refine ⟨0, hF, hBody, rfl, ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun u d body ht => ?_⟩
   obtain ⟨b, blk, f, hb, -, -, ha, hk, hdef, -⟩ := ht
@@ -933,7 +966,7 @@ theorem hg_h_at_80 : SymAddr LHG hgMem hSym 80 := by
 and `int x() { asm (""); }`: an empty basic `asm`, which shares no memory
 (`asmMemory` is false), during whose block the environment ends the
 process; `EnvSpec.any` admits that `exit` response. -/
-def tTrap : Ast.Expr := ex (.builtin .trap ⟨[]⟩ "" false)
+def tTrap : Ast.Expr := .mk (.builtin .trap ⟨[]⟩ "" false) (.mk .void {} none) .rvalue default
 
 def tBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .expr tTrap }
 
@@ -1001,9 +1034,16 @@ theorem x_runs :
     ⟨Step.exit ⟨trivial, by simp [asmRespOK]⟩ .nil, rfl⟩
   simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
 
+/-- A specification that allows every outcome of `x` but a process end. -/
+def noHaltSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ _ := False
+  trap _ _ := True
+
 /-- **A process end the specification rules out is rejected**
 (`CallInTotal.halt`): during `x`'s block, the environment exits. -/
-theorem x_halt_rejected : ¬ CImplements LX EnvSpec.any ⟨none, "x"⟩ (retSpec seven) := by
+theorem x_halt_rejected : ¬ CImplements LX EnvSpec.any ⟨none, "x"⟩ noHaltSpec := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] (fnMem "x") [] 64 [] [] trivial (fun _ h => by cases h; exact fnMem_closed _)
     (fn_symAddr (d := xF) (body := xBody) rfl rfl rfl) trivial trivial

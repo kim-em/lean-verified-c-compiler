@@ -857,11 +857,13 @@ are written to be read.
   - the invocation is delimited on the trace by the nesting of `callIn`
     and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
   - the call is the symbol's: `SymAddr` asks that the symbol have one
-    definition and that every function a call in at the address may
-    start be it (in an arbitrary memory another function's block, or a
-    second live block, may be at the address);
+    definition, that a call in at the address may start it, and that
+    every definition a call in there may start be that one (in an
+    arbitrary memory another function's callable block may be at the
+    address too);
   - the specification sees memory as a contract's precondition does
-    (`Mem.envView`): the whole source memory, private blocks included,
+    (`Mem.envView`): the whole source memory but the definitions
+    external calls bound (`extDefs`), private blocks included,
     until the shared projection of memory-aware contracts (#237)
     replaces it for both (the response checks, `Contract.allowed`, see
     no memory);
@@ -870,14 +872,17 @@ are written to be read.
     operations satisfies `Inv`, not only reachable ones. So a function
     that reads or writes memory needs a real `Inv` that describes it:
     with only `Mem.EnvClosed`, the private state it reads may hold
-    anything. `KeepsInv` asks for `Inv` at each handoff and at the
-    return; the environment's operations after a handoff may change
+    anything. `KeepsInv` asks for `Inv` at each handoff inside the
+    invocation (nested callbacks' included, even where the contract
+    forbids callbacks) and at the invocation's own return (a nested
+    callback's return is its own specification's); the environment's operations after a handoff may change
     memory, and the next call's `Inv` premise is after them.
     `CImplements` still needs `Mem.EnvClosed`: a return shares what its
-    result reaches (`Step.retOut`'s `ExposeClosure`), which needs a
+    result reaches, transitively (`Step.retOut`'s `ExposeClosure`, over
+    the memory after the callee's scopes are freed), which needs a
     placement for each block it shares, and an arbitrary memory need not
-    allow one; where the environment reaches only shared blocks, only
-    what the result newly reaches is left to share. The semantics
+    allow one; where the environment reaches only shared blocks in that
+    memory, only what the result newly reaches is left to share. The semantics
     establishes it at startup and keeps it at every waiting state
     reachable from startup where a callback is admissible, so it costs a
     user nothing (proved: `Proof.CallSpec.keepsInv_envClosed`,
@@ -894,21 +899,27 @@ are written to be read.
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each
     callback returning), or in which a callback waits for ever in a
-    deeper foreign operation, is excused, and a callback that computes
-    for ever in the units is the units' divergence. The premise is
+    deeper foreign operation taking infinitely many turns, is excused,
+    and a callback that computes for ever in the units, or an unbounded
+    nesting of foreign operations each calling back once, is the units'
+    divergence. The premise is
     stated over any LTS, with the depth of a state and its turns, so the
     target can state it the same way;
-  - there is no source configuration parameter: the linked program
-    takes none, and the symbol attributes are in the units' ASTs.
+  - there is no source configuration parameter: the statements are
+    about a supplied `Linked` under `openLTS`, with no `Linked.WF`
+    premise; the plain link `srcOf` takes no configuration and needs the
+    plain-link conditions (`Linked.WF`'s `noFunAttrs`), and units with
+    attributes are linked through `Linked.Resolves`.
 
   Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
   return 7; }` is proved; a wrong specification, a `_Noreturn` return,
   a trap, a process end, a stuck return, a broken invariant and a
   diverging loop are rejected; the invariant is taken after the call's
-  operations; another function's block at the address is not the
-  symbol's; an `asm` block that breaks an invariant before yielding is
-  rejected), and `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs
-  on `h` and on a real startup); mutants: docs/design/MUTATIONS.md,
+  operations, and the precondition assumed; another function's block at
+  the address is not the symbol's; an `asm` block that breaks an
+  invariant before yielding is rejected), and
+  `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
+  real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.
 
 ### What the target semantics assumes of the environment

@@ -27,10 +27,14 @@ about the units' ASTs, which the C semantics gives their meaning.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
   from a waiting configuration that satisfies the private-state
   invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
-  at each point where it yields to the environment with a callback
-  admissible and at its return. `CImplements` is the form with only the baseline
-  invariant `Mem.EnvClosed`, which the semantics itself establishes at
-  startup and keeps along its executions.
+  at each event inside the invocation that yields to the environment
+  with a callback admissible (`Yields`, those of nested callbacks
+  included, whether or not the contract lets the environment call back
+  there) and at the invocation's own return; a nested callback's return
+  is the callback's own specification's business. `CImplements` is the
+  form with only the baseline invariant `Mem.EnvClosed`, which the
+  semantics itself establishes at startup and keeps at every waiting
+  state reachable from startup where a callback is admissible (#496).
 * `StartupEstablishes`: source startup establishes `Inv`.
 
 **The invocation.** A call in pushes no source frame: the callee runs on
@@ -69,11 +73,17 @@ over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A function that reads or writes
 memory therefore needs a real `Inv` describing it; even one that does
 not needs the baseline `Mem.EnvClosed` (`CImplements`), since its return
-shares what its result reaches.
+shares what the environment reaches, its result included (the live
+blocks reachable from them, transitively, in the memory the return step
+closes over).
 
 There is no source configuration parameter (default visibility, no
-attribute overrides): the linked program `srcOf` takes none, and the
-symbol attributes are in the units' ASTs, which `Linked.WF` checks.
+attribute overrides): the statements are about a supplied `Linked`
+under `openLTS`, and take no `Linked.WF` premise. The plain link
+`srcOf` takes no configuration and copies the units' ASTs, so it needs
+the plain-link conditions (`Linked.WF`, which constrains the symbol
+attributes, `noFunAttrs`); units with attributes are linked through
+`Linked.Resolves`.
 -/
 
 namespace VerifiedCC.C
@@ -115,8 +125,9 @@ waiting state before those operations (`mem`). The memory after the
 operations is not part of it: the operations constrain it (`EnvOps`
 relates the entry memory to every permitted outcome) but do not fix it
 (which addresses a read reveals, which of two live shared blocks at an
-address a write changes), so an entry stated after them could not name
-the one the execution made. -/
+address a write changes). The entry is one per attempt, before that
+choice; the outcome the execution made is constrained by `Inv`, which
+`CImplementsFrom` asks of every memory after the operations. -/
 structure CallEntry where
   log : List Event
   args : List AbiVal
@@ -140,10 +151,12 @@ structure CallSpec where
   trap : CallEntry → List Event → Prop
 
 /-- **A call in at `fa` in `m` calls `sym`**: `sym` has one definition,
-in the units, a call in at `fa` may start it (`CallInTarget`), and every
-function such a call may start is it. In an arbitrary memory another
-function's block may be at `fa`, or two live blocks may be; neither is
-`sym`'s address. -/
+in the units, a call in at `fa` may start it (`CallInTarget`: at least
+one live, shared block of its kind is at `fa`), and every definition such
+a call may start is that one. In an arbitrary memory another function's
+callable block may be at `fa` too; then `fa` is not `sym`'s address.
+Several blocks of `sym`'s own at `fa`, or blocks there that are no call
+target (dead, unshared), do not matter. -/
 def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
   ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ CallInTarget L m fa u d body ∧
     ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
@@ -202,7 +215,11 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or calling back
   for ever into the units with each callback returning to it, fails the
   premise: it is excused, not the units' fault. So does one in which a
-  callback waits for ever in a deeper foreign operation. A callback that
+  callback waits for ever in a deeper foreign operation that takes
+  infinitely many turns. An unbounded nesting of foreign operations,
+  each calling back once into a callback that starts a deeper one, has
+  finitely many turns at each depth: it meets the premise, and this
+  rules it out. A callback that
   never returns because the units compute for ever is the units'
   divergence, which this rules out. -/
   total : ∀ c₁, Star (openLTS L E) (.wait stk m, log) [.callIn fa args ops] c₁ → ∀ x : InfExec (openLTS L E) c₁,
@@ -252,12 +269,15 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
 /-- **The baseline invariant**: every block the environment can reach
 (`Mem.Reachable` with no roots: an exposed block, or one a pointer in a
 shared block points to) is shared with it. A return to the environment
-shares what the result reaches (`Step.retOut`, `ExposeClosure`), and
-sharing a block needs a placement for it (`Share`), which an arbitrary
-memory need not allow; where the environment can already reach only
-shared blocks, only the blocks the result newly reaches are left to
-share (none for a scalar result that is no pointer; `x` for `return &x`
-of a private `x`). The semantics establishes it at startup and keeps it
+shares the live blocks the environment and the result reach,
+transitively (`Step.retOut`, `ExposeClosure`, over the memory after the
+callee's scopes are freed), and sharing a block needs a placement for it
+(`Share`), which an arbitrary memory need not allow. Where this holds of
+that memory, only the blocks the result newly reaches are left to share
+(none for a scalar result that is no pointer; `x`, and what `x` points
+to, for `return &x` of a private static `x`); it can fail there even if
+it held at entry (the call may expose a private block, as converting
+its address to an integer does). The semantics establishes it at startup and keeps it
 at every waiting state reachable from startup where a callback is
 admissible (#496). -/
 def Mem.EnvClosed (m : Mem) : Prop :=

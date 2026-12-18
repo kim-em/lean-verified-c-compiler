@@ -84,7 +84,7 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `CallSpec.lean` | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
+| `CallSpec.lean` (in `VerifiedCCSpec/C/`) | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
@@ -9985,7 +9985,10 @@ are about the open semantics `openLTS` in an environment `E`.
   takes turns for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or
   calls back for ever with each callback returning to it, fails it, and
   the divergence is excused; so does a callback that waits for ever in a
-  deeper foreign operation. A callback that computes for ever in the
+  deeper foreign operation taking infinitely many turns. An unbounded
+  nesting (each foreign operation calling back once, into a callback
+  that starts a deeper one) has finitely many turns at each depth, meets
+  the premise, and is the units' divergence. A callback that computes for ever in the
   units leaves its pending operation no further turn, so its divergence
   is the units'. The depth of a state is the length of its stack
   (`State.depth`), its turns the waiting states (`State.IsWait`).
@@ -9998,20 +10001,25 @@ are about the open semantics `openLTS` in an environment `E`.
   `CallAdmits` (for a covered definition, every decoding of the
   arguments binds the parameter list; `pre`, `CallAdmits` and `Inv` are
   hypotheses the contract need not enforce), is `CallInTotal`, and
-  re-establishes `Inv` (`KeepsInv`): at each point inside the call where
-  control passes to the environment with a callback admissible
+  re-establishes `Inv` (`KeepsInv`): at each event inside the call
+  (nested callbacks' included) where control passes to the environment
+  with a callback admissible
   (`Yields`: an external call, or an `asm` block with `asmMemory`, a
   `"memory"` clobber or a non-empty basic `asm`, the only kind under
-  which `asmRespOK` admits a call in), at the handoff, and after the
-  matching `retOut`. The environment's operations after a handoff may
+  which `asmRespOK` admits a call in), at the handoff, even where the
+  contract forbids callbacks, and after the invocation's own `retOut`
+  (a nested callback's return is its own specification's). The environment's operations after a handoff may
   change memory; a callback's own `CImplementsFrom` assumes `Inv` after
   them. The configurations are any such, not only reachable ones.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
   have no step: `retOut` shares what the result reaches
-  (`ExposeClosure`), and sharing a block needs a placement for it; with
-  it, only the blocks the result newly reaches are left to share. The
+  (`ExposeClosure`, over the live blocks the environment and the result
+  reach, transitively, after the callee's scopes are freed), and sharing
+  a block needs a placement for it; where it holds of that memory, only
+  the blocks the result newly reaches are left to share (the call itself
+  may break it before, by exposing a private block). The
   semantics keeps it (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`): at
   startup (`startupEstablishes_envClosed`), and at every waiting state
   reachable from startup where a callback is admissible. A step that
@@ -10035,7 +10043,8 @@ return that breaks an invariant of the user's (`h_breaks_priv`, by
 yielding, by `KeepsInv.yield`), a trap and a process end the specification rules out
 (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
-after the call's operations, which make it true; `hg_not_h_at_64` puts
+after the call's operations, which make it true; `h_pre_false` assumes
+the precondition; `hg_not_h_at_64` puts
 another function's block at the address `SymAddr` is asked about.
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
