@@ -5063,10 +5063,11 @@ sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
 the address of a local is defined, and the environment receives a
 dangling address. The return's event carries a snapshot of the memory
 after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
-#36's snapshot part). So returning `&x` for a static `x`, alive
-throughout the execution, brings `x`'s bytes (`SemTestsSnap`,
-`return_addr_snapshot`); a local `x` is dead by then, and its old
-address is unconstrained.
+#36's snapshot part). So returning `&x` for an `x` of static storage
+duration, alive throughout the execution, brings `x`'s bytes
+(`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks the
+low byte of every such return); an `x` of automatic storage duration is
+dead by then, and the dead block constrains nothing at its old address.
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -7209,9 +7210,10 @@ environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
-disjoint from every other object; System V: absent `MAP_FIXED`, which
-may replace an existing mapping, `mmap` and `brk` never return a range
-already mapped, so never the stack or a loaded segment),
+disjoint from every other object; Linux: absent `MAP_FIXED`, which may
+replace an existing mapping, `mmap` never returns a range already
+mapped, and `brk` only moves the end of the heap, above the image, so
+neither gives the stack or a loaded segment),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
 would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
@@ -10640,8 +10642,9 @@ justified*):
    reads start from is constrained, though: a return to the environment
    carries the memory at the return (`Event.retOut`'s snapshot,
    `Mem.SnapOK`; #36's snapshot part, decision 61:a). For a `retOut`
-   in the matched part of a trace (before any environment violation,
-   `envBad`, after which the theorems relate nothing), each byte of a
+   the source witness actually matches (one before the source's trace
+   is cut off, by undefined behaviour or by an environment violation,
+   `envBad`; `SafeStatement`'s safety premise excludes the first), each byte of a
    live object shared with the environment is, in the machine's data
    memory at the return, the source's byte where that is defined; the
    target's event carries its whole data memory. That fixes the bytes

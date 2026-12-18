@@ -51,7 +51,7 @@ failure rules), with the boundary steps labelled by `C.Event`.
   is gone.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
-  environment left them. The event records the data memory at the
+  environment left them and the direction flag clear. The event records the data memory at the
   return (`byte s.data.dmem`, `C.Event.retOut`'s snapshot); a matching
   source return's snapshot satisfies `C.Mem.SnapOK`, which relates it
   to the source's shared objects.

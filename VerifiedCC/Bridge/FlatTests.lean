@@ -682,14 +682,19 @@ def snap8 : C.Snapshot := fun x => if x = 0x8000 then some 1 else m1 x
 /-- **The snapshot is checked against the environment's free-stack
 bound** (`callerSp`), not the call in's frame: the return admits a
 disagreement at `0x19000`. -/
-theorem ret_bound_free :
-    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) snap19))
-      (.wait [] m1 0x20000 []) := by
-  refine FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) ?_
+theorem snapAt_19 : SnapAt FL1 [] 0x20000 m1 snap19 := by
   intro x _ hfs
   by_cases hx : x = 0x19000
   · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
   · simp [snap19, hx]
+
+theorem ret_bound_free :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) snap19))
+        (.wait [] m1 0x20000 []) ∧
+      (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret (some ⟨.cint, .temp (ti 0)⟩)) [] m1)
+        (some (.retOut (some (.mk 32 0)) snap19)) (.wait [] m1 0x20000 []) :=
+  ⟨FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) snapAt_19,
+    FStep.retOut (r := some ⟨.cint, 0⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) snapAt_19⟩
 
 /-- ... and no return admits a byte where the memory has none, outside
 the stack. -/

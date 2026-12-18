@@ -377,7 +377,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
 inductive FState where
   /-- Activation `a` runs the rest `body` of a block, then its terminator. -/
   | run (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (m : FMem)
-  /-- The environment has control, with stack pointer `sp` and live
+  /-- The environment has control, with free-stack bound `sp` and live
   allocations `heap`. -/
   | wait (stk : List FFrame) (m : FMem) (sp : Nat) (heap : Heap)
   /-- Stack exhaustion, witnessed at the guard. -/

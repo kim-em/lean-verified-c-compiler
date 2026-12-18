@@ -1019,8 +1019,9 @@ its boundary assumes of the other code in the process:
   (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
   start from is constrained, though: the return carries the data memory
   at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
-  a matched return (one in the part of the trace the theorems relate,
-  before any environment violation) has a source return whose snapshot
+  a return the source witness actually matches (one before the source's
+  trace is cut off, by undefined behaviour or by an environment
+  violation) has a source return whose snapshot
   satisfies `C.Mem.SnapOK` (each byte of a live shared object, its
   value where defined; #36's snapshot part, decision 61:a). That fixes
   the bytes at the boundary; later environment activity is in a trace

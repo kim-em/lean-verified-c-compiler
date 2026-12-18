@@ -1239,9 +1239,44 @@ def xBlk7 : Block := Mem.setBytes xBlk 0 bytes7
 def mH7 : Mem := mH3.update 0 xBlk7
 
 /-- A snapshot for `mH7` at `main`'s return (a witness of `Mem.SnapOK`):
-`7` at 16, the low byte of `x`'s instance, and `0` at every other
-address. -/
-def snap7 : Snapshot := fun y => if y = 16 then some 7 else some 0
+`x`'s instance, `7, 0, 0, 0` at 16, and nothing elsewhere, in particular
+at 64, `h`'s function block, shared but no object. -/
+def snap7 : Snapshot := fun y => if y = 16 then some 7 else if 17 ≤ y ∧ y < 20 then some 0 else none
+
+/-- **`main` returns to the environment with `x`'s bytes**: the sparse
+`snap7` is the snapshot, `h`'s function block needing no byte. -/
+theorem main_ret_step7 (E : EnvSpec) (log : List Event) :
+    Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7) := by
+  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
+  · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
+    split at hb'
+    · cases hb'; rfl
+    · split at hb'
+      · cases hb'; rfl
+      · cases hb'
+  · rintro y b blk base ⟨hb, -, hobj, -, had, hge, hlt⟩
+    simp only [mH7, mH3, Mem.update] at hb
+    split at hb
+    · cases hb
+      simp only [xBlk7, xBlk, Mem.setBytes, Option.some.injEq] at had hlt
+      subst had
+      have : y = 16 ∨ y = 17 ∨ y = 18 ∨ y = 19 := by omega
+      rcases this with rfl | rfl | rfl | rfl <;>
+        exact ⟨_, rfl, fun w hw => by simp [xBlk7, xBlk, Mem.setBytes, bytes7, Mem.intByte] at hw; simp [hw]⟩
+    · split at hb
+      · cases hb; simp [hBlk, vBlk, Block.isObject] at hobj
+      · cases hb
+
+/-- An `exit` whose precondition never holds. -/
+def noExitE : EnvSpec :=
+  { contract := fun f => if f = "exit" then { pre := fun _ _ _ => False } else Contract.any }
+
+/-- **With shared memory, a failing `exit` precondition at `main`'s
+return is undefined** (`CStep.mainRetUB`), the snapshot holding `x`'s
+bytes. -/
+theorem main_ret_pre_ub_shared (log : List Event) :
+    CStep LH noExitE (.run (.ret (.int 0) .stop aMain [] mH7) log) none (.run .wrong log) :=
+  .mainRetUB (main_ret_step7 _ _) (by simp [noExitE])
 
 /-- A call `atexit(&h)` and its successful return, `0` (7.22.4.2p3). -/
 def regH : List Event := [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 0)) []]
@@ -1305,8 +1340,7 @@ theorem atexit_reads_main_tls :
     subst this; cases hx
   refine ⟨.assign (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl hnc
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
-      ?_, .mainRet (.retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-        (.done fun b blk _ hb' => ?_) ?_) trivial,
+      ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
@@ -1316,25 +1350,6 @@ theorem atexit_reads_main_tls :
       fun h => absurd (h rfl) regH_not_failed⟩
   · simp only [Mem.locOf, (hc.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
-  · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
-    split at hb'
-    · cases hb'; rfl
-    · split at hb'
-      · cases hb'; rfl
-      · cases hb'
-  · -- The snapshot at the return: `x`'s instance holds `7`.
-    rintro y b blk base ⟨hb, -, hobj, -, had, hge, hlt⟩
-    simp only [mH7, mH3, Mem.update] at hb
-    split at hb
-    · cases hb
-      simp only [xBlk7, xBlk, Mem.setBytes, Option.some.injEq] at had hlt
-      subst had
-      have : y = 16 ∨ y = 17 ∨ y = 18 ∨ y = 19 := by omega
-      rcases this with rfl | rfl | rfl | rfl <;>
-        exact ⟨_, rfl, fun w hw => by simp [xBlk7, xBlk, Mem.setBytes, bytes7, Mem.intByte] at hw; simp [hw]⟩
-    · split at hb
-      · cases hb; simp [hBlk, vBlk, Block.isObject] at hobj
-      · cases hb
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
       (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp [WriteClash])
     · simp only [Mem.locOf, (hc.1 0 xBlk7 hb).2.2.2 16 rfl]

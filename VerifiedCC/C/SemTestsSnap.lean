@@ -27,6 +27,8 @@ relates to the memory after the return's sharing closure
   allocation of the environment, and a dead object that was shared:
   `snapOK_frag_env_dead`, `not_snapOK_frag_wrong`,
   `not_snapOK_env_stale`;
+* a read-only object of the environment: `snapOK_const`,
+  `not_snapOK_const_omitted`, `not_snapOK_const_changed`;
 * the return of `&x` itself (`return_addr_step`), and that returning an
   integer changes no block, so taking the snapshot reveals no pointer's
   object (`int_return_reveals_nothing`);
@@ -199,6 +201,45 @@ theorem not_snapOK_env_stale : ¬ mD.SnapOK (snapWith snapD 32 (some 4)) := fun 
   simp only [snapWith, ite_true, Option.some.injEq] at hv
   subst hv
   have := hw 5 rfl
+  revert this; decide
+
+/-! ## A read-only foreign object -/
+
+/-- A shared `const` object of the environment (`extern const unsigned
+char k = 9;` defined outside the units), at 64. -/
+def kBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 9, alive := true, addr := some 64, exposed := true,
+    born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env }
+
+def mK : Mem :=
+  { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
+  obtain ⟨hb, -, -, -, had, hge, hlt⟩ := h
+  simp only [mK] at hb
+  split at hb
+  · cases hb; simp only [kBlk, Option.some.injEq] at had hlt; subst had; exact ⟨‹_›, rfl, rfl, by omega⟩
+  · cases hb
+
+/-- **A read-only object's byte is in the snapshot**, as a writable
+one's: `9` at 64 is a snapshot, ... -/
+theorem snapOK_const : mK.SnapOK fun y => if y = 64 then some 9 else none := by
+  intro a b blk base h
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := sharedAt_mK h
+  exact ⟨_, rfl, fun w hw => by simp [kBlk, intByte] at hw; simp [hw]⟩
+
+/-- ... one without it is not, ... -/
+theorem not_snapOK_const_omitted : ¬ mK.SnapOK fun _ => none := fun h => by
+  obtain ⟨v, hv, -⟩ := h 64 0 kBlk 64 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  cases hv
+
+/-- ... nor one with another byte. -/
+theorem not_snapOK_const_changed : ¬ mK.SnapOK fun y => if y = 64 then some 8 else none := fun h => by
+  obtain ⟨v, hv, hw⟩ := h 64 0 kBlk 64 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  simp only [ite_true, Option.some.injEq] at hv
+  subst hv
+  have := hw 9 rfl
   revert this; decide
 
 /-! ## The snapshot is taken after the sharing closure

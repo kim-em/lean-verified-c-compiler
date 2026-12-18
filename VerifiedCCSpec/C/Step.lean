@@ -1891,7 +1891,8 @@ inductive Step : State → Option Event → State → Prop
   the activation's objects are alive, then they die, and what the
   environment can reach is shared (the spike's `retTop` and `retOut`).
   The event carries the memory at the return, as bytes (`Mem.SnapOK`:
-  the shared objects' bytes, where defined; #36's snapshot part). -/
+  every byte of a live shared object is mapped, to its value wherever
+  `intByte` defines one; #36's snapshot part). -/
   | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       m₃.SnapOK s →
