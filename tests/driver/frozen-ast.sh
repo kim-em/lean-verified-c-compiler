@@ -11,10 +11,12 @@ set -uo pipefail
 cc=$1; fx=$2; out=$3
 # Each tool given by command name is resolved on PATH before the tests
 # change directory (the digest test reads the executable's bytes).
-case $cc in */*) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;;
-  *) cc=$(command -v "$cc") || { echo "frozen-ast.sh: no command $1" >&2; exit 2; } ;; esac
-case $fx in */*) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;;
-  *) fx=$(command -v "$fx") || { echo "frozen-ast.sh: no command $2" >&2; exit 2; } ;; esac
+# The lookup can give a relative path (a relative PATH entry), so each
+# path is then made absolute.
+case $cc in */*) ;; *) cc=$(command -v "$cc") || { echo "frozen-ast.sh: no command $1" >&2; exit 2; } ;; esac
+case $fx in */*) ;; *) fx=$(command -v "$fx") || { echo "frozen-ast.sh: no command $2" >&2; exit 2; } ;; esac
+case $cc in /*) ;; *) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; esac
+case $fx in /*) ;; *) fx=$(cd "$(dirname "$fx")" && pwd)/$(basename "$fx") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
@@ -276,9 +278,9 @@ cp fa.record.json st.record.json; ln -f st.record.json st.record.link
   -o st.record.link -fvcc-ast-record=st.rec -fPIE < st.record.json > r8.log 2>&1 && fail "refuse: an output aliasing a redirected stdin input accepted" \
   || { has "names one of the inputs" < r8.log && cmp -s st.record.json fa.record.json && cmp -s st.record.link fa.record.json \
        && pass "refuse: an output that is a hard link of a redirected stdin input, which is kept" || fail "refuse: stdin alias: $(tail -1 r8.log)"; }
-# An input given as a descriptor of a file since unlinked, whose other
-# hard link is the output: no path names the input, but its device and
-# inode do, so it is refused.
+# An input given as a descriptor whose original pathname has been
+# unlinked, while its other hard link, the output, remains: the
+# descriptor's device and inode are the output's, so it is refused.
 cp fa.ast.json ul.ast.json; ln -f ul.ast.json ul.o
 # (The descriptor is opened for a subshell, which unlinks the file and
 # runs the compile, and closes with it.)
@@ -303,6 +305,15 @@ cp a/m.json mf.json; ln -f mf.json mf.link; rm -f mf.rec
   || { has "names one of the inputs" < r15.log && cmp -s mf.json a/m.json && [ ! -e mf.rec ] \
        && pass "refuse: an output that is a hard link of the manifest, which is kept, no record written" \
        || fail "refuse: manifest alias: $(tail -1 r15.log)"; }
+# A fresh compile (both destinations absent) needs no `stat`: with a
+# `stat` that fails every call it writes both outputs, which replay.
+mkdir -p fk-stat0f; printf '%s\n' '#!/bin/sh' 'exit 1' > fk-stat0f/stat; chmod +x fk-stat0f/stat
+rm -f fr.o fr.o.vcc.json
+PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o fr.o -fvcc-ast-record=fr.o.vcc.json -fPIE > r14f.log 2>&1 && [ -s fr.o ] && [ -s fr.o.vcc.json ] \
+  && "$cc" --check-ast-record=fr.o.vcc.json fr.o > k14f.log 2>&1 && has "matches" < k14f.log \
+  && pass "compile: a fresh compile, with a stat that always fails, writes both outputs, which replay" \
+  || fail "compile: fresh without stat: $(tail -1 r14f.log k14f.log 2>/dev/null)"
 # A regular input whose device and inode cannot be found (stat failing
 # for it alone) is refused, the input kept.
 mkdir -p fk-stat; realstat=$(command -v stat)
@@ -534,6 +545,37 @@ tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"canon
   || { ! cmp -s t1b.json a.o.vcc.json && has "outside the slice" < t1b.log && ! has "not the intake of its AST" < t1b.log \
        && pass "check: a pinned record whose replayed intake is outside the slice is refused by the intake" \
        || fail "check: replayed intake: $(tail -1 t1b.log)"; }
+# The checker runs on the recorded AST before the pruning: a pre-intake
+# AST with the unused system helper `spare` defined twice (which the
+# pruning would remove, both copies, leaving the record's unit) is
+# refused by the checker's diagnostic, not accepted.
+tamper 'import hashlib
+d=r["ast"]["document"]; i=d.index("{\"name\":\"spare\"")
+_, e=json.JSONDecoder().raw_decode(d, i)
+d=d[:e]+","+d[i:e]+d[e:]
+r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest()' t1c.json
+"$cc" --check-ast-record=t1c.json a.o > t1c.log 2>&1 && fail "check: a pre-intake AST the checker rejects accepted" \
+  || { [ "$(fns t1c.json ast | tr ' ' '\n' | grep -c '^spare$')" = 2 ] \
+       && has "the record's AST: the frontend's checker rejects the program" < t1c.log && ! has "after pruning" < t1c.log \
+       && pass "check: a pre-intake AST the checker rejects (a system helper the pruning removes, defined twice) is refused before the pruning" \
+       || fail "check: pre-pruning checker: $(tail -1 t1c.log)"; }
+# The checker runs on the replayed intake after the pruning: the record of
+# a unit with `_Bool b = 1;` (and a system `static int hidden;`, pruned),
+# its AST replaced by that of `_Bool b = &hidden;` (#503: the reference
+# scan misses the typed initializer's, so the pruning removes `hidden`):
+# refused by the checker's diagnostic after pruning, before the comparison.
+mkpkg bh; printf 'static int hidden;\n' >> bh/sys/h.h; printf '_Bool b = 1;\n' >> bh/src/m.c
+cp -r bh bh2; sed -i 's/^_Bool b = 1;$/_Bool b = \&hidden;/' bh2/src/m.c
+if fixture bh fbh && frozen bh fbh pkg bh.o -fPIE > bh.log 2>&1 && fixture bh2 fbh2; then
+  py 'import json,sys,hashlib
+r=json.load(open(sys.argv[1])); d=open(sys.argv[2]).read()
+r["ast"]["document"]=d; r["ast"]["sha256"]=hashlib.sha256(d.encode()).hexdigest()
+open(sys.argv[3],"w").write(json.dumps(r,separators=(",",":"))+"\n")' bh.o.vcc.json fbh2.ast.json t1d.json
+  "$cc" --check-ast-record=t1d.json bh.o > t1d.log 2>&1 && fail "check: a replayed intake the checker rejects after pruning accepted" \
+    || { has "the record's AST: the frontend's checker rejects the unit after pruning" < t1d.log && ! has "not the intake of its AST" < t1d.log \
+         && pass "check: a replayed intake the checker rejects after pruning is refused by that diagnostic, before the comparison" \
+         || fail "check: post-pruning checker: $(tail -1 t1d.log)"; }
+else fail "check: post-pruning fixture: $(cat fbh.fx.log bh.log fbh2.fx.log 2>/dev/null | tail -2)"; fi
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \
   || { has "derives from its namespace" < t2.log && pass "check: a namespace that does not give the tag is refused" || fail "check: namespace: $(tail -1 t2.log)"; }

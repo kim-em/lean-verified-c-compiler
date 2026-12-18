@@ -1523,9 +1523,11 @@ nodes as a tree, before anything is written (a frozen compile has no
 form without a record, so the remedy is a type with a smaller expanded
 tree). The library entry `Frozen.compile`, given the elaborated program
 in memory, also refuses one its encoding cannot represent (the remedy
-there is the frontend's encoding carrying the field, #480). The object and
-the record are written as for `-fvcc-ast-record=` with `-c` (*How each
-step is carried out*), and neither may be one of the inputs or the
+there is the frontend's encoding carrying the field, #480). The destination
+rules and the record's publication are those of `-fvcc-ast-record=`
+with `-c` (*How each step is carried out*), though the host assembler
+writes a private `unit.o`, which the command then writes to the
+destination, synchronises and reads back itself; and neither may be one of the inputs or the
 other output: the same regular file by device and inode, also through
 a descriptor (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, of a file
 since unlinked). Where a destination exists, an input that is a regular

@@ -249,7 +249,8 @@ naming the first check that failed (`AstRecord.checkWith`):
    (as the driver checks the elaborated program before pruning it), and
    pruned by `intakeInputs.systemFiles` (`Slice.prune`) gives exactly
    `unit.document`. The driver's source-level refusals read the
-   preprocessed text or its syntax tree, which the record does not hold,
+   preprocessed text, its syntax tree, the preprocessor's evaluated
+   feature queries or its file reads, which the record does not hold,
    so they are not replayed: GNU case ranges, function declarations in a
    `for` initialiser (C17 6.8.5p3, which elaboration can erase), member
    alignment specifiers (`_Alignas`) and GNU `aligned` attributes on
@@ -272,11 +273,15 @@ naming the first check that failed (`AstRecord.checkWith`):
    and an evaluated `__has_attribute`, `__has_c_attribute` or
    `__has_cpp_attribute` query on one of these attributes, unscoped or
    in the `gnu::` or `__gnu__::` namespace (another namespace, as in
-   `__has_c_attribute(project::retain)`, is accepted; and except a
-   plain `__has_attribute` the frontend answers 1), and, in a C99 unit,
-   a read of the contents of the system `<threads.h>` (an inclusion, or
-   an evaluated `__has_embed` that reads it; a `__has_include` lookup
-   alone reads nothing and is accepted; decision 70(b), docs/DRIVER.md)
+   `__has_c_attribute(project::retain)`, is accepted, and so is an
+   unscoped `__has_attribute(a)` query to which the frontend answers
+   1), and, in a C99 unit,
+   a successful preprocessor read of the contents of a probed system
+   `<threads.h>` (an inclusion, a GNU `#embed`, even `#embed <threads.h>
+   limit(0)`, or an evaluated `__has_embed` that reads it; a
+   `__has_include` lookup alone reads nothing and is accepted, and the
+   initial load of a primary file that is that header is outside the
+   guard; decision 70(b), docs/DRIVER.md)
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` and `config.codegen.pic`
@@ -428,8 +433,9 @@ removed even from a unit with no system header); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
 it. The driver's source-level refusals (check 5's list, the placement
 attributes and their queries and the C99 `<threads.h>` read included) read the
-preprocessed text, its syntax tree or the preprocessor's file reads and
-are not run: the frozen intake sees only the AST they leave (a
+preprocessed text, its syntax tree, the preprocessor's evaluated feature
+queries (`__has_attribute(noinit)`, which needs no file read and leaves
+no text) or its file reads, and are not run: the frozen intake sees only the AST they leave (a
 `noinit` object as an ordinary one, say), so a frozen compile can accept
 a unit the source path refuses (IMAGE-CHECK.md section 5). Nor is the source path's elaboration-time profile: the
 driver elaborates with a frontend profile without atomics
@@ -690,13 +696,15 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 The trusted base listed for every `lean-cc -c` object (docs/TRUST.md) is
 trusted here too, including the record writer and its check, with one
 scope. Its source-only parts, the frontend's elaboration of the C text,
-its private header cache and the source preprocessor, are premises only
-of a source-to-AST claim: a `c-source` record, or a consumer that
-relates a frozen unit's AST to C text. A frozen replay neither opens
-that cache nor runs a preprocessor, so for the claim about the frozen
-object and its AST they are not premises (an absent or stale header
-cache is not one); the driver's I/O, the host assembler and the
-effective definitions below remain premises for it. The record's check compares the object's digest with the record, and the
+its private header cache and the applicable preprocessor, are premises
+only of a source-to-AST claim, one that relates a unit's AST to C text,
+whichever the producer. A replay of either producer reads the recorded
+AST (and, for `c-source`, its system-file list), neither opening that
+cache nor running a preprocessor, so for a claim about the object and
+its recorded AST alone they are not premises (an absent or stale header
+cache, or a deleted checkout, is not one); the driver's I/O, the host
+assembler and the effective definitions below remain premises for
+it. The record's check compares the object's digest with the record, and the
 note's FNV-1a hash with the replayed assembly. It does not compare the
 object's code with the assembly. That rests on the asm library's
 printer and the host assembler, and `--check-image` compares the checked units' code
