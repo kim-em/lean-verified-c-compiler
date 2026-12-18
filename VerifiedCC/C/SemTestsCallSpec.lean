@@ -2073,7 +2073,7 @@ def LY : Linked := { LH with units := [{ unitH with functions := #[yF] }] }
 def yMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "y") .unit (some 64) true)
       else if b = 1 then some privBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The memory `y`'s block shares: block 1, now shared. -/
 def yShared : Mem := yMem.update 1 { privBlk with exposed := true, shared := true }
