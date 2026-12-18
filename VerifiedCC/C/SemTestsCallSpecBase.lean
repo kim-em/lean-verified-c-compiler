@@ -14,6 +14,7 @@ The definitions and step-inversion tactics that the tests of
 `SemTestsCallSpecCb`, `SemTestsCallSpecObs`), with no proof of either:
 a mutation of `VerifiedCCSpec/C/CallSpec.lean` or
 `VerifiedCCSpec/Sem/Progress.lean` that breaks a proof in one test module
+but leaves this one buildable (as the registered callback mutants do)
 still reaches the tests of a module that imports only this one
 (docs/design/MUTATIONS.md, *Milestone 14: function specifications*).
 Its declarations are in the namespace of `SemTestsCallSpec`, whose tests

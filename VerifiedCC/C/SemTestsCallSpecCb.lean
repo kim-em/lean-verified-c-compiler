@@ -23,7 +23,9 @@ with callbacks and environment turns:
   entry (the trace before it, its operations and the memory before them)
   and the invocation's
   trace (`CallInTotal.halt`, `CallInTotal.trap`); and the block may idle
-  for ever (`pqIdle`), which `CallInTotal.total` excuses;
+  for ever (`pqIdle`, the suffix, from the block's first turn, of an
+  execution started at the entry; `idle_excused` shows it has no
+  progress, and `pq_no_div` proves `CallInTotal.total` from the entry);
 * an invariant kept by the invocation: `pq_keeps` (`dBlk`'s byte stays
   0 at `p`'s yields and return; a later top-level call, whose entry
   operations (the environment's) write it before `p` yields,
@@ -391,9 +393,9 @@ theorem pqOps_mem {A m₁} (h : pqMem.EnvOps A pqOps m₁) : m₁ = pqMem := by
   cases h with
   | output h => cases h; rfl
 
-/-- How the call ends without undefined behaviour, with the invocation's
-trace: a contract violation anywhere, a trap at either of the block's
-turns, an `exit` at its first. -/
+/-- The terminal outcomes the call admits before `p` returns, with the
+invocation's trace: a contract violation anywhere, a trap at either of
+the block's turns, an `exit` at its first. -/
 def EndOK : State → List Event → Prop
   | .envWrong, _ => True
   | .trapped, t => t = [aEv] ∨ ∃ sn, t = [aEv, cEv, .retOut (some eight) sn]
@@ -438,7 +440,8 @@ theorem qF_returns : ¬ LPQ.NoreturnFn qF := by
   · rw [(rfl : LPQ.funDecls ⟨none, qF.symbol⟩ = [(0, qF)])] at hd
     obtain rfl := List.mem_singleton.mp hd; cases h
 
-/-- Refutes a negated hypothesis, among the last six, with `t`. -/
+/-- Refutes a negated hypothesis, among the six most recent inaccessible
+ones (`rename_i`), with `t`. -/
 macro "neg_hyp " t:term : tactic => `(tactic| (exfalso; first
   | (rename_i h; exact h $t) | (rename_i h _; exact h $t) | (rename_i h _ _; exact h $t)
   | (rename_i h _ _ _; exact h $t) | (rename_i h _ _ _ _; exact h $t) | (rename_i h _ _ _ _ _; exact h $t)))
@@ -451,7 +454,8 @@ macro "not_allowed" : tactic => `(tactic| (
     | (obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
         first | (cases h1; done) | (cases h2; done))))
 
-/-- An `envPlaceUB` step in `cbE`: every response `cbAsm` allows has no
+/-- An `envPlaceUB` step in `cbE` at a pending `asm` block (where
+`cbAsm.allowed` applies): every response `cbAsm` allows has no
 operations, which have an outcome. -/
 macro "place_ok" : tactic => `(tactic| (
   obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
@@ -947,8 +951,10 @@ theorem pq_trap : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps
   memory) and the invocation's trace, and the block's `exit`
   (`pq_exits`) and trap (`pq_traps`) happen;
 * the divergence field (the progress premise): the block may idle for
-  ever (`pqIdle`, at its first turn), an infinite execution inside the
-  call that `CallInTotal.total` must excuse. -/
+  ever (`pqIdle`, from its first turn, the suffix of an execution from
+  the entry; `idle_excused` shows the suffix has no progress), an
+  infinite execution inside the call that `CallInTotal.total`
+  (`pq_no_div`) must excuse. -/
 theorem pq_nested : CallInTotal LPQ cbE pqSpec [] pqMem pqLog 64 [] pqOps :=
   ⟨pq_safe, pq_noStuck, pq_ret, pq_halt, pq_trap, pq_no_div⟩
 
@@ -1440,8 +1446,9 @@ def pqIdle : InfExec SPQ (.wait [pFr []] pqMem, pqLog ++ [.callIn 64 [] pqOps, a
   steps _ := ⟨Step.asmIdle, by simp⟩
 
 /-- **One operation taking turns for ever is excused**: the environment
-does not make progress, so `CallInTotal.total` does not rule this
-execution out. -/
+does not make progress in this execution, which starts at the block's
+first turn (after the entry and `aEv`), so `CallInTotal.total` does not
+rule out the execution from the entry that ends with it. -/
 theorem idle_excused : ¬ pqIdle.Progress (·.1.depth) (·.1.IsWait) := fun hp => by
   obtain ⟨n, hn⟩ := hp 0 1 (fun _ _ => Nat.le_refl _)
   exact hn n (Nat.le_refl _) ⟨trivial, rfl⟩

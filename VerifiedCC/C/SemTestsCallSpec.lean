@@ -74,7 +74,8 @@ holds either way).
 Callbacks, executions with environment turns, and undefined behaviour at
 entry or in a nested callback are tested in `SemTestsCallSpecCb`, which
 imports only the shared fixtures (`SemTestsCallSpecBase`), so that a
-mutation that breaks a proof here still reaches its tests; a
+mutation that breaks a proof here but leaves the fixtures buildable
+still reaches its tests; a
 postcondition that observes the prior trace, the operations, the memory
 before and after and the invocation's trace is tested in
 `SemTestsCallSpecObs`, and process ends and traps with the entry and
