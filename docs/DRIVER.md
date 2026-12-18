@@ -394,7 +394,8 @@ code is PIE-compatible and also links without PIE; it keeps no frame
 pointer (frames are addressed from `%rsp`); it gives every definition
 default visibility in `.text`, `.rodata`, `.data` or `.bss`; it emits no debug
 information, no `.ident` and no path; and it gives no library
-function its library semantics. It always emits CFI, from which the
+function its library semantics. It always emits CFI (every function
+within the CFI limits below), from which the
 assembler writes each function's `.eh_frame` entry, precise at every
 instruction (asynchronous unwind tables), so that unwinders
 (`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown

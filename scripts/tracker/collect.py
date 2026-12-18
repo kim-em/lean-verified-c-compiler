@@ -450,7 +450,7 @@ OPTION_CODE = "driver.option"
 # The source's path is the unit's own (an argument), newlines and all.
 BACKEND_REFUSAL = re.compile(
     r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
-    r"|-fno-plt)' is not supported: "
+    r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
     r"the verified backend that compiles '(?P<path>.+)' does not implement it "
     r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
 
@@ -807,10 +807,15 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            self.link, self.run, self.args, self.stdin = True, False, [], None
-            self.unset_env = []
+            # A classic that is also a workload (fib, hanoi) is still run
+            # and checked as a classic; its build is the workload's.
+            self.link, self.run = True, bool(spec.get("run", False))
+            self.args = list(spec.get("args", []))
+            self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
+            self.unset_env = list(spec.get("unset_env", []))
             self.gen, self.gen_srcs = [], []
-            self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
+            self.roots = ([(REPO, "")] if self.record == "repo" else
+                          [(os.path.join(cache, self.record), self.record), (REPO, "")])
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache

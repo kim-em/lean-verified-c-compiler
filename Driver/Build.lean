@@ -1105,7 +1105,8 @@ the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `verifiedRefusal`), so that none is accepted without being carried
 out, but for the documented exceptions there (the section flags, kept
-as layout no-ops, and `-fstack-clash-protection`). `preflight` refuses, after planning (so that a planning refusal is
+as layout no-ops, `-fstack-clash-protection`, and the flags asking for
+no unwind tables, which are emitted all the same). `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
@@ -1214,7 +1215,8 @@ code-generation flag concerns). It always emits CFI, from which the
 assembler writes asynchronous unwind tables (`.eh_frame`, precise at
 every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
 it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
-`-fexceptions` (unwinding through its frames). It honours every setting
+`-fexceptions` (unwinding through its frames), for every function within
+the CFI limits (a function past them gets none). It honours every setting
 except: debug information, a visibility other than `default`, keeping the
 frame pointer and `-fno-plt`.
 Three settings are exceptions to "refused unless carried out", accepted

@@ -34,7 +34,9 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   unit's global symbol definitions.
 
 Both come from one list of `EItem`s per section, so they cannot drift
-apart. The asm library's checker (`Program.check`) is then run, then
+apart; the `.text` program items add the functions' CFI directives
+(`funcItems`), and with those erased they are that list's items
+(`eraseCfi_text`), which the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`) and the distinctness of the symbol
 definitions; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),

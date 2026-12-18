@@ -4026,44 +4026,84 @@ fi # link-image
 
 if area unwind; then
 # --- The emitted CFI (docs/TRUST.md, *Call frame information*): the
-#     system unwinder walks lean-cc's frames as it walks gcc's. h, g and f
-#     of tests/unwind/chain.c are compiled by lean-cc at each level, linked
-#     by lean-cc with the linked-image check required (non-PIE and PIE),
-#     and bt (gcc) prints the backtrace; it must be the all-gcc build's.
-#     The same code with its CFI directives deleted stops at h (the test
-#     tells the two apart).
+#     system unwinder walks lean-cc's frames as it walks gcc's. top, f, g
+#     and h of tests/unwind/chain.c are compiled by lean-cc at each level,
+#     linked by lean-cc with the linked-image check required (non-PIE and
+#     PIE), and bt (gcc) prints the backtrace; it must be the all-gcc
+#     build's. Controls: the same assembly without its CFI stops at h, and
+#     without its remember/restore pairs it does not reach main.
 uw="$root/tests/unwind"; uo="$out/unwind"; mkdir -p "$uo"
-if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && "$uo/ref" > "$uo/ref.txt" \
-   && [ "$(tr '\n' ' ' < "$uo/ref.txt")" = "h g f main " ]; then
+want="h g f top main "
+if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && timeout 20 "$uo/ref" > "$uo/ref.txt" \
+   && [ "$(tr '\n' ' ' < "$uo/ref.txt")" = "$want" ]; then
   gcc -O0 -fPIE -c "$uw/bt.c" -o "$uo/bt.o"
-  for lvl in -O0 -O1 -O2; do for pie in -no-pie -pie; do
-    rm -f "$uo/lcc"
-    if "$cc" $lvl $pie -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lcc" 2>"$uo/lcc.err" \
-       && "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
-      pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, image checked) is gcc's"
-    else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' < "$uo/lcc.txt" 2>/dev/null)"; fi
-    # The image keeps our units' .eh_frame and its relocations against
-    # .text (the link's retained relocations), and --check-image, from
-    # the units' records, accepts it.
-    if LC_ALL=C readelf -SW "$uo/lcc" | has ' \.rela\.eh_frame ' && "$cc" --check-image="$uo/lcc" 2>"$uo/ci.err"; then
-      pass "unwind: --check-image accepts the $lvl $pie image with our .eh_frame and its relocations"
-    else fail "unwind: --check-image of the $lvl $pie image: $(head -2 "$uo/ci.err")"; fi
-  done; done
-  if "$cc" -O1 -S "$uw/chain.c" -o "$uo/chain.s" && grep -v '\.cfi_' "$uo/chain.s" > "$uo/nocfi.s" \
-     && gcc -no-pie "$uo/nocfi.s" "$uw/bt.c" -o "$uo/nocfi" && "$uo/nocfi" > "$uo/nocfi.txt" \
-     && ! cmp -s "$uo/nocfi.txt" "$uo/ref.txt"; then pass "unwind: without its CFI the backtrace stops (the test sees the CFI)"
-  else fail "unwind: the backtrace without CFI is gcc's: the test does not see the CFI"; fi
+  for lvl in -O0 -O1 -O2; do
+    # top's call of f follows one of its epilogues in address order.
+    if "$cc" $lvl -S "$uw/chain.c" -o "$uo/chain$lvl.s" \
+       && awk '/^top:/{t=1} t && /^\tret/{r=1} t && r && /^\tcall/{ok=1; exit} END{exit !ok}' "$uo/chain$lvl.s"; then
+      pass "unwind: $lvl: top calls f after an epilogue in address order"
+    else fail "unwind: $lvl: top's layout does not put an epilogue before its call (the test needs it)"; fi
+    for pie in -no-pie -pie; do
+      case $pie in -no-pie) kind=EXEC ;; *) kind=DYN ;; esac
+      rm -f "$uo/lcc"
+      if "$cc" $lvl $pie -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lcc" 2>"$uo/lcc.err" \
+         && LC_ALL=C readelf -hW "$uo/lcc" | has "Type: *$kind " \
+         && timeout 20 "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
+        pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, $kind, image checked) is gcc's"
+      else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' < "$uo/lcc.txt" 2>/dev/null)"; fi
+      # The image keeps, among its retained relocations, one of
+      # .rela.eh_frame against each compiled function's entry (its FDE's
+      # start), and --check-image, from the units' records, accepts it.
+      if LC_ALL=C readelf -rW "$uo/lcc" > "$uo/rel.txt" && LC_ALL=C nm "$uo/lcc" > "$uo/nm.txt" \
+         && python3 -I - "$uo/rel.txt" "$uo/nm.txt" <<'PY'
+import sys
+rel, nm = (open(a).read().split("\n") for a in sys.argv[1:3])
+targets, sec = set(), None
+for l in rel:
+    if l.startswith("Relocation section"): sec = l.split("'")[1]; continue
+    f = l.split()
+    if sec == ".rela.eh_frame" and len(f) >= 7 and f[2] == "R_X86_64_PC32" and f[5] == "+":
+        targets.add(int(f[3], 16) + int(f[6], 16))
+fns = {f[2]: int(f[0], 16) for f in (l.split() for l in nm) if len(f) == 3 and f[1] == "T"}
+sys.exit(0 if all(n in fns and fns[n] in targets for n in ("top", "f", "g", "h")) else 1)
+PY
+      then
+        if "$cc" --check-image="$uo/lcc" 2>"$uo/ci.err"; then
+          pass "unwind: --check-image accepts the $lvl $pie image with our .eh_frame and its relocations into .text"
+        else fail "unwind: --check-image of the $lvl $pie image: $(head -2 "$uo/ci.err")"; fi
+      else fail "unwind: the $lvl $pie image has no retained .rela.eh_frame entry for each compiled function"; fi
+    done
+  done
+  ctl() {  # ctl NAME PCRE: -O1's assembly without the matching lines, run
+    grep -vP -- "$2" "$uo/chain-O1.s" > "$uo/$1.s" && gcc -no-pie "$uo/$1.s" "$uw/bt.c" -o "$uo/$1" \
+      && { timeout 20 "$uo/$1" > "$uo/$1.txt" 2>/dev/null; true; }
+  }
+  if ctl nocfi '^\t\.cfi_' && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "h " ]; then
+    pass "unwind: without its CFI the backtrace stops at h (the test sees the CFI)"
+  else fail "unwind: the backtrace without CFI is not 'h': $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
+  if ctl norr '^\t\.cfi_(remember|restore)_state' && [ -e "$uo/norr.txt" ] \
+     && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
+    pass "unwind: without its remember/restore pairs the backtrace is not gcc's (the test sees them)"
+  else fail "unwind: the backtrace without remember/restore pairs is gcc's: the test does not see them"; fi
 else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
+# CFI under each flag that asks for none: the tables are always emitted.
+for fl in -fno-unwind-tables -fno-asynchronous-unwind-tables "-fno-unwind-tables -fno-asynchronous-unwind-tables"; do
+  # shellcheck disable=SC2086
+  if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl.s")" = 4 ]; then
+    pass "unwind: $fl: every function still has its CFI"
+  else fail "unwind: $fl: $(head -1 "$uo/fl.err")"; fi
+done
 # A function whose frame's CFA offset would be 2^31 or more gets no CFI
-# (the checker's limit; approved narrowing, docs/TRUST.md); the others
-# keep theirs, and the unit still compiles and assembles.
-printf 'int big(int i) { char a[2147483648]; a[i] = 1; return a[i]; }\nint small(int i) { return i + 1; }\n' > "$uo/big.c"
-if "$cc" -S "$uo/big.c" -o "$uo/big.s" 2>"$uo/big.err" && "$cc" -c "$uo/big.c" -o "$uo/big.o" 2>>"$uo/big.err" \
-   && [ "$(grep -c '^\s*\.cfi_startproc' "$uo/big.s")" = 1 ] \
-   && awk '/^small:/{s=1} s && /\.cfi_startproc/{ok=1} END{exit !ok}' "$uo/big.s"; then
-  pass "unwind: a frame past the CFI limit gets no CFI, its neighbour keeps it"
-else fail "unwind: the frame past the CFI limit: $(head -2 "$uo/big.err")"; fi
-rm -f "$uo/big.s"
+# (the checker's limit; approved narrowing, docs/TRUST.md); one just below
+# keeps it, and the unit still assembles.
+printf '%s\n' 'int big(int i) { char a[2147483648]; a[i] = 1; return a[i]; }' \
+  'int below(int i) { char a[2147480000]; a[i] = 1; return a[i]; }' 'int small(int i) { return i + 1; }' > "$uo/big.c"
+if "$cc" -S "$uo/big.c" -o "$uo/big.s" 2>"$uo/big.err" && gcc -c "$uo/big.s" -o "$uo/big.o" 2>>"$uo/big.err" \
+   && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/big.s")" = 2 ] \
+   && awk '/^(big|below|small):/{f=$0} /^\t\.cfi_startproc/{print f}' "$uo/big.s" | tr '\n' ' ' | has -x 'below: small: '; then
+  pass "unwind: a frame past the CFI limit gets no CFI, one just below and its neighbour keep it"
+else fail "unwind: the frames at the CFI limit: $(head -2 "$uo/big.err")"; fi
+rm -f "$uo/big.s" "$uo/big.o"
 fi # unwind
 
 if area emit; then

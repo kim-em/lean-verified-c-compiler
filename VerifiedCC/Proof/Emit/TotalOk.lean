@@ -18,10 +18,11 @@ the asm library). This file
 * states, declaratively, a sufficient condition `CheckOk p` for
   `p.check = []` on the fragment of programs emission produces, read off
   the checker's code and its module documentation
-  (`X86Asm/Program/Check.lean`): standard sections only, no `.loc`,
+  (`VerifiedAsm/Program/Check.lean`): standard sections only, no `.loc`,
   common symbols, thread-local symbols or relocation modifiers, and CFI
   directives only in `.text`, of the absolute forms emission writes with
-  operands in range (`CfiOk`), balanced in each section (`cfiNest`);
+  operands in range (`CfiOk`), nested in each section (`cfiNest`: every
+  procedure closed, with its remembered states restored);
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
   fragment (`CheckSpec`, the request), `CheckOk` of the emitted program
@@ -94,23 +95,27 @@ def itemCfi : Item x86_64 → Option VerifiedAsm.CfiDirective
   | .cfi c => some c
   | _ => none
 
-/-- The checker's procedure state after a CFI directive: `none` outside a
-procedure, `some d` inside one with `d` remembered states; `none` (the
-outer option) when the checker reports the directive unbalanced or a
-restore without a remember. -/
+/-- The procedure state after a CFI directive: `none` outside a
+procedure, `some d` inside one with `d` remembered states not yet
+restored; `none` (the outer option) when the checker reports the
+directive (unbalanced, or a restore without a remember), and, stricter
+than the checker, for a `.cfi_endproc` with a remembered state not
+restored. -/
 def cfiStep : Option Nat → VerifiedAsm.CfiDirective → Option (Option Nat)
   | none, .startproc => some (some 0)
   | some _, .startproc => none
-  | some _, .endproc => some none
+  | some 0, .endproc => some none
+  | some (_ + 1), .endproc => none
   | none, _ => none
   | some d, .rememberState => some (some (d + 1))
   | some 0, .restoreState => none
   | some (d + 1), .restoreState => some (some d)
   | some d, _ => some (some d)
 
-/-- A section's CFI directives are balanced, from the state `st`: every
-directive is allowed in its state (`cfiStep`) and the section ends
-outside a procedure. -/
+/-- A section's CFI directives are nested, from the state `st`: every
+directive is allowed in its state (`cfiStep`), so that each procedure
+is closed with each of its remembered states restored, and the section
+ends outside a procedure. -/
 def cfiNest : Option Nat → List (Item x86_64) → Bool
   | st, [] => st.isNone
   | st, it :: its => match itemCfi it with
@@ -190,7 +195,7 @@ structure CheckOk (p : Program x86_64) : Prop where
   sections : ∀ s ∈ p.sections, StdSection s.name
   files : p.files = []
   items : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it
-  /-- Each section's CFI directives are balanced (`cfiNest`). -/
+  /-- Each section's CFI directives are nested (`cfiNest`): each procedure closed, its remembered states restored. -/
   cfiNested : ∀ s ∈ p.sections, cfiNest none s.items = true
   labelsNodup : ((labelsOf p).map (·.1)).Nodup
   labels : ∀ l ∈ (labelsOf p).map (·.1), VerifiedAsm.Names.validName l = true ∧
@@ -382,11 +387,11 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
         | cfi c =>
           obtain ⟨rfl, hc'⟩ := hit
           cases c with
-          | startproc | endproc | rememberState =>
+          | startproc | rememberState =>
             cases o <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits, SectionName.isCode,
               SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind] at hn ⊢ <;>
               first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
-          | restoreState =>
+          | restoreState | endproc =>
             cases o <;> (try cases d) <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits,
               SectionName.isCode, SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind] at hn ⊢ <;>
               first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
@@ -899,7 +904,7 @@ decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
 theorem dwarfReg_lt (r : Reg64) : dwarfReg r < 2 ^ 16 := by cases r <;> decide
 
 /-- The items of a function with its CFI (`funcItems`): its code's
-directives, and CFI directives of the forms `CfiOk` allows, balanced. -/
+directives, and CFI directives of the forms `CfiOk` allows, nested (`cfiRun` ends outside a procedure). -/
 theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     (∀ c, .cfi c ∈ funcItems o fns fi f a → CfiOk c) ∧ cfiRun none (funcItems o fns fi f a) = some none := by
   let c := (SCtx.ofFunc o fns fi f a).toFCtx
@@ -1050,7 +1055,7 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
       exact emitGlobal_itemOk ha hsz hlen
         (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi s off hd⟩) e he
 
-/-- The emitted program's CFI directives are balanced. -/
+/-- The emitted program's CFI directives are nested (`cfiNest`). -/
 theorem emitUnit_cfiNested (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ s ∈ (emitUnit o m alloc).asm.sections, cfiNest none s.items = true := by
   intro s hs

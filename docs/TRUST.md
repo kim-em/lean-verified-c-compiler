@@ -2830,22 +2830,27 @@ The verified backend writes CFI directives (`.cfi_startproc`,
 `.cfi_remember_state`, `.cfi_restore_state`, `.cfi_endproc`; absolute
 forms only) into each function's `.text` items
 (`Backend/X64/Emit.lean`, *Call frame information*, `funcItems`), and
-GNU `as` builds each function's `.eh_frame` entry (CIE, FDE and its
-relocations against `.text`) from them. These unwind tables are
+GNU `as` builds the unit's `.eh_frame` from them: one FDE for each
+function with CFI, referring to a CIE it may share with the others, with
+relocations against `.text`. These unwind tables are
 **emitted but not verified**:
 
 - **What the proofs say.** Nothing about the rows. The object model
   passes over CFI directives (`itemsModel`, *Object.Models* above), so
   every statement about the compiled code is the same with or without
   them. `Emit.total` covers them only as far as the asm library's checker
-  goes (`CheckOk`'s `CfiOk` and `cfiNested`, `Proof/Emit/TotalOk.lean`):
-  the operands are in range and every procedure, and every remembered
-  state, is closed. That the rows describe the frames (the CFA is the
+  goes, and a little further (`CheckOk`'s `CfiOk` and `cfiNested`,
+  `Proof/Emit/TotalOk.lean`): the operands are in range, every procedure
+  is closed, no restore has no remember, and (stricter than the checker,
+  which does not ask it) each procedure's remembered states are all
+  restored before its `.cfi_endproc`. That the rows describe the frames (the CFA is the
   frame base, at offset 8 at the entry and `size` after the prologue's
   last `sub rsp`; each saved register is at its save slot from its store
   until its reload in an epilogue; the body's rows hold again after each
   epilogue's `ret`) is not proved; tests/run.sh's `unwind` area checks it
-  against gcc's backtrace on one program at each optimisation level.
+  against gcc's backtrace on one program at each optimisation level, at
+  call sites (the rows an unwinder reads in a caller's frame), one of
+  them after an epilogue in address order.
 - **What trusts them.** Only unwinders, at run time: `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
   `pthread_exit`'s forced unwind passing through compiled frames to the
@@ -2855,20 +2860,33 @@ relocations against `.text`) from them. These unwind tables are
   control transfer outside the modelled calls and returns (*Not
   modelled* above, as `longjmp`), so a program that does it is outside
   the theorem; the tables only make it go where gcc's would.
-- **In the loaded image.** `.eh_frame` (and the linker's
-  `.eh_frame_hdr`) is not modelled: the linked-image check accepts it, and
-  the `.eh_frame` contributions of our own objects with their relocations
-  into `.text`, as unmodelled read-only bytes that no compiled code
-  reads, in non-PIE, PIE and Lake links alike; only unwinders read it.
+- **In the loaded image.** The contents of `.eh_frame` (and of the
+  linker's `.eh_frame_hdr`) are not modelled. The linked-image check
+  reads these sections as it reads any allocated section of foreign
+  bytes: their address ranges are opaque foreign pieces
+  (`ImageCheck.foreignPieces`), placed, mapped and laid out by the same
+  rules (a read-only one counts in the `.rodata` hull), whoever
+  contributed them, our own objects included, with their relocations
+  into `.text`, in non-PIE, PIE and Lake links alike. It does not
+  interpret the FDEs; no compiled code reads them, and only unwinders
+  do.
 - **Not every function gets CFI.** A function whose frame's CFA offset
-  would be `2 ^ 31` or more (the checker's `badCfiOffset` limit), or whose
-  code might be `2 ^ 31` bytes or more (15 bytes per directive), gets
-  none, and an unwinder stops at its frame (approved narrowing, recorded
-  in the decisions ledger; tests/run.sh's `unwind` area covers it).
-- **Always on.** The driver accepts `-funwind-tables`,
-  `-fasynchronous-unwind-tables` and `-fexceptions` (carried out), and
-  `-fno-unwind-tables` with `-fno-asynchronous-unwind-tables`, under
-  which the tables are emitted all the same (docs/DRIVER.md).
+  would be `2 ^ 31` or more (the asm library checker's `badCfiOffset`
+  limit), or whose code might be `2 ^ 31` bytes or more (15 bytes per
+  directive; a bound of this backend's own, so that the FDE's signed
+  32-bit address range covers the function), gets none, and an unwinder
+  stops at its frame (approved narrowing, recorded in the decisions
+  ledger; tests/run.sh's `unwind` area covers the frame bound on both
+  sides).
+- **Separate links.** A lean-cc object compiled before CFI was emitted
+  records the hash of CFI-free assembly; replaying its unit now gives
+  assembly with CFI, so the separate-link check reports it stale: such
+  objects are recompiled.
+- **Always on**, for every function within the bounds above. The driver
+  accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
+  `-fexceptions` (carried out), and `-fno-unwind-tables` with
+  `-fno-asynchronous-unwind-tables`, under which the tables are emitted
+  all the same (docs/DRIVER.md).
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
