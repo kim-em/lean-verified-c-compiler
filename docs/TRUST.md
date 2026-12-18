@@ -2208,6 +2208,75 @@ the cases above:
   not covered; a static glibc, which sets TLS up itself, stays outside
   the check's scope as before.
 
+### lld's `.relro_padding` (issue #244)
+
+lld appends a zero-filled, writable `SHT_NOBITS` section,
+`.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
+boundary of lld's effective common page size (`-z common-page-size`,
+bounded by the maximum page size). `rawSections` loads and
+puts in the section view only nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never in the section view, as
+no empty section is (its header and name are still decoded). A nonempty one it
+leaves out of the
+section view (`RawImage.sections`), as it leaves out the read-only notes
+and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
+(`Target/Elf.lean`): its name, `SHT_NOBITS` and `SHF_WRITE` in its own
+header, no symbol of the symbol table or the dynamic symbol table in it
+(by an ordinary section index naming it, or by a raw `st_value` in its
+half-open range, whatever the symbol's section, absolute constants
+included, but for a thread-local symbol, whose value is an offset in the
+TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
+nonempty one is first read as any section: its segment must load it and grant its flags
+(`rawSection`), it may not overlap another nonempty allocated section in
+image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
+is kept when its segment is executable, so that an image the rest of
+the reader accepts is refused by the writable-and-executable check
+(which `--loader-only` reports; the full check may refuse it earlier,
+while building the model: by its layout, where it is a `.text` piece,
+or for a missing environment return label).
+
+Left out, it is no piece of the model: nothing of ours is placed there.
+Its bytes are still mapped writable memory until something makes the
+pages of `PT_GNU_RELRO` read-only. With a dynamic loader, that is the
+pages its rounding to the system page covers, which can be none of the
+padding (with `-z common-page-size` below the system page). A supported
+static `ET_EXEC` (no `PT_INTERP`) relies on the premise of *The dynamic
+loader* above: its startup code is trusted not to apply RELRO
+(`relroRanges` gives none for it). An `ET_DYN` file without
+`PT_INTERP` is either a static PIE, which `toRawImage` refuses, or a
+shared object, to which `ld.so` applies RELRO when it loads it, so
+`relroRanges` gives its ranges. What is trusted is that the section is
+lld's padding: no part of the program, which no code of the link
+addresses. A section failing any condition is left to the reader's
+ordinary rules; as lld writes it, a writable, non-executable
+`SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
+it when a nonempty writable file-backed section (`.data`) follows it (a
+writable and executable one is refused too: by the
+writable-and-executable check, once the rest of the reader accepts the
+image, or earlier, while the full check builds the model, by the layout
+or for a missing environment return label). A symbol that is not
+thread-local and whose raw `st_value` lands in the padding keeps it
+whatever it names (the index rule holds for every symbol type, a
+thread-local one too): with `--emit-relocs`, the local `STT_SECTION`
+symbol of a `.tbss` that starts where the padding starts keeps the
+padding, and the layout then refuses the image when a nonempty writable
+file-backed section (`.data`) follows it. `Target/ElfTests.lean` tests the section
+reader (`rawSections`) on constructed files: which keep the padding in
+the section view and which the reader refuses (`relro_padding_out`,
+`relro_padding_kept`, `relro_padding_read_first`). It also tests
+`toRawImage` on modified parsed records of one executable (the added
+section and headers are not encoded in its bytes): the padding omitted
+and kept, ending with `PT_GNU_RELRO` off a page boundary, in a segment
+running past it, and in lld's order between `.got` and `.data`
+(`relro_padding_whole`). Decoding the section and segment headers from
+bytes is the parser's, tested elsewhere in the file. docs/design/MUTATIONS.md lists mutants that
+drop each condition and each of its separate checks: the name, the type,
+writability, the address check, the index check, the dynamic symbol
+table, and the RELRO end and segment type, plus the thread-local
+exception, the ordinary-index rule (`SHN_ABS` names no section) and
+the executable-segment rule.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):
