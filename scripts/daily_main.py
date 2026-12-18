@@ -218,16 +218,9 @@ def collect(run):
     if stage != "done":
         fails.append(("setup", f"setup: the run was interrupted ({stage or 'before its state was recorded'})",
                       ["state.txt: " + (stage or "missing")]))
-    plan = [l.strip() for l in read_small(run / "plan.txt") if l.strip()]
-    rows = {}
-    for l in read_small(run / "checks.tsv"):
-        if not l.strip():
-            continue
-        parts = l.split("\t")
-        if len(parts) != 3 or parts[0] in rows:
-            fails.append(("setup", "setup: a malformed line in checks.tsv", [clip(l)]))
-            continue
-        rows[parts[0]] = (parts[1], parts[2])
+    plan, problems, rows = read_plan_rows(run)
+    for key, line in problems:
+        fails.append(("setup", key, [clip(line)]))
     unrun = []
     # A run that ran no suite says why (a setup line); one that did not, or
     # skipped checks with no failed build, is itself a failure.
@@ -269,6 +262,52 @@ def collect(run):
             k = f"{key} [{i}]"
         out[k] = {"source": source, "detail": detail}
     return out, complete, seen_sources
+
+
+def read_plan_rows(run):
+    """RUN's plan (each name once), its checks.tsv rows {name: (status,
+    command)} and the problems found ([(key, line)]). A row has three
+    fields: a name, a status (an exit status, made canonical, or skip) and
+    a non-empty command. A malformed row is dropped; a name with two rows
+    has neither (its result is unknown)."""
+    run = Path(run)
+    plan, problems = [], []
+    for l in read_small(run / "plan.txt"):
+        n = l.strip()
+        if not n:
+            continue
+        if n in plan:
+            problems.append(("setup: a check planned twice in plan.txt", l))
+        else:
+            plan.append(n)
+    rows, twice = {}, set()
+    for l in read_small(run / "checks.tsv"):
+        if not l.strip():
+            continue
+        parts = l.split("\t")
+        if len(parts) != 3 or not parts[0] or not parts[2].strip() \
+                or not re.fullmatch(r"[0-9]{1,3}|skip", parts[1]):
+            problems.append(("setup: a malformed line in checks.tsv", l))
+            continue
+        name, st = parts[0], parts[1] if parts[1] == "skip" else str(int(parts[1]))
+        if name in rows or name in twice:
+            problems.append(("setup: a check with two results in checks.tsv", l))
+            rows.pop(name, None)
+            twice.add(name)
+            continue
+        rows[name] = (st, parts[2])
+    return plan, problems, rows
+
+
+def ran_suite(run):
+    """Whether RUN's suite got as far as the tests: one well-formed tests
+    row, a result, or a skip after a build that failed."""
+    _, _, rows = read_plan_rows(run)
+    if "tests" not in rows:
+        return False
+    if rows["tests"][0] != "skip":
+        return True
+    return rows.get("build", ("skip",))[0] not in ("0", "skip")
 
 
 def read_small(p, limit=1 << 20):
@@ -556,7 +595,11 @@ def main(argv):
     r.add_argument("--slug", required=True)
     r.add_argument("--no-issue", action="store_true")
     sub.add_parser("date")
+    rs = sub.add_parser("ran-suite")
+    rs.add_argument("--run", required=True)
     args = p.parse_args(argv)
+    if args.cmd == "ran-suite":
+        return 0 if ran_suite(args.run) else 1
     if args.cmd == "date":
         print(datetime.datetime.now(zone()).strftime("%Y-%m-%d %H:%M %Z"))
         return 0

@@ -323,6 +323,26 @@ try:
     check("an exit status other than 0 or 1 after the summary is a failure",
           rep and "tests: tests/run.sh exited 2 after its summary" in rep["new"], new(rep))
 
+    # The rows as the launcher's installation check reads them too.
+    def rows_run(lines, plan=None):
+        d = tempfile.mkdtemp(dir=work)
+        with open(os.path.join(d, "checks.tsv"), "w") as f:
+            f.write("".join(l + "\n" for l in lines))
+        if plan:
+            with open(os.path.join(d, "plan.txt"), "w") as f:
+                f.write("".join(l + "\n" for l in plan))
+        return d
+    rs = lambda d: subprocess.run([sys.executable, "-I", HELPER, "ran-suite", "--run", d], env=env).returncode
+    check("ran-suite: a tests result", rs(rows_run(["build\t0\tb", "tests\t1\tt"])) == 0)
+    check("ran-suite: a tests skip after a failed build", rs(rows_run(["build\t2\tb", "tests\tskip\tx"])) == 0)
+    check("ran-suite: not a skip after two conflicting build rows",
+          rs(rows_run(["build\t0\tb", "build\t1\tb", "tests\tskip\tx"])) == 1)
+    check("ran-suite: not a skip after a build that passed", rs(rows_run(["build\t000\tb", "tests\tskip\tx"])) == 1)
+    check("ran-suite: not a four-field row", rs(rows_run(["build\t1\tb", "tests\tskip\tx\ty"])) == 1)
+    check("ran-suite: no tests row", rs(rows_run(["build\t0\tb"])) == 1)
+    _, probs, rows = dm.read_plan_rows(rows_run(["build\t000\tb", "audit\t01\ta", "x\t\tc", "y\t1\t"], ["tests", "build", "tests"]))
+    check("statuses are made canonical; empty fields and repeated plan names are problems",
+          rows == {"build": ("0", "b"), "audit": ("1", "a")} and len(probs) == 3, (rows, probs))
     r, rep = report(make_run(skip_after_build=True))
     check("checks skipped after a build that passed: a failure",
           rep and rep["new"] == ["setup: checks were skipped though the build did not fail"], new(rep))

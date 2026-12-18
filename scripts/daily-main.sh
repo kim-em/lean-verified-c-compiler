@@ -256,13 +256,9 @@ refresh() {
 refresh
 # ran_suite RUN: whether RUN's suite got as far as the tests (a result or
 # a skip recorded for them).
-# (Its one tests row has the three fields daily_main.py accepts; a skip
-# only after a failed build.)
-ran_suite() {
-  [ "$(grep -c $'^tests\t' "$1/checks.tsv" 2> /dev/null)" = 1 ] || return 1
-  grep -q -E $'^tests\t[0-9]{1,3}\t[^\t]+$' "$1/checks.tsv" && return 0
-  grep -q -E $'^tests\tskip\t[^\t]+$' "$1/checks.tsv" && grep -q -E $'^build\t[1-9][0-9]{0,2}\t[^\t]+$' "$1/checks.tsv"
-}
+# (As daily_main.py reads checks.tsv: one well-formed tests row, a result,
+# or a skip after a failed build.)
+ran_suite() { timeout 1m python3 -I "$helper" ran-suite --run "$1"; }
 # cand_run RUN: RUN is the run the candidate made, new since it started,
 # at the launcher's revision, and its suite got as far as the tests.
 cand_run() {
@@ -395,8 +391,11 @@ if [ -n "$have" ]; then
   # (elan's home resolved once, here, and passed to the suite as is.)
   elan_home=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}")
   tcs=("$(tr -d '[:space:]' < "$wt/lean-toolchain" 2> /dev/null)")
-  if grep -q 'lake_tc=' "$wt/tests/run.sh" 2> /dev/null; then
-    tcs+=("$(sed -n -E "s/^[[:space:]]*(local[[:space:]]+)?lake_tc=['\"]?([^'\"[:space:]]*)['\"]?[[:space:]]*\$/\2/p" "$wt/tests/run.sh" | head -1)")
+  # Every lake_tc assignment (one or more; none at all when tests/run.sh
+  # still installs a toolchain is unreadable).
+  mapfile -t lts < <(sed -n -E "s/^[[:space:]]*(local[[:space:]]+)?lake_tc=['\"]?([^'\"[:space:]]*)['\"]?[[:space:]]*\$/\2/p" "$wt/tests/run.sh" 2> /dev/null)
+  if [ "${#lts[@]}" -gt 0 ]; then tcs+=("${lts[@]}")
+  elif grep -q 'elan toolchain install\|lake_tc' "$wt/tests/run.sh" 2> /dev/null; then tcs+=("")
   fi
   for tc in "${tcs[@]}"; do
     if ! [[ "$tc" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$ ]]; then
