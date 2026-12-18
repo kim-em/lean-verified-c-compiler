@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-18 23:30 AEDT, main at `dffe33d9b` (#577). All times are
+As of 2026-12-18 23:35 AEDT, main at `f68f20ec5` (#550). All times are
 AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
@@ -46,7 +46,7 @@ and Lean-toolchain interop (#236, open).
   visibility (#245, #469).
 - **6.** PIE is done. Open: #501 (PIC PR 4b). Left after it: PR 5,
   the library statement, which waits on the maintainer's review, and
-  the rest of PR 6 (`-shared`). #550 and #244 are not milestone 6:
+  the rest of PR 6 (`-shared`). #550 (merged) and #244 are not milestone 6:
   they are the lld chain under #290 (*Issues*, below).
 - **8.** #424 (PR 1a, the optimisation level) is open, not a draft.
   Then PR 1b (constant folding) and `OPT.md` section 8's passes; the
@@ -69,9 +69,9 @@ Open PRs unless marked. "No PR" means no open PR was found.
 - The c17-147 less-defined row: #576, for issue #574.
 - Nightly `long` and `cerberus` failures: #578, for issue #573. The
   nightly of 2026-12-18 14:24 failed in exactly those two jobs.
-- Image check (#290 series): #519 (draft, 2a″), #483 (PR 5, frozen-AST
+- Image check (#290 series): #519 merged 23:28; open: #483 (PR 5, frozen-AST
   compile API), #558 (decision 50, C2c).
-- lld chain (#244, closes #290): #550 (draft, foreign RELRO objects).
+- lld chain (#244): #550 (foreign RELRO objects) merged 23:29; checking what remains of #244.
 - Milestone 4: #532, #543 (#514), #553, #568 (draft).
 - PIC: #501. Optimisation: #424. Concurrency: #149, #430 (draft).
 - Visibility: #469 (#245, part a).
@@ -97,9 +97,9 @@ All open unless marked.
   priority). Done: #495 (merged 22:58) and #496 (merged 23:19), and
   the first three lld PRs of #244, merged in the order #488 (20:58),
   #467 (20:59), #490 (21:30). Plain C links with lld are now checked.
-  What closes #290: #550, foreign RELRO objects beside our pieces, so
-  a Lake executable with the Lean runtime passes. At the same priority:
-  #519, #483 and #558. Estimate: about 1 to 2 days.
+  #519 merged 23:28 and #550 (foreign RELRO objects beside our pieces, so
+  a Lake executable with the Lean runtime passes) merged 23:29; whether
+  #290 can now close is being checked. At the same priority: #483 and #558. Estimate: about 1 to 2 days.
 - **#243** (current priority): lean-cc as Lake's C compiler. Waits
   only on #245.
 - **#245** (current priority): symbol visibility. Part a is #469.
