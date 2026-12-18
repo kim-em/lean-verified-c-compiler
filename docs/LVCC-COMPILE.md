@@ -365,7 +365,8 @@ user.
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
    shows its own agree; the image check does not read these records. It is a premise for a link outside that
-   check, including Lake's (docs/TRUST.md,
+   check, including Lake's link of a Lean executable, which the check
+   does not yet accept (docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
@@ -399,13 +400,16 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **Lake's link needs `-z now`.** The image check refuses lazy
-  binding, which Lake's default link (the toolchain's `clang` with
-  `lld`, a PIE, `--gc-sections`) uses: give the executable
-  `moreLinkArgs := #["-Wl,-z,now"]`. With it, `lean-cc
-  --check-image=FILE` checks Lake's image from its records (lld's
-  layout: `SecKind.rank`, `Elf.File.relroPadding`; tests/link-image.sh,
-  the Lake profile).
+- **No Lake link guarantee yet.** `lean-cc --check-image=FILE` checks
+  an `lld` link of C alone, with Lake's link flags (the toolchain's
+  `clang` with `lld`, a PIE, `--gc-sections`) and eager binding,
+  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
+  tests/link-image.sh). It refuses lazy binding, which Lake's default
+  link uses. It also refuses Lake's link of a Lean executable, even
+  with `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has data objects in
+  `PT_GNU_RELRO`, which the check counts as objects our units may
+  modify ("the candidate range [0x3fa000, 0x413000) a header describes
+  (PT_GNU_RELRO) meets our pieces, code or an object"; #244).
 
 ### What a consumer trusts at `lvcc-compile`
 

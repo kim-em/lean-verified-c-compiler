@@ -370,19 +370,18 @@ externals of at most six arguments at distinct addresses
 other than `envRet`'s, no exported function at an intercepted address;
 every external has an address, so does `envRet` if a function is
 exported, and every exported function's label is at a fetchable
-instruction); and the executable starts in the code and its whole
-extent, its start address plus the sum of its directives' sizes, lies in
-the canonical lower half without wrapping (`extent`; twenty-fourth review:
-an oversized directive could otherwise wrap a later instruction round onto
-an intercepted address, where Kraken's `directivesAtAddress`, which
-returns only the first group of directives at an address, hides it from
-`Boundary.stub`). The executable may run past `codeHi`: a linked
-program's executable is its code followed by the labels and data
-directives of its data sections (`Link.Linked.exe`), which give the data
-labels their addresses and are never fetched (`Fetch` asks for the code
-range; their bytes are data memory). Until PR 10's first review `extent`
-bounded the whole executable by `codeHi`, which no linked program with
-data satisfies. Every label the
+instruction); and the executable's whole extent, its start address plus
+the sum of its directives' sizes, lies in the canonical lower half
+without wrapping (`extent`; twenty-fourth review: an oversized directive
+could otherwise wrap a later instruction round onto an intercepted
+address, which Kraken's `directivesAtAddress` hides from `Boundary.stub`).
+The executable may extend past the code range on either side: a linked
+program's executable is its pieces in address order (`Link.Linked.exe`);
+its data sections' labels and directives are never fetched (`Fetch` asks
+for the code range; their bytes are data memory). Until PR 10's first
+review `extent` bounded it by `codeHi`, which no linked program with data
+satisfies; until issue #244 it began at `codeLo`, which no lld link with
+`.rodata` below `.text` satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
 review); and the code, the stack and every mapped byte lie in the
 canonical lower half `[0, 2 ^ 47)` (`canonical`, `Canonical`;
@@ -400,8 +399,7 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
   order : I.guardLo ≤ I.stackLo ∧ I.stackLo ≤ I.top
   boundary : Boundary I
-  extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
-    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47
+  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47
   labels : LabelsResolve I
   canonical : Canonical I s₀.data.dmem
   /-- Read-only data lies outside the guard and the stack (so the stack is

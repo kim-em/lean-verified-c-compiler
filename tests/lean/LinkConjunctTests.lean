@@ -15,9 +15,10 @@ import Driver.CLinkCheck
   `__vcc_env_ret`.
 * `Main.Apart` reads its first piece as the one earlier in the link's
   list, which the linker's stable sort places first at equal bases: an
-  empty `.text` piece then an empty `.rodata` piece at one base are
+  empty `.rodata` piece then an empty `.data` piece at one base are
   apart in that order, not in the other, as `Link.Linked.wfErrors`'
-  `layout` check reads them.
+  `layout` check reads them; empty `.text` and `.rodata` pieces, of one
+  rank (`SecKind.rank`, issue #244), are apart in either order.
 * The foreign labels that survive resolution (`Main.keptLabels`): of a
   weak foreign `helper` and a strong one, only the strong one's label,
   so `ForeignFor.labelsNodup` allows the pair, as `Link.link` does.
@@ -60,8 +61,10 @@ instance (p q : Link.Piece) : Decidable (Apart p q) := by
 
 def emptyAt (k : Link.SecKind) : Link.Piece := { foreign := true, kind := k, base := 0x1000, dirs := [] }
 
+#guard decide (Apart (emptyAt .rodata) (emptyAt .data)) == true
+#guard decide (Apart (emptyAt .data) (emptyAt .rodata)) == false
 #guard decide (Apart (emptyAt .text) (emptyAt .rodata)) == true
-#guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == false
+#guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == true
 
 def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component where
   relro := []
@@ -84,11 +87,17 @@ def env : List Link.Component :=
    { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
+/-- The area of a section kind: one per kind, though `.text` and
+`.rodata` share a rank (`SecKind.rank`), so that no two pieces get one
+base. -/
+def kindSlot : Link.SecKind → Nat
+  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
+
 /-- Each section of object `i` at its own base, in the area of its kind
 (`.text` from `0x400000`, `.rodata`, `.data` and `.bss` each `0x100000`
 higher). -/
 def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
-  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * s.kind.rank + 0x10000 * i
+  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * kindSlot s.kind + 0x10000 * i
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem preempted_by_unit : True := by

@@ -1348,10 +1348,11 @@ else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 # lld (issue #244): lean-cc's objects linked by LLVM's lld, which places
 # `.rodata` below `.text` (the two share `SecKind.rank`) and pads the
 # RELRO region with `.relro_padding` (`Elf.File.relroPadding`), each
-# image checked from its records and run. lld is the one on PATH or the
-# Lean toolchain's (Lake links with it); skipped without it. The Lake
-# profile: the toolchain's clang with its sysroot, PIE and
-# --gc-sections as Lake links, and -z now (docs/LVCC-COMPILE.md).
+# image checked from its records and run; skipped without lld. The host
+# links use the host clang and libraries with the ld.lld on PATH, or the
+# Lean toolchain's when there is none. The Lake profile links as Lake
+# does: the toolchain's clang with its sysroot and its own ld.lld, PIE
+# and --gc-sections, plus -z now (eager binding; docs/DRIVER.md).
 lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
 lld=$(command -v ld.lld || true)
 [ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
@@ -1364,24 +1365,41 @@ else
       || fail "lld: lean-cc -c $u.c"
   done
   np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
+  # lldrun NAME [--er] LINK-COMMAND...: the link's layout is lld's (the
+  # exact `.relro_padding`, `SHT_NOBITS`; `.rodata` below `.text`; with
+  # --er, the retained `.rela.text`), both units' records are kept, the
+  # check from the records passes silently, and the program prints 4
+  # and exits 0.
   lldrun() {
-    local name=$1; shift
+    local name=$1 er=0 st outp; shift
+    [ "$1" = --er ] && { er=1; shift; }
     if ! "$@" -o "$ld2/$name" > "$ld2/$name.log" 2>&1; then fail "lld: $name: the link failed: $(head -3 "$ld2/$name.log")"; return; fi
-    if ! readelf -S -W "$ld2/$name" | grep -q '\.relro_padding'; then fail "lld: $name: no .relro_padding (the fixture no longer tests it)"; return; fi
-    if "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 && [ ! -s "$ld2/$name.chk" ] \
-       && [ "$("$ld2/$name")" = 4 ]; then pass "lld: $name: checked from its records, runs"
-    else fail "lld: $name: $(head -3 "$ld2/$name.chk")"; fi
+    readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1
+    if ! has -E '\] \.relro_padding +NOBITS ' < "$ld2/$name.sec"; then fail "lld: $name: no SHT_NOBITS .relro_padding (the fixture no longer tests it)"; return; fi
+    local ro tx
+    ro=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".rodata" { print $3 }')
+    tx=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".text" { print $3 }')
+    if [ -z "$ro" ] || [ -z "$tx" ] || [ $((16#$ro)) -ge $((16#$tx)) ]; then fail "lld: $name: .rodata (${ro:-none}) is not below .text (${tx:-none})"; return; fi
+    if [ "$er" = 1 ] && ! has -E '\] \.rela\.text +RELA ' < "$ld2/$name.sec"; then fail "lld: $name: --emit-relocs kept no .rela.text"; return; fi
+    readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1
+    if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
+    if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
+      fail "lld: $name: $(head -3 "$ld2/$name.chk")"; return
+    fi
+    outp=$("$ld2/$name"); st=$?
+    if [ "$st" -eq 0 ] && [ "$outp" = 4 ]; then pass "lld: $name: checked from its records, runs"
+    else fail "lld: $name: printed '$outp' with status $st, not 4 and 0"; fi
   }
   if command -v clang > /dev/null; then
     lldrun lld-np clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now "${np[@]}"
     lldrun lld-pie clang -fuse-ld=lld --ld-path="$lld" -pie -Wl,-z,now "${pie[@]}"
-    lldrun lld-np-er clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
+    lldrun lld-np-er --er clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
   else echo "SKIP link-image: lld: no clang on PATH for the host-library links"; fi
-  if [ -n "$lp" ] && [ -x "$lp/bin/clang" ]; then
-    lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld -L"$lp/lib" -L"$lp/lib/glibc")
+  if [ -n "$lp" ] && [ -x "$lp/bin/clang" ] && [ -x "$lp/bin/ld.lld" ]; then
+    lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -L"$lp/lib" -L"$lp/lib/glibc")
     lldrun lake-pie "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" -lc -lc_nonshared
     lldrun lake-np "${lk[@]}" -no-pie -Wl,-z,now -Wl,--gc-sections "${np[@]}" -lc -lc_nonshared
-  else echo "SKIP link-image: lld: no Lean toolchain clang for the Lake profile"; fi
+  else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi
 
 [ "$nfail" -eq 0 ]

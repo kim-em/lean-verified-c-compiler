@@ -40,12 +40,13 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   `Linked.toImage` is the process image `X64.Image` the target semantics
   runs, with the text range as the code, the `.rodata` range and the
   `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`) read-only, and the
-  stack of the loader (`Stack`). The executable runs past the
-  code: after `.text` come the labels and data directives of `.rodata`,
-  `.data` and `.bss`, which give the data labels their addresses and are
-  never fetched (`X64.Fetch` asks for the code range); their bytes are
-  data memory (`InitMem`). `X64.Loaded.extent` bounds the executable by
-  the canonical lower half, not by the code's end (PR 10's first review:
+  stack of the loader (`Stack`). The executable is the pieces in
+  address order, so it may extend past the code on either side: the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses and are never fetched (`X64.Fetch` asks
+  for the code range); their bytes are data memory (`InitMem`).
+  `X64.Loaded.extent` bounds the executable only by the canonical lower
+  half, not by the code's range (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, and
   `fixture_loaded` in `Target/LinkTests.lean` now shows one is).
 * `LinkLoaded` is the loader assumption for a linked program: the linked
@@ -72,15 +73,18 @@ namespace VerifiedCC.Target.Link
 
 open VerifiedCC.Target.X64
 
-/-- The output sections of a non-PIC static link, in address order. TLS
+/-- The output sections of a link, in the order of their ranks
+(`SecKind.rank`; `.text` and `.rodata` share a rank). TLS
 (`.tdata`, `.tbss`), the GOT and the PLT come with later milestones. -/
 inductive SecKind where
   | text | rodata | data | bss
   deriving DecidableEq, Repr, Inhabited
 
 /-- The place of each output section in the address space: `.text` and
-`.rodata`, of one rank, in either order (lld places `.rodata` before
-`.text`, GNU ld after it; issue #244), then `.data`, then `.bss`. -/
+`.rodata` share the first rank, so their pieces may come in any order,
+interleaved too (by default lld places `.rodata` before `.text`, GNU ld
+after it; issue #244), then `.data`, then `.bss`. The image check still
+refuses any non-executable section meeting the code range. -/
 def SecKind.rank : SecKind → Nat
   | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2
 

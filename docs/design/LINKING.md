@@ -55,11 +55,13 @@ from the trace. So a linked program is again one `Image`:
 * its code range is the `.text` hull, its read-only data the `.rodata`
   hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
   `Linked.relro`); the stack is the loader's (`Linked.Stack`).
-  The executable runs past the code range: after `.text` come the
-  labels and data directives of `.rodata`, `.data` and `.bss`, which give
-  the data labels their addresses and are never fetched (`Fetch` asks for
-  the code range). `Loaded.extent` therefore bounds the executable by the
-  canonical lower half (`2^47`), not by `codeHi` (PR 10's first review:
+  The executable is the pieces in address order, so it extends past
+  the code range on either side (lld puts `.rodata` below `.text`): the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses and are never fetched (`Fetch` asks for
+  the code range). `Loaded.extent` therefore bounds the executable only
+  by the canonical lower half (`2^47`), neither by `codeHi` nor by
+  `codeLo` (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, so `LinkLoaded`
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
@@ -81,11 +83,12 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 `SecKind` is `.text`, `.rodata`, `.data`, `.bss`. Their address order
 is `SecKind.rank`'s (`Linked.wfErrors` checks it): `.text` and `.rodata`
-share a rank, in either order (GNU ld places `.rodata` after `.text`,
-lld before it; issue #244, ledger 86), then `.data`, then `.bss`. In an
-image, code and read-only data still may not interleave: no
-non-executable section lies inside the model's code range
-(`LinkCheck.codeUnmappedOk`). Permissions:
+share a rank, so their pieces may come in any order, interleaved too
+(by default GNU ld places `.rodata` after `.text`, lld before it;
+issue #244, ledger 86), then `.data`, then `.bss`. In an image, code
+and read-only data still may not interleave: no non-executable section
+meets the model's code range, the hull of its `.text` pieces, even in
+part (`LinkCheck.codeUnmappedOk`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|
@@ -320,8 +323,11 @@ review).
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
   maps below `.text`, and are not part of the program. Mapped bytes
-  outside every section are environment memory: the model never reads,
-  writes or executes them (`X64.Fetch` and the permissions refuse);
+  outside every section of the view are environment memory, whose
+  contents no section check establishes: `X64.Fetch` never executes
+  them (it asks for the code range), but they are mapped, so the image's
+  permissions (`Image.perms`) and the open environment's reads and
+  writes (`Open.Ops.read`, `Open.Ops.write`) may still reach them;
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO` is left
   out of the section view, only under the conditions of
   `Elf.File.relroPadding` and in a non-executable load segment, so that
@@ -542,9 +548,12 @@ the invocation (objects, archives, `-l` libraries, assembly alone;
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). Without a `--unit` every byte would be foreign and the
-comparisons vacuous, so the check refuses to run unless `--loader-only`
-asks for the loader's view alone (`ImageCheck.loaderProblems`: the
+mode). The units come from one of three sources: registered units
+(`--unit`), C files compiled again (`--c-unit`), or, with neither, the
+unit records the image carries (`UnitRecord`). With no unit from any of
+them every byte would be foreign and the comparisons vacuous, so the
+check refuses to run unless `--loader-only` asks for the loader's view
+alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the
 startup symbol, and, for a dynamically loaded file, the RELRO checks
 on the file alone: at most one `PT_GNU_RELRO` header, its pages mapped

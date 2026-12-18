@@ -765,12 +765,12 @@ MUTATIONS += [
 # --- Twenty-fourth review, semantics ---
 MUTATIONS += [
     dict(id="tgt-loaded-extent",
-         what="Loaded.extent: only the executable's start address need lie in the code (its "
+         what="Loaded.extent: only the executable's start address is bounded (its "
               "directives' sizes are not summed), so an image whose oversized directive wraps a "
               "later instruction round onto an external's stub is loaded (review 24)",
          file=X64,
-         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
-                 "    I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
          test=(TGTTESTS, "wrapStub_not_loaded")),
     dict(id="src-envbad-extret",
          what="EnvViolation: a return with a bad access is a violation with no external call "
@@ -814,6 +814,7 @@ SLICE = "VerifiedCCSpec/Frontend/Slice.lean"
 INTAKE_TESTS = "tests/lean/IntakeTests.lean"
 LINKCHECK = "VerifiedCC/Target/LinkCheck.lean"
 LINKTESTS = "VerifiedCC/Target/LinkTests.lean"
+LINKLOWTESTS = "VerifiedCC/Target/LinkLowTests.lean"
 MUTATIONS += [
     dict(id="link-weak-wins",
          what="winner: a name binds to its first definition, weak or strong, so our unit's weak "
@@ -1095,8 +1096,8 @@ MUTATIONS += [
          what="Loaded.extent: the whole executable, data directives included, must end by codeHi "
               "(as before PR 10's first review), so no linked program with data is loaded",
          file=X64,
-         hunks=[("    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
-                 "    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ I.codeHi\n")],
          test=(LINKTESTS, "fixture_loaded")),
     dict(id="tgt-ro-noncanonical",
          what="Loaded.readOnly: read-only data need only end below 2 ^ 64, outside the canonical "
@@ -18107,6 +18108,12 @@ MUTATIONS += [
 
 # --- .text and .rodata share SecKind.rank (issue #244, ledger 86) ---
 MUTATIONS += [
+    dict(id="x64-extent-code-start",
+         what="Loaded.extent: the executable must start in the code range again, so a link with .rodata below .text is never loaded",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47",
+                 "  extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧\n    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47")],
+         test=(LINKLOWTESTS, "fixture_loaded")),
     dict(id="link-rank-rodata-split",
          what="SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order",
          file=LINK,

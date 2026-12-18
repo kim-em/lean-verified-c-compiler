@@ -59,9 +59,9 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   are link errors;
 * `rodata_before_text`, `text_after_rodata`, `data_before_rodata`,
   `bss_before_data`, `check_code_mapped_ro` (issue #244): `.text` and
-  `.rodata` share a rank, in either order; writable data still follows
-  them and `.bss` follows `.data`; an image whose code range holds
-  read-only data is refused;
+  `.rodata` share a rank, so the model takes their pieces in any order,
+  interleaved too; writable data still follows them and `.bss` follows
+  `.data`; an image whose code range holds read-only data is refused;
 * `rodata_write_refused`: in the fixture's process image a read of
   `.rodata` is permitted and a write refused (`Image.perms`);
 * `roStack_not_loaded`: an image whose read-only data is its stack is not

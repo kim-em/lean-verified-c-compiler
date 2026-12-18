@@ -212,17 +212,20 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   checks that such an image is not loaded (and that `offStack` held
   there, and `retOut` stepped). For a compiled unit the stubs are in the
   code, so `boundary_of_compile` no longer takes `hsep`.
-- **Executable extent** (`extent`): the executable's start address is at
-  least `codeLo`, and the start address plus the sum of its directives'
-  sizes is at most `2^47` (so no directive's address wraps, and every
-  label lies in the canonical lower half). The executable may run past
-  `codeHi`: a linked program's executable is its code followed by the
-  labels and data directives of its data sections, which give the data
-  labels their addresses and are never fetched (`Fetch` asks for the code
-  range). Until PR 10's first review the bound was `codeHi`, which no
-  linked program with data could meet, so its loader assumption was
-  vacuous; `fixture_loaded` (`Target/LinkTests.lean`) shows a linked
-  program with `.rodata`, `.data` and `.bss` that is loaded. Twenty-fourth review: without it an oversized
+- **Executable extent** (`extent`): the executable's start address plus
+  the sum of its directives' sizes is at most `2^47` (so no directive's address wraps, and every
+  label lies in the canonical lower half). The executable may extend past
+  the code range on either side: a linked program's executable is its
+  pieces in address order, and the labels and data directives of its
+  data sections give the data labels their addresses and are never
+  fetched (`Fetch` asks for the code range). Until PR 10's first review
+  the bound was `codeHi`, which no linked program with data could meet,
+  so its loader assumption was vacuous; `fixture_loaded`
+  (`Target/LinkTests.lean`) shows a linked program with `.rodata`,
+  `.data` and `.bss` that is loaded. Until issue #244 the start address
+  also had to be at least `codeLo`, which no lld link with `.rodata`
+  below `.text` meets; `fixture_loaded` (`Target/LinkLowTests.lean`)
+  shows such a program loaded. Twenty-fourth review: without it an oversized
   directive could wrap a later instruction round the address space onto
   an external's stub; Kraken's `directivesAtAddress` returns only the
   first group of directives at an address (the label and the stub), so
@@ -707,8 +710,10 @@ the symbol table (the winners).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 pieces do not overlap and come in section order (`SecKind.rank`:
-`.text` and `.rodata`, of one rank, in either order, then `.data`,
-`.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
+`.text` and `.rodata` share a rank, so their pieces may come in any
+order, interleaved too, then `.data`, `.bss`; the image check still
+refuses any non-executable section meeting the code range,
+`LinkCheck.codeUnmappedOk`); the pieces end at most at `2^47` (`tooHigh`; it was
 `2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
 not bounded here: that every read-only range `(lo, hi)` has `hi ≤ 2^47`
 and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the
@@ -723,10 +728,11 @@ third review). Kraken's `usedLabels` omits modified symbols, so
 modifier Kraken would use its unresolved-symbol fallback.
 
 **The executable** (`Linked.exe`): the pieces' directives in address
-order, gaps `blank`, starting at the first piece. It runs past the code
-range: after `.text` come the data pieces' labels and directives, never
-fetched; their bytes are data memory (`InitMem`), and `Loaded.extent`
-bounds the executable by `2^47`, not by `codeHi`. Kraken resolves labels
+order, gaps `blank`, starting at the first piece. It may extend past the
+code range on either side (lld puts `.rodata` below `.text`): the data
+pieces' labels and directives are never fetched; their bytes are data
+memory (`InitMem`), and `Loaded.extent` bounds the executable by `2^47`,
+not by the code range. Kraken resolves labels
 within it (`addr_eq`: `exe.labels.label? l = Linked.addr l`, computed
 structurally); no relocation modifier is resolved (no GOT, PLT or TLS).
 
@@ -829,7 +835,9 @@ storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
 segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissions, which grant what its flags ask
 for; the entry point executable;
-read-only notes left out (loader metadata); its symbols as
+read-only notes and the dynamic linking metadata left out (loader
+metadata, `File.dynMeta`), as is lld's `.relro_padding` under the
+conditions of `File.relroPadding`; its symbols as
 `Target/Elf.lean` describes them. **The model** (`Target/ImageCheck.lean`, `model`): our units'
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
@@ -841,7 +849,10 @@ read back from the image by the asm library's decoder and by `objdump`
 as the model's instruction (`Target/Disasm.lean`). A passing file gives
 the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
-runs it after each link (`Driver/CheckImage.lean`).
+runs it after the links docs/TRUST.md, *Which links get the check*, lists
+(`Driver/CheckImage.lean`); the others, such as a link with `-z lazy`,
+run with a note that the link was not checked, or are refused under
+`-fvcc-require-image-check`.
 
 ## The open semantics with the C events (milestone 3, `Target/X64/Open.lean`)
 
