@@ -55,11 +55,12 @@ from the trace. So a linked program is again one `Image`:
 * its code range is the `.text` hull, its read-only data the `.rodata`
   hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
   `Linked.relro`); the stack is the loader's (`Linked.Stack`).
-  The executable runs past the code range: after `.text` come the
-  labels and data directives of `.rodata`, `.data` and `.bss`, which give
-  the data labels their addresses and are never fetched (`Fetch` asks for
-  the code range). `Loaded.extent` therefore bounds the executable by the
-  canonical lower half (`2^47`), not by `codeHi` (PR 10's first review:
+  The executable is the pieces in address order, so it may extend past
+  the code range on either side (lld puts `.rodata` below `.text`): the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses; only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). `Loaded.extent` therefore bounds the executable only
+  by the canonical lower half (`2^47`), neither by `codeHi` nor by
+  `codeLo` (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, so `LinkLoaded`
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
@@ -79,8 +80,18 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 ## Sections and permissions
 
-`SecKind` is `.text`, `.rodata`, `.data`, `.bss`, in that address order
-(`Linked.wfErrors` checks it; ld's default non-PIC layout). Permissions:
+`SecKind` is `.text`, `.rodata`, `.data`, `.bss`. Their address order
+is `SecKind.rank`'s (`Linked.wfErrors` checks it): `.text` and `.rodata`
+share a rank, so their pieces may come in any order, interleaved too
+(by default GNU ld places `.rodata` after `.text`, lld before it;
+issue #244, ledger 86), then `.data`, then `.bss`. In an image, code
+and read-only data still may not interleave: no non-executable section
+meets the model's code range, the hull of its `.text` pieces, even in
+part (`LinkCheck.codeUnmappedOk`), and, in the full ELF check, no
+writable or executable loadable segment maps memory in the model's
+`.rodata` hull (`ImageCheck.roSegmentProblems`), so code between two
+read-only pieces is refused too, and no non-executable loadable segment
+maps memory in the code range (`segmentProblems`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|
@@ -314,9 +325,21 @@ review).
   that name are this section's;
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
-  maps below `.text`, and are not part of the program. Mapped bytes
-  outside every section are environment memory: the model never reads,
-  writes or executes them (`X64.Fetch` and the permissions refuse);
+  maps below `.text`, and are not part of the program. Bytes the ELF
+  file maps outside every section of the view are not compared with the
+  model (the comparison reads `RawImage.sections`; an omitted note or
+  `.relro_padding` still had its header, load, permissions and overlaps
+  checked by the reader first). Inside the model's code range (a gap between `.text`
+  and `.init`, say) they are no data memory (`Loaded.code`), and no
+  instruction there is fetched as ours. Outside it, where the model maps
+  them as data memory, they are environment data, under two separate
+  rules: our instructions reach them as `Image.perms` allows (a write
+  needs the span outside `Image.readOnly`, so not in a kept RELRO
+  range), and for the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) the byte being mapped is the whole access
+  condition (its allocations, `Open.Ops.alloc`, also need no read-only
+  byte), a listed read still reporting the byte earlier operations
+  left;
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
   nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of
@@ -546,10 +569,18 @@ file.
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). Without a unit with code or data (a `--unit`, a `--c-unit` or a
-record) every byte would be foreign and the comparisons vacuous, so the
-check refuses to run unless `--loader-only`
-asks for the loader's view alone (`ImageCheck.loaderProblems`: the
+mode). The units come from registered units (`--unit`) and C files
+compiled again (`--c-unit`), both together when both are given, or, with
+neither, from the unit records the image carries (`UnitRecord`). With
+any `--unit`, the C-source interface and the C link check
+(`CLinkCheck`) are skipped for the whole invocation, so a mixed one
+checks its C units' images but not their C interface. With no unit with
+code or data from any of them (none at all, or only declarations, such
+as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
+byte would be foreign and the comparisons vacuous, so the check refuses
+to run. `--loader-only` is a separate invocation, which takes neither
+`--unit` nor `--c-unit` and replays no record, and checks the loader's view
+alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the
 startup symbol, and, for a dynamically loaded file, the RELRO checks
 on the file alone: at most one `PT_GNU_RELRO` header, its pages mapped
