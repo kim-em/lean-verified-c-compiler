@@ -1849,7 +1849,7 @@ at its link addresses, together with the reader's PIE rules
   slots and PLT bytes of the modelled calls, the loader metadata that
   pending relocations read, and the relocation records the loader has
   yet to apply are preserved until the modelled start, apart from the
-  loader's own relocation writes,
+  loader's own relocation writes and `.dynamic` adjustments,
   with the mappings and permissions the loader set up still in place
   then (a dependency's IFUNC resolver runs during the executable's
   relocation, and could change them).
@@ -2021,8 +2021,8 @@ facts it trusts, are recorded here for that statement.
   - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
     (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
     before running its initialisers, as for an executable, so the slots
-    and metadata `sharedLoadProblems` places there are read-only when the
-    loader is done with them. That they keep their bytes, mappings and
+    and metadata `sharedLoadProblems` places there are on pages glibc
+    makes read-only when relocation finishes. That they keep their bytes, mappings and
     the access the loader's use needs afterwards is the ongoing premise
     below, not this fact.
   - **`ld.so` maps a shared object** at one bias of its choosing, a
