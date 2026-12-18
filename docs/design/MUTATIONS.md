@@ -5862,10 +5862,11 @@ the access's width, `AccsMatch` takes the `xchg` tag, a call in reads
 `m50-inwindow-start` are unchanged: they mutate `InWindow`, which
 `Readable` calls, but their named tests exercise `ArgsAt`; the call-in
 window is tested directly by `c2a-readable-window` (`argsInAt_unread_top`)
-and `m50-callin-top` (`not_abiMatch_callIn_stack_top`). `c2a-evmatch-tag`
-was added after Codex's first review of PR #485 and run then. All 37
-were run once (`scripts/mutation_check.py -j 4`, without the artifact
-cache), each killed by the named test.
+and `m50-callin-top` (`not_abiMatch_callIn_stack_top`). The 38 entries were
+run once each (`scripts/mutation_check.py -j 4`, without the artifact
+cache), each killed by the named test: the other 37 in one batch, and
+`c2a-evmatch-tag`, added after Codex's first review of PR #485, in a
+separate run then.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|

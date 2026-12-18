@@ -234,8 +234,12 @@ because `AbiMatch` uses the classifier directly.
 - The foreign-code placement check (`declsFit`'s foreign `.text` check)
   takes the link's foreign function symbols *regardless of arity*. Today
   it reads `Link.link`'s `externs`, which keeps only symbols with an
-  arity, and PR C3 lets arity be missing (until then `noArity` keeps
-  every referenced foreign function's arity). So otherwise a function symbol in
+  arity, and PR C3 lets arity be missing. Until then `noArity` requires
+  an arity of each foreign function a compiled unit mentions
+  (`Component.mentions` of the non-foreign components, at its winning
+  foreign definition); a foreign function only foreign code refers to
+  may have none, and is then absent from `externs` already. PR C3 makes
+  the check cover every foreign function symbol. So otherwise a function symbol in
   a foreign `.data` piece would pass, and a jump there would be a
   `callOut`, not a failed fetch (Codex's eighth review of PR #230).
   The check also keeps its source-derived half, without arity: every
@@ -538,11 +542,16 @@ Notes:
   *Ruled by the coordinator during PR C2's planning (option a): closed
   as by design.* A machine call in at an address that is no function's
   entry (the middle of a function), or at a static function's entry
-  that was never shared with the environment, is the environment's
+  that the environment has not obtained when the call's eligibility is
+  checked (its block unshared in that memory), is the environment's
   violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
-  fails): the environment cannot have obtained such an address from our
-  units (C17 6.2.2p3: an identifier with internal linkage names nothing
-  outside its unit). A static function whose block is shared (its
+  fails). That holds unless the operations bundled with the call are
+  impossible (a read reporting the wrong value of a live shared byte:
+  no C response matches) or one before it is the environment's
+  violation (`EnvBadOps`), as for every call in (`AbiMatch`'s call-in
+  case). The environment cannot have obtained such an address from our
+  units by name (C17 6.2.2p3: an identifier with internal linkage names
+  nothing outside its unit). A static function whose block is shared (its
   address escaped to the environment, a comparator passed to `qsort`)
   and whose definition is not variadic is `CallInTarget`, so a call in
   to it is related to its definition: covered (`DefCovered`), it keeps
@@ -576,7 +585,9 @@ Notes:
   that, without signatures (above);
 - `C.Event.forbidden`'s exact form, and the theorem that no C step emits
   it. *Settled in PR C1 and C2a:* a constructor with no fields, proved
-  never emitted by `Step.abiEvents` (C1); `AccsMatch.forbidden` matches
+  never emitted on a trace from startup (`openLTS_abiEvents`; for one
+  step, `Step.abiEvents` from a state whose pending events are the
+  units', `EmitsOK`) (C1); `AccsMatch.forbidden` matches
   an access that touches a range of `volRanges` to the one-event block
   `[.forbidden]`, after the accesses before it (C2a).
 - an instruction-kind tag on `X64Event.mem`, checked by `EvMatch.mem`, so
@@ -973,9 +984,9 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | C1 | **The C side.** `AbiVal.unread`, `C.Event.callInUncovered` and `C.Event.forbidden`; the shape rule (`AbiShape`, `AbiVal.shape`, `tyShape`, `CallInShape`, `RetShape`), under which a response of the wrong shape is impossible rather than the environment's violation; `DefCovered` as the call-in gate (`EnvViolation.callInUncovered`, and a premise of `Step.callIn`, `callInVol` and `callInUB`, which loses its aggregate and enum premises, now vacuous). `ArgsReadable` is gone: the shape rule takes the argument count and `OfAbiList` the values. `Proof/CStep/AbiEvents` proves that no C step produces `forbidden` or an `unread` value, and that a `callInUncovered` step goes to `envWrong`. Tests in `C/SemTestsAbiShape` and the slices' tests, with mutants. Done (this section's first PR). | yes | no |
 | C1′ | The inner chain's environment rules (Lc, Cfg, Mx) and their preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11). C1 alone breaks them; C1 and C1′ land together. | no | no |
 | C2 | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, the canonical `callIn`, `SigCovered`'s direction, `top`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, `Lift`'s `Option` bytes (§2), the cuts of §3, the boundary, the `xchg` tag (§7), the `AbiMatch` cases for `callInUncovered`, `unread` (`ArgsInAt`) and `AccsMatch.forbidden`, Correctness via `RefinesBy`, the closed model, the compiler refusing calls out that are not `SigCovered .outbound`, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. It must compose with CHOICE-ORACLE.md §6, which threads the choice oracle through the same statements; whichever lands second rebases. | yes | **yes** |
-| C2a | How C2 and C2′ land (coordinator's ruling during their planning), part 1: `Access` with its width and `Option` bytes, `liftAccesses` and its lemma, the `xchg` tag, `ArgsInAt` with `unread`, `AbiMatch`'s `callInUncovered` case and `AccsMatch.forbidden`. Unused by the statements. | yes | no |
+| C2a | How C2 and C2′ land (coordinator's ruling during their planning), part 1: `Access` with its width and `Option` bytes, `liftAccesses` and its lemma, the `xchg` tag on `X64Event.mem` and its matching rule `AccsMatch.xchg`, `ArgsInAt` with `unread`, `AbiMatch`'s `callInUncovered` case and `AccsMatch.forbidden`. Unused by the statements. Setting the tag on a decoded `xchg` with a memory operand is C2c's. | yes | no |
 | C2b | Part 2: the emitter's `%al` with its proof against today's semantics, and the classifier lemmas for `ArgsAt`/`AlOk`. | no | no |
-| C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place (with the open path's `LinkLoaded` requirements of `X64.Boundary.arity` and the legacy `extInj`), with the Correctness.lean diff (ledger 88, approved) as its last commit. | yes | **yes** |
+| C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, removing `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4; the separate link-time arity gates are C3's), with the Correctness.lean diff (ledger 88, approved) as its last commit. | yes | **yes** |
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
 | C2′ | The emitter setting `%al` before every call (`AlOk` is checked on every call from C2 on; Codex's fifth review of PR #230) with its proof, the emission-proof migration and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230). | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |

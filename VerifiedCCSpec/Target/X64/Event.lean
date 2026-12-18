@@ -82,8 +82,12 @@ from `a` to `a + 1` reads at `a + 1` the byte its first iteration
 wrote). Otherwise a byte is not determined: one a write stores when the
 step ends in a fault (no memory after it) or writes the byte more than
 once (every write to it), and one a read sees after an earlier write of
-the step stored it, in the same cases. An access's bytes are `none` if
-any of its bytes is (docs/design/ABI-MATCH.md, section 2). -/
+the step stored it, in the same cases. A byte the memory it is taken
+from does not map is not determined either, even for a read no write
+of the step precedes; the open step's permissions keep the spans they
+grant mapped, the hypothesis under which every byte is determined
+(`liftAccesses_isSome`). An access's bytes are `none` if any of its
+bytes is (docs/design/ABI-MATCH.md, section 2). -/
 
 /-- The number of the writes among `accs` that cover the byte at `x`. -/
 def writesAt (accs : List DataAccess) (x : Nat) : Nat :=
@@ -118,7 +122,8 @@ def liftFrom (m : DataMem) (m' : Option DataMem) (all : List DataAccess) : List 
 /-- **The data accesses of one step**, in order, with their bytes when
 determined: `accs` are the accesses Kraken's step made (`OutA`), `m`
 the memory before the step, and `m'` the memory after it, `none` if the
-step faulted. -/
+step has no successor state (it faulted, or Kraken does not implement
+its instruction). -/
 def liftAccesses (m : DataMem) (m' : Option DataMem) (accs : List DataAccess) : List Access :=
   liftFrom m m' accs [] accs
 

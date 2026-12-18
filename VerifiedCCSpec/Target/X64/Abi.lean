@@ -36,11 +36,16 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   access that performs none touches no range of `Ctx.volRanges` (the
   volatile objects with static storage duration the units define, or
   declare and use), or ends its block with `C.Event.forbidden`, which no
-  C step makes. So, on the matched part of a trace, every access to an
-  object in `volRanges` performs a source volatile access, in order (an
-  `xchg`'s read and write of one span together performing one volatile
-  write), and none is missing; an unmatched access to one ends the
-  matched part (`forbidden`). For an automatic volatile object, and a
+  C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
+  matched part of a trace, every access to an address in a range of
+  `volRanges` performs a source volatile access at that address, in
+  order (an `xchg`'s read and write of one span together performing one
+  volatile write), and none is missing; an unmatched access to one ends
+  the matched part (`forbidden`). The ranges are addresses: until #29
+  pins every block to its link address, the source may place an
+  unshared static volatile object at another's address, so the guarantee
+  is per address, not per object (docs/design/ABI-MATCH.md §7). For an
+  automatic volatile object, and a
   volatile access to an object outside `volRanges`, every source access
   is made in order, and the target may make others.
 
@@ -261,16 +266,21 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   `valBytes`, which must be determined), or performs none and touches no
   volatile range of `X` (`skip`);
 * an `xchg`'s read and then write of one span is one volatile write, of
-  the bytes written (`xchg`): a volatile atomic store, which GCC on
-  x86-64 lowers to `xchg` when it is sequentially consistent (a relaxed
-  or release store is a plain `mov`; C17 7.17.7.1 fixes no
-  instruction). No other instruction may collapse two accesses into one
-  event, and a plain write matching the event needs no exception;
+  the bytes written (`xchg`): a volatile atomic store, which GCC 11 on
+  x86-64 lowers to `xchg` for an inline store (a 4-byte `_Atomic int`,
+  say) with a constant sequentially consistent order or an order known
+  only at run time, and to a plain `mov` with a constant relaxed or
+  release order; a 16-byte one is a library call (C17 7.17.7.1 fixes no
+  instruction, and 7.17.5 lets lock-free support vary). No other
+  instruction may collapse two accesses into one event, and a plain
+  write matching the event needs no exception;
 * an access that performs no event and touches a volatile range ends
-  the block with `C.Event.forbidden` (`forbidden`), which no C step
-  makes: the instruction then matches only a source that went wrong
-  before that access (`Sem.Beh.HasPrefixBy`), with the accesses before
-  it matched.
+  the block with `C.Event.forbidden` (`forbidden`), which no C step on
+  a trace from startup makes (`openLTS_abiEvents`): the instruction
+  then matches only a source that went wrong before that access
+  (`Sem.Beh.HasPrefixBy`). The accesses before it are matched in the
+  block, which the relation chops (`Sem.Chop`); the source's trace may
+  end before any of them.
 A volatile event's value is never `unread`: only a call in's arguments
 may be (`AbiVal.unread`), and an `unread` of width 0 would otherwise
 match an empty access. -/
