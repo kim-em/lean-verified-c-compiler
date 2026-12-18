@@ -61,13 +61,16 @@ times are not those of an execution).
 * `lost_frag_use_control`: on the value and footprint C17's run gives
   `saved` (`0x34`, the read of block 1), the promotion gives `0x34`, and
   the comparison with `before`'s `0x34` gives 1, so the refusals above
-  are not vacuous.
+  are not vacuous;
+* `wide_dead`: with an `unsigned u = 0` as the copy's destination, the
+  load of `u` once `local` is dead gives a `mixed` value, and nothing
+  else.
 
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
-fix (docs/design/CHOICE-ORACLE.md, section 9: a character read of a
-pointer-fragment byte, live or dead, yields that byte of the pointer's
-address under the run's placement). When C2 lands, `own_bytes_dead`,
-`own_copy_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
+fix (docs/design/CHOICE-ORACLE.md, section 9: an integer read of a
+pointer-fragment byte, at any width, live or dead, yields that byte of
+the pointer's address under the run's placement). When C2 lands,
+`own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison and of the boundary's agreement (a foreign read of `saved`
@@ -562,5 +565,101 @@ theorem own_copy_dead :
       obtain rfl := hdec _ _ hd'
       exact ⟨_, rfl⟩
     | _ => first | contradiction | simp_all
+
+/-! ### A wider load of the copy (`c17-143`)
+
+`unsigned u = 0; { int local = 0; int *p = &local; unsigned char *q =
+(unsigned char *)&p; __builtin_memcpy(&u, q, 1); } return u != 0;`: in
+C17 `u` holds the copied byte and three zero bytes, a value of
+`unsigned` (6.2.6.1p4, 6.2.6.2p1, 7.24.2.1p2). Here, once `local` is
+dead, the load of `u` decodes a dead fragment among integer bytes
+(`Decode.indet`) and gives a `mixed` value. In the fixture, block 1 is
+`u`, in place of `saved`. -/
+
+/-- `u` after the copy: `p`'s fragment 0, then three zero bytes. -/
+def uBlk : Block := objN 4 4 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
+
+/-- The memory after the inner block's exit, with `u` as block 1. -/
+def wideDead : Mem := lfDead.update 1 uBlk
+
+/-- `unsigned int`. -/
+def uintQT : QualType := .mk (.int .uint) {} none
+
+/-- `u` as an lvalue. -/
+def uL : Ast.Expr := .mk (.var (.local "u")) uintQT .lvalue default
+
+/-- The lvalue conversion of `u`, its designator evaluated. -/
+def wideR : RExpr := .op (.conv .lvalue uL false false) uintQT [.loc (.blk 1 0) []]
+
+theorem aligned_blk (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
+    (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
+  intro pl hc
+  have h := (hc.1.1 b blk hb).1
+  simp only [Mem.locOf]
+  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
+
+/-- **A wider load once `local` is dead** gives a `mixed` value, and
+nothing else, where C17 gives `u` the determinate value its bytes hold.
+This flips when C2 of #267's indeterminate-read fix lands (C2 gives a
+dead fragment its byte of the address under the run's placement for
+every integer read, at any width). -/
+theorem wide_dead :
+    (∃ r m', Red ctxA wideR wideDead r m') ∧
+      ∀ r m', Red ctxA wideR wideDead r m' → ∃ bs fp, r = .val (.mixed bs) fp := by
+  have hnl : ¬ Mem.LivePtr wideDead (wideDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [wideDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hbytes : Mem.getBytes uBlk 0 4 = [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] := by
+    simp [uBlk, objN, Mem.getBytes, List.range, List.range.loop]
+  have hnone : wideDead.intBytes [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] = none := by decide +kernel
+  have hex : ∀ m', Mem.ExposeFrags wideDead [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] m' → m' = wideDead := by
+    intro m' h
+    cases h with
+    | fragLive hl _ _ => exact absurd hl hnl
+    | other hne _ => exact absurd rfl (hne _ _)
+    | fragDead _ h =>
+      cases h with
+      | other _ h =>
+        cases h with
+        | other _ h =>
+          cases h with
+          | other _ h => cases h; rfl
+  have hdec : ∀ m' v, Mem.Decode wideDead (.int 4 false) [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] m' v →
+      ∃ bs, v = .mixed bs := by
+    intro m' v hd
+    cases hd with
+    | int he hi => have := hex _ he; subst this; rw [hnone] at hi; cases hi
+    | indet _ _ he _ => exact ⟨_, by simp only [Chunk.isByte, Chunk.size]; rfl⟩
+  have hd : Mem.Decode wideDead (.int 4 false) [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] wideDead
+      (.mixed ([.frag (.blk 2 0) 0, .int 0, .int 0, .int 0].map wideDead.intAByte)) := by
+    have h := Mem.Decode.indet (c := .int 4 false) (by decide) (by decide)
+      (.fragDead (i := 0) hnl (.other (by simp) (.other (by simp) (.other (by simp) .nil)))) hnone
+    simpa [Chunk.isByte, Chunk.size] using h
+  have hblk : wideDead.blocks 1 = some uBlk := by simp [wideDead, Mem.update]
+  have hl : Mem.Load wideDead (.int 4 false) 4 (.blk 1 0) 1 0 wideDead
+      (.mixed ([.frag (.blk 2 0) 0, .int 0, .int 0, .int 0].map wideDead.intAByte)) :=
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+      hblk (by
+        show Mem.Decode wideDead (.int 4 false) (Mem.getBytes uBlk 0 4) _ _
+        rw [hbytes]; exact hd)
+  refine ⟨⟨_, _, .load (c := .int 4 false) (al := 4) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, uintQT, uL] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    rw [hblk] at hb; cases hb
+    have h4 : (ctxA.L.target.intLayout IntKind.uint).size = 4 := by decide
+    have hs : ctxA.L.target.isSigned IntKind.uint = false := by decide
+    simp only [h4, hs, Chunk.size] at hd'
+    change Mem.Decode wideDead _ (Mem.getBytes uBlk 0 4) _ _ at hd'
+    rw [hbytes] at hd'
+    obtain ⟨bs, rfl⟩ := hdec _ _ hd'
+    exact ⟨_, _, rfl⟩
+  | _ => first | contradiction | simp_all
 
 end VerifiedCC.C.SemTestsLostFrag

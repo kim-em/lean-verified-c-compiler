@@ -1151,7 +1151,7 @@ each:
   ends (today it is lost while the byte still holds the fragment, once
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character load and on the boundary reads (`Mem.ReadOK`,
+  character and wider integer loads and on the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
   `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load ("unless #267's

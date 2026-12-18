@@ -892,7 +892,9 @@ a defined C99 behaviour.
   unstable rule behind its σ guard, which σ_gcc does not pass; no definedness test reads σ's
   permission for the value, though ordinary checks read the values
   permitted choices produce;
-* a character read of a pointer-fragment byte, live or dead, yields that
+* an integer read of a pointer-fragment byte through `Mem.intByte`, at
+  any width (a character read, and a wider integer load of bytes holding
+  such a fragment, `SemTestsLostFrag.wide_dead`), live or dead, yields that
   byte of the pointer's address under the run's placement, stable across
   the lifetime boundary (part C2 of the fix; part C1, #532, is the
   stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
@@ -900,7 +902,7 @@ a defined C99 behaviour.
 `c17-144`, a pointer object's own byte read once its pointee is dead
 and a `__builtin_memcpy` copy of it made then; C2 must
   give the same byte on the environment-boundary paths as well as the
-  character load, with one byte-agreement rule for the normal, the
+  character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s
   `intByte = none` branch, VerifiedCCSpec/C/Mem.lean around line 895,
   `Mem.AsmOps.read` and `Mem.AsmBadOps.read`, VerifiedCCSpec/C/Asm.lean

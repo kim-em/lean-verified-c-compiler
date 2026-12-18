@@ -486,11 +486,18 @@ gives `undef`, and the redex of its promotion, which the comparison
 needs, has no step (`SemTestsLostFrag.lost_frag_before`,
 `lost_frag_live`, `lost_frag_scope_exit`, `lost_frag_dead`,
 `lost_frag_use_no_step`, with the control `lost_frag_use_control`), so
-the expression is undefined (`Step.exprUB`). <a id="c17-143"></a>*Less
+the expression is undefined (`Step.exprUB`). A wider integer load
+loses the byte too, also from a destination that is not character data:
+with `unsigned u = 0;` in place of `saved` and `__builtin_memcpy(&u, q,
+1)`, the load of `u` once `local` is dead decodes the dead fragment
+among integer bytes and gives a `mixed` value (`Decode.indet`;
+`SemTestsLostFrag.wide_dead`), so a use that needs its value, such as
+`u != 0`, is undefined, where C17 gives `u` the value of its bytes
+(6.2.6.1p4, 6.2.6.2p1). <a id="c17-143"></a>*Less
 defined than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
-indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
-character read of a pointer-fragment byte, live or dead, yields that
-byte of the pointer's address under the run's placement; C1, #532,
+indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: an
+integer read of a pointer-fragment byte, at any width, live or dead,
+yields that byte of the pointer's address under the run's placement; C1, #532,
 covers a character read of a stored indeterminate byte), whose result the per-bit PR 4 keeps
 (docs/design/C17-PROFILE.md, section 5.1, rule 3, for the character
 load, and section 5.2, *Boundaries*, for the boundary reads, with the
@@ -523,7 +530,8 @@ function passed `&saved` may read, and a return's snapshot of a `saved`
 that outlives the return (an exported one) may carry, a byte other than
 the one copied, where C17 keeps it (`SemTestsLostFrag.bnd_read_any`, `bnd_read_wrong`, for
 `ReadOK`); this entry covers those reads as well, blocked on C2, which
-must cover these boundary paths as well as the character load
+must cover these boundary paths as well as the character and wider
+integer loads
 (docs/design/CHOICE-ORACLE.md, section 9, the C2 bullet).
 
 The same holds for the bytes of the pointer object itself, while they
@@ -10799,7 +10807,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, a read of the byte still holding the fragment here loses the determinate value, so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied; these paths for example) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); the intake refuses the copies that name the pointer object or a pointer-typed pointer to it (`slice.ptr-bytes`, or `slice.pun` for `&*` or a subscript of a cast) and admits one into character data from a character or `void` pointer read from an object or returned by a call (decision (b): no refusal by origin); the exact rule is the operand check `Slice.checkMemcpyPtr` and the decision-72 type and range checks `Slice.memcpyChain`, `memcpyPtrOk` and `memcpyRangeOk`, with tests/lean/StructsTests.lean's `c17-143` guards |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, a read of the byte still holding the fragment here loses the determinate value (a character read gives `undef`; a wider integer load of a destination holding it, such as an `unsigned`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied; these paths for example) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`); the intake refuses the copies that name the pointer object or a pointer-typed pointer to it (`slice.ptr-bytes`, or `slice.pun` for `&*` or a subscript of a cast) and admits one into character data from a character or `void` pointer read from an object or returned by a call (decision (b): no refusal by origin); the exact rule is the operand check `Slice.checkMemcpyPtr` and the decision-72 type and range checks `Slice.memcpyChain`, `memcpyPtrOk` and `memcpyRangeOk`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a character read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: C17 gives an unspecified byte; here the read gives `undef`, so a use that needs it is undefined here) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
