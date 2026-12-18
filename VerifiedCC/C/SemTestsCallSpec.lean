@@ -54,7 +54,9 @@ holds either way).
   `admits_uncovered`, holds of a call that binds a parameter:
   `p_admits`, and is a premise of `CImplementsFrom`: `p_admits_used`
   (a call undefined at entry, `pU_callInUB`, from a well-formed memory,
-  which only the failed admission condition excuses);
+  which only the failed admission condition excuses), and decodes and
+  binds after the call's operations: `p_admits_alloc` (an environment
+  allocation makes the binding exist);
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -1193,7 +1195,7 @@ theorem pU_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody
     intro n vr k pl ⟨hc, _, hk⟩
     have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1]; rfl)).1
     have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pUMem])
-    simp [Mem.locOf, Mem.alloc, pUMem, fnMem, mem1, pN] at h1 h2
+    simp [Mem.locOf, pN] at h1 h2
     omega
   cases hb with
   | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
@@ -1209,6 +1211,29 @@ theorem pU_decode : OfAbiList LP.target (LP.comps 0) (LP.enums 0) pUMem
 theorem pU_callInUB (log : List Event) :
     Step LP EnvSpec.any log (.wait [] pUMem) (some (.callIn 64 [.mk 32 7] [])) .wrong :=
   .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil pU_decode pU_no_bind
+
+/-- **Binding is from the memory after the operations** (`CallAdmits`
+decodes in `m₁`): in `pUMem`, the environment's allocation of one byte
+at 65 takes block 1 there, so `n`'s object is block 2, placed at 68, and
+the call binds; from `pUMem` itself it would not (`pU_no_bind`). -/
+theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 65 1] := by
+  intro u d body m₁ m₂ vs ht _ hops ha
+  obtain ⟨rfl, rfl, rfl⟩ := fn_target p_def ht
+  cases hops with
+  | alloc _ _ hb _ _ hrest =>
+    cases hrest
+    simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb
+    subst hb
+    obtain ⟨rfl, rfl⟩ := p_decode ha
+    refine ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨fun b => if b = 0 then 64 else if b = 1 then 65 else 68,
+      fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+    · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb <;> subst hb <;>
+        simp [blk0, Block.Fits, Mem.addrBound, pN] <;> decide
+    · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb <;> subst hb <;>
+        rcases b' with _ | _ | _ | b' <;> simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1] at hb' <;> subst hb' <;>
+        simp_all [blk0]
+    · simp [Mem.alloc, Mem.update, pUMem] at hc; subst hc; simp [Mem.locOf]
 
 /-- A specification whose precondition admits only calls with the
 argument 7 and no operations (in any memory), and that no outcome of

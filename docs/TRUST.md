@@ -904,8 +904,9 @@ are written to be read.
     blocks below `next`, live blocks not dead, a consistent placement;
     a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`: with two live
     shared objects at one address holding different bytes none exists
-    and the return has no step; every memory reachable from startup has
-    it), and every outcome of whose call
+    and the return has no step; every `MInv` memory has one,
+    `snapOK_snapOf`; it holds of every state reachable from startup in
+    a program whose units meet `UnitsAt`, `SInvAt.star`), and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies
     `Inv`, not only reachable ones. So a proof needs the memory facts
     the function relies on, from the precondition (which sees the

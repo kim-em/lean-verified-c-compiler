@@ -10103,17 +10103,22 @@ are about the open semantics `openLTS` in an environment `E`.
   and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
   internal one (`CallerStack`) and whose memory is well formed (`MInv`,
-  a uniform premise under which a return's snapshot always exists, which every reachable memory has), every
+  a uniform premise under which a return's snapshot always exists: every
+  `MInv` memory has one, `snapOK_snapOf`; it holds of every state
+  reachable from startup in a program whose units meet `UnitsAt`,
+  `SInvAt.star`), every
   outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
   parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
-  `Step.callInUB` decode in, and no fixture currently separates it from
-  the memory before them: a valid scalar encoding decodes in either,
-  `EnvOps` keeps the bindings consistent, and
-  unrevealed placements are not bounded by `addrBound`; `pre`, `CallAdmits` and `Inv` are
+  `Step.callInUB` decode in; it differs from the memory before them,
+  since the operations change what binds (`p_admits_alloc`: before the
+  environment's allocation no placement fits the parameter block, after
+  it one does), and the
+  `OfAbiList` derivation may not exist (an invalid `_Bool`, a missing
+  argument, a pointer encoding with no unique candidate); `pre`, `CallAdmits` and `Inv` are
   hypotheses the contract need not enforce), is `CallInTotal`, and
   re-establishes `Inv` (`KeepsInv`): at each event inside the call
   (nested callbacks' included) where control passes to the environment
