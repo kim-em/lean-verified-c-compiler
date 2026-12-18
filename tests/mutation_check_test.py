@@ -412,13 +412,13 @@ try:
         with open(os.path.join(envt, f), "w", encoding="utf-8") as fh:
             fh.write("\n")
 
-    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=()):
+    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=(), homonyms=()):
         """A module's record: REACH maps a root to the modules it reaches (its hash 0)."""
         return dict(imports=list(imports), import_flags=list(flags if flags is not None else
                                                              [f"{i} exported=false all=false meta=false"
                                                               for i in imports]),
                     entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
-                    roots=list(reach or {}),
+                    homonyms=list(homonyms), roots=list(reach or {}),
                     reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
 
     def errs(rep, muts):
@@ -478,6 +478,30 @@ try:
         check(f"env_errors: compiled parser code in {label} of the test's closure, reaching only its own module, is "
               f"refused (r12's P1-1: it may read the mutated module by name)",
               len(e) == 1 and f"{where}.p, compiled parser code of {where}, runs while Tst is parsed" in e[0])
+    # Commands added or expanded outside Lean's own modules (r18's P1-1).
+    for label, where, ents, refused in [
+            ("a `command` parser", "Side", ["parser command Side.pair Side.pair true 1000 false"], True),
+            ("a scoped `command` parser", "Pkg", ["scoped Pk parser command Pk.pair Pk.pair true 1000 false"], True),
+            ("a command elaborator", "Side", ["command_elab Side.k Side.elabK"], True),
+            ("a `macro_rules` for a kind no parser entry registers (Lean's built-in `theorem`)", "Side",
+             ["macro Lean.Parser.Command.declaration Side.declMacro"], True),
+            ("a macro for a `command` parser of another module", "Side",
+             ["macro Pkg.cmd Side.cmdMacro"], True),
+            ("a term macro (its kind's parser registered as a term)", "Side",
+             ["parser term Side.tm Side.tm true 1000 false", "macro Side.tm Side.tmMacro"], False),
+            ("a scoped tactic macro", "Side",
+             ["scoped S parser tactic Side.tc Side.tc true 1000 false", "macro scoped S Side.tc Side.tcMacro"], False),
+            ("a term elaborator", "Side", ["term_elab Side.tm Side.elabTm"], False)]:
+        cp = report()
+        if label.startswith("a macro for a `command` parser of another"):
+            cp["Pkg"] = dict(cp["Pkg"], entries=["parser command Pkg.cmd Pkg.cmd true 1000 false"])
+        cp[where] = dict(cp[where], entries=ents)
+        e = errs(cp, [em])
+        check(f"env_errors: {label} in the test's closure is {'refused' if refused else 'not refused'} (r18's P1-1)",
+              (len(e) == 1 and "adds or expands a command" in e[0]) if refused else e == [])
+    cp = report()
+    cp["Init"] = dict(cp["Init"], entries=["macro Lean.Parser.Command.declaration Init.m"])
+    check("env_errors: a command macro of Lean's own modules is not refused", errs(cp, [em]) == [])
 
     saved_er = mc.env_report
     try:
@@ -492,7 +516,7 @@ try:
                  "ENVCHANGED"),
                 ("the test's own record missing (it failed)", {k: v for k, v in report(mid_reach={"mac": ["Mid"]}).items()
                                                                if k != "Tst"}, None),
-                ("the mutated module's import no longer public (r10's P1-2)",
+                ("the mutated module's import becoming public (r10's P1-2)",
                  dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
                                                                          "Pkg exported=true all=false meta=false"])),
                  "ENVCHANGED"),
@@ -825,7 +849,7 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], roots=[],
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], homonyms=[], roots=[],
                   reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
@@ -980,6 +1004,72 @@ try:
           "one report of both is refused", isinstance(apart5, dict) and sorted(apart5) == ["T1", "T2"]
           and "T1" in apart5["T1"] and "T2" in apart5["T2"]
           and together5 not in (None, "accepted"))
+
+    # A command macro whose syntax starts with `theorem ` (r18's P1-1): the
+    #     declaration head is a theorem's, so the range check accepts it;
+    #     env_errors refuses the test, its closure adding a command. And a
+    #     plain declaration renamed to a parser's last component (r18's
+    #     P1-2), nearer the quotation `(num| ...)` than the parser: the
+    #     mutated module's `homonyms` change, so the recheck is ENVCHANGED.
+    env6 = os.path.join(work, "envlean6")
+    os.makedirs(os.path.join(env6, "out"))
+    m6 = ("def okFlag : Bool := true\nnamespace Outer.Inner\ndef ordinary : Nat := 0\nend Outer.Inner\n")
+    srcs6 = (("H6", "import Lean\nopen Lean\n"
+                    "macro \"theorem \" a:ident \" paired_with \" b:ident \" provided \" p:term:max flag:term:max "
+                    ": command => do\n"
+                    "  let d1 \u2190 `(command| theorem $a : True := $p)\n"
+                    "  let d2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
+                    "  return \u27e8mkNullNode #[d1.raw, d2.raw]\u27e9\n"),
+             ("Q6", "import Lean\nnamespace Outer\nsyntax (name := num) num \"#guard\" term : term\nend Outer\n"),
+             ("M6", m6),
+             ("T6", "import H6\nimport Q6\nimport M6\nopen Lean\n"
+                    "theorem named paired_with other provided True.intro okFlag\n"
+                    "namespace Outer.Inner\ndef q : MacroM Syntax := `(num| 1 #guard false)\nend Outer.Inner\n"))
+    built6 = have_lean
+
+    def build6():
+        ok = True
+        for n, text in srcs6:
+            with open(os.path.join(env6, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            p = subprocess.run(["lean", "-R", env6, "-o", os.path.join(env6, "out", n + ".olean"),
+                                os.path.join(env6, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                               env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
+            if p.returncode != 0:
+                print(p.stdout + p.stderr)
+                ok = False
+                break
+        return ok
+    built6 = built6 and build6()
+
+    def lean_env6(cmd, cwd, tmpdir=None):
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
+        return p.returncode, p.stdout + p.stderr
+    errs6, hom6, rech6 = None, None, None
+    if built6:
+        saved_run6 = mc.run
+        mc.run = lean_env6
+        try:
+            reps6 = mc.env_reports(env6, ["T6"])
+            mut6 = dict(id="m6", file="M6.lean", hunks=[], test=("T6.lean", "named"))
+            errs6 = mc.env_errors(env6, reps6, [mut6])
+            base_hom = reps6["T6"]["M6"]["homonyms"]
+            srcs6 = tuple((n, m6.replace("ordinary", "num") if n == "M6" else t) for n, t in srcs6[:3])
+            if build6():
+                now6 = mc.env_report(env6, reps6["T6"]["T6"]["imports"], mode="imports")
+                hom6 = (base_hom, now6["M6"]["homonyms"])
+                rech6 = mc.env_recheck(env6, dict(mut6, test=("T6.lean", "q")), reps6)
+        except mc.EnvError as e:
+            errs6 = str(e)
+        finally:
+            mc.run = saved_run6
+    check("env_errors: a test whose closure holds a command macro that starts with `theorem ` is refused (r18's "
+          "P1-1)", isinstance(errs6, list) and len(errs6) == 1 and "H6 adds or expands a command" in errs6[0])
+    check("env_report: a plain declaration renamed to a parser's last component is a homonym (r18's P1-2)",
+          hom6 == ([], ["Outer.Inner.num"]))
+    check("env_recheck: the renamed homonym is ENVCHANGED, naming the field",
+          rech6 is not None and rech6[0] == "ENVCHANGED" and "M6 (homonyms)" in rech6[1])
 
     e2e = os.path.join(work, "e2e")
     os.makedirs(os.path.join(e2e, "T"))
@@ -1438,9 +1528,20 @@ try:
     check("run: another command keeps the caller's environment", seen[1][1] is None)
     with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as f:
         msrc = f.read()
-    import re  # noqa: E402
-    lake_calls = re.findall(r"(\w+)\(\[\"lake\"", msrc)
-    check("run: every lake command of mutation_check.py goes through run", lake_calls and set(lake_calls) == {"run"})
+    import ast  # noqa: E402
+
+    def lake_calls(src):
+        """Each call in SRC whose first argument is a list starting with
+        "lake": the called expression's source (`run`, `subprocess.run`)."""
+        return [ast.unparse(n.func) for n in ast.walk(ast.parse(src))
+                if isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.List) and n.args[0].elts
+                and isinstance(n.args[0].elts[0], ast.Constant) and n.args[0].elts[0].value == "lake"]
+    calls_src = lake_calls(msrc)
+    check("run: every lake command of mutation_check.py goes through run (by its syntax tree: r18's pre-existing "
+          "P2)", calls_src and set(calls_src) == {"run"})
+    check("run: a direct subprocess.run of lake is seen by the check",
+          lake_calls('subprocess.run(["lake", "build"], cwd=b)\nrun(["lake", "env"], b)\n')
+          == ["subprocess.run", "run"])
 
     # --- hunk_errors: every hunk applies, in turn, exactly once.
     hdir = os.path.join(work, "hunks")
@@ -1963,7 +2064,7 @@ try:
             with open(cmd[6], "w", encoding="utf-8") as f:
                 json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false all=false meta=false" for x in i],
                                                entries=[],
-                                               syntax_constants=[], parsers=[],
+                                               syntax_constants=[], parsers=[], homonyms=[],
                                                roots=list(stub["reach"].get(m, {})),
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})

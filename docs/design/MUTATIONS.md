@@ -165,15 +165,23 @@ For every module in the closure it reads:
   `quot_precheck`, `inductive_elab`, `try_tactic`, `grind_tactic` and the
   `sym` simproc, dsimproc and discharger elaborators), and to the
   `initialize` registrations;
-- its constants whose type is one of those handlers' (a `local` one
-  leaves no exported entry), and which of them are compiled parser code
+- its constants whose type is one of those handlers' (a `local`
+  handler's registration leaves no exported entry, though the syntax
+  kind a `local syntax` declares is still recorded as one), and which of them are compiled parser code
   (type `Parser` or `TrailingParser`, not a `ParserDescr`);
 - for each of those constants, each handler an entry names, and each
   initializer (the roots), the modules its code can reach, and a hash of
   every reached constant's name, type and value. Reach follows the
   value's constants transitively, plus a `partial` definition's
   `_unsafe_rec` and an `implemented_by` target, and stops at `Init`,
-  `Std`, `Lean` and `Lake`.
+  `Std`, `Lean` and `Lake`;
+- its declarations that are no parser but whose name's last component is
+  a parser's (`homonyms`). A dynamic quotation `(num| ...)` resolves the
+  parser's name as a global name, so a plain declaration `num` in a
+  namespace nearer the quotation stops the resolution, and Lean falls
+  back to a parser alias that parses less: a rename changes the test's
+  parse with no syntax changed. The list is stable under a change of a
+  body; only adding, removing or renaming such a declaration changes it.
 
 A mutation of module M is refused (`env_errors`, a setup error after the
 baseline build) if a root reaches M from M itself or from a module of
@@ -186,7 +194,16 @@ parser code outside Lean's own modules: it runs while the test is
 parsed and can read the environment by a name it holds as data
 (`ctx.env.contains `M.x`), which reach does not follow; `syntax` and
 `macro` declare a `ParserDescr`, which Lean's own code interprets. None
-of the repository's or its packages' modules holds such code. The check
+of the repository's or its packages' modules holds such code. So is any
+mutation whose test's closure adds or expands a command outside Lean's
+own modules (`command_syntax`): a parser of the `command` category, a
+command elaborator, or a macro whose syntax kind no parser entry of the
+closure registers in another category (a `macro_rules` for Lean's
+built-in `theorem` is one). A declaration such a command emits shares
+the invocation's range with every other command it emits, a `#guard` or
+an `example`, and a macro can start with `theorem ` itself, which the
+declaration-head check below cannot tell from a theorem. None of the
+repository's or its packages' modules adds or expands a command. The check
 is by type, of a module's constants: a parser an initializer builds
 inline and registers itself (`Lean.Parser.registerAlias`, then named
 from a `syntax` declaration) has no such constant and is not seen; no
@@ -210,7 +227,7 @@ is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
-(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2888 today; 46
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2894 registered at this revision; 46
 constants of the repository are roots, all the parser descriptors and
 macro handlers that its quoting macros generate.
 

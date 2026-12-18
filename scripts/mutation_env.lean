@@ -15,8 +15,11 @@ their import closure, an object with
   macro and elaborator attributes, the `initialize`/`builtin_initialize`
   registrations;
 * `syntax_constants`: its constants whose type is a parser, a macro or an elaborator
-  (a `local` one leaves no exported entry, but its constant is still in the module);
+  (a `local` handler's registration leaves no exported entry, though a `local syntax`
+  still records its kind, and its constant is still in the module);
 * `parsers`: those of them that are compiled parser code (`compiledParserTypes`);
+* `homonyms`: its declarations that are no parser but whose name's last component is a
+  parser's (`parserLasts`; none for Lean's own modules);
 * `roots`: those constants and the declarations its entries name (none for Lean's own
   modules);
 * `reach`: for each root, an object
@@ -128,6 +131,22 @@ def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
   let sorted := vals.qsort (fun a b => a.1.quickLt b.1)
   return (mods, sorted.foldl (fun h (c, v) => mixHash h (mixHash (hash c) v)) 7)
 
+/-- Types of the parsers a dynamic quotation `(p| …)` can name (`resolveParserNameCore`). -/
+def quotationParserTypes : List Name :=
+  [``Lean.ParserDescr, ``Lean.TrailingParserDescr, ``Lean.Parser.Parser, ``Lean.Parser.TrailingParser]
+
+/-- The last components of every parser's name in `env`: a dynamic quotation resolves its
+parser's name as a global name, so a declaration that is no parser but shares a parser's
+last component, in a namespace nearer the quotation, can stop that resolution, and Lean
+then falls back to a parser alias (`homonyms`). -/
+def parserLasts (env : Environment) : Std.HashSet String :=
+  env.constants.fold (init := {}) fun s n ci =>
+    if quotationParserTypes.contains ci.type.getAppFn.constName then
+      match n with
+      | .str _ l => s.insert l
+      | _ => s
+    else s
+
 def strs (a : Array String) : Json := Json.arr (a.map Json.str)
 
 def main (args : List String) : IO UInt32 := do
@@ -147,6 +166,7 @@ def main (args : List String) : IO UInt32 := do
   -- In the order given, duplicates kept: for a constant two modules declare alike, the
   -- order decides which declaration is kept and which module it is attributed to.
   let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
+  let lasts := parserLasts env
   let mut res : Array (String × Json) := #[]
   for h : i in [0:env.header.moduleNames.size] do
     let name := env.header.moduleNames[i]
@@ -159,6 +179,12 @@ def main (args : List String) : IO UInt32 := do
       (cs ++ named).foldl (fun (a : Array Name) r => if a.contains r then a else a.push r) #[]
     let parsers := if isCore name then #[] else d.constants.filterMap fun c =>
       if compiledParserTypes.contains c.type.getAppFn.constName then some c.name else none
+    let homonyms := if isCore name then #[] else d.constants.filterMap fun c =>
+      match c.name with
+      | .str _ l =>
+        if !c.name.isInternalDetail && lasts.contains l
+            && !quotationParserTypes.contains c.type.getAppFn.constName then some c.name else none
+      | _ => none
     let rs := roots.map fun r =>
       let (ms, hv) := reach env r
       (r.toString, Json.mkObj [("modules", strs (ms.toList.toArray.map (·.toString))), ("hash", Json.str (toString hv))])
@@ -169,6 +195,7 @@ def main (args : List String) : IO UInt32 := do
       ("syntax_constants", strs (cs.map (·.toString))),
       ("parsers", strs (parsers.map (·.toString))),
       ("roots", strs (roots.map (·.toString))),
+      ("homonyms", strs (homonyms.map (·.toString))),
       ("reach", Json.mkObj rs.toList)])
   IO.FS.writeFile out (Json.mkObj [("modules", Json.mkObj res.toList)]).compress
   return 0

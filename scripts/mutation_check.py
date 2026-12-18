@@ -6204,8 +6204,11 @@ def make_copy(dest):
 # attributes, modifiers and any `deriving` clause included), in 0-based
 # lines and UTF-16 columns. The baseline build rewrites them for the
 # named tests' modules (drop_test_metadata); a mutation may not change
-# its test's own file (setup_errors), so the ranges hold for every
-# mutant's build. The
+# its test's own file (setup_errors), so they are the baseline's
+# candidate ranges for every mutant: the file's text is the same, but
+# an imported change of syntax could move its command boundaries, which
+# the environment checks (env_errors, env_recheck) guard against, within
+# their documented limits. The
 # format is pinned (ILEAN_VERSION): an ilean of another version is a
 # setup error, so a toolchain bump fails loudly rather than being
 # misread.
@@ -6654,7 +6657,7 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
 ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
-            "roots": list, "reach": dict}
+            "homonyms": list, "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
@@ -6724,7 +6727,7 @@ def env_report(base, modules, mode="test"):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
                            f"with no reach (or a reach of no root)")
         core = name.split(".")[0] in ENV_CORE
-        if core and (rec["roots"] or rec["parsers"]):
+        if core and (rec["roots"] or rec["parsers"] or rec["homonyms"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name}, a module of Lean's own, gives it roots")
         if not core and not set(rec["syntax_constants"]) <= set(rec["roots"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
@@ -6785,13 +6788,54 @@ def env_scope(base, mods, mod, test):
     return {mod} | {d for d in env_closure(mods, [test]) if root_module(base, d) and mod in env_closure(mods, [d])}
 
 
+def entry_words(e):
+    """A report entry's words, a `scoped NS` prefix or infix dropped:
+    `scoped NS parser C D ...` and `macro scoped NS K D` are read as
+    `parser C D ...` and `macro K D`."""
+    w = e.split(" ")
+    if w[:1] == ["scoped"]:
+        w = w[2:]
+    if len(w) > 1 and w[1] == "scoped":
+        w = w[:1] + w[3:]
+    return w
+
+
+def command_syntax(mods, closure):
+    """The (module, entry) pairs of the modules CLOSURE, outside Lean's
+    own, that add a command or expand one: a parser of the `command`
+    category, a command elaborator, or a macro whose syntax kind no parser
+    entry of CLOSURE registers in another category (a `macro_rules` for
+    Lean's own `theorem`, whose parser is built in, is one). Such a macro
+    can emit a declaration along with a `#guard` or an `example`, every
+    one with the invocation's range."""
+    cat = {}
+    for d in closure:
+        for e in mods[d]["entries"]:
+            w = entry_words(e)
+            if w[0] == "parser" and len(w) > 2:
+                cat[w[2]] = w[1]
+    out = []
+    for d in sorted(closure):
+        if d.split(".")[0] in ENV_CORE:
+            continue
+        for e in mods[d]["entries"]:
+            w = entry_words(e)
+            if ((w[0] == "parser" and w[1:2] == ["command"]) or w[0] == "command_elab"
+                    or (w[0] == "macro" and cat.get(w[1] if len(w) > 1 else "", "command") == "command")):
+                out.append((d, e))
+    return out
+
+
 def env_errors(base, reps, muts):
     """The mutations refused by the baseline's reports REPS (env_reports on
     their test modules, in the built tree BASE): a mutated module outside
     its test's import closure; a test whose own module declares syntax;
     a test whose closure holds compiled parser code outside Lean's own
     modules (it runs while the test is parsed and can read the mutated
-    module by a name it holds as data, which reach does not follow); or
+    module by a name it holds as data, which reach does not follow); a
+    test whose closure adds or expands a command outside Lean's own
+    modules (command_syntax: the declaration it emits shares its range
+    with the other commands it emits); or
     a mutated module that code in its scope (env_scope: a parser, macro
     or elaborator, or an initializer) can reach."""
     bad = []
@@ -6815,6 +6859,13 @@ def env_errors(base, reps, muts):
                        f"{f' (and {len(parsers) - 1} more)' if len(parsers) > 1 else ''}: declare it with `syntax`, "
                        f"or name a test that does not import it")
             continue
+        cmds = command_syntax(mods, env_closure(mods, [test]))
+        if cmds:
+            d, e = cmds[0]
+            bad.append(f"{m['id']}: {d} adds or expands a command ({e}){f' (and {len(cmds) - 1} more)' if len(cmds) > 1 else ''}, "
+                       f"which {test} could invoke: a declaration it emits shares the invocation's range with the "
+                       f"other commands it emits, so an error in one would be credited to the named test")
+            continue
         hits = [(d, r) for d in sorted(env_scope(base, mods, mod, test))
                 for r, reached in sorted(mods[d]["reach"].items()) if mod in reached["modules"]]
         if hits:
@@ -6831,7 +6882,7 @@ def env_recheck(scratch, m, reps):
     its mutated module and its test (env_scope, the test's own excepted:
     it failed, so it has no .olean) have the records of the baseline's
     report on its test (REPS, env_reports): the same imports and flags,
-    entries, constants, roots, reach and hashes; otherwise the status and
+    entries, constants, homonyms, roots, reach and hashes; otherwise the status and
     the reason."""
     mod, test = source_module(m["file"]), module_of(m["test"][0])
     mods = reps[test]
