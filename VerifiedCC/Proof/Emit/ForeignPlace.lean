@@ -74,6 +74,16 @@ theorem declFun_placed {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F
   obtain ⟨⟨p, hp, ⟨⟨⟨hf, hk⟩, hl⟩, hb⟩, hh⟩, d, hd, hdn, hdf⟩ := h3
   exact ⟨⟨p, hp, hf, hk, hl, hb, hh⟩, d, hd, hdn, hdf⟩
 
+/-- **A declared foreign function has an address** (`declsFit` (c)). -/
+theorem declFun_addr {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
+    {g : _root_.Label} (hg : g ∈ F.extNames) : ∃ a, Open.addrNat L g = some a := by
+  unfold Open.declsFit at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  have h3 := h.1.1.2 g (List.mem_append_left _ hg)
+  cases ha : Open.addrNat L g with
+  | none => rw [ha] at h3; cases h3
+  | some a => exact ⟨a, rfl⟩
+
 /-- **A label our pieces mention has an address** (`declsFit` (e)). -/
 theorem mention_addr {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
     {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign = false) {l : _root_.Label} (hl : l ∈ p.mentions) :

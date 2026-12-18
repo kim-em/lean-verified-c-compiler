@@ -221,12 +221,12 @@ inductive Problem where
   | objsFit (names : List Label)
   /-- The foreign definitions of what our units declare are not where the
   declarations say (`Open.declsFit`: aligned, inside one foreign data
-  piece, disjoint, functions in foreign code that labels them, with a
-  function symbol, every label our pieces mention with an address;
-  `Open.LinkLoaded.declsFit`): `objs` are the objects that fail its first
-  parts (named when no function or label fails), `funs` the functions that fail (c), `unaddressed` the labels our
-  pieces mention that have no address, (e) (all empty: another part
-  fails). -/
+  piece, disjoint, functions at an address in foreign code that labels
+  them, with a function symbol, every label our pieces mention with an
+  address; `Open.LinkLoaded.declsFit`): `objs` are the objects that fail
+  its first parts (named when no function or label fails), `funs` the
+  functions that fail (c), `unaddressed` the labels our pieces mention
+  that have no address, (e) (all empty: another part fails). -/
   | declsFit (objs funs unaddressed : List Label)
   /-- A piece of the program starts at address 0 (`Link.LinkLoaded.pieces`:
   the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
@@ -330,7 +330,7 @@ instance : ToString Problem where
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
         "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
-        s!"{fs}: outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
+        s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
@@ -1645,7 +1645,7 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (protos : List (Label × Nat) :=
       | some a =>
         !(L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
           decide (a < p.hi)) && L.symbols.any fun d => d.name == g && d.func)
-      | none => false
+      | none => true
     let unaddressed := (Open.ourMentionsOf L).eraseDups.filter fun l => (Open.addrNat L l).isNone
     -- An object fails alone only when (c) and (e) hold, which `one` keeps.
     let one (x : Label × Nat × Nat) : Open.Iface := { F with objs := [x], extNames := [], objAligns := [] }

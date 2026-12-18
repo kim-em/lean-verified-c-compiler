@@ -1076,9 +1076,12 @@ its boundary assumes of the other code in the process:
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the other declared objects; every
-  declared foreign function (`F.extNames`) and every external lies, if
-  it has an address, inside a foreign `.text` piece whose labels include
-  it, and its link symbol is marked as a function (`declsFit`). That makes its
+  declared foreign function (`F.extNames`) and every external has an
+  address inside a foreign `.text` piece whose labels include it, and its
+  link symbol is marked as a function (`declsFit`). An `F.extNames`
+  function only dead code names must have an address too: the image
+  check's contract rule already refuses an image without one, so the
+  driver accepts no fewer images. That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
   function when a `noreturn` call ends the previous function, and our

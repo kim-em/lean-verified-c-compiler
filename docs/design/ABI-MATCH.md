@@ -226,12 +226,11 @@ because `AbiMatch` uses the classifier directly.
   direct call's target is the target of a relocation in our pieces
   (`ourRefs`). An indirect call's need not be, since the pointer may come
   from the environment, so `declsFit` (c) asks that every declared
-  foreign function with an address have a link symbol marked as a
-  function and defined by the foreign `.text` piece it lies in
+  foreign function have an address, a link symbol marked as a function,
+  and a definition in the foreign `.text` piece it lies in
   (`foreignFuns`; PR C2c). That covers direct calls too, and the
-  emission proof uses it for both. A direct call's target has an
-  address by `declsFit` (e): every label our placed pieces mention has
-  one. A
+  emission proof uses it for both. `declsFit` (e) asks, too, that every
+  label our placed pieces mention have an address. A
   call in's return address can equal the start of a function when a
   `noreturn` call ends the previous function. Otherwise a callback
   returning there, which then calls `f`, would have `callOut` disabled

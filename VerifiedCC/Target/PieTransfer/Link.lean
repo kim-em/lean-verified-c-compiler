@@ -134,7 +134,7 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   · intro g hg
     have := h3 g hg
     cases e : Open.addrNat L g with
-    | none => simp
+    | none => simp [e] at this
     | some a =>
       simp only [e, Option.map_some, List.any_eq_true, Function.comp_def, Bool.and_eq_true, decide_eq_true_eq,
         piece_foreign, piece_kind, piece_base, piece_hi, piece_labels] at this ⊢

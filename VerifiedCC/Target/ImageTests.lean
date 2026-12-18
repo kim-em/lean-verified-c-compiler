@@ -678,6 +678,10 @@ def endL : Linked := match link [unitA, libcEnd] envRetL with
   | .ok L => L
   | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
+/-- Our units declare and use `ghost`, which the link gives no address
+(dead code alone names it). -/
+def ghostIface : Open.Iface := { extNames := ["ghost"], objs := [], objAligns := [], vols := [] }
+
 def callNowhere : Instr :=
   .regular .W64 .W64 (.call (.rel (.sub (.label "nowhere") .after_current_instruction)) false) false
 
@@ -691,7 +695,7 @@ def nowhereL : Linked :=
 /-- A declared foreign function defined in foreign `.text` with a
 function symbol that labels it passes; one whose symbol is not a function
 (`objL`), or whose address is inside a foreign `.text` piece that does not
-label it (`endL`), is refused, both by the decision and by the image
+label it (`endL`), or that has no address (`ghost`), is refused, both by the decision and by the image
 check's problems, which name it. A label our pieces mention with no
 address is refused (`nowhereL`) and named. -/
 theorem declsFit_funs_checked : True := by
@@ -703,6 +707,8 @@ theorem declsFit_funs_checked : True := by
   run_tac expectEq (endL.wfErrors.isEmpty && !endL.pieces.isEmpty) true
   run_tac expectEq (Open.declsFit endL helperIface) false
   run_tac expectEq (ifaceProblems endL helperIface) [.declsFit [] ["helper"] []]
+  run_tac expectEq (Open.declsFit fixtureL ghostIface) false
+  run_tac expectEq (ifaceProblems fixtureL ghostIface) [.declsFit [] ["ghost"] []]
   run_tac expectEq (Open.declsFit nowhereL helperIface) false
   run_tac expectEq (ifaceProblems nowhereL helperIface) [.declsFit [] [] ["nowhere"]]
   trivial

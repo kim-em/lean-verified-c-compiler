@@ -311,6 +311,14 @@ if ! nm "$out/unused-decl" | awk '$NF == "unused"' | has .; then
     pass "compiled unused-decl.c: unused has no address, the image passes (and returns 4)"
   else fail "compiled unused-decl.c must pass and exit 4: $(head -3 "$out/err")"; fi
 else fail "unused-decl: the image has a symbol unused"; fi
+# A used function only unreachable code names has no address either; the
+# driver refuses its link (the contract rule, before C2c as after; and
+# Open.declsFit (c) asks an address of every used declared function).
+reject "lean-cc -nostdlib dead-call.c (unused only in unreachable code)" \
+  "declared foreign function unused is not a function defined outside our units" \
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/dead-call.c" -o "$out/dead-call"
+if [ -e "$out/dead-call" ]; then fail "lean-cc published the rejected image dead-call"
+else pass "the rejected image dead-call is not published"; fi
 # PR 21's fourth review: a static -nostdlib link with -z relro and an
 # unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
 # PT_GNU_RELRO header that nothing applies (no program interpreter): the

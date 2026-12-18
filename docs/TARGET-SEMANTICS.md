@@ -1106,21 +1106,22 @@ an address, a multiple of its alignment (which is positive), with its
 declared extent inside one foreign piece that is not `.text`, and its
 symbol is an object; (b) the extents of two different objects in `objs`
 are disjoint; (c) every foreign function the interface lists
-(`F.extNames`) and every external (`L.externs`) lies, if it has an
-address, inside a foreign `.text` piece whose labels include it, and its
+(`F.extNames`) and every external (`L.externs`) has an address inside a
+foreign `.text` piece whose labels include it, and its
 link symbol is marked as a function (`SymDef.func`), so the address is in
 `Image.foreignFuns`, which `ForeignRet` excludes. A call in's return
 address can equal the start of a function when a `noreturn` call ends
 the previous function, and a call of ours to it would otherwise be a
-return out. The image check models a foreign function with a contract
+return out. An `F.extNames` function only dead code names (`C.usedSyms`
+is syntactic) must have an address too; the image check's contract rule
+already refuses an image without one, so the driver accepts no fewer
+images (an external always has one). The image check models a foreign function with a contract
 as a function whatever its ELF type (an assembly label may be
 `STT_NOTYPE`), and the ELF reader refuses `STT_GNU_IFUNC` symbols.
 (e) every label our pieces mention (`ourMentionsOf`: instruction
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
-keeps, and none of a section `--gc-sections` discarded. So a direct
-call's target has an address, which (c) places; (c) asks for none, since
-`F.extNames` may list a function that only dead code names.
+keeps, and none of a section `--gc-sections` discarded.
 Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
