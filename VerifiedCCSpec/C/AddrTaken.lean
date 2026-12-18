@@ -28,22 +28,24 @@ An object declared with an alignment is not `register`-like either (C17
 6.7.5p2). The search reaches every expression of the body: compound
 literals' initialisers and statement expressions included. Whatever the
 frontend folds away or discards before the body is built is not seen,
-whatever the construct; the forms reproduced are the operand of
-`sizeof`, `_Alignof`, `__alignof__`, `__typeof__` and
-`__builtin_constant_p` (an enumerator's included); an array bound in a
-type name under `_Alignof`, `_Alignas` or `__builtin_types_compatible_p`;
-a bound in a prototype's parameter (a block-scope declaration or
-`typedef`); the second argument of `__builtin_expect`; a `_Generic`
-selection's controlling expression and unselected associations; and
-`_Alignas(0)`. An object whose only address use or alignment the
+whatever the construct; examples reproduced are the operand of
+`sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` (an
+enumerator's included); an array bound in a type name under `sizeof`,
+`_Alignof`, `_Alignas` or `__builtin_types_compatible_p`; a bound in a
+prototype's parameter (a block-scope declaration or `typedef`); the
+second argument of `__builtin_expect`; the pointer operand of
+`__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`; an
+overridden designated initialiser's expression (C17 6.7.9p19); a
+`_Generic` selection's controlling expression and unselected
+associations; and `_Alignas(0)`. An object whose only address use or alignment the
 frontend erases is taken as `register`-like, less defined than C17
-(docs/C-SEMANTICS.md, `c17-140`, blocked on lean-c-frontend#285, which
-covers every use the frontend erases).
+(docs/C-SEMANTICS.md, `c17-140`, blocked on lean-c-frontend#285, merged
+92db4912, lvcc repin pending, which covers every use the frontend erases).
 
 Within what the AST keeps, it over-approximates the objects C17
 6.3.2.1p2 excludes, statically (an assignment anywhere excludes the
 object from the start), never under (the erased uses above, `c17-140`,
-are the exception, in the less defined direction): a name it lists is not `register`-like, so its never-written
+are the exception, in the less defined direction): a name it lists is not `register`-like, so its indeterminate (currently `.undef`)
 character bytes read as unspecified bytes (`Mem.LoadChar.pick`), the
 more defined side (docs/design/CHOICE-ORACLE.md, section 9, the
 indeterminate-read fix). The names `addrTaken` keep the original reason.

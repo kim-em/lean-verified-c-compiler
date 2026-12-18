@@ -1261,6 +1261,101 @@ theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs) [] := by
   · exact hn ⟨_, .mk (b := 0) (off := 0) (m₁ := upick 0) (base := 16) rfl rfl (undefs_pick false 0) (upick_reveal 0)
       (.int rfl)⟩
 
+/-- `c += INT_MAX` steps from any memory whose read of `c` gives 0 and
+leaves `upick 0`: `0 + INT_MAX` fits `int`. -/
+theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (upick 0) (.int (intOfBytes true [0]))) :
+    ∃ evs r' m', VolRMW T P sadd m evs r' m' :=
+  ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
+    (compoundNC_of (noConflict_nil_right _)) hl (upick_reveal 0) (.int rfl)
+    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl)⟩
+
+/-- The read of `upick x`'s `c` as a `signed char` is `x`'s value. -/
+theorem upick_loadV_inv {x : BitVec 8} {m₁ : Mem} {v : Val} {b off : Nat}
+    (h : (upick x).LoadV (.int 1 true) 1 (.blk 0 0) b off m₁ v) : v = .int (intOfBytes true [x]) := by
+  rcases Mem.loadV_cases h with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+  · cases hl with
+    | mk hres hbk hd =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hbk
+      subst hbk
+      have hd' : Mem.Decode _ (.int 1 true) [.int x] _ _ := hd
+      cases hd' with
+      | int _ hi => simp [Mem.intBytes, Mem.intByte] at hi; exact hi ▸ rfl
+      | indet _ _ he hn => cases he <;> simp_all [Mem.intBytes, Mem.intByte]
+  · cases hl₀ with
+    | mk hres _ _ =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hb
+      subst hb; simp [Mem.setBytes] at hu
+
+/-- **`c += INT_MAX` on a never-written volatile `c` has no `read 0 →
+wrong` trace** (`Step.volRMWUB` reads its event from the memory it
+judges, `RevealPick`'s): a read of 0 leaves the sum `INT_MAX`, which
+fits `int` (C17 6.5p5), so the redex then has a step, and only a read
+whose arithmetic fails (`sadd_pick_ub`: 1) comes before `wrong`. -/
+theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 0)] .wrong) := by
+  suffices ∀ evs, evs = [.vol false 16 (.mk 8 0)] →
+      ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit evs .wrong) from this _ rfl
+  intro evs hevs0 h
+  cases h with
+  | volRMWReadConflictUB _ hp hv hc =>
+    cases hp with
+    | here => cases hv <;> exact noConflict_val hc
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+      · cases hp'; cases hv
+      · cases hp'; cases hv
+      · cases h
+  | call _ hc _ => cases hc
+  | volRMWUB _ hp hr hrp hevs hn =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+      · cases hp'; exact hr.elim
+      · cases hp'; exact hr.elim
+      · cases h
+    | here =>
+    rcases hevs with ⟨ev, hrd, rfl⟩ | ⟨_, rfl⟩
+    · cases hrd with
+      | mk ht hacc hl hrv hva =>
+        simp only [rmwTarget, sadd] at ht
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ht)
+        cases hacc
+        cases hrp with
+        | reveal hm =>
+          obtain rfl := revealMore_fixed mem_addrs hm
+          exact hn (sadd_steps_of (undefs_pick true 0))
+        | @pick m₀ b off x m₁ hm hc hpk =>
+          obtain rfl := revealMore_fixed mem_addrs hm
+          obtain ⟨t, p, s, al, ht', -, hres⟩ := hc
+          simp only [readTarget, sadd, Option.some.injEq, Prod.mk.injEq] at ht'
+          obtain ⟨-, rfl⟩ := ht'
+          cases hres
+          cases hpk with
+          | @mk blk hb _ _ _ =>
+            simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+            have hv := upick_loadV_inv (x := x) hl
+            subst hv
+            cases hva with
+            | @int _ _ n hsz =>
+              obtain rfl := Option.some.inj ((show scalarSize T (.int .schar) = some 1 from rfl).symm.trans hsz)
+              have hx : x = 0 := by
+                simp only [List.cons.injEq, Event.vol.injEq, AbiVal.mk.injEq, and_true, true_and] at hevs0
+                have hz : BitVec.ofInt 8 (intOfBytes true [x]) = 0 := eq_of_heq hevs0.2
+                revert hz
+                generalize x = y
+                revert y
+                decide
+              subst hx
+              exact hn (sadd_steps_of (.ofLoad (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0)
+                (by simp [upick, Mem.update])
+                (show Mem.Decode _ (.int 1 true) [.int 0] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl))
+                (by simp)))
+    · cases hevs0
+
 /-! ### Pointer read-modify-write exposes nothing
 
 `p++` and `p += 1` reveal `x`'s address (it is in the events), but do not

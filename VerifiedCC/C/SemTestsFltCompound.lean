@@ -228,10 +228,11 @@ def ucObj : Mem := mem1 ucBlk
 
 /-- **`c += 1.5` on a never-written `unsigned char c` steps from the
 picked byte** (`Red.fcompound` reads by `Mem.LoadV`): picked as 0,
-`0.0 + 1.5` converts back to 1 (C17 6.3.1.4p1), stored. -/
+`0.0 + 1.5` converts back to 1 (C17 6.3.1.4p1), stored: `c`'s byte is 1
+after it. -/
 theorem fcompound_pick_ok :
     ∃ fp m', Red ctxA (.op (caN .add .double ucQT dQT) ucQT [.loc (.blk 0 0) [], .val (.f64 onePt5d) []]) ucObj
-      (.val (.int 1) fp) m' := by
+      (.val (.int 1) fp) m' ∧ (m'.blocks 0).map (·.contents 0) = some (.int 1) := by
   refine ⟨_, _, .fcompound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (x := .int 0) (a := .f64 0) (z := .f64 onePt5d)
     rfl rfl (compoundNC_nil _ _)
     (.char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -239,7 +240,9 @@ theorem fcompound_pick_ok :
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
     (.mk (blk := Mem.setBytes ucBlk 0 [.int 0]) (.blk (blk := Mem.setBytes ucBlk 0 [.int 0]) (by simp [Mem.update]) rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by simp [Mem.update]) rfl rfl)
-    (by unfold WriteClash Touch.Same; decide)⟩
+    (by unfold WriteClash Touch.Same; decide), ?_⟩
+  simp [Mem.update, Mem.commit, Mem.setBytes, ucObj, mem1, ucBlk, blk0]
+  decide
 
 /-- A `float` read of the object: `+0.0f`. -/
 theorem load_f : dObj.Load (.flt .f32) 4 (.blk 0 0) 0 0 dObj (.f32 0) :=

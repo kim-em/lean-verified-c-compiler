@@ -48,7 +48,7 @@ namespace VerifiedCC.IR
 open VerifiedCC.C
 
 /-- The read of a `load` (`Instr.load`): a character read
-(`Mem.LoadV`, which may pick a never-written byte, `Mem.LoadChar`) when
+(`Mem.LoadV`, which may pick an indeterminate (currently `.undef`) byte, `Mem.LoadChar`) when
 flagged, `Mem.Load` otherwise. -/
 def LoadAt : Bool → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | true => Mem.LoadV

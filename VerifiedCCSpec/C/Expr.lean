@@ -2106,8 +2106,11 @@ format has no rule). -/
   and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
   initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
   indeterminate, so a later `va_arg` or `va_end`
-  on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
-  `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
+  on it, without a new `va_start` or `va_copy`, is undefined while its
+  bytes stay so (7.16.1.3p2: `va_end` may modify `ap` so that it is no
+  longer usable; character reads that pick each byte can rebuild a
+  usable list, a refinement, docs/C-SEMANTICS.md, *`va_end` and its read
+  consequences*). GCC's `va_end`
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
@@ -2163,7 +2166,8 @@ format has no rule). -/
   `T` known from its saved bounds with the constant lengths of the
   recorded type (`VaShape`); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
-  `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
+  `va_start` or `va_copy`, or ended by `va_end` and not rebuilt by
+  character picks of its bytes, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
   `reg_save_area` has no provenance (null, as in a `static va_list` never

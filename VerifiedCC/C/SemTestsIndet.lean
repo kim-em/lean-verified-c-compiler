@@ -595,6 +595,67 @@ theorem regLike_init_steps (E : EnvSpec) (log : List Event) (k : Cont) :
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl),
     by simp [Mem.update, Mem.commit, Mem.setBytes, uMem, mem1, uBlk, blk0, Chunk.size]⟩
 
+/-- **A character member of a `register`-like aggregate reads as
+`.undef`** (`c17-146`, less defined than C17, kept out by `slice.init`):
+the case is the block's, so `s.c` (offset 1 of `rMem`'s block) is no
+pick, though 6.3.2.1p2 names the member, which cannot be declared
+`register`. Pinned until a whole-object versus member read distinction
+lifts it. -/
+theorem regLike_member_read_only {s : Bool} {m' : Mem} {v : Val}
+    (h : rMem.LoadV (.int 1 s) 1 (.blk 0 1) 0 1 m' v) : v = .undef := by
+  have hld : ∀ {m' v'}, rMem.Load (.int 1 s) 1 (.blk 0 1) 0 1 m' v' → v' = .undef := by
+    intro m' v' hl
+    cases hl with
+    | mk hr hb hd =>
+      cases hr
+      simp only [rMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      cases hd with
+      | int _ hi => simp [Mem.getBytes, rBlk, uBlk, blk0, Mem.intBytes, Mem.intByte, Chunk.size] at hi
+      | indet => simp [Chunk.isByte, Chunk.size]
+  cases h with
+  | other hc _ => exact absurd rfl (hc s)
+  | char h =>
+    cases h with
+    | load hl hv => exact absurd (hld hl) hv
+    | regLike | undef => rfl
+    | pick _ hb hr _ => simp only [rMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [rBlk] at hr
+
+/-- ... and the frontend leaves such a structure `register`-like:
+`struct S { unsigned char c; } s; return s.c + 1;`. -/
+def memberSrc : String :=
+  "int f(void) {\n  struct S { unsigned char c; } s;\n  return s.c + 1;\n}\n"
+
+theorem frontend_regLike_member : True := by
+  run_tac do
+    match parse memberSrc with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some { body := some fb, .. } =>
+        match fb.locals.toList.find? (·.source == "s") with
+        | some lv => unless regLikeIn fb lv do throwError m!"s: not register-like"
+        | none => throwError m!"no local s"
+      | _ => throwError m!"no function f with a body"
+  trivial
+
+/-- `__typeof__((0, s.b))` of a 3-bit `unsigned` bit-field `b`: a bit-field
+width type (`IntKind.bits`). -/
+def bitsTy : QualType := .mk (.int (.bits false 3)) {} none
+
+/-- **A bit-field width type has no access** (`chunkOf`): its storage
+chunk would be `unsigned char`'s, whose character read picks any byte,
+255 included, beyond the type's 7 (C17 6.2.6.1p3, 6.7.2.1p10). -/
+theorem bits_no_access : accessOf T bitsTy = none := rfl
+
+/-- ... so the lvalue conversion of `c` has no step: never the pick of
+255 at a type whose values are 0 to 7. -/
+theorem bits_no_load (m : Mem) :
+    ∀ r' m', ¬ Red ctxA (.op (.conv .lvalue (lc bitsTy) false false) bitsTy [.loc (.blk 0 0) []]) m r' m' := by
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_)
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => simp_all [accessOf, chunkOf, bitsTy, lc, Expr.ty, QualType.ty]
+
 /-- Two bytes: byte 0 written (7), byte 1 never written. -/
 def wBlk : Block := { blk0 2 2 (.object true) .unit none false .undef with
   contents := fun i => if i = 0 then .int 7 else .undef }
@@ -719,10 +780,13 @@ theorem frontend_regLike_erased : True := by
 parameter's bound (a block-scope declaration and a `typedef`), the
 operands of `__alignof__`, `__typeof__` and `__builtin_constant_p` (in
 an expression and in an enumerator), and the second argument of
-`__builtin_expect`. -/
+`__builtin_expect`; an overridden designated initialiser's expression
+(an array element's and a union member's, C17 6.7.9p19); a type name's
+bound under `sizeof`; and the pointer operand of
+`__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`. -/
 def erasedSrc2 : String :=
   "int f(void) {\n" ++
-  "  unsigned char a1, a2, a3, a3t, a4, a5, a6, a6e, a7, a8, n;\n" ++
+  "  unsigned char a1, a2, a3, a3t, a4, a5, a6, a6e, a7, a8, a9, a10, a11, a12, a13, n;\n" ++
   "  (void)_Alignof(int (*)[(&a1, 1)]);\n" ++
   "  _Alignas(int (*)[(&a2, 1)]) long d;\n" ++
   "  int g(int x[(&a3, 1)]);\n" ++
@@ -733,9 +797,13 @@ def erasedSrc2 : String :=
   "  enum { K = __builtin_constant_p(&a6e) };\n" ++
   "  (void)__builtin_types_compatible_p(int (*)[(&a7, 1)], int (*)[1]);\n" ++
   "  (void)__builtin_expect(0, (long)&a8);\n" ++
+  "  int arr[1] = { [0] = (&a9 != 0), [0] = 1 };\n" ++
+  "  union U { int x; int y; } u = { .x = (&a10 != 0), .y = 1 };\n" ++
+  "  (void)sizeof(int (*)[(&a11, 1)]);\n" ++
+  "  (void)__atomic_always_lock_free(1, &a12);\n" ++
+  "  (void)__atomic_is_lock_free(1, &a13);\n" ++
   "  (void)&n;\n" ++
-  "  d = 0;\n" ++
-  "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + n + (int)d;\n" ++
+  "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + a9 + a10 + a11 + a12 + a13 + n + arr[0] + u.y;\n" ++
   "}\n"
 
 /-- The locals of `erasedSrc2`'s `f` by source name, with whether each is
@@ -747,24 +815,39 @@ def erasedLikes2 : Except String (List (String × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
     | _ => .error "no function f with a body"
 
+/-- `d`'s alignment, as the frontend records it for `erasedSrc2`. -/
+def erasedAlignD : Except String Bool :=
+  match parse erasedSrc2 with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some fb, .. } => match fb.locals.toList.find? (·.source == "d") with
+      | some lv => .ok lv.explicitAlign.isSome
+      | none => .error "no local d"
+    | _ => .error "no function f with a body"
+
 /-- **The further erased uses of `c17-140`** (round 4 of #532): each of
-`a1`..`a8` has its address taken where the frontend keeps no trace, so it
-is taken as `register`-like, though none could have been declared
-`register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d` has an
-explicit alignment. Pinned until the frontend keeps the uses
-(lean-c-frontend#285). -/
+`a1`..`a13` has its address taken where the frontend keeps no trace, so
+it is taken as `register`-like, though none could have been declared
+`register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d`, never
+assigned, has its explicit alignment (`_Alignas` of a type name), which
+is checked directly too. Pinned until the frontend keeps the uses
+(lean-c-frontend#285, merged 92db4912; lvcc repin pending). -/
 theorem frontend_regLike_erased2 : True := by
   run_tac do
     match erasedLikes2 with
     | .error e => throwError m!"{e}"
     | .ok got =>
       let want := [("a1", true), ("a2", true), ("a3", true), ("a3t", true), ("a4", true),
-        ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true),
-        ("n", false), ("d", false)]
+        ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true), ("a9", true),
+        ("a10", true), ("a11", true), ("a12", true), ("a13", true), ("n", false), ("d", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
         | none => throwError m!"no local {n} in {got}"
+    match erasedAlignD with
+    | .ok true => pure ()
+    | .ok false => throwError m!"d: no explicit alignment recorded"
+    | .error e => throwError m!"{e}"
   trivial
 
 end VerifiedCC.C.SemTestsIndet

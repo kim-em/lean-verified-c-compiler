@@ -80,7 +80,7 @@ theorem LoadV.load_of_notInt {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b of
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, he⟩ := h
     exact absurd he (hv _)
 
-/-- A `Load` of a never-written byte read as a character leaves the
+/-- A `Load` of an indeterminate (currently `.undef`) byte read as a character leaves the
 memory committed only (`Mem.Decode.indet`: there is no fragment to
 expose). -/
 theorem pick_mem {m m₀ : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block} {v : Val}

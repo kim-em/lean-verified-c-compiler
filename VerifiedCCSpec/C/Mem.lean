@@ -807,8 +807,9 @@ contents are `.undef` (`LoadChar`'s indeterminate byte) of an object
 that is not `register`-like. It checks no access: its callers
 (`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
 read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
-asks for every pick of the byte its redex reads, as `RedUB.placed` does
-for placements. -/
+is witnessed by one pick that leaves the redex no step (`c += INT_MAX`
+picked as 1), as `RedUB.placed` is by one placement; showing it does not
+apply means considering every pick of the byte the redex reads. -/
 inductive PickAt (m : Mem) (b off : Nat) (x : BitVec 8) : Mem → Prop
   | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false → blk.contents off = .undef →
       PickAt m b off x (m.update b (setBytes blk off [.int x]))

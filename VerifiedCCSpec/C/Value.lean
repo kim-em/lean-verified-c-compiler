@@ -136,9 +136,17 @@ def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
   | .composite c => compAlign cs c
   | t => scalarAlign T t
 
-/-- The memory chunk an object of this type is accessed with. -/
+/-- The memory chunk an object of this type is accessed with. A bit-field
+width type (`IntKind.bits`, which GNU `__typeof__` of a bit-field
+expression gives an object) has none: its values are not those of the
+chunk of its storage size (a 3-bit `unsigned` holds 0 to 7, C17 6.2.6.1p3,
+6.7.2.1p10), and a character read of that chunk would make the
+indeterminate-read rule's pick of any byte (`Mem.LoadChar.pick`) a value
+of it. Bit-field members are read and written by `BFRead`/`BFWrite`,
+never through a chunk; the intake refuses the type (`slice.type`). -/
 def chunkOf (T : Target) : CType → Option Chunk
   | .int .bool => some .bool
+  | .int (.bits ..) => none
   | .int k => some (.int (T.intLayout k).size (T.isSigned k))
   | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr

@@ -394,21 +394,35 @@ rule*), apart from the character read below:
   never takes the address of nor assigns to, `C.regLikeIn`; 6.3.2.1p2,
   6.7.5p2) yields `undef`, which may be copied or discarded (below,
   `c17-2`; for a volatile object only when no event needs a determinate
-  value). The test is static and over-approximates: an assignment
+  value). The case is the block's: a character member of a
+  `register`-like structure or union (`struct S { unsigned char c; } s;
+  return s.c + 1;` on the path that leaves `s` indeterminate) reads as
+  `undef` too (`SemTestsIndet.regLike_member_read_only`), though
+  6.3.2.1p2 names the object the lvalue designates, the member, which
+  cannot be declared `register` (6.7.2.1p1). <a id="c17-146"></a>*Less
+  defined than C17 (6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1): kept out by*
+  `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c,
+  struct-union-uninit.c, `comp_init`). Lifting it needs a whole-object versus
+  member read distinction in `Mem.LoadChar` (docs/design/CHOICE-ORACLE.md,
+  section 10). The test is static and over-approximates: an assignment
   anywhere in the function, even after the read, or an initialiser a
   jump skips (6.8p3), takes the object out of the case, the more defined
   side. What the frontend folds away or discards before the body is
   built is not seen, whatever the construct (`c17-140` covers every such
-  use); the forms reproduced are the operand of `sizeof` (`(void)sizeof &c`, and `sizeof` in an
-  integer constant expression such as an array bound), of `_Alignof`,
-  `__alignof__`, `__typeof__` and `__builtin_constant_p` (an
-  enumerator's included); an array bound in a type name under
-  `_Alignof`, `_Alignas` or `__builtin_types_compatible_p`
-  (`_Alignof(int (*)[(&c, 1)])`); a bound in a prototype's parameter, in
-  a block-scope declaration or `typedef` (`int g(int x[(&c, 1)]);`); the
-  second argument of `__builtin_expect`; a `_Generic` selection's
-  controlling expression and unselected associations; and `_Alignas(0)`
-  (which the frontend records as no alignment). An object whose only
+  use); examples reproduced are the operand of `sizeof`
+  (`(void)sizeof &c`, and `sizeof` in an integer constant expression
+  such as an array bound), of `__alignof__`, `__typeof__` and
+  `__builtin_constant_p` (an enumerator's included); an array bound in a
+  type name under `sizeof`, `_Alignof`, `_Alignas` or
+  `__builtin_types_compatible_p` (`_Alignof(int (*)[(&c, 1)])`); a bound
+  in a prototype's parameter, in a block-scope declaration or `typedef`
+  (`int g(int x[(&c, 1)]);`); the second argument of
+  `__builtin_expect`; the pointer operand of `__atomic_always_lock_free`
+  and of a folded `__atomic_is_lock_free`; an overridden designated
+  initialiser's expression (`int a[1] = { [0] = (&c != 0), [0] = 1 };`,
+  and a union's `{ .x = (&c != 0), .y = 1 }`, 6.7.9p19); a `_Generic`
+  selection's controlling expression and unselected associations; and
+  `_Alignas(0)` (which the frontend records as no alignment). An object whose only
   address use or alignment the frontend erases is taken as `register`-like
   (`SemTestsIndet.frontend_regLike_erased`,
   `frontend_regLike_erased2`), so a use of
@@ -417,10 +431,15 @@ rule*), apart from the character read below:
   (6.3.2.1p2, 6.5.3.2p1, 6.7.5p2): blocking* a frontend change that
   keeps, for each local, whether the source takes its address or gives
   it an alignment specifier anywhere, every erased use included, the listed forms among them
-  (lean-c-frontend#285). No intake refusal can keep the programs out:
-  the elaborated program has no trace of an unselected `_Generic`
-  association, of `_Alignas(0)`, of a folded operand or of a discarded
-  bound or argument. Of a byte whose current
+  (lean-c-frontend#285, merged 92db4912; lvcc repin pending). Some examples never reach the slice: the
+  driver refuses a variably modified bound (`int g(int x[(&c, 1)]);`,
+  `_Alignas(int (*)[(&c, 1)])`, `profile.vla`) and the atomic builtins
+  (`profile.atomics`), and the tests elaborate them with permissive
+  frontend options. For an input the driver elaborates, no refusal after
+  elaboration can keep the programs out: the elaborated program has no
+  trace of an unselected `_Generic` association, of `_Alignas(0)`, of a
+  folded operand, of an overridden initialiser or of a discarded bound or
+  argument. Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
   by a copy of an indeterminate byte, by `va_end`, by an `asm` block's
   clobber or by reaching the object's declaration again, `Step.initIndet`,
@@ -454,7 +473,8 @@ rule*), apart from the character read below:
   a read by the environment (an external function's `EnvOps.read`, an
   `asm` block's read of a memory operand) of the same indeterminate
   byte is the environment's own: the trace records the value it reports
-  (a foreign `.read` event), but the read does not install that byte in
+  (a foreign `.read` operation carried by its event, such as
+  `.envStep [.read a v]` or `.asmStep [.read a v]`), but the read does not install that byte in
   C memory, so the byte stays `.undef` there and a later C read picks
   independently. Bytes the C side never wrote include padding and
   a union's bytes beyond the member stored (6.2.6.1p6, p7), which are
@@ -504,8 +524,8 @@ rule*), apart from the character read below:
     itself is outside the slice (`slice.expr`, which refuses the varargs
     builtins, also in a function that is passed a `va_list`, 7.16p3);
   * a character member of an aggregate value (`f().c`, `(0, s).c`):
-    C17 gives it a temporary object (6.2.4p8, 6.5.2.3p3), but
-    `Red.memberVal` decodes the member's bytes from the aggregate value
+    the member is a value (6.5.2.3p3), of a temporary object only when
+    the aggregate has an array member (6.2.4p8); `Red.memberVal` decodes the member's bytes from the aggregate value
     (`Mem.Decode`), with no scalar load from a block, and a
     whole-aggregate value is outside the compiler's slice; and a
     character bit-field (`unsigned char c:8`), a bit-field object (C17
@@ -1392,13 +1412,14 @@ and `Step.initAgg` zeroes the object, more defined than C (*Known
 imprecisions*). <a id="c17-13"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours). Through the first, and after a jump past the declaration
 (the bytes as allocated), its bytes are indeterminate, and member stores
 write only the member's bytes (`Mem.Store`), so its padding stays
-indeterminate: a character-typed load of it (through a union of a
-`struct s *` and an `unsigned char *`, say) yields `.undef`
-(`Mem.Decode.indet`), which a copy carries, and a use that needs its
-value (an integer promotion of the byte read) is undefined, where C17
-6.2.6.1p6 makes the value unspecified; so is a read of a union's other member
-after a store to
-a shorter one (6.2.6.1p7). Nothing else leaves an object's padding
+indeterminate: a character-typed load of it (`((unsigned char *)&s)[1]`,
+say) picks an unspecified byte and keeps it (`Mem.LoadChar.pick`; the
+object's address is taken, so it is not `register`-like), as C17
+6.2.6.1p6 makes the value unspecified, and so does one of a union's
+bytes beyond the member stored (6.2.6.1p7); a wider read of such bytes
+(a union's other, longer member) still reads them as indeterminate
+(`Mem.Decode.indet`), and a use that needs its value is undefined, until
+C3 (*Bytes and the uninitialised-read rule*). Nothing else leaves an object's padding
 indeterminate in the intake: static objects are zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
 intake refuses a jump past an initialiser (`slice.jump-init`, which C17
@@ -1703,11 +1724,15 @@ may change on a store (p6), two representations may stand for the same
 value. A
 structure or union value is never a trap representation (6.2.6.1p6), and
 this semantics makes copying, passing and returning one defined whatever
-its bytes hold. A member whose bytes are uninitialised is as an
-uninitialised scalar (*Bytes and the uninitialised-read rule*): it may
-be copied (read from the value, `Red.memberVal` decoding it to `undef`
-or `mixed`, and stored), and only an operation that needs its value
-(arithmetic, a conversion, a branch, a call) is undefined. Not so a
+its bytes hold. A member of an aggregate value whose bytes are
+uninitialised is as an uninitialised scalar of the spike's rule (*Bytes
+and the uninitialised-read rule*): it may be copied (read from the
+value, `Red.memberVal` decoding it to `undef` or `mixed`, with no pick,
+and stored), and only an operation that needs its value
+(arithmetic, a conversion, a branch, a call) is undefined. A character
+member read through an lvalue (`s.c`) is no aggregate value's: it is the
+scalar load (`Mem.LoadChar`), which picks an indeterminate byte outside
+the `register`-like case (*Bytes*, `c17-146`). Not so a
 member holding a trap representation, also an indeterminate value
 (3.19.2): a `_Bool` member holding 2 is copied with its structure, but
 selecting it has no `Mem.Decode` step and is undefined
@@ -5441,7 +5466,7 @@ activation has none.
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
     `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
     `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
-    `VaCursor`; `va_end_null_no_step`), or ended by `va_end`. A valid
+    `VaCursor`; `va_end_null_no_step`), or ended by `va_end` (while its bytes stay poisoned: character picks can rebuild it, *`va_end` and its read consequences*). A valid
     list may still lack the area its arguments do not use: one an
     external variadic function started, or a copy of one, may leave that
     pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
@@ -10796,7 +10821,7 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
+| Structures and unions (a wider than character read of padding or of a union's other-member bytes; a character read picks) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
@@ -10817,7 +10842,8 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
 | [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p2, p4–5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
-| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `_Alignof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285, a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
+| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285 (merged 92db4912); lvcc repin pending, a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
+| [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union is undefined) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 

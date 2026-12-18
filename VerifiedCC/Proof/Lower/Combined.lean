@@ -246,7 +246,8 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
         rw [hty.hl]
         obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl' hty.nbl
         have : C.chunkOf T (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
-          cases kl <;> first | exact absurd rfl hb | rfl
+          have hs' := hty.sl'
+          cases kl <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs'
         rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl' hty.nbl]
       rw [hc, hal]
     replace hl := loadAt_charRead hacc hl
@@ -567,7 +568,7 @@ theorem accessOf_int {T : Target} {q : QualType} {kl : IntKind} {wl : Bits} {sl 
     C.accessOf T q = some (Cfg.chunkOf (.int wl sl), al) := by
   obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T q.ty = some c := by
     rw [hl]; obtain ⟨hb, -⟩ := styOf_int hs hnb
-    cases kl <;> first | exact absurd rfl hb | exact ⟨_, rfl⟩
+    cases kl <;> first | exact absurd rfl hb | exact ⟨_, rfl⟩ | simp [styOf?] at hs
   have : C.accessOf T q = some (c, al) := by unfold C.accessOf; rw [hc, hal]
   have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id)
     (by rw [hl]; exact fun h => hnb (by cases h; rfl)) this

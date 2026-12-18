@@ -173,7 +173,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
       have hc' : C.chunkOf T (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
-        cases k <;> first | exact absurd rfl hb | rfl
+        cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
       rw [hc'] at hc; cases hc
       obtain ⟨-, -, rfl⟩ := styOf_int hs hb
       simp [Cfg.chunkOf, styOf_bytes hs hb]

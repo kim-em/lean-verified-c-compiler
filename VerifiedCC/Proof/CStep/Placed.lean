@@ -19,7 +19,7 @@ object has a positive size (`ObjPos`): with a zero-size object, three
 exposed objects may meet at one address, and `IntToPtr.two` may pick any
 two of them.
 
-A character read of a never-written byte of an object that is not
+A character read of an indeterminate (currently `.undef`) byte of an object that is not
 `register`-like also picks the byte (`Mem.LoadChar.pick`): its result is
 then fixed by the pick (`Mem.PickAt`, `loadV_placed`).
 

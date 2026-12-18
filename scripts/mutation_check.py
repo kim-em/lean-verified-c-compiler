@@ -18696,6 +18696,17 @@ MUTATIONS += [
          hunks=[("      m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →",
                  "      m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →")],
          test=(C_TESTS_SG, "intPtrAdd_char_pick")),
+    dict(id="ix-chunkof-bits",
+         what="chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type",
+         file=C_VAL,
+         hunks=[("  | .int (.bits ..) => none\n", "")],
+         test=(C_TESTS_IX, "bits_no_access")),
+    dict(id="ix-volrmwub-evs-orig",
+         what="Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong",
+         file=C_STEP,
+         hunks=[("      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →",
+                 "      VolRMWReadEvs L.target r m evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →")],
+         test=(C_TESTS_RMW, "sadd_no_read0_ub")),
 ]
 
 if __name__ == "__main__":
