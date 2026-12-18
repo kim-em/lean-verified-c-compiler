@@ -287,7 +287,8 @@ for an object that does not fit the address space on its own (R1a): `alloca(1UL 
 `({ char big[1UL << 47]; })` (`stmt_expr_alloc_ub`), a VLA of `1UL << 47`
 bytes (`vla_alloc_unplaceable_ub`), or a parameter or a variadic call's
 backing area that does not fit alone. For their other failures, see
-the constructors; they are as before.
+the constructors; for a variadic call, whose binding can now succeed so
+that `VaCallOut` holds, see `Step.callUB` and `VaCallOut`.
 
 **Steps that a failed reveal would leave stuck.** Before #309 every
 live block that has not died (`died = none`) of a bounded memory could
@@ -358,12 +359,8 @@ Each reveal site was checked for an undefined fallback:
   * `RedUB.litZeroBFUB`, the same for a compound literal, which a
     re-evaluated literal can reach with a fragment copied into the
     field's storage through a saved pointer (6.5.2.5p15, 6.7.9p21).
-  * `Step.envPlaceUB`. An environment read of a shared byte that holds
-    one fragment of a pointer to a live block (copied there by `memcpy`,
-    C17 6.2.6.1p4, 7.24.2.1) can fail at its exposure or at its closure
-    (see `Mem.ReadOK`); the block may be unrevealed. See
-    `Mem.EnvPlaceFail`, `EnvRespOK` and `envRespOps`, and the rule's
-    `ContractOK` premise. The rule's
+  * `Step.envPlaceUB`: see `Mem.EnvPlaceFail`, `EnvRespOK` and
+    `envRespOps`, and the rule's `ContractOK` premise. The rule's
     label is the whole response `ev`, with the operations after the
     failing read too (#313 must do better, section 5). An `asm` block's
     reads need no such fallback: they come after `AllPlaced`.
@@ -603,7 +600,6 @@ address is part of that work, not all of it.
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
 | decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | section 2.3, *Milestone 8* (for the observations a pass matches), and OPT.md |
-| left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a and R1b (`SemTestsRestriction1.table`) |
 
 ## 4. Decision
 
@@ -733,9 +729,8 @@ with proof work between them. The steps are:
      * a comparison with a raw pointer above the bound
        (`cmp_high_false`, `cmp_high_then_reveal`;
        `rf-placewith-placement`);
-     * `env_alloc_hole_invalid` and `env_alloc_keeps_bound`
-       (`rf-validaddr-placement-env`, a second witness for the
-       `ValidAddr` mutation);
+     * `env_alloc_hole_invalid` (`rf-validaddr-placement-env`, a second
+       witness for the `ValidAddr` mutation);
      * an access every bounded placement aligns is aligned
        (`forced_aligned`; `rf-aligned-placement`).
    * **The bound kept before a step that is not the units' allocation**
