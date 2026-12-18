@@ -1656,7 +1656,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted-pointer views, whose remaining gap is a later relational comparison of distinct unresolved ambiguous pointers (#440).
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted-pointer views, whose remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -3570,7 +3570,7 @@ undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
 (a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
-undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer (*Not yet kept out*, *Byte, member and union views through converted pointers*; member-aware accesses are #455)), and
+undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
 `same_member_byte_ub`). This is a model choice where
@@ -3600,7 +3600,7 @@ may be made before that to `g.i`, so the byte they share ends up 0,
 (*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
-see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer (*Not yet kept out*, *Byte, member and union views through converted pointers*; member-aware accesses are #455).
+see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -10779,10 +10779,12 @@ over-approximation, and refuses more than the programs it is for:
   `p` (`&*` cancels, 6.5.3.2p3); an offset that is not a constant is
   refused, conservatively (issue #369); a pointer read from an object,
   or returned by a call, aimed at the subobject is not seen (*Not yet
-  kept out*), nor is a copy through a converted pointer held in a
-  variable or returned by a call (*Not yet kept out*: the gap is a
-  later relational comparison of distinct unresolved ambiguous
-  pointers, #440). The type
+  kept out*), nor is the conversion behind a pointer held in a variable
+  or returned by a call: a copy through a character view so obtained
+  passes, though the static type and size checks below still apply to
+  the pointer's own type (*Not yet kept out*: the gap is a later
+  relational comparison of distinct unresolved ambiguous pointers that
+  share a candidate under which it is defined, #440). The type
   rule is checked at every type the operand is computed through, down
   to a pointer read from an object or returned by a call (`Slice.memcpyChainOk`:
   its casts, the frontend's conversions, pointer arithmetic, comma,
@@ -10894,7 +10896,8 @@ profile refusal):
   converted pointer held in a variable or returned by a call are the
   entry *Byte, member and union views through converted
   pointers* below, whose remaining gap is a later relational comparison
-  of distinct unresolved ambiguous pointers (#440).
+  of distinct unresolved ambiguous pointers that share a candidate under
+  which it is defined (#440).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
@@ -11002,8 +11005,9 @@ profile refusal):
   left in is a relational comparison of two distinct, still unresolved
   ambiguous pointers that share a candidate under which the comparison
   is defined (6.5.8p5: a common block is necessary, not sufficient, as
-  both must still point into one array object or one past it, or into
-  members of one aggregate; a subtraction of them, under 6.5.6p9's
+  both must still point into, or one past, one array object, or to
+  members of one structure, later-declared members comparing greater,
+  or of one union, comparing equal; a subtraction of them, under 6.5.6p9's
   same-array requirement, is the same gap in the semantics only: the intake
   refuses an `int *` subtraction by `slice.expr`, one of variably
   modified pointers by `slice.vla`). Ambiguities with no common
@@ -11013,7 +11017,9 @@ profile refusal):
   (int **)(void *)&u;` for a union `u` holding a pointer, `*slot` is no
   member access, so it gets past `slice.ptr-bytes`. Where the pointer
   member holds integer bytes (from an initialiser such as `union U u =
-  { .bits = n };`, which has no member access, or from the environment)
+  { .bits = n };` with `union U { int *ptr; unsigned long bits; }`, an
+  8-byte `bits` on the pinned target, which has no member access, or
+  from the environment)
   spelling the address at the boundary of two adjacent exposed objects,
   each load decodes them as the ambiguity between the two
   (`Mem.Decode.ptrInts`, `Mem.IntToPtr.two`) with a fresh identifier
@@ -11042,7 +11048,8 @@ profile refusal):
   6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined): not yet kept out* (#440; the fix is a
   `Mem.SameObj` rule for two unresolved ambiguities that share a
-  candidate: a unique common candidate commits both identifiers to it,
+  candidate under which the comparison is defined, as above (within the
+  block `Mem.SameObj`, as for block pointers, compares offsets): a unique common candidate commits both identifiers to it,
   so that a later use cannot pick another, while two indistinguishable
   common interpretations leave the candidate undecided but record that
   the two identifiers choose alike, so that later accesses through
@@ -11055,9 +11062,10 @@ profile refusal):
   Two forms this entry listed before are not less defined than C17:
   - with `union { int i; unsigned u; } g = {0};` and `int *p = (int
     *)(void *)&g; unsigned *q = (unsigned *)(void *)&g;`, the pointers
-    designate the members (6.7.2.1p16), and `(*p = 1) + (*q = 2)` is
-    two unsequenced side effects on one scalar object: both lvalues
-    designate the same storage, and 6.5p7 lets either type access it,
+    point to the union's storage (6.7.2.1p16), and `(*p = 1) + (*q =
+    2)` is two unsequenced side effects on one scalar object: under the
+    agreed reading both selector-free lvalues access the same scalar,
+    and 6.5p7 lets the signed or unsigned type access it,
     so it is undefined in C17 (6.5p2) as here (`Touch.Same`). The
     intake admits this program; lifting the union guards for the forms
     they refuse, and the related settled work of decision 72's item
@@ -11099,9 +11107,10 @@ profile refusal):
     nothing (`Red.memcpy` itself exposes nothing; an `id` of the
     environment would share `p`, the call's sharing closure would
     expose `x`, `Mem.ExposeClosure`, and the bytes and live candidates
-    after the call decide the reload; a call that ends the referent's
-    lifetime, 6.2.4p2, leaves the remaining fragments indeterminate,
-    and the reload is indeterminate, `Mem.Decode.ptrIndet`), so, where
+    after the call decide the reload; if the call ends the referent's
+    lifetime and any fragment of the old pointer survives until the
+    reload, that fragment is indeterminate, 6.2.4p2, and so is the
+    reload, `Mem.Decode.ptrIndet`), so, where
     the reconstructed bytes are determinate, the reload of `p` has
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,
@@ -11116,9 +11125,11 @@ profile refusal):
     takes, gives such a pointer the provenance of the conversion of its
     address. *Not less defined than C17 (DR 260 / TS 6010 baseline).*
 
-  Keeping the `void *` form out where the union's origin is no longer
-  visible would mean refusing `void *` to `T *` conversions of loaded
-  pointers and of call results, such as `int *p = malloc(n)`.
+  Keeping the `void *` form out by a cast restriction, where the
+  union's origin is no longer visible, would mean refusing `void *` to
+  `T *` conversions of loaded pointers and of call results, such as
+  `int *p = malloc(n)`; a guard on the relational comparison itself
+  would leave those conversions available.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -11577,7 +11588,7 @@ checked for compatibility (*Type compatibility*).
   rare. It now refuses the units' forms (`slice.union-addr`, *The decision-72 refusals*); the
   environment's remain open (*Not yet kept out*, the first entry). The fix needs
   pointer values to carry the declared object they designate, which the
-  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer (*Not yet kept out*, *Byte, member and union views through converted pointers*; member-aware accesses are #455); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **A member array indexed out of its bounds.** `lvRepr` does not flag
   an element of a member array, whatever the index, and the semantics
   checks pointer arithmetic against the whole object, not the member
@@ -11642,7 +11653,7 @@ checked for compatibility (*Type compatibility*).
   already undefined before byte accesses through a member were told
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
-  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer (*Not yet kept out*, *Byte, member and union views through converted pointers*; member-aware accesses are #455); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
   scalar members of a union do not conflict (except members of the same
@@ -11675,7 +11686,7 @@ checked for compatibility (*Type compatibility*).
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer (*Not yet kept out*, *Byte, member and union views through converted pointers*; member-aware accesses are #455); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields

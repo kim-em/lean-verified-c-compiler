@@ -5950,9 +5950,10 @@ not yet exposed. With `x` a scalar revealed at the fixed address
 `0x1000` and the only candidate, every step of `v[7] = v[7]` then `*p`
 (the read exposes `x`, the store, the reload as `&x`, the read of 0) is
 checked for every execution; with `x`'s address not yet revealed, every
-read exposes it. After `v[7] = 0` with no read, every reload has empty
-provenance, or is the one-past pointer of an exposed object just below
-`x`. At the boundary of two adjacent exposed objects, every load of `p`
+read exposes it. After `v[7] = 0` with no read, at the fixed address
+every reload has empty provenance, or is the one-past pointer of an
+exposed object just below `x`; with `x`'s address not yet revealed, one
+reload is shown, and every pointer result has empty provenance. At the boundary of two adjacent exposed objects, every load of `p`
 holding reconstructed bytes is the ambiguity with the next identifier,
 so two loads are distinct ambiguities that `Mem.SameObj` does not
 relate; intact fragments of an ambiguous pointer reload as that one

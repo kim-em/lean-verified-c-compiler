@@ -37,8 +37,9 @@ need the byte lemmas of the address encoding, out of this file's scope).
 * `v[7] = 0` with no read, the same byte value (`char_store`), reloads
   `p` as the address `0x1000` with empty provenance (`charwrite_reload`,
   `charwrite_no_access`; with the address not yet revealed, the store
-  and then the reload, which reveals `x` and exposes nothing,
-  `charwrite_unrevealed_chain`, `charwrite_unrevealed_no_access`), and
+  and then one reload, which reveals `x` at `0x1000` and exposes
+  nothing, `charwrite_unrevealed_chain`, and every pointer result of
+  the reload has empty provenance, `charwrite_unrevealed_no_access`), and
   `*p` accesses nothing (`addr_no_access`): nothing exposed `x`, so the
   address has no candidate. With an exposed `y` ending at `x`'s address,
   the store and then the reload give `y`'s one-past pointer, and `*p` is
@@ -47,7 +48,7 @@ need the byte lemmas of the address encoding, out of this file's scope).
   identical pointers of different origins as distinct; TS 6010, which
   the project takes as its baseline, gives the reload the provenance of
   an integer-to-pointer conversion of its address, whose candidates are
-  the live, exposed blocks with a revealed address whose range,
+  the live, exposed object blocks with a revealed address whose range,
   including one past the end, contains it (`Mem.Cand`). So the program is not less defined than C17
   (docs/C-SEMANTICS.md, *Byte, member and union views through converted
   pointers*).
@@ -98,8 +99,9 @@ def pFrags : Nat → AByte := fun i => .frag (.blk 0 0) i
 /-- `p`'s bytes after a store of the integer byte 0 at `v[7]`. -/
 def pStored : Nat → AByte := fun j => if j = 7 then .int 0 else pFrags j
 
-/-- The integer bytes of `0x1000`, as a store through an integer member
-of a union holding `p` leaves them. -/
+/-- The integer bytes of `0x1000`, as a store through an 8-byte integer
+member (`unsigned long` on the pinned target) of a union holding `p`
+leaves them. -/
 def pInts : Nat → AByte := fun j => .int ((bytesOfInt 8 0x1000).getD j 0)
 
 /-- `x` and `p`. -/
