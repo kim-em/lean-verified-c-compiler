@@ -392,7 +392,14 @@ local), and in a PIE only when no call refers to a hidden definition
 by an `R_X86_64_PLT32` relocation (GNU ld makes such a one local; lld
 makes every one local); the
 check refuses a localised one for now, by name
-(docs/design/LINKING.md, *Symbol visibility*). It emits no debug
+(docs/design/LINKING.md, *Symbol visibility*). Measured with GNU ld
+2.41: a non-PIE executable without `--export-dynamic` keeps every hidden
+definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that a call
+refers to by `R_X86_64_PLT32` and keeps `GLOBAL HIDDEN` one that is
+unreferenced or referred to only by address (RIP-relative or in data);
+`--export-dynamic`, PIE or not, makes every hidden definition `LOCAL
+DEFAULT`; lld makes every one `LOCAL HIDDEN`. Accepting localised hidden
+definitions is #245's second part (coordinator ruling on PR #469). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
 

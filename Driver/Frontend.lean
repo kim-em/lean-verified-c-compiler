@@ -735,7 +735,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`).
   if let some pos := (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? then
-    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of string literals (GCC keeps a symbol's first visibility, the frontend its last, so with two the elaborated unit could differ from GCC's; issue #245)"
+    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of string literals (GCC keeps a symbol's first visibility, the frontend its last, so with two the elaborated unit could differ from GCC's; issue #245). To compile it, give every visibility attribute of the unit the same value, default or hidden: keep LEAN_EXPORT's visibility(\"default\") and hide the rest with -fvisibility=hidden instead of visibility(\"hidden\"), or move the declarations of the other visibility to another unit"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

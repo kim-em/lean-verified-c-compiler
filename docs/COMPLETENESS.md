@@ -94,6 +94,23 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: a unit with two different explicit visibilities** (#245,
+`Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
+`__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
+have more than one value, as `int a __attribute__((visibility("hidden"))),
+b __attribute__((visibility("default")));`; also any value other than
+default or hidden, and an argument that is not string literals. GCC
+accepts the first (it keeps each symbol's first visibility and refuses
+only two on one symbol). The pinned frontend keeps a symbol's last
+visibility, and the AST does not say which declaration gave it, so with
+one explicit visibility per unit the two agree. The refusal message says
+how to compile such a unit: one value throughout (`LEAN_EXPORT`'s
+default, with `-fvisibility=hidden` for the rest), or the other
+visibility's declarations in another unit. Lean's generated C passes.
+Lifted by per-declaration tracking of visibility attributes in a later
+PR (a frontend that keeps each declaration's attributes, or the driver
+checking per declaration).
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
