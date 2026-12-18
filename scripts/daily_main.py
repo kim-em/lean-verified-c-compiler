@@ -229,6 +229,14 @@ def collect(run):
             continue
         rows[parts[0]] = (parts[1], parts[2])
     unrun = []
+    # A run that ran no suite says why (a setup line); one that did not, or
+    # skipped checks with no failed build, is itself a failure.
+    if stage == "done" and not plan and not any(k for s_, k, _ in fails if s_ == "setup"):
+        fails.append(("setup", "setup: the suite did not run, and no reason was recorded", ["no plan.txt, no setup.txt"]))
+    build_failed = rows.get("build", ("0",))[0] not in ("0", "skip")
+    skipped = [n for n, (st, _) in rows.items() if st == "skip"]
+    if skipped and not build_failed:
+        fails.append(("setup", "setup: checks were skipped though the build did not fail", ["skipped: " + ", ".join(skipped)]))
     for name in plan + [n for n in rows if n not in plan]:
         status, cmd = rows.get(name, (None, None))
         if status == "skip":

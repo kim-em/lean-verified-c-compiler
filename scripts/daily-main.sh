@@ -241,7 +241,8 @@ fi
 # refresh: the worktree exactly at $rev; have=$rev if so.
 refresh() {
   have=
-  [ "$clear" = 1 ] && [ -z "$nosuite" ] && [ -d "$wt" ] || return 0
+  [ "$clear" = 1 ] && [ -z "$nosuite" ] || return 0
+  [ -d "$wt" ] || { err "the worktree $wt is missing: the suite is not run"; return 0; }
   # Exactly main's files: tracked files restored (also any that /var/tmp's
   # cleaning removed), untracked and ignored ones removed, except .lake.
   # A test killed part way can leave a directory without permissions,
@@ -255,8 +256,13 @@ refresh() {
 refresh
 # ran_suite RUN: whether RUN's suite got as far as the tests (a result or
 # a skip recorded for them).
-ran_suite() { [ "$(grep -c -E $'^tests\t([0-9]{1,3}|skip)\t.' "$1/checks.tsv" 2> /dev/null)" = 1 ] \
-  && [ "$(grep -c $'^tests\t' "$1/checks.tsv")" = 1 ]; }
+# (Its one tests row has the three fields daily_main.py accepts; a skip
+# only after a failed build.)
+ran_suite() {
+  [ "$(grep -c $'^tests\t' "$1/checks.tsv" 2> /dev/null)" = 1 ] || return 1
+  grep -q -E $'^tests\t[0-9]{1,3}\t[^\t]+$' "$1/checks.tsv" && return 0
+  grep -q -E $'^tests\tskip\t[^\t]+$' "$1/checks.tsv" && grep -q -E $'^build\t[1-9][0-9]{0,2}\t[^\t]+$' "$1/checks.tsv"
+}
 # cand_run RUN: RUN is the run the candidate made, new since it started,
 # at the launcher's revision, and its suite got as far as the tests.
 cand_run() {
@@ -386,10 +392,18 @@ echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 # The toolchains the suite uses (main's, and the lake area's pin) must be
 # installed already: the suite installs none into the shared elan home.
 if [ -n "$have" ]; then
-  for tc in "$(cat "$wt/lean-toolchain" 2> /dev/null)" "$(sed -n 's/^lake_tc=//p' "$wt/tests/run.sh" | head -1)"; do
-    [ -n "$tc" ] || continue
-    [ -d "${ELAN_HOME:-$HOME/.elan}/toolchains/$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')" ] \
-      || { err "the toolchain $tc is not installed (elan toolchain install $tc): the suite is not run"; have=; }
+  # (elan's home resolved once, here, and passed to the suite as is.)
+  elan_home=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}")
+  tcs=("$(tr -d '[:space:]' < "$wt/lean-toolchain" 2> /dev/null)")
+  if grep -q 'lake_tc=' "$wt/tests/run.sh" 2> /dev/null; then
+    tcs+=("$(sed -n -E "s/^[[:space:]]*(local[[:space:]]+)?lake_tc=['\"]?([^'\"[:space:]]*)['\"]?[[:space:]]*\$/\2/p" "$wt/tests/run.sh" | head -1)")
+  fi
+  for tc in "${tcs[@]}"; do
+    if ! [[ "$tc" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$ ]]; then
+      err "cannot read a toolchain the suite uses (lean-toolchain, or tests/run.sh's lake_tc): the suite is not run"; have=
+    elif [ ! -d "$elan_home/toolchains/$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')" ]; then
+      err "the toolchain $tc is not installed (elan toolchain install $tc): the suite is not run"; have=
+    fi
   done
 fi
 if [ -n "$have" ]; then
@@ -399,7 +413,7 @@ if [ -n "$have" ]; then
   envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
         LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
   [ -n "${LANG:-}" ] && envs+=(LANG="$LANG")
-  [ -z "${ELAN_HOME:-}" ] || envs+=(ELAN_HOME="$ELAN_HOME")  # the one checked above
+  envs+=(ELAN_HOME="$elan_home")  # the one checked above
   # In the background, so that a signal to this script is handled at
   # once (by `wait`), not when the suite ends.
   trap 'systemctl --user stop "$unit.scope"; wait; [ ! -d "$run/tmp" ] || rmtree "$run/tmp"; exit 2' INT TERM HUP

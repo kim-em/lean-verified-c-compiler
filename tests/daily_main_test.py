@@ -323,6 +323,13 @@ try:
     check("an exit status other than 0 or 1 after the summary is a failure",
           rep and "tests: tests/run.sh exited 2 after its summary" in rep["new"], new(rep))
 
+    r, rep = report(make_run(skip_after_build=True))
+    check("checks skipped after a build that passed: a failure",
+          rep and rep["new"] == ["setup: checks were skipped though the build did not fail"], new(rep))
+    r, rep = report(make_run(plan=False, missing=CHECKS))
+    check("a finished run with no suite and no reason: a failure",
+          rep and rep["new"] == ["setup: the suite did not run, and no reason was recorded"], new(rep))
+    report(make_run())
     r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed (areas: scripts)"]))
     check("a run of some areas only is a failure, and no baseline",
           rep and rep["new"] == ["tests: tests/run.sh ran only some areas"] and "tests" not in rep["complete"], new(rep))
