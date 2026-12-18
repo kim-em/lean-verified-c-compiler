@@ -370,8 +370,8 @@ theorem yields_admissible {log : List Event} {s : State} {ev : Event} {stk : Lis
   all_goals first | trivial | exact hy
 
 /-- A return to the environment reaches an `EnvClosed` memory. -/
-theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {stk : List Frame} {m : Mem}
-    (h : Step L E log s (some (.retOut r)) (.wait stk m)) : m.EnvClosed := by
+theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {sn : Snapshot} {stk : List Frame}
+    {m : Mem} (h : Step L E log s (some (.retOut r sn)) (.wait stk m)) : m.EnvClosed := by
   cases h
   case call h' => cases h'
   case retOut => exact envClosed_of_exposeClosure (by assumption)
@@ -507,7 +507,7 @@ theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa :
   ⟨fun t ev c stk' m' h _ hy hc => by
     obtain ⟨s₁, hg, hs⟩ := after_event h hc
     exact good_step hs hg (yields_admissible hs hy),
-   fun t r c stk' m' h _ hc => by
+   fun t r sn c stk' m' h _ hc => by
     obtain ⟨_, _, hs⟩ := after_event h hc
     exact retOut_envClosed hs⟩
 
@@ -515,11 +515,11 @@ theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa :
 entry premises: this supplies `KeepsInv`, since the baseline invariant
 is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
-    (h : ∀ stk m log fa args ops, CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
+    (h : ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L m sym fa → ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops) :
     CImplements L E sym spec :=
-  fun stk m log fa args ops hs hi ha hc hp hd =>
-    ⟨h stk m log fa args ops hs hi ha hc hp hd, keepsInv_envClosed stk m log fa args ops⟩
+  fun stk m log fa args ops hs hw hi ha hc hp hd =>
+    ⟨h stk m log fa args ops hs hw hi ha hc hp hd, keepsInv_envClosed stk m log fa args ops⟩
 
 end VerifiedCC.Proof.CallSpec

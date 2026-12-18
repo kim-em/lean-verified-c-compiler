@@ -307,7 +307,7 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
 /-- **The C redex of a compound assignment is undefined** if the load's
 result `x` has no completion: `CombinedLoadUB`. -/
 theorem compound_wrong (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
@@ -366,7 +366,7 @@ memory before the combined step, the redex steps to the stored value,
 with the memory after the lowered store; or it is undefined. -/
 theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
     (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
@@ -462,7 +462,7 @@ abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) 
 /-- The C redex of `++`/`--` is undefined if the load's result has no
 completion. -/
 theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
@@ -485,7 +485,7 @@ undefined. The value is the new one for a prefix operator, the loaded one
 for a postfix one. -/
 theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
     (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)

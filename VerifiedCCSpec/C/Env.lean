@@ -60,7 +60,18 @@ inductive EnvOp where
   | threadExit
   deriving DecidableEq, Repr
 
-/-- Trace events. `none` values are the results of `void` functions. -/
+/-- **A snapshot of memory at a return to the environment** (#36's
+snapshot part, decision 61:a): for each address, a byte or `none`. On
+the target it is the machine's data memory at the return (`X64.byte`,
+`none` for an unmapped address). In the C semantics only the bytes of
+live objects shared with the environment are constrained
+(`Mem.SnapOK`): each is mapped, to its integer value where that is
+defined. Elsewhere a source snapshot may hold any byte or `none`, so
+`none` there is no evidence that the address is unmapped. -/
+abbrev Snapshot := Nat → Option (BitVec 8)
+
+/-- Trace events. A `none` result of a successful return (`extRet` of a
+pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
@@ -72,8 +83,11 @@ inductive Event where
   `CallInTarget`; two units' static functions of one name are different
   addresses), after `ops`. -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
-  /-- A function the environment called returns. -/
-  | retOut (v : Option AbiVal)
+  /-- A function the environment called returns, with the memory `mem`
+  at the return (`Mem.SnapOK`: every byte of a live object shared with
+  the environment is mapped in `mem`, and is the object's byte where
+  that is defined). -/
+  | retOut (v : Option AbiVal) (mem : Snapshot)
   /-- The process terminates with status `status`: the environment
   ends an `exit` call (C11 7.22.4.4), including the one that returning
   from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
@@ -152,7 +166,6 @@ inductive Event where
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden
-  deriving DecidableEq, Repr
 
 namespace Mem
 
@@ -275,12 +288,17 @@ source semantics. It has two parts:
   given the trace of the whole execution so far (`log`: every event
   before the response, so the earlier calls and their responses too: an
   `exit` can see the handlers that `atexit` calls registered, and in
-  which order), the call's arguments, and everything that has happened
-  during the call so far (`hist`: the earlier responses, `callIn` events,
-  the units' `retOut` events of the callbacks, and the volatile accesses
-  the units make in the callbacks and the functions they call, each in
-  the nearest pending external call's `hist` only, `Step.recordEv`; a
-  suffix of `log`). A
+  which order), the call's arguments, and the call's history (`hist`:
+  the ordered events recorded for that pending frame, `Step.recordEv`:
+  its earlier `envStep` responses, and, while it is the innermost
+  pending frame, its callbacks' `callIn` and `retOut` events, the
+  volatile accesses the units make in them and the functions they call,
+  and the start and end of an `asm` block they run (the start is
+  recorded before the block's frame is pushed, a successful end after
+  it is popped); each event goes to the innermost pending frame only,
+  an external call or an `asm` block, so `hist` omits the events
+  recorded while an external call or `asm` block nested in a callback
+  is pending, and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 
@@ -431,8 +449,13 @@ structure EnvSpec where
   stack, and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
-  from every other object; System V: `mmap` and `brk` return no range
-  already mapped, so never the stack or a loaded segment. An allocation
+  from every other object; Linux: absent `MAP_FIXED` (which may replace
+  an existing mapping), `mmap` returns no range already mapped, and
+  `brk` only moves the program break, which starts after the
+  executable's data segment. That keeps allocations off mapped
+  segments, but not off every address of the footprint, which may
+  include unmapped bytes (below the stack): the area is an explicit
+  premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
   revealed, and over the stack, which the semantics does not know

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Jumps
+import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.Frontend.TypedFacts
 
 /-!
@@ -68,7 +69,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
             (m₁.freeAll k.scopes).ExposeClosure [v] m₃
         · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
-          exact ⟨_, _, .retOut hne hto hcl⟩
+          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+          exact ⟨_, _, .retOut hne hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
         · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
       · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩

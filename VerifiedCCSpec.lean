@@ -9,6 +9,7 @@ import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.MInv
 import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.AbiDomain

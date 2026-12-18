@@ -672,6 +672,10 @@ code = "slice.attribute"
 unblocker = "attributes"
 
 [[rule]]
+code = "slice.placement-attribute"
+unblocker = "attributes"
+
+[[rule]]
 code = "slice.align"
 unblocker = "attributes"
 
