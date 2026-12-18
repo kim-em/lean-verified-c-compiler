@@ -8813,8 +8813,10 @@ units with them have their semantics through symbol resolution
 (*Linkage attributes and inline definitions*), whose result has none.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
-(`Slice.checkGlobal`). The link is a non-PIC executable, in which a
-definition in the executable binds every reference from the executable:
+(`Slice.checkGlobal`). The link is an executable, PIE or not, and its
+units may be compiled under any code model (`nonPic`, `pie`, or `pic`
+for `-fpic` and `-fPIC` objects); a definition in the executable binds
+every reference from the executable:
 no other component can interpose it. TODO (code-model slices): shared
 libraries, where a default-visibility definition can be interposed, so a
 call to it is not known to be internal.

@@ -1093,7 +1093,7 @@ set up, built and tested too:
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
 | Autoconf >= 2.70 | "checking whether we are cross compiling" compiles, links and runs a program that calls `fopen ("conftest.out", "w")`: lean-cc refuses it at compilation | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which neither compiles nor runs that probe | the strings slice |
-| Meson | `b_staticpic` compiles static libraries with `-fPIC`; the default `debug` build type passes `-g` | `-fPIC` arrives in milestone 6; the verified backend emits no debug information (milestone 11) | `-Db_staticpic=false -Ddebug=false` | milestones 6 and 11 |
+| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler
@@ -1163,7 +1163,7 @@ symbols. So a gcc object (even with `-fno-ident`), a copied object, a link
 to a gcc object, or an executable no recorded invocation made, fails. The
 negative configure-time probes (`mini_no_such_function`) must compile and
 be refused by the linker, not the compiler. Meson's default build, if it
-fails, must fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
+fails, must fail exactly on its `-g` refusals. Every source tree a build
 uses is a private copy made with `cp -RL` that must contain no symbolic
 link, and nothing is written through the cache: each real project's
 cached record is first copied to a private snapshot, which is verified

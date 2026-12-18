@@ -68,16 +68,15 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof pie p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p)`:
-  the profile it is given, and the code model of the PIE level it is
-  given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
-  pin fixes the application of `codeModelOf`, not its level-to-model
-  mapping, which `tests/lean/DriverTests.lean` checks); that
-  the driver gives the profile and the level its flags, its `-std=` or a
-  record select (`Codegen.profile`, `Options.withStd`, `Options.pieLevel`,
-  a record's dialect and level) is outside
-  this check), with the standard axioms only,
+  (`compileProgram path tag prof cm p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm } p)`:
+  the profile and the code model it is given reach the `Opts` of the
+  statements; that the driver gives the profile its flags, its `-std=`
+  or a record select (`Codegen.profile`, `Options.withStd`, a record's
+  dialect), and the code model of the PIE and PIC levels they select
+  (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
+  of a record's levels, a mapping `tests/lean/DriverTests.lean`
+  checks), is outside this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
