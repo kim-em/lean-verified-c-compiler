@@ -926,7 +926,15 @@ are written to be read.
   diverging loop are rejected; the invariant is taken after the call's
   operations, and the precondition assumed; another function's block at
   the address is not the symbol's; an `asm` block that breaks an
-  invariant before yielding is rejected), and
+  invariant before yielding is rejected),
+  `VerifiedCC/C/SemTestsCallSpecCb.lean` (a nested callback's return is
+  not the invocation's; undefined behaviour at entry and inside a
+  callback is rejected; fresh operations at a reused depth and a
+  callback looping in the units are not excused, an operation idling or
+  calling back for ever, and a callback waiting for ever deeper, are),
+  `VerifiedCC/C/SemTestsCallSpecObs.lean` (specifications of the entry's
+  trace, operations and memory, the memory after the return and the
+  invocation's trace), and
   `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
   real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.

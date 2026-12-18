@@ -6,6 +6,9 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsCallSpec
+import VerifiedCC.C.SemTestsCallSpecBase
+import VerifiedCC.C.SemTestsCallSpecCb
+import VerifiedCC.C.SemTestsCallSpecObs
 import VerifiedCC.C.SemTestsCallSpecInv
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
