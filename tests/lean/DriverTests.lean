@@ -3177,8 +3177,6 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
--- The writer refuses a unit document other than the unit's canonical
--- encoding (here another unit's).
 -- The source writer refuses a program its encoding cannot represent
 -- (#480: an enumeration whose compatible type is a bit-field's, C23's
 -- fixed underlying type, which `-c` no longer reaches since C23 is
@@ -3200,6 +3198,8 @@ def recLossyUnit : Option Driver.AstRecord.Source := do
   return { s with intake := { s.intake with elaborated := q } }
 #guard (match recLossyUnit.map Driver.AstRecord.encode with
   | some (.error e) => e.startsWith "the unit is not the program its encoding reads back as" | _ => false)
+-- The writer refuses a unit document other than the unit's canonical
+-- encoding (here another unit's).
 def recOtherDoc : Option Driver.AstRecord.Source := do
   let s ← recSource .pie 2
   let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption

@@ -45,7 +45,10 @@ of the manifest and the record alone, so it replays exactly
   beside hit no system entry leads to is not;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
-  not show (a `#line` name, a file found by no recorded search), is user;
+  not show (an unrecognised `#line` name, a file found by no recorded
+  search), is user (a `#line` naming a recorded system lookup path makes
+  its definitions that file's: docs/LVCC-COMPILE.md, *Frozen units*,
+  states the limitation);
 * a location's file is the lookup path, mapped through the record's
   `identity` observations: a file is system only if every lookup path of
   its canonical identity is, and no file with the primary file's

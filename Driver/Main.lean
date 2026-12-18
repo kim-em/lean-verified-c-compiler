@@ -427,33 +427,42 @@ given, which must be), the optimisation level and the section flags (as
 the driver takes them: provenance), and `-fvisibility=default`; nothing
 else. -/
 def frozenArgs (args : List String) : Except String FrozenArgs := do
-  let rec go (a : FrozenArgs) : List String → Except String FrozenArgs
+  -- The documents, the package and the record are given once each (a
+  -- repeat would leave an input named but unread, which the outputs
+  -- could then overwrite); `-o`, the PIE level and the other settings,
+  -- as on the source path, the last given.
+  let once := ["--ast=", "--pinned-record=", "--manifest=", "--package=", "-fvcc-ast-record="]
+  let rec go (a : FrozenArgs) (seen : List String) : List String → Except String FrozenArgs
     | [] => pure a
-    | "-o" :: f :: rest => go { a with output := f } rest
-    | x :: rest =>
+    | "-o" :: f :: rest => go { a with output := f } seen rest
+    | x :: rest => do
       let val (p : String) : Option String := (x.dropPrefix? p).map (·.toString)
-      if let some v := val "--ast=" then go { a with ast := v } rest
-      else if let some v := val "--pinned-record=" then go { a with record := v } rest
-      else if let some v := val "--manifest=" then go { a with manifest := v } rest
-      else if let some v := val "--package=" then go { a with package := v } rest
-      else if let some v := val "-fvcc-ast-record=" then go { a with astRecord := v } rest
-      else if x.startsWith "-o" && x.length > 2 then go { a with output := (x.drop 2).toString } rest
-      else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } rest
-      else if x == "-fpie" then go { a with pie := some 1 } rest
-      else if x == "-fPIE" then go { a with pie := some 2 } rest
-      else if x == "-fvisibility=default" then go a rest
+      if let some p := once.find? (x.startsWith ·) then
+        if seen.contains p then
+          throw s!"lean-cc: --compile-frozen: {p} is given more than once (each document, the package and the record are given once)"
+      let seen := (once.filter (x.startsWith ·)) ++ seen
+      if let some v := val "--ast=" then go { a with ast := v } seen rest
+      else if let some v := val "--pinned-record=" then go { a with record := v } seen rest
+      else if let some v := val "--manifest=" then go { a with manifest := v } seen rest
+      else if let some v := val "--package=" then go { a with package := v } seen rest
+      else if let some v := val "-fvcc-ast-record=" then go { a with astRecord := v } seen rest
+      else if x.startsWith "-o" && x.length > 2 then go { a with output := (x.drop 2).toString } seen rest
+      else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } seen rest
+      else if x == "-fpie" then go { a with pie := some 1 } seen rest
+      else if x == "-fPIE" then go { a with pie := some 2 } seen rest
+      else if x == "-fvisibility=default" then go a seen rest
       else if x == "-ffunction-sections" || x == "-fno-function-sections" then
-        go { a with functionSections := x == "-ffunction-sections" } rest
+        go { a with functionSections := x == "-ffunction-sections" } seen rest
       else if x == "-fdata-sections" || x == "-fno-data-sections" then
-        go { a with dataSections := x == "-fdata-sections" } rest
+        go { a with dataSections := x == "-fdata-sections" } seen rest
       else
         let lvl : Option OptLevel := match x with
           | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
           | "-Os" => some .Os | "-Og" => some .Og | _ => none
         match lvl with
-        | some l => go { a with optLevel := l } rest
+        | some l => go { a with optLevel := l } seen rest
         | none => throw s!"lean-cc: --compile-frozen: '{x}' is not an option of a frozen compile (docs/DRIVER.md, *Frozen units*)"
-  let a ← go {} args
+  let a ← go {} [] args
   for (v, n) in [(a.ast, "--ast="), (a.record, "--pinned-record="), (a.manifest, "--manifest="),
                  (a.package, "--package="), (a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
     if v.isEmpty then throw s!"lean-cc: --compile-frozen: {n} is required"

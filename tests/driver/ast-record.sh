@@ -236,6 +236,10 @@ refused_by "a c-source record claiming the frozen producer" "intake inputs are o
 refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "other"'
 # The intake inputs come before the AST (check 4, then 5).
 refused_by "an unknown intake kind before a missing AST" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "other"; del r["ast"]'
+refused_by "another producer version" "producer values (lean-cc version, executable SHA-256) are not this lean-cc's" fnv1a.rec fnv1a.o 'r["producer"]["version"] = "0.0.0-other"'
+# The other producer's members are refused (check 4).
+refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-1", "manifest": "0" * 64, "main": "src/m.c"}'
+refused_by "pinned-record inputs in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["intakeInputs"]["manifest"] = "{}"'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
 refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'

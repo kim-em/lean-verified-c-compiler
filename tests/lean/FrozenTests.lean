@@ -239,7 +239,8 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
     (events : Array Pinned.Event := #[]) : Except String Frozen.Output :=
   match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
   | .ok e =>
-    let m := { plainManifest with target }
+    -- The manifest of the same dialect the program was elaborated in.
+    let m := { plainManifest with target, dialect := (Dialect.parse? dialect).getD default }
     Frozen.compile { program := e.program, manifest := m, package := "p",
                      record := { manifest := m.digest, main := "src/m.c", events } } { pie }
   | .error _ => .error "not elaborated"

@@ -453,10 +453,18 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   ensure (d == { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path })
     "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
 
+/-- Are the members of the object `j` exactly `ks` (in any order)? -/
+def sameKeys (j : Json) (ks : List String) : Bool :=
+  match j with
+  | .obj fs => fs.size == ks.length && ks.all fun k => fs.any (·.1 == k)
+  | _ => false
+
 /-- The intake inputs of a C source's record `j`: its system files (check
 4's part, before the AST is read). -/
 def sourceInputs (j : Json) : Except String (List String) := do
   ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
+  ensure (sameKeys (← field j ["intakeInputs"]) ["kind", "systemFiles"] && (j.get? "frozen").isNone)
+    "the record has members of the other producer's (a frozen record's `frozen`, or intake inputs other than `kind` and `systemFiles`)"
   strings "system files" (← field j ["intakeInputs", "systemFiles"])
 
 /-- The intake inputs of a frozen unit's record `j`: its manifest and
@@ -465,6 +473,8 @@ manifest's digest, and the `frozen` member naming the note format, that
 digest and the primary file (check 4's part, before the AST is read). -/
 def frozenInputs (j : Json) : Except String (Pinned.Manifest × Pinned.Record) := do
   ensure ((← strField j ["intakeInputs", "kind"]) == pinnedRecordKind) "the record's intake inputs are of an unknown kind"
+  ensure (sameKeys (← field j ["intakeInputs"]) ["kind", "manifest", "record"] && (j.get? "source").isNone)
+    "the record has members of the other producer's (a C source record's `source`, or intake inputs other than `kind`, `manifest` and `record`)"
   let mtext ← strField j ["intakeInputs", "manifest"]
   let m ← (Pinned.Manifest.parse mtext).mapError (s!"the record's manifest is not one: {·}")
   ensure (FrozenIntake.manifestText m == mtext) "the record's manifest is not in its canonical form"

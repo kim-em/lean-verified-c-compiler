@@ -199,20 +199,19 @@ cp fa.record.json st.record.json; ln -f st.record.json st.record.link
 # hard link is the output: no path names the input, but its device and
 # inode do, so it is refused.
 cp fa.ast.json ul.ast.json; ln -f ul.ast.json ul.o
-exec 3< ul.ast.json; rm -f ul.ast.json
-"$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-  -o ul.o -fvcc-ast-record=ul.rec -fPIE > r10.log 2>&1; ul=$?
-exec 3<&-
+# (The descriptor is opened for a subshell, which unlinks the file and
+# runs the compile, and closes with it.)
+(rm -f ul.ast.json; exec "$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o ul.o -fvcc-ast-record=ul.rec -fPIE) 3< ul.ast.json > r10.log 2>&1; ul=$?
 [ "$ul" -ne 0 ] && has "names one of the inputs" < r10.log && cmp -s ul.o fa.ast.json \
   && pass "refuse: an output that is a hard link of an input given by the descriptor of an unlinked file, which is kept" \
   || fail "refuse: unlinked descriptor input: $(tail -1 r10.log)"
 # ... also when another file has the name the descriptor's link shows
 # (`x (deleted)`), which a real path of the descriptor would name.
 cp fa.ast.json ud.ast.json; ln -f ud.ast.json ud.o
-exec 3< ud.ast.json; rm -f ud.ast.json; cp fa.record.json "ud.ast.json (deleted)"
-"$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-  -o ud.o -fvcc-ast-record=ud.rec -fPIE > r13.log 2>&1; ud=$?
-exec 3<&-
+(rm -f ud.ast.json; cp fa.record.json "ud.ast.json (deleted)"
+ exec "$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o ud.o -fvcc-ast-record=ud.rec -fPIE) 3< ud.ast.json > r13.log 2>&1; ud=$?
 [ "$ud" -ne 0 ] && has "names one of the inputs" < r13.log && cmp -s ud.o fa.ast.json \
   && pass "refuse: the unlinked descriptor input, with another file named as its link shows it" \
   || fail "refuse: unlinked descriptor input, '(deleted)' file: $(tail -1 r13.log)"
@@ -229,15 +228,13 @@ PATH="$PWD/fk-stat:$PATH" "$cc" --compile-frozen --ast=sf.ast.json --pinned-reco
 # from that open file.
 for how in fd stdin; do
   cp fa.ast.json u2.ast.json; ln -f u2.ast.json u2.o
-  exec 3< u2.ast.json; rm -f u2.ast.json
   if [ $how = fd ]; then
-    "$cc" --compile-frozen --ast=/dev/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-      -o u2.o -fvcc-ast-record=u2.rec -fPIE > r12.log 2>&1; u2=$?
+    (rm -f u2.ast.json; exec "$cc" --compile-frozen --ast=/dev/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+      -o u2.o -fvcc-ast-record=u2.rec -fPIE) 3< u2.ast.json > r12.log 2>&1; u2=$?
   else
-    "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-      -o u2.o -fvcc-ast-record=u2.rec -fPIE 0<&3 > r12.log 2>&1; u2=$?
+    (rm -f u2.ast.json; exec "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+      -o u2.o -fvcc-ast-record=u2.rec -fPIE) < u2.ast.json > r12.log 2>&1; u2=$?
   fi
-  exec 3<&-
   [ "$u2" -ne 0 ] && has "names one of the inputs" < r12.log && cmp -s u2.o fa.ast.json \
     && pass "refuse: an unlinked input given as $how, aliasing the output, which is kept" \
     || fail "refuse: unlinked input as $how: $(tail -1 r12.log)"
@@ -246,10 +243,8 @@ done
 # (this process's PID there is not getPID's), where unshare can make one.
 if timeout 10 unshare -Urpf true 2>/dev/null; then
   cp fa.ast.json ns.ast.json; ln -f ns.ast.json ns.o
-  exec 3< ns.ast.json; rm -f ns.ast.json
-  unshare -Urpf "$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-    -o ns.o -fvcc-ast-record=ns.rec -fPIE > r11.log 2>&1; ns=$?
-  exec 3<&-
+  (rm -f ns.ast.json; exec unshare -Urpf "$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -o ns.o -fvcc-ast-record=ns.rec -fPIE) 3< ns.ast.json > r11.log 2>&1; ns=$?
   [ "$ns" -ne 0 ] && has "names one of the inputs" < r11.log && cmp -s ns.o fa.ast.json \
     && pass "refuse: the unlinked descriptor input, in a PID namespace whose /proc is another's" \
     || fail "refuse: unlinked descriptor input in a PID namespace: $(tail -1 r11.log)"
@@ -293,6 +288,24 @@ for o in "-o - -fvcc-ast-record=q.rec" "-o q.o -fvcc-ast-record=-"; do
     || { has "must be files" < rq.log && [ ! -e q.o ] && [ ! -e q.rec ] && [ ! -e ./- ] && pass "refuse: an output named '-' ($o)" \
          || fail "refuse: '$o': $(tail -1 rq.log)"; }
 done
+# A document, the package or the record given twice is refused before
+# anything is read or written (a repeat leaves an input named but unread,
+# which -o could otherwise overwrite).
+cp fa.ast.json twice.ast.json
+for rep in "--ast=fa.ast.json -o twice.ast.json" "--pinned-record=fa.record.json -o q.o" "--manifest=a/m.json -o q.o" "--package=other -o q.o" "-fvcc-ast-record=q2.rec -o q.o"; do
+  rm -f q.o q.rec q2.rec
+  "$cc" --compile-frozen --ast=twice.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -fvcc-ast-record=q.rec -fPIE $rep > rq.log 2>&1 && fail "refuse: a repeated operand ($rep) accepted" \
+    || { has "is given more than once" < rq.log && cmp -s twice.ast.json fa.ast.json && [ ! -e q.o ] && [ ! -e q.rec ] \
+         && pass "refuse: a repeated operand (${rep%% *}), nothing written" || fail "refuse: repeated ${rep%% *}: $(tail -1 rq.log)"; }
+done
+# A record destination that is not a record is refused before the object
+# is written: a seeded object is left as it was.
+cp s0.o dp.o; echo 'not a record' > dp.rec
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o dp.o -fvcc-ast-record=dp.rec -fPIE > rq.log 2>&1 && fail "refuse: a non-record destination accepted" \
+  || { cmp -s dp.o s0.o && grep -qx 'not a record' dp.rec && pass "refuse: a record destination that is not a record, the seeded object kept" \
+       || fail "refuse: destination preflight: $(tail -1 rq.log)"; }
 # Two names of one absent output: refused before either is written.
 rm -f new.o
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -344,7 +357,8 @@ mkfake fk-mach "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ]
 mkfake fk-type "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\002' | dd of=\"\$o\" bs=1 seek=16 conv=notrunc 2>/dev/null" gcc
 mkfake fk-syncfail "exit 1" sync
 mkfake fk-syncflip "for f; do :; done; printf 'X' | dd of=\"\$f\" bs=1 seek=100 conv=notrunc 2>/dev/null; exit 0" sync
-for c in "fk-note does not carry exactly" "fk-mach ELF64 x86-64 relocatable" "fk-type ELF64 x86-64 relocatable"; do
+mkfake fk-exit "\"$realgcc\" \"\$@\"; exit 1" gcc
+for c in "fk-exit host assembler failed" "fk-note does not carry exactly" "fk-mach ELF64 x86-64 relocatable" "fk-type ELF64 x86-64 relocatable"; do
   set -- $c; d=$1; shift
   cp s0.o fk.o; cp s0.o.vcc.json fk.o.vcc.json
   PATH="$PWD/$d:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -408,6 +422,10 @@ gate 'r["config"]["unitTag"]["namespace"]="@"+r["frozen"]["manifest"]' g7.json "
 gate 'r["config"]["unitTag"]["namespace"]="pkg@"+"0"*64' g8.json "not a package name with its manifest's digest" "a namespace with another digest"
 gate 'r["config"]["unitTag"]["root"]="lib"' g9.json "names another root or path" "another unit tag root"
 gate 'r["config"]["unitTag"]["path"]="x.c"' g10.json "names another root or path" "another unit tag path"
+# The producer's version alone; and the other producer's members.
+gate 'r["producer"]["version"]="0.0.0-other"' g20.json "producer values (lean-cc version, an executable SHA-256)" "a frozen record of another lean-cc version"
+gate 'r["source"]={"noteFormat":"vcc-unit-1","path":"/etc/passwd"}' g21.json "members of the other producer's" "a source member in a frozen record"
+gate 'r["intakeInputs"]["systemFiles"]=[]' g22.json "members of the other producer's" "system-files inputs in a frozen record"
 # NUL bytes in the tag's inputs are refused by check 6's own diagnostic.
 gate 'r["config"]["unitTag"]["namespace"]="pkg\x00@"+r["frozen"]["manifest"]' g11.json "not a package name with its manifest's digest" "a namespace whose package name has a NUL byte"
 gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":\"src/m.c\"","\"main\":\"src/m\\u0000.c\""); r["frozen"]["main"]="src/m\x00.c"' g12.json "NUL byte" "a primary file name with a NUL byte"
