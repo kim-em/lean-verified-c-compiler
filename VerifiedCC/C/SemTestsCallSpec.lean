@@ -18,7 +18,8 @@ names the test that kills each mutation (`scripts/mutation-check.sh`);
 some tests here kill none (`admits_no_target` shows where `CallAdmits`
 holds either way).
 
-* the invocation's extent: `invDepth_cases`;
+* the invocation's extent: `invDepth_cases`; the depth and turns of a
+  state: `depth_cases`;
 * a wrong implementation is rejected: `h_not_eight` (`h` returns 7, not 8:
   `CallInTotal.ret`);
 * a correct one is proved: `h_seven`, `CImplements` for `h` returning 7,
@@ -96,6 +97,20 @@ def retSpec (n : AbiVal) : CallSpec where
 
 /-- The entry of `h`'s activation. -/
 def hAct : Act := Act.start 0 hF hBody
+
+/-! ### The depth and turns of a state -/
+
+/-- A state's depth is its stack's length, whether it computes or waits,
+and a state with pending events has the depth of the state after them;
+a waiting state is a turn of the environment's and a computing one is
+not. -/
+theorem depth_cases (stk : List Frame) (m : Mem) :
+    (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
+      (State.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
+      (State.ret (.int 7) (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
+      (State.wait stk m).depth = stk.length ∧ (State.emit [hCall] (.wait stk m)).depth = stk.length ∧
+      (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait :=
+  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id⟩
 
 /-! ### One-function fixtures -/
 
@@ -290,7 +305,7 @@ theorem stepWaitCallIn {E log stk m fa args ops s'} (h : Step LH E log (.wait st
     cases hd
     exact absurd ⟨_, _, _, .nil⟩ hb
 
-/-! ### Assembly -/
+/-! ### Totality and invariant preservation for `h` -/
 
 abbrev S := openLTS LH EnvSpec.any
 
@@ -734,8 +749,11 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 
 `void cb(enum u x)` (`SemTestsEnumAbi.cbDecl`): a definition with a
 parameter of enumerated type is outside the ABI relation's domain
-(`DefCovered`), so a call in to it is `callInUncovered`, the
-environment's violation, and `CallAdmits` checks no binding for it. -/
+(`DefCovered`), so a call in to it is `callInUncovered`: the
+environment's violation where its operations have an outcome or a
+violation of their own (as with no operations), and no step where one
+has neither (a read that disagrees with memory). `CallAdmits` checks no
+binding for it. -/
 
 open SemTestsEnumAbi in
 /-- `cb`, alone in a unit with `enum u`. -/
@@ -883,8 +901,10 @@ theorem pUMem_target {fa u d body} (ht : CallInTarget LP pUMem fa u d body) : fa
     · subst h1; simp [pUMem] at hb; rw [← hb] at hs; cases hs
     · simp [pUMem, h0, h1] at hb
 
-/-- A specification only a call in to `p` at `pUMem` with the argument 7
-and no operations is subject to, and that no outcome of it meets. -/
+/-- A specification whose precondition admits only calls with the
+argument 7 and no operations (in any memory), and that no outcome of
+them meets. `p_admits_used` restricts the memory to `pUMem` by its
+invariant, not by this. -/
 def pUSpec : CallSpec where
   pre e := e.ops = [] ∧ e.args = [.mk 32 7]
   post _ _ _ _ := False
@@ -1195,9 +1215,9 @@ an empty basic `asm`, a return, or a turn of a pending operation
 `yields_admissible`.) -/
 theorem yields_cases :
     Yields (.extCall "g" []) ∧ Yields (.asm memInfo []) ∧ Yields (.asm nopInfo []) ∧ ¬ Yields (.asm xInfo []) ∧
-      ¬ Yields (.retOut none) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
+      (∀ r, ¬ Yields (.retOut r)) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
   ⟨trivial, (by decide +kernel : asmMemory memInfo = true), (by decide : asmMemory nopInfo = true),
-    by simp only [Yields]; decide, id, fun _ => id, fun _ => id⟩
+    by simp only [Yields]; decide, fun _ => id, fun _ => id, fun _ => id⟩
 
 def yBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .asm nopInfo #[] #[] }
 
@@ -1234,8 +1254,9 @@ theorem expose_y : Mem.ExposeClosure [] yMem yShared := by
 
 /-- An environment whose contract for `y`'s block refuses every event
 `AsmContract.allowed` checks: the block's end (`asmRet`), so `y` never
-returns, and every callback (a trap, `AsmContract.trap`, stays
-permitted). -/
+returns, its operations (`asmStep`), every callback (`callIn`) and the
+end of the process (`exit`, `abort`). A trap (`AsmContract.trap`, a
+field of its own) stays permitted. -/
 def Eno : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
 
 /-- The steps of a call of `y` at 64 to its `asm` block, which shares
@@ -1270,5 +1291,15 @@ theorem y_breaks_priv : ¬ KeepsInv LY Eno PrivOne [] yMem [] 64 [] [] := by
   simp [yShared, Mem.update] at hb
   rw [← hb] at hs
   cases hs
+
+/-! ### Startup -/
+
+/-- **`StartupEstablishes` assumes the startup checks** (`StartupOK`):
+`int x; int *p = &x + 2;` (`SemTestsR1.LP`) fails the address check in
+every startup memory (`static_addr_out_of_bounds_ub`), so its startup
+establishes any invariant, `False` included; were the checks not
+assumed, this would say that it has no startup memory. -/
+theorem startup_needs_ok : StartupEstablishes SemTestsR1.LP (fun _ => False) :=
+  fun m hm hok => SemTestsR1.static_addr_out_of_bounds_ub m hm hok.1
 
 end VerifiedCC.C.SemTestsCallSpec

@@ -10051,8 +10051,9 @@ are about the open semantics `openLTS` in an environment `E`.
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
 what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
-`KeepsInv.ret`), an `asm` block that breaks it before yielding
-(`y_breaks_priv`, by `KeepsInv.yield`), a trap and a process end the
+`KeepsInv.ret`), a call whose `asm` block, which runs, breaks it before
+yielding (`y_breaks_priv`, a negated `KeepsInv` at that entry, by
+`KeepsInv.yield`), a trap and a process end the
 specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
@@ -10060,7 +10061,8 @@ the precondition; `hg_not_h_at_64` puts
 another function's block at the address `SymAddr` is asked about;
 `p_admits` admits a call to `void p(int n)` that binds `n`, and
 `p_admits_used` needs the admission condition, at a memory where `n`'s
-object has no placement, so the call is undefined at entry.
+object has no placement, so the call is undefined at entry;
+`startup_needs_ok` assumes the startup checks (`StartupOK`).
 `SemTestsCallSpecCb.lean` has callbacks and environment turns, and
 imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
 `pq_nested` takes only the invocation's own return for `post` (`int p()
