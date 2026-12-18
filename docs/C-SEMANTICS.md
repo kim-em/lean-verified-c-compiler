@@ -785,7 +785,7 @@ Both pointers must reach `n` bytes of a live object (`Mem.Resolve`, at
 alignment 1; `memcpy_oob_ub`, `memcpy_src_oob_ub`). The destination must
 be writable (6.7.3p6), and the ranges must not overlap (7.24.2.1p2;
 `memcpy_overlap_ub`; `memcpy_adjacent_ok`, the destination just above
-the source and just below it). A copy picks the block of an
+the source and just below it). A nonempty copy picks the block of an
 ambiguous pointer, as an access does (`Mem.commit`). **A copy of 0
 bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
 valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
@@ -809,7 +809,7 @@ after the destination's check keeps both interpretations when one or
 both of its candidates are read-only (`memcpy_zero_src_keeps_amb`,
 `memcpy_zero_src_two_ro`; IR `lc_copyZero_src_keeps`,
 `lc_copyZero_src_readonly`).
-Valid under only one, the use tells the candidates apart (TS 6010 user
+When exactly one candidate is valid as the destination, the use tells the candidates apart (TS 6010 user
 disambiguation), and that pick is recorded, as an access records the
 block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
 writable object whose next object is read-only commits to the lower one

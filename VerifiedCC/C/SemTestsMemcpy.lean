@@ -754,8 +754,8 @@ theorem memcpy_zero_fn_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 3 0)
       | blk hb _ ho => simp [mcFn] at hb; subst hb; simp [Block.isObject] at ho
 
 /-- **An unlinked identifier at the same address is not picked**: in
-`mcHi`, with identifiers 0 and 1 unlinked (two separate casts of the
-same address), the copy through `.amb 1 2 1` records the upper choice
+`mcHi`, with identifiers 0 and 1 unlinked (supplied directly, standing
+for two separate casts at a common boundary), the copy through `.amb 1 2 1` records the upper choice
 for 1 only: `.amb 1 2 0` stays ambiguous, and `p - 1` through it is
 still defined into block 1 (C17 6.5.6p8; TS 6010 user disambiguation),
 in every step. The control of `memcpy_zero_linked_alias`. -/
@@ -887,7 +887,7 @@ def chainMem (next : Nat := 2) : Mem :=
       { blk with addr := some (0x1000 + 16 * (2 - b)), exposed := true }
     ambNext := next }
 
-/-- The layout of `chainMem` is reachable: the cast of 0x1010, the first,
+/-- The two casts of the `chainMem` fixture: the cast of 0x1010, the first,
 gives `.amb 2 1 0` (just past block 2, the start of block 1), and the cast
 of 0x1020, the second, gives `.amb 1 0 1` (`Mem.IntToPtr.two`). -/
 theorem chain_casts :
@@ -1130,8 +1130,8 @@ between the end of the read-only block 1 and the start of the writable
 volatile block 2 is a valid destination only as `&b2[0]`; every step
 records that choice and accesses no byte, and the redex is not undefined
 (C17 7.24.1p2, 6.7.3p6): not as a volatile copy (`RedUB.volCopy` needs a
-positive count), nor in any refinement of the placement, of which the
-fully placed `mcVolHi` has none. -/
+positive count), nor in any refinement of the placement: the fully
+placed `mcVolHi` has no refinement that changes it. -/
 theorem memcpy_volatile_zero_amb :
     (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcVolHi r m') ∧
       (∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcVolHi r m' → m' = mcVolHi.commit (.amb 1 2 0) true) ∧

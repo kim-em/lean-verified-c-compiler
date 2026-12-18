@@ -1326,8 +1326,9 @@ format has no rule). -/
   one has had this use tell them apart, and the pick is recorded
   (`Mem.ZeroPick`, `Mem.commit`, TS 6010 user disambiguation): the
   destination's first, then the source's, normalised in the memory after
-  it, so a pick through the destination reaches a source linked to it or
-  equal to it. -/
+  it, so a pick through the destination reaches a source with the same
+  ambiguity identifier or one in the same representative class (not an
+  unlinked one that merely compares equal). -/
   | memcpyZero {args nm fe ty d s n fd fs fn m bd bs m₁ m₂} :
       NoConflict [fd, fs, fn] → n.toNat = 0 →
       Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →
