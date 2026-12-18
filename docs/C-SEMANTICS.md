@@ -11237,7 +11237,8 @@ its arguments, and rejects some standard ones given arguments, such as
   it ignores `section`), and, conservatively, `visibility`, which GCC
   11.5 and 14 ignore there with a warning;
 * conservatively, any `__has_attribute`, `__has_cpp_attribute` or
-  `__has_c_attribute` query on one of these attributes that the built-in
+  `__has_c_attribute` query on one of these attributes, unscoped or
+  under `gnu::` or `__gnu__::` (not another namespace), that the built-in
   preprocessor evaluates, a set in which
   the built-in preprocessor answers some queries differently from GCC
   (by GCC's version and dialect: it answers `__has_attribute(noinit)`
@@ -11264,8 +11265,11 @@ checked), and `common` and `nocommon` set whether the object is a
 common symbol (`GlobalVar.common`), the intake refusing a resulting
 common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
 gives none). A position
-where the frontend drops `section` and GCC rejects it (a `typedef`) is
-outside this refusal. The refusals are reported with the intake's
+outside the pointer part where the frontend drops `section` and GCC
+rejects it (a `typedef`'s declarator, `typedef int *P
+__attribute__((section(".bank")));`) is outside this refusal; after a
+`*`, `typedef int * __attribute__((section(".bank"))) P;` is refused by
+the rule above. The refusals are reported with the intake's
 reasons, so a unit that an earlier check refuses (preprocessing,
 parsing or elaboration errors of the frontend, possibly several, or an
 earlier check of the driver) reports only those, with no placement

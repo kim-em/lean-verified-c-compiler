@@ -2431,12 +2431,13 @@ else [ "$(pa_codes)" = "[slice.member-align] [slice.member-align] [slice.placeme
   && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
   && pass "intake: retain and a query (in that order) are refused alongside two member alignment specifiers" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
 # Strict C17 under -w: the reserved spelling __persistent__ is still
-# refused, with no frontend warning shown. A backslash-newline splice in
-# the group does not hide it (its position can be the logical line's
-# start: the pinned frontend's provenance has no line per token, #458).
+# refused, with no frontend warning shown.
 if "$cc" -std=c17 -w -fsyntax-only "$root/tests/intake/reject/placement-persistent.c" 2>"$out/s1.err"; then fail "intake: placement-persistent.c under -std=c17 -w must be refused"
 else [ "$(pa_n slice.placement-attribute "the attribute 'persistent'")" -ge 1 ] && ! grep -qF "[attr.ignored]" "$out/s1.err" \
   && pass "intake: persistent is refused under -std=c17 -w" || fail "intake: placement-persistent.c under -std=c17 -w: $(head -3 "$out/s1.err")"; fi
+# A backslash-newline splice in the group does not hide retain (its
+# position can be the logical line's start: the pinned frontend's
+# provenance has no line per token, #458).
 printf 'int x __attribute__((\\\nretain));\nint main(void) { return x; }\n' > "$out/pa-splice.c"
 if "$cc" -fsyntax-only "$out/pa-splice.c" 2>"$out/s1.err"; then fail "intake: retain after a line splice (pa-splice.c) must be refused"
 else [ "$(pa_n slice.placement-attribute "$out/pa-splice.c:")" = 1 ] \
@@ -2568,8 +2569,8 @@ printf '#if __has_attribute(section)\nint * __attribute__((section(".bank"))) x;
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qa.c" 2>"$out/s1.err"; then fail "intake: pa-qa.c must be refused"
 elif pa_at "$out/pa-qa.c:2:22" slice.placement-attribute && [ "$(pa_n slice.placement-attribute "")" = 1 ] && ! grep -qF "the preprocessor query" "$out/s1.err"; then pass "intake: an allowed query selecting section after '*': the attribute alone is refused"
 else fail "intake: pa-qa.c: $(head -3 "$out/s1.err")"; fi
-printf '#if 0\n#if __has_attribute(noinit)\n#endif\nint __attribute__((noinit)) z;\n#elif 1\n#elif __has_attribute(retain)\n#endif\n#define UNUSED __attribute__((retain)) __has_attribute(noinit)\n#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
-if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, queries under another namespace or on aligned, and dormant queries and attributes (#if 0, a bypassed #elif, an unused macro) are accepted"
+printf '#if 0\n#if __has_attribute(noinit)\n#endif\nint __attribute__((noinit)) z;\n#elif 1\n#elif __has_attribute(retain)\n#endif\n#define UNUSED __attribute__((retain)) __has_attribute(noinit)\n#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned) || __has_attribute(xxretain__) || __has_attribute(__noinitxx)\n#endif\nint one_sided __attribute__((xxretain__, __noinitxx));\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, queries under another namespace or on aligned, dormant queries and attributes (#if 0, a bypassed #elif, an unused macro), and one-sided underscores (xxretain__, __noinitxx) are accepted"
 else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
