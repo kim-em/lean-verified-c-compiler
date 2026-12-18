@@ -183,7 +183,11 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   -- system entry: every inclusion of one comes through a system entry, or
   -- from an includer beside it that is itself one (the record names each
   -- hit, not its includer), and some inclusion of it does start at a
-  -- system entry.
+  -- system entry. This takes the record's lookup history as complete,
+  -- as a pinned run records it (each file's first inclusion a recorded
+  -- lookup): a file with no recorded way in is neither seeded nor
+  -- reached, and is not taken as a possible user includer
+  -- (docs/LVCC-COMPILE.md, *The classification*).
   let systemOf (allowed : Std.HashSet String) : Std.HashSet String := Id.run do
     let mut user : Std.HashSet String := Std.HashSet.ofArray <| paths.filter fun p =>
       let ps := rs.getD p #[]

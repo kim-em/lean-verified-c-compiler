@@ -465,7 +465,13 @@ files only. An included file is a system file when:
   through a system entry (that file included). So quoted siblings of a
   system header that include one another, and a header that includes
   itself inside its include guard, are system files, and a beside hit no
-  system entry leads to is not;
+  system entry leads to is not. The rule takes the record's lookup
+  history as complete, as a pinned run records it: every included file's
+  first inclusion is a recorded lookup, so a file with no recorded way in
+  (a self-hit alone) does not occur. In a record missing lookups, such a
+  file is neither seeded as a possible user file nor reached, and so is
+  not taken as a possible includer of the files beside it, which can
+  then be system;
 - and no included file with its canonical identity (the record's
   `identity` observations) is a user file, the primary file
   included; and, where the record lacks the canonical identity of the
@@ -665,15 +671,18 @@ printer and the host assembler, and `--check-image` compares the checked units' 
 and data in the linked ELF file with the model where it applies (not
 foreign code).
 
-The consumer's proof, the `lean-cc` that wrote the record and the
-`lean-cc` that checks it must use the same effective compiler and
-specification definitions (`VerifiedCCSpec`, and the compiler the
-replay runs, `compileObj` and what it calls, which lie outside it) and
-the same resolved dependencies. Use one unmodified
-`lean-verified-c-compiler` revision for all three: a replay by a locally
-modified checker whose version, toolchain and pin strings still match
-can pass, and is then evidence about that checker's compiler, not the
-proof's. Checking the record
+The consumer's proof and the `lean-cc` that checks the record must use
+the same effective compiler and specification definitions
+(`VerifiedCCSpec`, and the compiler the replay runs, `compileObj` and
+what it calls, which lie outside it) and the same resolved
+dependencies: the replay is evidence about the checker's compiler, so a
+locally modified checker whose version, toolchain and pin strings still
+match can pass and then says nothing about the proof's. The writer's
+compiler is not a premise of the replay (a writer with an unrelated
+backend change can emit the same assembly and object), though the
+consumer's identity comparison and the host assembler premise still
+apply. The supported setup is one unmodified `lean-verified-c-compiler`
+revision for all three. Checking the record
 does not establish this: for `c-source` the executable digest compares
 the checking binary with the record, not the consumer's definitions with
 the producer's; for `frozen-ast` the digest is provenance, and the

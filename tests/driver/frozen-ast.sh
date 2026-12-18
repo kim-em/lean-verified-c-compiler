@@ -124,6 +124,42 @@ tc=$(member c.o.vcc.json config.unitTag.tag 2>/dev/null); td=$(member d.o.vcc.js
 [ -n "$tc" ] && [ -n "$td" ] && [ "$ta" != "$tc" ] && [ "$ta" != "$td" ] && [ "$ta" = "$tb" ] \
   && pass "tag: distinct for another manifest digest or package name, equal for equal ones" \
   || fail "tag: a=$ta b=$tb c=$tc d=$td ($(tail -2 c4.log))"
+# Equal for another C unit of the same logical inputs: a changed
+# initializer changes the AST and the object, not the tag.
+cp -r a v; sed -i 's/int counter = 5;/int counter = 6;/' v/src/m.c
+if grep -q 'counter = 6' v/src/m.c && fixture v fv && frozen v fv pkg v.o -fPIE > c4b.log 2>&1 \
+   && ! cmp -s fa.ast.json fv.ast.json && ! cmp -s a.o v.o && [ "$(member v.o.vcc.json config.unitTag.tag)" = "$ta" ]; then
+  pass "tag: equal for another unit (another initializer) of the same package, manifest, root and path"
+else fail "tag: another unit: $(member v.o.vcc.json config.unitTag.tag 2>/dev/null) vs $ta ($(cat fv.fx.log c4b.log 2>/dev/null | tail -2))"; fi
+# A nested primary file with the top-level fixture's basename, and a
+# source root other than src: each recorded, its tag derived from them,
+# and the pair replays.
+mkpkg n; mkdir -p n/src/nested; mv n/src/m.c n/src/nested/m.c
+if "$fx" n/m.json nested/m.c fn > fn.fx.log 2>&1 && frozen n fn pkg n.o -fPIE > c4c.log 2>&1 \
+   && [ "$(member n.o.vcc.json config.unitTag.root)" = src ] && [ "$(member n.o.vcc.json config.unitTag.path)" = nested/m.c ] \
+   && [ "$(member n.o.vcc.json config.unitTag.tag)" != "$ta" ] && "$cc" --check-ast-record=n.o.vcc.json n.o > k2b.log 2>&1; then
+  pass "tag: a nested primary file (src/nested/m.c) is recorded by its path, tagged apart from src/m.c, and replays"
+else fail "tag: nested: $(member n.o.vcc.json config.unitTag.path 2>/dev/null) ($(cat fn.fx.log c4c.log k2b.log 2>/dev/null | tail -2))"; fi
+mkpkg alt; mv alt/src alt/lib; sed -i -e 's/"name":"src","package":"src"/"name":"lib","package":"lib"/' -e 's/"source":"src"/"source":"lib"/' alt/m.json
+if grep -q '"source":"lib"' alt/m.json && fixture alt falt && frozen alt falt pkg alt.o -fPIE > c4d.log 2>&1 \
+   && [ "$(member alt.o.vcc.json config.unitTag.root)" = lib ] && [ "$(member alt.o.vcc.json config.unitTag.path)" = m.c ] \
+   && [ "$(member alt.o.vcc.json config.unitTag.tag)" != "$ta" ] && "$cc" --check-ast-record=alt.o.vcc.json alt.o > k2c.log 2>&1; then
+  pass "tag: a source root other than src (lib) is recorded, tagged apart, and replays"
+else fail "tag: root lib: $(member alt.o.vcc.json config.unitTag.root 2>/dev/null) ($(cat falt.fx.log c4d.log k2c.log 2>/dev/null | tail -2))"; fi
+# The fixture tool refuses an elaboration with pinned-environment errors
+# (an absolute name in an optional __has_include query, GNU17), writing
+# neither document.
+mkpkg pe; sed -i 's/"dialect":"c17"/"dialect":"gnu17"/' pe/m.json
+cat > pe/src/m.c <<'C'
+#if __has_include("/etc/hostname")
+#endif
+int f(int x) { return x; }
+C
+rm -f fpe.ast.json fpe.record.json
+"$fx" pe/m.json m.c fpe > fpe.fx.log 2>&1 && fail "fixture: an elaboration with a pinned path error accepted" \
+  || { has "absolute name" < fpe.fx.log && [ ! -e fpe.ast.json ] && [ ! -e fpe.record.json ] \
+       && pass "fixture: an elaboration with a pinned path error is refused, no document written" \
+       || fail "fixture: path error: $(tail -2 fpe.fx.log)"; }
 
 # Where the classification cannot tell, the definition is kept: a system
 # header also reached by a user path (beside the primary file) has

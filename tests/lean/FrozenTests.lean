@@ -319,6 +319,35 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
       o.astSha256 == Sha256.hashString o.astDocument &&
       some o.astDocument == (Ast.JsonCodec.encodeChecked o.input.program).toOption
   | .error _ => false
+-- The theorem inputs it returns are the compile's, as a pair: the tag of
+-- `opts` is the compiled object's and the note's, and `unitDocument`
+-- encodes `unit` (a unit with a global too).
+#guard match compileSrc "c17" "int g = 3;
+int f(int x) { return x + g; }
+" with
+  | .ok o => o.opts.unitTag == o.obj.tag && o.opts.unitTag == o.note.tag &&
+      (Ast.JsonCodec.encodeChecked o.unit).toOption == some o.unitDocument &&
+      o.unit.globals.any (·.name == "g")
+  | .error _ => false
+-- With no system header, the intake still prunes: the string literal of
+-- an unevaluated `sizeof` operand (C17 6.5.3.4p2), in the program, is
+-- not in the unit, which compiles.
+#guard match compileSrc "c17" "int f(void) { return sizeof \"abc\"; }\n" with
+  | .ok o => o.input.program.strings.size > 0 && o.unit.strings.size == 0
+  | .error _ => false
+-- An in-memory manifest that fails the frontend's validation (its
+-- frontend root not a system root) is refused, though its canonical text
+-- reads back as a valid manifest's (the text omits the frontend root's
+-- `system`).
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with roots := #[{ name := "frontend", kind := .frontend }, plainManifest.roots[1]!] }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2 } with
+    | .error e => (e.splitOn "the manifest: the root 'frontend' is a system root on the search list").length == 2
+    | .ok _ => false
+  | .error _ => false
 #guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
 #guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
   | .error e => (e.splitOn "(frozen): the program is not the program its encoding reads back as").length == 2

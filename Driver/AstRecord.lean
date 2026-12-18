@@ -562,10 +562,12 @@ record's `executableSha256` is provenance, checked only to be a digest's
 spelling, and `exe` is not read), and, given `ast` (the text of an AST in
 the frontend's encoding), against that AST too: the members both
 producers' records share here, then the producer's replay
-(`checkSource`, `checkFrozen`). The digest of the unit is the result. -/
-def checkWith (rec : String) (obj : ByteArray) (exe version : String)
+(`checkSource`, `checkFrozen`). The digest of the unit is the result.
+`checkWith` takes the record's text; `checkParsed` the record `j` and its
+producer's input `input` that `producerOf` gave (so that `main` parses
+the record once). -/
+def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : String)
     (ast : Option String) : Except String String := do
-  let (j, input) ← producerOf rec
   -- A frozen record's executable digest is provenance (IMAGE-CHECK.md
   -- section 5): a checker built independently from the same sources and
   -- pins replays it. A C source record's must be this lean-cc's.
@@ -607,11 +609,13 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let p ← (Ast.JsonCodec.decodeString adoc).mapError fun e => s!"the record's AST document does not decode: {e.msg}"
   ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
   -- The frontend's checker of the elaborated program, as the driver runs
-  -- it before the pruning (`frontendSliceFull`).
-  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
-    throw s!"the record's AST is not well typed ({e.msg})"
+  -- it before the pruning (`frontendSliceFull`); for a frozen record, the
+  -- frozen intake runs it (after its target check, `FrozenIntake.intake`).
   match inputs with
-  | .inl sys => checkSource j sys p q doc notes
+  | .inl sys =>
+    if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+      throw s!"the record's AST is not well typed ({e.msg})"
+    checkSource j sys p q doc notes
   | .inr (m, r) => checkFrozen j m r p q doc notes
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
@@ -630,6 +634,12 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     let pe ← (Ast.JsonCodec.encodeChecked p).mapError (s!"the AST given cannot be encoded: {·}")
     ensure (pe == adoc) "the AST given is not the one the record names"
   return Sha256.hashString doc
+
+/-- `checkParsed` of the record text `rec`, parsed by `producerOf`. -/
+def checkWith (rec : String) (obj : ByteArray) (exe version : String)
+    (ast : Option String) : Except String String := do
+  let (j, input) ← producerOf rec
+  checkParsed j input obj exe version ast
 
 /-- `lean-cc --check-ast-record=REC OBJ [--ast=AST.json]`: check the
 record `REC` against the object `OBJ` (and the AST), print what it
@@ -653,11 +663,12 @@ def main (version : String) (args : List String) : IO UInt32 := do
     -- format, version, producer tool and input): a frozen record's is
     -- provenance, and a record refused by those checks is refused before
     -- the digest is read, so neither needs `sha256sum`.
-    let source : Bool := match producerOf r with
-      | .ok (_, input) => input == "c-source"
-      | .error _ => false
-    let exe ← if source then executableSha256 else pure ""
-    match checkWith r ob exe version a with
+    let res ← match producerOf r with
+      | .ok (j, input) => do
+        let exe ← if input == "c-source" then executableSha256 else pure ""
+        pure (checkParsed j input ob exe version a)
+      | .error e => pure (.error e)
+    match res with
     | .ok h =>
       IO.println s!"lean-cc: {rec}: the AST record matches {obj}{if ast.isSome then " and the AST given" else ""} (unit SHA-256 {h})"
       return 0
