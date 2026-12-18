@@ -50,8 +50,9 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`red_revealed_conv_step`, `red_revealed_conv_no_step`), and the
   aligned cast is not undefined, also after more revelations
   (`red_revealed_conv_defined`);
-* a static initialiser's redex, in `staticCtx`, asks its unit's table
-  (`static_struct_conv`);
+* a constructed redex evaluated in `staticCtx` of unit 1 (the context
+  `StaticExprUB` uses) asks that unit's table (`static_struct_conv`; a
+  redex test, not a test of `StaticExprUB`'s choice of unit);
 * positives that pin no more than the alignment: `struct_arr_conv_ok`,
   `vla_conv_ok`; a GNU-aligned structure (`aligned_struct_conv`).
 -/
@@ -103,8 +104,8 @@ def compA16 : Composite :=
 def enumE : EnumInfo :=
   { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
     complete := true }
-/-- `enum F : unsigned long { Z }` (a fixed underlying type): aligned to 8,
-not the 4 of `enum E`. -/
+/-- `enum F : unsigned long { Z }` (a fixed underlying type, C23 syntax,
+not C17's: the frontend's extension): aligned to 8, not the 4 of `enum E`. -/
 def enumF : EnumInfo :=
   { tag := some "F", compatible := .ulong, fixedUnderlying := true, enumerators := #[("Z", 0)],
     complete := true }
@@ -273,8 +274,9 @@ theorem incomplete_conv_ok : CharTo iQT 1 Mem.empty.bumpAmb (.ptr (.addr 1)) :=
 /-! ### The exemptions come first -/
 
 /-- At address 2, which `struct S` (alignment 4) does not divide: a
-conversion from `void *` (6.3.2.3p1, `fromVoidPtr`) and one that only
-adds `const` (6.3.2.3p2, `addsQuals`) check no alignment, while the
+conversion from `void *` (`fromVoidPtr`, the model's exemption: more
+defined than C17, docs/C-SEMANTICS.md `c17-4`) and one that only adds
+`const` (`addsQuals`, as C17 6.3.2.3p2 defines it) check no alignment, while the
 checked one from `char *` has no step (`struct_conv_ub`). -/
 theorem exempt_conv_ok :
     Conv T unitCA Mem.empty.bumpAmb .pointerToPointer (.pointer (.mk .void {} none)) (.pointer sQT)
@@ -444,8 +446,9 @@ theorem red_struct_conv_step : Red ctxCA (castS 4) Mem.empty.bumpAmb (.val (.ptr
 
 /-! ### Static initialisers and another unit's completion -/
 
-/-- A static initialiser of unit 1 is evaluated by the same rule in
-`staticCtx` (`StaticExprUB`), so it asks unit 1's table: the cast at
+/-- A redex in `staticCtx LCA 1`, the context `StaticExprUB` gives a
+static initialiser of unit 1 (constructed here, not reached from a
+typed initialiser), asks unit 1's table: the cast at
 address 2 is undefined there (`_Alignas(4) static unsigned char raw[8];
 static struct S *p = (struct S *)(raw + 2);`), at 4 it steps. -/
 theorem static_struct_conv :
@@ -459,12 +462,20 @@ theorem static_struct_conv :
   | conv hc => exact struct_conv_ub _ _ hc
   | convEnumFlt _ hs => cases hs
 
-/-- A unit 0 in which entry 0 is `struct I`, incomplete, linked with
-`unitCA`, whose entry 0 is `struct S` (alignment 4, the completion): the
-cast in unit 0 asks alignment 1 and steps at address 2; in unit 1 it has
-none. Each unit is judged by its own table (C-SEMANTICS *Incomplete
-pointees*), not by a completion elsewhere. -/
-def unitInc : Program := { unitCA with composites := #[compI] }
+/-- `struct S;`, incomplete: the same tag as `compS`. -/
+def compSInc : Composite := { compI with tag := some "S" }
+
+/-- The incomplete entry is compatible with the completion (C17 6.2.7p1:
+same tag and kind; `CompMatch` asks no more of an incomplete entry). -/
+theorem compSInc_match (R : Nat → Nat → Bool) (E : EnumCmp) : CompMatch R E compSInc compS :=
+  ⟨rfl, rfl, fun h => absurd h (by decide)⟩
+
+/-- A unit 0 in which entry 0 is `struct S`, incomplete, linked with
+`unitCA`, whose entry 0 completes it (alignment 4; `compSInc_match`):
+the cast in unit 0 asks alignment 1 and steps at address 2; in unit 1 it
+has none. Each unit is judged by its own table (C-SEMANTICS *Incomplete
+pointees*), not by a compatible completion elsewhere. -/
+def unitInc : Program := { unitCA with composites := #[compSInc] }
 def LInc : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitInc, unitCA] }
 
 theorem incomplete_linked_conv :

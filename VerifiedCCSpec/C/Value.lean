@@ -578,9 +578,10 @@ def runtimeArray : CType → Bool
   termination_by structural t => t
 
 /-- The alignment of the innermost element of an array type: for a
-complete array, a VLA of a positive bound included, the array's (C17
-6.5.3.4p3, 6.7.6.2p4), and, as the model's layout rule, also for an
-array of unknown size (`int[]`, `int[*]`): `objAlign`'s with the unit's composite
+complete array, a VLA of a positive bound or of unspecified size
+(`int[*]`) included, the array's (C17 6.5.3.4p3, 6.7.6.2p4), and, as the
+model's layout rule, also for an incomplete array of unknown size
+(`int[]`): `objAlign`'s with the unit's composite
 table, or, where that gives none, the frontend's layout of the unit `P`
 (`alignOfTy`: enumerated, atomic and x87 `long double` types, and the
 complex types `scalarAlign` does not cover). Separately, at least the

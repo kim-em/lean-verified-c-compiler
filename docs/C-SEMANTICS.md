@@ -440,7 +440,9 @@ structure's or union's from its composite table, an enumerated type's
 from its compatible type, an array's its innermost element's, and at
 least every alignment the frontend keeps along the type, `Quals.align`
 on the pointee and on each element type at any depth, from an `aligned`
-typedef (a GNU extension; `Matrix *` for `typedef int Row[8]
+typedef or an `aligned` attribute on a pointer declarator (GNU
+extensions: `(int * __attribute__((aligned(16))) *)p` asks 16 too;
+`Matrix *` for `typedef int Row[8]
 __attribute__((aligned(32))); typedef Row Matrix[2];` asks 32). The
 natural alignment falls back to 1, no requirement, where neither the
 table nor the frontend's layout gives one, before the maximum with
@@ -1269,16 +1271,18 @@ checked conversion (from `void *`, from an integer, from reinterpreted
 bytes, or from the environment) is therefore not undefined by itself:
 its access is undefined for misalignment only if the selected member's
 address is misaligned for the member's type (and, as any access, if the
-object is dead or too small). Such pointers can
-arise in the intake: a union of a `struct s *`
-and an `unsigned long` can expose an object's address, change the
-integer's bytes, and read the pointer back, and a `char` member at
-offset 0 can then be read through it whatever its alignment. This is
+object is dead or too small). Such pointers arise in the semantics
+(the intake refuses this route, `slice.ptr-bytes`): a union of a
+`struct s *` and an `unsigned long` can expose an object's address,
+change the integer's bytes, and read the pointer back, and a `char`
+member at offset 0 can then be read through it whatever its alignment. This is
 more defined than C (the pointer there comes from reinterpreted bytes or
 from an integer, 6.3.2.3p5, as `(struct s *)((uintptr_t)buf + 1)` for an
 exposed, large enough `char buf[16]`, a misaligned address inside a live
-block, which `Mem.IntToPtr` resolves to it, so that only the missing
-aggregate-alignment check is at issue; a conversion by the checked
+block, which `Mem.IntToPtr` resolves to it, so that, of the model's
+checks, only the missing aggregate-alignment one is at issue (C17
+6.5.2.3p4 asks a structure object there too, which a `char` buffer does
+not supply); a conversion by the checked
 branch of `Conv.ptrToPtr` that yields a misaligned one is p7's case,
 checked above (6.3.2.3p7); a conversion from `void *` is not checked
 (*Alignment*, `c17-4`: a suitably aligned result is defined in C17 too,
@@ -12695,7 +12699,8 @@ pointer conversion asks (issue #418; *Issue #418* in
 `docs/design/MUTATIONS.md`): structures (one GNU-aligned), unions,
 arrays of structures at fixed, unknown and run-time lengths, two
 enumerations with different compatible integer types (6.7.2.2p4), an
-`unsigned int` one and an `unsigned long` one, an atomic structure and `_Complex long
+`unsigned int` one and an `unsigned long` one (the fixed underlying type
+`enum F : unsigned long`, C23 syntax the frontend accepts), an atomic structure and `_Complex long
 double`, the GNU alignment of a typedef and of an array row, VLAs of
 structures, unions and enumerated types, an incomplete structure, a
 `char *` holding address 0, the exemptions of a conversion from `void *`
@@ -12704,8 +12709,8 @@ qualifier-only conversion are covered by SemTestsSmallGaps and
 SemTestsQualCmp; here only a cast removing `const` is checked and the
 implicit one is not), a pointer into an object, and the redex rule's use
 of the acting unit's table (at run time and in a static initialiser's
-`staticCtx`; an incomplete tag judged by its own unit's table when
-another unit completes it; an aligned revealed cast not undefined).
+`staticCtx`, a constructed redex; an incomplete tag judged by its own
+unit's table when another unit completes it compatibly; an aligned revealed cast not undefined).
 `VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external
