@@ -41,6 +41,8 @@ Owner: lane E (with lane C's `FlatLayout.WF`).
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile VerifiedCC.Bridge
 
@@ -144,7 +146,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
     (Emit.layout L objs st).WF gs := by
   have hguard := hld.boundary.guard

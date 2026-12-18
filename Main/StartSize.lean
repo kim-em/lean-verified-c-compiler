@@ -20,6 +20,8 @@ gives every one a size).
 
 namespace VerifiedCC.Main
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles)
 open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf_mem_left cfg_symOfRef_refOf
@@ -191,11 +193,11 @@ end
 /-- **`startSize`**: under the premises of `bridge_init`, the startup
 block of every symbol of the linked source has the symbol's size in the
 linearised units (`Bridge.symsOf`). -/
-theorem startSize : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises units lcs objs bases foreign envRet L st s₀ →
+theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
       (s, blk.size) ∈ Bridge.symsOf (lcs.map middle) := by
-  intro units lcs objs bases foreign envRet L st s₀ hP
+  intro prof units lcs objs bases foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
   exact startSize_of hl hP.2.2.2.2.2.2.1
 

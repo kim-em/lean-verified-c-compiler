@@ -88,6 +88,8 @@ it is proofs, from hypotheses.
 
 namespace VerifiedCC.Main
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 /-! ## The pipeline of a list of units -/
@@ -187,14 +189,14 @@ and tag that the proofs read): the units compile by `compileUnit`. The
 statements' premise `LinkedFrom compileObj` gives it
 (`linkedFromObj_of`). -/
 def LinkedFromObj (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : _root_.Label) (L : Link.Linked) : Prop :=
+    (envRet : _root_.Label) (L : Link.Linked) (prof : Link.Profile) : Prop :=
   ∃ objs : List X64.Obj, units.mapM (fun u => compileUnit u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
       ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0) ∧
     (∀ c ∈ foreign, c.foreign = true) ∧
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L
 
 theorem mapM_map_ok {α β γ ε : Type} {f : α → Except ε β} {g : β → γ} :
     ∀ {l : List α} {cs : List γ}, l.mapM (fun a => (f a).map g) = .ok cs → ∃ bs, l.mapM f = .ok bs ∧ cs = bs.map g
@@ -219,7 +221,8 @@ theorem mapM_map_ok {α β γ ε : Type} {f : α → Except ε β} {g : β → �
 one: the objects are `compileUnit`'s, with their frames. -/
 theorem linkedFromObj_of {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (h : LinkedFrom compileObj units bases foreign envRet L) : LinkedFromObj units bases foreign envRet L := by
+    (h : LinkedFrom compileObj units bases foreign envRet L prof) :
+    LinkedFromObj units bases foreign envRet L prof := by
   obtain ⟨objs', hc, hb, hbsa, hf, hl⟩ := h
   obtain ⟨objs, hc', rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
     (g := X64.Obj.toObject) hc
@@ -311,8 +314,8 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof)
     (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map middle) objs L st) :
     (X64.Emit.layout L objs st).WF (lcs.map middle) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
@@ -445,12 +448,12 @@ structure Chain where
   object, each a multiple of its section's alignment, so that no section
   (the `.data` of an unreferenced `static int x = 1;`, say) is left out of
   the link and each is placed aligned. -/
-  bridge_init : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+  bridge_init : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     Pipeline units lcs objs → bases.length = objs.length →
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+    (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
       (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
         InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
@@ -489,20 +492,20 @@ theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : L
 
 /-- **Theorem 2 from the chain**, with the chosen initial state's shape
 (`StartState`), which `Chain.noStuck` reads. -/
-theorem Chain.refines' (c : Chain) : ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compileObj units bases foreign envRet L → (srcOf .x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
+    LinkedFrom compileObj units bases foreign envRet L prof → (srcOf .x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x) →
     ∃ c₀, ImageStart .x86_64_linux units L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
       RefinesBy (abiRel .x86_64_linux units L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
         (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro prof E units bases foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
-  obtain ⟨m₀, hm₀, himg, hrel'⟩ := c.bridge_init units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
+  obtain ⟨m₀, hm₀, himg, hrel'⟩ := c.bridge_init prof units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hI := iface_lower units lcs objs hp hwf
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
@@ -524,7 +527,7 @@ theorem Chain.refines' (c : Chain) : ∀ (E : C.EnvSpec) (units : List (Opts × 
         fun m hm => by
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
-    have hE := Proof.Emit.emitCorrect _ _ _ objs bases foreign envRet L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
+    have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign envRet L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
       (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
@@ -552,8 +555,8 @@ theorem Chain.refines' (c : Chain) : ∀ (E : C.EnvSpec) (units : List (Opts × 
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hA
-  obtain ⟨c₀, hc₀, -, hr⟩ := c.refines' E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro prof E units bases foreign envRet L st s₀ hL hwf hld hA
+  obtain ⟨c₀, hc₀, -, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
   exact ⟨c₀, hc₀, hr⟩
 
 /-! ## Source progress -/
@@ -600,8 +603,8 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
 
 /-- **Theorem 2' from the chain and source progress.** -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hA hin
-  obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hin
+  obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
   exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hst tr (h ▸ hbs)⟩
@@ -624,8 +627,8 @@ theorem refinesBy_safe {σ τ α ε : Type} {EM : α → List ε → Prop} {T : 
 
 /-- **The safe-program corollary from Theorem 2.** -/
 theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : SafeStatement compile := by
-  intro E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
-  obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
+  obtain ⟨c₀, hc₀, hr⟩ := h prof E units bases foreign envRet L st s₀ hL hwf hld hA
   exact ⟨c₀, hc₀, refinesBy_safe hr (hsafe c₀ hc₀)⟩
 
 /-! ## Totality -/
