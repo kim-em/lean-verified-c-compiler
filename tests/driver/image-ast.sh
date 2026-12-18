@@ -388,6 +388,22 @@ open("app-flip","wb").write(bytes(b))' && chmod +x app-flip || fail "setup: app-
 refused "image: a flipped byte of an initialised object is refused after a successful replay" "ImageError.data" im1.log \
   "$cc" --check-image=app-flip --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 
+# --- Another build's record (#293's eighteenth review, P3 3), made by
+# editing this build's: ov1 substitutes the assembly digest (and the
+# producer digest), and is refused at the replay, which compiles the unit
+# to other assembly; ov2 substitutes only the producer digest, and passes,
+# since the replay, not the producer, decides.  The trusted premise
+# (docs/LVCC-COMPILE.md) is the replaying checker's correspondence with
+# the consumer's definitions.
+tamper b.o.vcc.json ov1.json 'r["object"]["asmSha256"]="0"*64; r["producer"]["executableSha256"]="a"*64'
+refused "build: a simulated assembly-digest mismatch (ov1) is refused at the replay" \
+  "compiles to other assembly than the record names" ov1.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=ov1.json
+tamper b.o.vcc.json ov2.json 'r["producer"]["executableSha256"]="a"*64'
+"$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=ov2.json > ov2.log 2>&1 \
+  && pass "build: a producer-digest-only substitution (ov2) is accepted (the trusted premise's case)" \
+  || fail "build: producer-digest-only substitution: $(tail -1 ov2.log)"
+
 # --- The driver's checked link of frozen objects (docs/DRIVER.md,
 # *Frozen units*): each frozen note the image carries is replayed from its
 # AST record, given with -fvcc-frozen-record=, never from source.

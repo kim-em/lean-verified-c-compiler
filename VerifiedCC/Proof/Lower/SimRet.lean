@@ -12,7 +12,7 @@ the C semantics' steps, in the terms of the overall relation
 (`Rel.lean`):
 
 * `retInternal_step`: into a caller of the units. The blocks the two
-  activations free are the same (`MS.ret`). `Lc` asks only that the
+  activations free are the same (`MSAt.ret`). `Lc` asks only that the
   value is not indeterminate; C asks more (`C.Passable`: a pointer to a
   live object), and is undefined otherwise (`C.Step.retIndetUB`). The
   value fills the caller's hole; how the suspended expression then
@@ -21,8 +21,8 @@ the C semantics' steps, in the terms of the overall relation
 * `retIndetUB_step`: an indeterminate value is not `Passable` either.
 * `retOut_step`, `retOutUB_step`: to the environment; C passes the value
   at the function's C result type as `Lc` passes it at the lowered one
-  (`toAbiRet_lc`, `toAbiRet_c`), when the two types are related
-  (`RetsOK`: the first slice has no function returning a function
+  (`toAbiRetAt_lc`, `toAbiRetAt_c`), when the two types are related
+  (`RetsOKAt fl`: the first slice has no function returning a function
   pointer; a hypothesis here, which holds of every list of units,
   `retsOKAt`).
 
@@ -105,8 +105,8 @@ theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
-with a value that is not indeterminate (C may pass it, `C.Passable`),
-matches the code still to run with that value in the call's
+with a value that is not indeterminate (`¬ v.Indet`) and fits the
+destination (`DstOK`), matches the code still to run with that value in the call's
 destination. -/
 def ResumesInt (EM : EMatch) : Prop :=
   ∀ X e c k a dst code B a' fp e' v m mL, EM.susp X e c k a dst code B a' →
@@ -116,7 +116,7 @@ def ResumesInt (EM : EMatch) : Prop :=
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
   cases v <;> simp_all [C.Passable, C.Val.Indet]
 
-variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List Spike.BlockId) :
     (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
@@ -126,11 +126,11 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL)
     rw [freeAll_ext]
   exact ⟨h₁, by rw [h₁]; exact memEq_withExt _ _⟩
 
-theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : Inv ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
+theorem ret_objPos {v k a stk} {m : C.Mem} (hinv : InvAt fl ps (.ret v k a stk m)) : ObjPos m := hinv.2 m rfl
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOK L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+    (h : Progress.MemOKAt fl L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -138,11 +138,11 @@ theorem internal_hole {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
-theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
+theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
-    (hinv : Inv ps (.ret v k a stk m)) :
-    Matched EM ps us E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
+    (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
+    (hinv : InvAt fl ps (.ret v k a stk m)) :
+    MatchedAt EM ps us fl E log (.ret v k a stk m) none (.stmt .skip K' (a''.setDst dst v) stk' (m'.freeAll K.scopes)) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hV, hsusp⟩, hs₀⟩ := hs.internal
@@ -161,8 +161,8 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
 
 /-- Returning an indeterminate value into the units. -/
 theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
-    Matched EM ps us E log (.ret v k a stk m) none .wrong := by
+    (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m)) (hv : v.Indet) :
+    MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret _ _ _ hs _ _ =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, -, -⟩ := hs.internal
@@ -170,17 +170,17 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
 /-- **Returning to the environment.** -/
-theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
+theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ sn}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
     (hsn : m₃.SnapOK sn) :
-    Matched EM ps us E log (.ret v k a stk m) (some (.retOut r sn)) (.wait (Lc.recordEv stk' (.retOut r sn)) m₃) := by
+    MatchedAt EM ps us fl E log (.ret v k a stk m) (some (.retOut r sn)) (.wait (Lc.recordEv stk' (.retOut r sn)) m₃) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
     have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
-      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (hr.ext _)
+      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
@@ -189,12 +189,13 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
       cases h₄
       exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
 
-/-- A value C cannot pass to the environment: `Lc` cannot either. -/
-theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
+/-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
+cannot either, and goes wrong. -/
+theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
-    Matched EM ps us E log (.ret v k a stk m) none .wrong := by
+    MatchedAt EM ps us fl E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -202,16 +203,16 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h
-    have := (toAbiRet_c hrt h).ext m'.extDefs
+    have := (toAbiRetAt_c hrt h).ext m'.extDefs
     rw [hm] at this
     exact hno ⟨_, r, this⟩
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
-theorem ret_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
-    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : Matched EM ps us E log (.ret v k a stk m) l t' := by
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl E log (.ret v k a stk m) l t' := by
   cases h with
   | retInternal _ => exact retInternal_step hU hres hms hinv
   | retIndetUB hv => exact retIndetUB_step hms hv
