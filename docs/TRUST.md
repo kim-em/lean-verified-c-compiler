@@ -97,12 +97,21 @@ first review):
   (`Driver.Main`) is read from `lakefile.toml` (a `lakefile.lean`
   beside it, which Lake would read instead, is refused), and the `main`
   checked is Lean's unqualified `main` of that module.
-The equations committed in `main-compiler.txt` are checked for their
-shape only: that their right sides say what is meant is reviewed by
-hand, like the statements. The reachability check follows the Lean
-definitions' values, not native implementations (the runtime's
-primitives, compiled code): issue #110 tracks both, and the other
-round-3 items.
+
+The equations committed in `main-compiler.txt` are checked mechanically
+for the theorem's exact type (the committed text, elaborated), its
+committed shape and its axioms; that their right sides say what is meant (the error map
+`errorMessage path`, that the options are forwarded, that the object is
+paired with its own print) is reviewed by hand, like the statements
+(issue #110: kept so, as the two equations are one line each). They are
+also replayed by the independent kernels (`kernel-check.sh`, with the
+main theorems). The reachability check follows the Lean definitions'
+values from `main` up to `compileProgram` or an allowed check, and on that
+walk counts a use of `compileUnit` or `compileObj` as forbidden wherever
+they are defined, not only in the pipeline's modules (issue #110). It does not follow module initialisers, native
+implementations (the runtime's primitives, compiled code) or `@[csimp]`
+replacements: issue #326 tracks the initialisers and the binary's provenance
+(another executable writing `lean-cc`).
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated
@@ -701,7 +710,11 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `compile_refines : RefinesStatement Compile.compileObj`), so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-statements.txt`
+  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  by `kernel-check.sh` too, which imports the modules of `driver` and
+  `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
+  export's declaration roots by name (#110); the equations' text is
+  `check-axioms.sh`'s. `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
   by `statement-deps.sh`, which tracks what the statements mean, and by
   `check-axioms.sh`, which cross-checks the lists (PR 21's second review):
@@ -2085,6 +2098,30 @@ and its call reaches the compiled `main` of the checked model, so a
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
+- **`-fstack-clash-protection`, a temporary exception (decision 62:b of
+  2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
+  milestone 11 the driver accepts the flag, which `leanc` passes
+  (`v4.37.0` and `v4.38.0-rc1`, x86-64 Linux), and emits no stack probes
+  for it beyond those every compiled prologue already has
+  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md). Nothing above
+  depends on the flag. A compiled prologue grows its frame in steps of
+  at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each
+  probed. On a covered entry to a compiled prologue, with the prologue
+  placed and runnable, the memory in the modelled shape (`MemShape`,
+  `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
+  guard unmapped and at least 4096 bytes wide (`GuardBig`,
+  `Proof/Emit/SimCallIn.lean`, and the well-formed executable,
+  `ExeGood`, `Proof/Emit/Exec.lean`, which `grow_fault` takes; a wider
+  modelled guard does not widen the compiler's steps), a frame that
+  does not fit faults in the guard (`grow_fault`,
+  `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
+  What waits is the flag's own guarantee for the allocations it covers
+  (PLAN.md, *Hardening options*: the probes provably never skip the
+  guard page the stack premise assumes), which milestone 11 gives,
+  ending the exception. Foreign code's frames, and Linux growing the main
+  thread's stack past the modelled mapping, are limits of the current
+  theorem's premises, not of the flag, which governs only the compiled
+  code's allocations.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,
