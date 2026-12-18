@@ -122,7 +122,7 @@ theorem objPos_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : ObjPo
   | read h _ ih => exact ih (objPos_readOK h hp)
   | @write m _ _ _ _ b blk _ h1 _ _ ih =>
     exact ih (objPos_update hp fun hal hob => hp _ blk h1.1 hal hob)
-  | @alloc m _ _ n _ blk hn _ hb _ _ ih =>
+  | @alloc m _ _ n _ blk hn _ hb _ _ _ ih =>
     refine ih (objPos_update (objPos_alloc hp hn) fun _ _ => ?_)
     rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb; exact hn
   | free _ _ _ _ _ ih => exact ih (objPos_free hp)
