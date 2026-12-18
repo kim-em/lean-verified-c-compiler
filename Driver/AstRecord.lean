@@ -45,12 +45,15 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version: 2 since the profile names its edition
-(`config.profile.std`), which version 1's did not. The version is not a
-compatibility discriminator yet (greenfield): this lean-cc's version 2
-also requires the PIC fields (`config.codegen.pic`, and in a C source's
-record `source.pic`; a frozen unit's has no `source`). -/
-def formatVersion : Nat := 2
+/-- The record's format version: 3 since the visibility became a theorem
+input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245); 2 since
+the profile names its edition (`config.profile.std`), which version 1's
+did not. A record of another version is refused (`producerOf`) before
+its other fields are read; no older version is read compatibly
+(greenfield), and this lean-cc's version 3 also requires the PIC fields
+(`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
+unit's has no `source`). -/
+def formatVersion : Nat := 3
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -194,6 +197,12 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE and PIC levels"
   unless s.note.pie == s.pieLevel && s.note.pic == s.picLevel do
     throw "the unit record's PIE or PIC level is not the compile's"
+  -- The record names `Opts.hiddenDefault` by `codegen.visibility`, which
+  -- is default or hidden (`hiddenOf` reads no other).
+  unless s.codegen.visibility == .default || s.codegen.visibility == .hidden do
+    throw "the unit's visibility is not default or hidden"
+  unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
+    throw "the unit's visibility is not the one of its code-generation settings"
   -- The profile's edition is the one the note's dialect selects, as the
   -- check asks (`checkWith`).
   unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
@@ -330,6 +339,16 @@ def levelsOf (j : Json) : Except String (Nat × Nat) := do
     throw "the record's nonzero PIC level needs PIE level 0"
   return (pie, pic)
 
+/-- `Compile.Opts.hiddenDefault` of a record: whether its
+`config.codegen.visibility` is `hidden`; `default` is the other value
+the verified backend compiles under (`protected` and `internal` it
+refuses, so no record has them). -/
+def hiddenOf (j : Json) : Except String Bool := do
+  match ← strField j ["config", "codegen", "visibility"] with
+  | "hidden" => return true
+  | "default" => return false
+  | v => throw s!"the record's visibility '{v}' is not default or hidden"
+
 /-- The name of a code model in a record's proof identity. -/
 def codeModelName : VerifiedAsm.CodeModel → String
   | .nonPic => "nonPic"
@@ -339,8 +358,9 @@ def codeModelName : VerifiedAsm.CodeModel → String
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
-the profile, `config.profile`, and the code model of the PIE and PIC
-levels, `CUnit.codeModelOf` of `config.codegen.pie` and `.pic`). Provenance is left out: the
+the profile, `config.profile`, the code model of the PIE and PIC
+levels, `CUnit.codeModelOf` of `config.codegen.pie` and `.pic`, and
+`hiddenDefault`, whether `config.codegen.visibility` is `hidden`). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
 `checkWith`), what the tag is derived from, the levels beyond their code
 model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
@@ -362,10 +382,12 @@ def identity (j : Json) : Except String String := do
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
   let (pie, pic) ← levelsOf j
+  let hidden ← hiddenOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
-                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie pic)))])]).render
+                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie pic))),
+                    ("hiddenDefault", .bool hidden)])]).render
 
 /-- Do two records name the same unit (`identity`: the same post-intake
 program, by `Frozen.roundTrip`, and the same `Compile.Opts`)? As
@@ -405,7 +427,8 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
   let (pie, pic) ← levelsOf j
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) q
+  let hidden ← hiddenOf j
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
@@ -415,8 +438,9 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
-  -- the dialect, the PIE and PIC levels and the preprocessing inputs. (`codegen`'s
-  -- other settings change no compiled code and are informational.)
+  -- the dialect, the PIE and PIC levels, the visibility and the
+  -- preprocessing inputs. (`codegen`'s other settings change no compiled
+  -- code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
       (← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&
@@ -424,9 +448,10 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
       isNat j ["source", "pie"] d.pie && pie == d.pie && isNat j ["source", "pic"] d.pic && pic == d.pic &&
+      hidden == d.hidden &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
-    "the object's unit record names another source, directory, dialect, PIE or PIC level or preprocessing than the record"
+    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility or preprocessing than the record"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
@@ -484,7 +509,7 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   ensure (pic == 0) "the record's PIC level is not 0, the only one a frozen unit is compiled at"
   ensure ((← strField j ["config", "codegen", "visibility"]) == visibilityName .default)
     "the record's visibility is not the default, the only one a frozen unit is compiled with"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) q
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
@@ -649,16 +674,16 @@ def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe versio
       pure none
     | .inr (m, r) => some <$> checkFrozen j m r p q doc notes
   -- The informational code-generation settings: present, of their types,
-  -- `optLevel` and `visibility` among their spellings (their values are
-  -- not otherwise checked, as they change no compiled code, but for a
-  -- frozen record's visibility, which `checkFrozen` requires default).
+  -- `optLevel` among its spellings (its value is not otherwise checked: it
+  -- changes no compiled code). `visibility` is a theorem input, read above
+  -- (`hiddenOf`: default or hidden; a frozen record's must be default,
+  -- `checkFrozen`).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
   ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
-      isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
+    "the record's code-generation settings are not all present, of their types (optLevel one of its spellings)"
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"

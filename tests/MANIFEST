@@ -307,7 +307,7 @@ redistributed: nothing; fetched at test time by "bench/fetch.sh inih" (the night
 used-by: tests/build-systems/run.sh (the pinned Meson project of milestone 5, docs/TESTING.md, *Build systems*)
 note: kind tool, not bench: it is test input. The harness copies the unpacked tree and runs Meson there (-Ddefault_library=static -Dwith_INIReader=false: the C library only, as a static library), with gcc (the control) and with CC=lean-cc.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
-note: Waits for the verified backend's -fvisibility=hidden (its meson.build asks for gnu_symbol_visibility 'hidden') and for the language slices (ini.c uses structs, for loops, const and string literals).
+note: Waits for the language slices (ini.c uses structs, for loops, const and string literals); its -fvisibility=hidden (meson's gnu_symbol_visibility 'hidden') is honoured since #245.
 fetch: e79216260d5dffe809bda840be48ab0eec7737b2bb9f02d2275c1b46344ea7b7 inih-r58.tar.gz https://github.com/benhoyt/inih/archive/refs/tags/r58.tar.gz
 unpack: inih-r58.tar.gz
 select: 9ae3b39e83e9158e44b67733baa3bb2d84e80efdcfb14a5820210a42c7abdf7f inih-r58/LICENSE.txt
