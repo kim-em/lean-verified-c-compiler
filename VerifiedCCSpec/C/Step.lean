@@ -2133,9 +2133,8 @@ inductive Step : State → Option Event → State → Prop
       ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' →
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
-  /-- Every operand evaluated, and the block cannot start (see the
-  premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB`; C11 6.3.2.1p1,
-  6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
+  /-- See the premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB` (C11
+  6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
