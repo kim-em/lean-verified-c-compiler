@@ -1449,9 +1449,14 @@ if [ -e "$so/plain.so" ]; then
   # `segs SO` writes `readelf -lW` of SO.so to SO.seg, or fails.
   segs() { readelf -lW "$so/$1.so" > "$so/$1.seg" 2>"$so/readelf-err" || { fail "shared object: readelf -l $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
   # Every R_X86_64_JUMP_SLOT on the PT_GNU_RELRO pages: -z norelro leaves
-  # the CRT's __cxa_finalize slot writable (a recorded restriction).
-  if solink lib norelro $B -Wl,-z,norelro && relocs norelro \
-    && premise "norelro.so: a JUMP_SLOT" grep -qE 'R_X86_64_JUMP_SLOT' "$so/norelro.rel" \
+  # a JUMP_SLOT writable (a recorded restriction). The slot is a foreign
+  # object's call through the PLT alone (jmp abort@PLT, no GOT reference):
+  # the CRT's __cxa_finalize call also has a GOT entry, through which
+  # binutils 2.42's ld (the CI image's) routes it, leaving no JUMP_SLOT,
+  # where 2.41's (the pin's) keeps one (#658).
+  printf '\t.text\n\t.globl vcc_fx_plt\n\t.type vcc_fx_plt, @function\nvcc_fx_plt:\n\tjmp abort@PLT\n\t.section .note.GNU-stack,"",@progbits\n' > "$so/fx-plt.s"
+  if solink lib norelro $B -Wl,-z,norelro "$so/fx-plt.s" && relocs norelro \
+    && premise "norelro.so: a JUMP_SLOT for abort" grep -qE 'R_X86_64_JUMP_SLOT +0+ abort' "$so/norelro.rel" \
     && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
     reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
       checkso norelro lib
