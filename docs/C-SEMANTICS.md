@@ -511,7 +511,16 @@ void *` source, is refused by `slice.expr`). The
 check does not follow a pointer read from an object back to its
 initialiser, and in general whether such a copy reads pointer storage,
 and whether the pointee then dies before the copy is used, depends on
-the execution; these forms stay admitted until C2 lands.
+the execution; these forms stay admitted until C2 lands. The loss
+reaches the environment boundary too: an environment read of such a byte
+(`Mem.ReadOK`, and `AsmOps.read` for `asm`) and a return's snapshot
+(`Mem.SnapOK`) constrain a byte only where `Mem.intByte` gives one, so a
+foreign function passed `&saved`, or a caller reading a shared `saved`
+after the return, may see a byte other than the one copied, where C17
+keeps it (`SemTestsLostFrag.bnd_read_any`, `bnd_read_wrong`, for
+`ReadOK`); this entry covers those reads as well, blocked on C2, which
+must cover these boundary paths as well as the character load
+(docs/design/CHOICE-ORACLE.md, section 9, the C2 bullet).
 
 The same holds for the bytes of the pointer object itself, while they
 still hold the pointer's fragments (a character store of a byte, even

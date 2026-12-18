@@ -46,6 +46,9 @@ times are not those of an execution).
   with an `undef` operand; the promotion redex is in the slice
   (`RedInSlice`), so `Step.exprUB` makes the expression undefined (the
   state-level step itself is not built here);
+* `bnd_read_any`, `bnd_read_wrong`: with `saved` shared after the scope
+  exit, an environment read of it (`Mem.ReadOK`) accepts any byte, also
+  one other than the copied `0x34`;
 * `own_bytes_dead` (`c17-144`, the sibling case): a character read of
   `p`'s own byte once `local` is dead gives `undef`, and nothing else,
   and its promotion has no step;
@@ -376,6 +379,43 @@ theorem lost_frag_use_control (fe : Bool) (a b : Ast.Expr) :
   · have h := Red.cmpInt (X := ctxA) (o := .eq) (k := .signed 32) (a := a) (b := b) (fe := false) (ty := intTy)
       (x := 0x34) (y := 0x34) (f₁ := [savedTouch]) (f₂ := [beforeTouch]) (m := lfDead) rfl noConflict_reads
     simpa [cmpNum] using h
+
+/-! ### The environment boundary (`c17-143`)
+
+After the scope exit, the program passes `&saved` to a foreign function
+(so `saved` is shared, here placed at `0x1010`). The environment's read
+of `saved` (`Mem.ReadOK`) accepts any byte, `0x35` as well as the copied
+`0x34`, since the fragment's block is dead and `Mem.intByte` gives no
+value; C17 keeps the copied character. -/
+
+/-- `saved` after the copy, shared with the environment and placed. -/
+def savedShared : Block :=
+  { objN 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with addr := some 0x1010, shared := true }
+
+/-- `lfDead` with `saved` shared. -/
+def bndDead : Mem := { lfDead with blocks := fun b => if b = 1 then some savedShared else lfDead.blocks b }
+
+/-- **An environment read of `saved` accepts any byte**, also one other
+than the copied `0x34`. This flips when C2 of #267's indeterminate-read
+fix lands, if C2 covers the boundary reads (docs/design/CHOICE-ORACLE.md,
+section 9, the C2 bullet). -/
+theorem bnd_read_any (v : BitVec 8) : Mem.ReadOK bndDead 0x1010 v bndDead := by
+  have hnl : ¬ Mem.LivePtr bndDead (bndDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [bndDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  refine ⟨1, savedShared, 0x1010, bndDead, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩,
+    .fragDead (i := 0) hnl .nil, .inr ?_, .done ?_⟩
+  · simp only [savedShared, objN]
+    simp [Mem.intByte, Mem.norm, Mem.ptrAddr, bndDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0,
+      Mem.freeAll, Mem.free, Mem.update]
+  · rintro b blk ⟨⟨blk', hb', ha⟩, -⟩ hb
+    rcases b with _ | _ | _ | _ | b <;>
+      simp [bndDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update,
+        savedShared] at hb' hb ha ⊢ <;> subst hb' <;> subst hb <;> simp_all
+
+/-- In particular `0x35`, a byte other than the one copied. -/
+theorem bnd_read_wrong : Mem.ReadOK bndDead 0x1010 0x35 bndDead := bnd_read_any 0x35
 
 /-! ### The pointer object's own bytes (`c17-144`)
 

@@ -896,7 +896,13 @@ a defined C99 behaviour.
   byte of the pointer's address under the run's placement, stable across
   the lifetime boundary (part C2 of the fix; part C1, #532, is the
   stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
-  `c17-143`, #514, a detached copy's byte lost when its pointee dies); for a live pointee that is today's result, and a
+  `c17-143`, #514, a detached copy's byte lost when its pointee dies; C2 must
+  give the same byte on the environment-boundary paths as well as the
+  character load: `Mem.ReadOK`'s `intByte = none` branch, VerifiedCCSpec/C/Mem.lean
+  around line 895, `Mem.AsmOps.read`, VerifiedCCSpec/C/Asm.lean around
+  line 146, and `Mem.SnapOK` at a return, Mem.lean around line 910,
+  used by `Step.retOut`, VerifiedCCSpec/C/Step.lean around line 1921;
+  `SemTestsLostFrag.bnd_read_any` pins today's `ReadOK`); for a live pointee that is today's result, and a
   dead block's address legitimises nothing about the dead block (ruling
   17′); the widening also admits unstable bytes for the original pointer
   object after the object it points to or just past dies (ruling 27);
