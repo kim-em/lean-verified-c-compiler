@@ -847,8 +847,9 @@ printf 'not json' > t11.json
   || { has "not JSON" < t11.log && pass "check: a non-JSON record is refused by name without sha256sum on PATH" \
        || fail "check: not JSON: $(tail -1 t11.log)"; }
 
-# Until PR 6, a frozen object is refused by name where units are replayed
-# from source: a link by lean-cc and --check-image.
+# A frozen object is refused by name by a link by lean-cc (its replay
+# there is IMAGE-CHECK.md's PR 6, part B), and --check-image without its
+# AST record refuses its note (tests/driver/image-ast.sh replays it).
 cat > main.c <<'C'
 int f(int);
 int main(void) { return f(2) == 7 ? 0 : 1; }
@@ -858,7 +859,8 @@ C
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
-    || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
+    || { has "the frozen unit src/m.c" < l2.log && has "has no AST record" < l2.log \
+         && pass "check-image: without its AST record, refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
   # --loader-only replays no note: it reaches the loader check, which
   # this lazily bound image (-z lazy, whatever the host's default) fails, and an image linked -z now passes.
   "$cc" --check-image=gcclinked --loader-only > l2b.log 2>&1 && fail "check-image: --loader-only accepted a lazily bound image" \

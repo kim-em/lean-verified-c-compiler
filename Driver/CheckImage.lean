@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import Driver.CUnit
 import Driver.CLinkCheck
+import Driver.ImageCert
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -337,6 +338,39 @@ def discardedLine (display : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
     s!"hash {d.hash}, compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
 
+/-- `discardedLine` for a frozen unit, by its note (`UnitRecord.FrozenNote`). -/
+def discardedFrozenLine (display : String) (d : UnitRecord.FrozenNote) : String :=
+  s!"lean-cc: {oneLine display}: discarded frozen unit {oneLine d.root}/{oneLine d.path} (namespace {oneLine d.ns}, tag {d.tag}, " ++
+    s!"hash {d.hash}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
+
+/-- A frozen unit's AST record given to the image check (`--ast-record=`),
+replayed without its object (`AstRecord.checkParsed`): the file, the
+note its object carries, and the replay. -/
+structure Sidecar where
+  file : String
+  note : UnitRecord.FrozenNote
+  ob : VerifiedCC.Backend.X64.Obj
+  replay : ImageCert.Replay
+
+/-- The replay of the frozen unit's AST record `text` (the file `file`)
+by this `lean-cc` (`version`): the frozen replay of `lean-cc
+--check-ast-record` (`AstRecord.checkParsed`) but for the object, which
+the image check does not need; the note it would carry is compared with
+the image's instead. A C source's record is refused: a source unit's
+note is replayed from its source (`CUnit.compileRecorded`), not from a
+record. -/
+def sidecarOf (version file text : String) : Except String Sidecar := do
+  let (j, input) ← AstRecord.producerOf text
+  unless input == "frozen-ast" do
+    throw s!"{file}: a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
+  let r ← AstRecord.checkParsed j input none "" version none
+  let some (note, ob, prof) := r.frozen | throw s!"{file}: no frozen replay"
+  let name := note.root ++ "/" ++ note.path
+  let cm := CUnit.codeModelOf note.pie 0
+  let replay : ImageCert.Replay :=
+    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof }
+  return { file := file, note := note, ob := ob, replay := replay }
+
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
   | some u => .ok u
@@ -442,7 +476,7 @@ host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
 given none of the code-model flags is compiled with, as the driver
 compiles it (#187's first review); a unit record carries its levels. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
     if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
@@ -466,6 +500,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   -- The image's bytes, once read for the discards, so that the check
   -- compares the same bytes.
   let mut imageBytes : Option ByteArray := none
+  -- The frozen units' AST records (`--ast-record=`) and the certificate
+  -- (`--certificate=`; docs/LVCC-COMPILE.md, *Checking an image of frozen
+  -- units*).
+  let mut astRecords : Array String := #[]
+  let mut certificate : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -488,12 +527,21 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v
+    else if let some v := valueOf "--ast-record=" a then astRecords := astRecords.push v
+    else if let some v := valueOf "--certificate=" a then
+      if certificate.isSome then return ← fail "lean-cc: --check-image: --certificate= is given more than once"
+      certificate := some v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
   -- `--emit-unit` writes a registered unit (of the registry, not of C):
   -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
+  -- The frozen units are the image's own (their notes, replayed from
+  -- their AST records), and the certificate covers exactly those: given
+  -- units, the loader's view alone and `--emit-unit` are other modes.
+  if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
+    return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
     return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread and the code-model flags) apply to --c-unit only"
   if !cUnits.isEmpty then
@@ -531,12 +579,50 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
           | .ok ns => pure ns
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
         else pure []
+      -- The frozen units' AST records, each replayed (never from source).
+      let mut sidecars : Array Sidecar := #[]
+      for f in astRecords do
+        let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
+        match sidecarOf version f text with
+        | .ok s =>
+          if let some o := sidecars.find? (·.note == s.note) then
+            return ← fail s!"lean-cc: {f}: the AST record of the frozen unit {s.replay.name} is given twice (also {o.file})"
+          sidecars := sidecars.push s
+        | .error e => return ← fail s!"lean-cc: {if e.startsWith f then e else s!"{f}: {e}"}"
+      let mut cert : Option (List ImageCert.Entry) := none
+      if let some f := certificate then
+        let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
+        match ImageCert.parse text with
+        | .ok c => cert := some c
+        | .error e => return ← fail s!"lean-cc: {f}: {e}"
+      -- The frozen notes, in the image's order, with repeats (the
+      -- certificate's order is compared with this one, which is the image's).
+      let mut frozenOrder : Array Sidecar := #[]
+      let mut usedSidecars : Array Nat := #[]
       -- Each distinct record is replayed once, with how many times the
       -- image carries it (two copies of one object): a discarded unit is
       -- listed once per occurrence, and a kept one must be kept in every
       -- copy (`ImageCheck.copiesProblem`).
-      let mut recs : Array (UnitRecord.Record × Nat) := #[]
+      let mut recs : Array (String × Nat) := #[]
       for (r, n) in recordCounts notes do
+        -- A frozen unit's note: bound to the AST record whose replay gives
+        -- exactly it (its tag, assembly hash, PIE level and tag inputs).
+        if let .ok fz := UnitRecord.decodeFrozen r then
+          let some (s, i) := (sidecars.toList.zipIdx).find? (·.1.note == fz)
+            | return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash)"
+          usedSidecars := usedSidecars.push i
+          for _ in [0:n] do frozenOrder := frozenOrder.push s
+          units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
+          recs := recs.push (discardedFrozenLine path fz, n)
+          continue
+        -- A source unit's note: in the certificate's mode, every unit
+        -- must be a frozen one the certificate covers, so it is refused,
+        -- without the source replay.
+        if cert.isSome then
+          let what := match UnitRecord.decode r with
+            | .ok d => s!"the source unit {d.path} (compiled in {d.cwd}, tag {d.tag})"
+            | .error _ => "a unit record that is not a frozen unit's"
+          return ← fail s!"lean-cc: {path}: the image carries {what}, which an image certificate cannot cover: with --certificate=, every lean-cc unit must be a frozen one"
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
@@ -544,14 +630,26 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (d, n)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
+      -- Every AST record given is the record of a unit of the image.
+      if let some s := (sidecars.toList.zipIdx).find? (fun (_, i) => !usedSidecars.contains i) |>.map (·.1) then
+        return ← fail s!"lean-cc: {s.file}: the frozen unit {s.replay.name} (tag {s.note.tag}) of this AST record is not in the image {path}"
+      -- In the certificate's mode, each frozen unit is in the image once
+      -- (two copies would be two units of one tag in the unit list).
+      if cert.isSome then
+        if let some (r, _) := (recordCounts notes).find? (·.2 > 1) then
+          let what := match UnitRecord.decodeFrozen r with
+            | .ok fz => s!"{fz.root}/{fz.path}" | .error _ => "a unit"
+          return ← fail s!"lean-cc: {path}: the image carries the frozen unit {what} more than once, so its unit list would hold one tag twice"
       -- One tag per unit (two units of one tag would have ambiguous
       -- anchors), over every record, before the discards are read: the
       -- classification tells units apart by their anchors' names (#467's
       -- third review).
       if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
-        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
+        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice, or two frozen units of one package name, manifest and path"
+      -- Which units the link kept (all, unless the discards say otherwise).
+      let mut kept : List Bool := units.toList.map fun _ => true
       -- The units the link discarded whole (`--gc-sections`; issue #244)
       -- are no part of the checked program: each is named, by its record,
       -- on standard output, once per occurrence of its record in the
@@ -562,8 +660,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
         -- Written and flushed before the diagnostics of the checks that
         -- follow (#467's fifth review): a listing that cannot be written fails the check.
-        let lines := (recs.toList.zip ds).flatMap fun ((d, n), gone) =>
-          if gone then List.replicate n (discardedLine path d ++ "\n") else []
+        let lines := (recs.toList.zip ds).flatMap fun ((l, n), gone) =>
+          if gone then List.replicate n (l ++ "\n") else []
         unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines).toUTF8
         unless ps.isEmpty do
           IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
@@ -571,10 +669,18 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
           return 1
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        kept := ds.map (!·)
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
         return ← fail s!"lean-cc: {path}: the image's lean-cc units have no code or data (declarations alone), so nothing would be compared with a model"
+      -- The certificate: the kept frozen units, in the image's order (all
+      -- units are frozen ones here, each once), are its units, in order
+      -- (`ImageCert.check`), before the image check, which then models
+      -- exactly that list.
+      if let some c := cert then
+        let keptUnits := ((frozenOrder.toList.zip kept).filter (·.2)).map (·.1.replay)
+        if let .error e := ImageCert.check c keptUnits then return ← fail s!"lean-cc: {path}: {e}"
       -- The foreign functions their declarations name, as the driver's
       -- check after a link has them (`postLink`).
       foreign := foreign ++ (CUnit.foreignOf (srcs.toList.map (·.1))).toArray

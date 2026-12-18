@@ -19,7 +19,7 @@ area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
@@ -2601,13 +2601,14 @@ cp "$out/k.S" "$out/alias.S"
 #     Autoconf, CMake and Meson (tests/driver/probes.sh), and the AST records of
 #     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md),
 #     and the frozen-AST compile, --compile-frozen (tests/driver/frozen-ast.sh, with
-#     the fixture tool vcc-frozen-fixture).
+#     the fixture tool vcc-frozen-fixture), and the AST-only image check of
+#     frozen units (tests/driver/image-ast.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
-for t in flags tooltables probes ast-record frozen-ast; do
-  if [ "$t" = frozen-ast ]; then
-    # Not a default target (lakefile.toml): built here, for this test only.
+for t in flags tooltables probes ast-record frozen-ast image-ast; do
+  if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
+    # Not a default target (lakefile.toml): built here, for these tests only.
     if ! (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) || [ ! -x "$fixture_tool" ]; then
-      fail "tests/driver/frozen-ast.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
+      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
     "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else
     "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?

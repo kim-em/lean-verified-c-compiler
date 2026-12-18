@@ -1,0 +1,100 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.ImageCert
+
+/-!
+# Tests of the image certificate (`Driver.ImageCert`)
+
+The comparison of an image's replayed frozen units with a certificate
+(`ImageCert.check`): the unit list it gives, with the records' tags and
+code models; a digest collision injected at the lookup boundary (the
+`key` seam), which the structural comparison refuses; and the reader
+(`ImageCert.parse`). The CLI tests are tests/driver/image-ast.sh.
+-/
+
+open Driver LeanCFrontend VerifiedCC
+
+namespace ImageCertTests
+
+def progOf (src : String) : Option Ast.Program :=
+  (LeanCFrontend.elaborate {} src "src/m.c").toOption.map (·.program)
+
+def c17 : C.Profile := C.Profile.ofStd .c17
+
+def entryOf (p : Ast.Program) : Option ImageCert.Entry :=
+  (Frozen.roundTrip "p" p).toOption.map fun doc => { doc, program := p, profile := c17 }
+
+def replayOf (p : Ast.Program) (tag : String) (pie : Nat) : Option ImageCert.Replay :=
+  (Frozen.roundTrip "p" p).toOption.map fun doc =>
+    { name := tag, tag, codeModel := CUnit.codeModelOf pie 0, doc, unit := p, profile := c17 }
+
+def p1 : Option Ast.Program := progOf "int f(int x) { return x; }\n"
+def p2 : Option Ast.Program := progOf "int f(int x) { return x + 1; }\n"
+
+-- The list `LinkedFrom` takes: each program with its record's tag, code
+-- model and profile, in order.
+#guard (do
+    let a ← p1; let b ← p2
+    let cs := [← entryOf a, ← entryOf b]
+    let rs := [← replayOf a "ta" 0, ← replayOf b "tb" 2]
+    let l ← (ImageCert.check cs rs).toOption
+    return l.map fun (o, _) => (o.unitTag, o.codeModel == .nonPic, o.codeModel == .pie)) ==
+  some [("ta", true, false), ("tb", false, true)]
+
+-- The code model of each PIE level a frozen unit is compiled at: 0 gives
+-- `.nonPic`, 1 and 2 `.pie`.
+#guard (do
+    let a ← p1
+    let rs := [← replayOf a "t0" 0, ← replayOf a "t1" 1, ← replayOf a "t2" 2]
+    let cs := [← entryOf a, ← entryOf a, ← entryOf a]
+    let l ← (ImageCert.check cs rs).toOption
+    return l.map fun (o, _) => o.codeModel == .nonPic) == some [true, false, false]
+#guard (do
+    let a ← p1
+    let rs := [← replayOf a "t1" 1, ← replayOf a "t2" 2]
+    let l ← (ImageCert.check [← entryOf a, ← entryOf a] rs).toOption
+    return l.map fun (o, _) => o.codeModel == .pie) == some [true, true]
+
+-- Another program is refused, and so it is when the lookup key collides
+-- (`key` giving every text one digest): the structural comparison decides.
+def refusesAnother (key : String → String) : Option Bool := do
+  let a ← p1; let b ← p2
+  return match ImageCert.check [← entryOf b] [← replayOf a "ta" 0] key with
+    | .error e => (e.splitOn "is not the certificate's unit 1 (another post-intake program)").length == 2
+    | .ok _ => false
+#guard refusesAnother Sha256.hashString == some true
+#guard refusesAnother (fun _ => "collision") == some true
+-- ... while the same program passes under the colliding key too.
+#guard (do
+    let a ← p1
+    return (ImageCert.check [← entryOf a] [← replayOf a "ta" 0] (fun _ => "collision")).toOption.isSome) == some true
+
+-- Another profile is refused (a C99 entry for a C17 unit).
+#guard (do
+    let a ← p1
+    let e ← entryOf a
+    return match ImageCert.check [{ e with profile := C.Profile.ofStd .c99 }] [← replayOf a "ta" 0] with
+      | .error m => (m.splitOn "under another profile").length == 2
+      | .ok _ => false) == some true
+
+-- The reader: an empty certificate, and the refusals of its format.
+#guard (ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[]}").toOption.map (·.length) == some 0
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":2,\"units\":[]}" with
+  | .error e => (e.splitOn "another version").length == 2 | .ok _ => false
+#guard match ImageCert.parse "{\"version\":1,\"format\":\"vcc-image-certificate\",\"units\":[]}" with
+  | .error e => (e.splitOn "not exactly").length == 2 | .ok _ => false
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"program\":\"x\",\"profile\":{}}]}" with
+  | .error e => (e.splitOn "unit 1's program does not decode").length == 2 | .ok _ => false
+-- A unit whose profile is not one lean-cc compiles under.
+#guard (do
+    let a ← p1
+    let doc ← (Frozen.roundTrip "p" a).toOption
+    let text := (Json.obj #[("format", .str "vcc-image-certificate"), ("version", .num 1),
+      ("units", .arr #[.obj #[("program", .str doc), ("profile", .obj #[])]])]).render
+    return match ImageCert.parse text with
+      | .error e => (e.splitOn "unit 1's profile is not one").length == 2
+      | .ok _ => false) == some true
+
+end ImageCertTests

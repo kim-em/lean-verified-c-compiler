@@ -239,7 +239,13 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   `AstRecord.toJson`), or with a type-table entry of more than 4096 nodes as a tree
   (also `-fvcc-ast-record=` and `--compile-frozen`) (*Current behaviour*). Not a branch of
   `compileUnit`: `-c` without a record compiles a unit that passes the
-  source intake and compilation otherwise.
+  source intake and compilation otherwise;
+* the image certificate's mode (`lean-cc --check-image --certificate=`,
+  docs/LVCC-COMPILE.md, *Checking an image of frozen units*): an image
+  with a source unit's record, or with a frozen object linked twice, is
+  refused (IMAGE-CHECK.md section 6: an extra unit could turn an
+  external call into an internal one, and two copies would put one tag
+  twice in the unit list); without a certificate both are checked.
 
 ## Current behaviour
 
