@@ -1270,9 +1270,9 @@ array element within its size (section 8).
 refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433;
-`c17-140` (a local whose only address use is an `asm` operand the
-frontend erases, taken as `register`-like), blocked on a frontend change
-that marks such an operand's object; and
+`c17-148` (GNU C: a local whose only address use is a memory `asm`
+operand the frontend erases, taken as `register`-like), blocked on a
+frontend change that marks such an operand's object; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
