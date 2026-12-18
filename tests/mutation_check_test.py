@@ -36,10 +36,11 @@ try:
     import subprocess  # noqa: E402
     ABSENT = object()
 
-    def tree(name, src, decls, version=6, module=None, defined=(), refs=None):
+    def tree(name, src, decls, version=6, module=None, defined=(), refs=None, imports=()):
         """A tree WORK/NAME with T/X.lean holding SRC and the ilean of T.X
-        (VERSION ABSENT: no version key; DECLS None: no `decls`), whose
-        `references` define DEFINED besides DECLS's names."""
+        (VERSION ABSENT: no version key; DECLS None: no `decls`; IMPORTS
+        ABSENT: no `directImports`), whose `references` define DEFINED
+        besides DECLS's names."""
         base = os.path.join(work, name)
         os.makedirs(os.path.join(base, "T"), exist_ok=True)
         with open(os.path.join(base, "T", "X.lean"), "w", encoding="utf-8", newline="") as f:
@@ -51,7 +52,9 @@ try:
             for n in list(decls or {}) + list(defined):
                 refs += [[0, module or "T.X", n], {"definition": [0, 0, 0, 1], "usages": []}]
             refs += [[0, "Init.Core", "True"], {"definition": None, "usages": []}]
-        data = {"module": module or "T.X", "directImports": []}
+        data = {"module": module or "T.X"}
+        if imports is not ABSENT:
+            data["directImports"] = list(imports) if imports is not None else None
         if refs is not ABSENT:
             data["references"] = refs
         if version is not ABSENT:
@@ -103,6 +106,9 @@ try:
     check("decl_range: a declaration spelled with `_root_.` in its source is found", rng(b) == ((1, 0), (1, 34)))
     b = tree("univ", "theorem t.{u} : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 9]})
     check("decl_range: a name followed by its universes is found", rng(b) == ((1, 0), (1, 31)))
+    b = tree("esc2", "theorem «N».t : True := trivial\n", {"N.t": [0, 0, 0, 31, 0, 8, 0, 13]})
+    check("decl_range: a qualified name whose namespace component the source escapes is found",
+          rng(b) == ((1, 0), (1, 31)))
     b = tree("r2", src, {"_private.T.X.0.t": T0})
     check("decl_range: a private name is found", rng(b) == ((1, 0), (1, 27)))
     b = tree("r3", "namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n",
@@ -190,6 +196,33 @@ try:
             ("a reference with a tag other than 0 or 1",
              tree("rt2", one, {"t": T0}, refs=[[2, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": []}]),
              "is malformed"),
+            ("an ilean without `directImports`", tree("di0", one, {"t": T0}, imports=ABSENT), "no `directImports`"),
+            ("an ilean whose `directImports` is null", tree("din", one, {"t": T0}, imports=None),
+             "no `directImports`"),
+            ("a reference without a `definition` member (hiding a duplicate)",
+             tree("rnd", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                               [0, "T.X", "N.t"], {"usages": []}]), "is malformed"),
+            ("a reference definition ending before it starts, with a made-up parent (hiding a duplicate)",
+             tree("rrev", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                                [0, "T.X", "N.t"], {"definition": [0, 10, 0, 3, "madeUp"],
+                                                                    "usages": []}]), "does not fit"),
+            ("a reference definition past the file's end",
+             tree("rpast", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [999, 10, 999, 12],
+                                                                     "usages": []}]), "does not fit"),
+            ("a reference usage past the file's end",
+             tree("rupast", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9],
+                                                                    "usages": [[999, 10, 999, 12]]}]), "does not fit"),
+            ("a reference usage inside a surrogate pair",
+             tree("rusur", "theorem t : 𝔸 := trivial\n", {"t": [0, 0, 0, 25, 0, 8, 0, 9]},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [[0, 13, 0, 14]]}]),
+             "does not fit"),
+            ("a reference usage ending inside a surrogate pair",
+             tree("rusur2", "theorem t : 𝔸 := trivial\n", {"t": [0, 0, 0, 25, 0, 8, 0, 9]},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [[0, 12, 0, 13]]}]),
+             "does not fit"),
+            ("a stale ilean whose qualified name the source spells as one escaped component",
+             tree("esc1", "theorem «N.t» : True := trivial\n", {"N.t": [0, 0, 0, 31, 0, 8, 0, 13]}),
+             "a stale ilean"),
             ("a reference with a usage that is no location",
              tree("run", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [None]}]),
              "is malformed"),
@@ -222,14 +255,14 @@ try:
           and any("no recorded range for gone in T/X.lean" in x for x in bad)
           and any(x.startswith("T/Gone.lean: ") and "cannot be read" in x for x in bad))
     with open(mc.ilean_path(b, "T/Bin.lean"), "w", encoding="utf-8") as f:
-        json.dump({"version": 6, "module": "T.Bin", "decls": {"t": T0}, "references": []}, f)
+        json.dump({"version": 6, "directImports": [], "module": "T.Bin", "decls": {"t": T0}, "references": []}, f)
     with open(os.path.join(b, "T", "Bin.lean"), "wb") as f:
         f.write(b"\xff\n")
     _, bad = mc.test_ranges(b, [dict(id="x", file="F.lean", hunks=[], test=("T/Bin.lean", "t"))])
     check("test_ranges: a test file that is not UTF-8 (its ilean fine) is a setup error, not a traceback",
           len(bad) == 1 and "T/Bin.lean" in bad[0] and "cannot be read" in bad[0])
     with open(mc.ilean_path(b, "T/NoSrc.lean"), "w", encoding="utf-8") as f:
-        json.dump({"version": 6, "module": "T.NoSrc", "decls": {"t": T0}, "references": []}, f)
+        json.dump({"version": 6, "directImports": [], "module": "T.NoSrc", "decls": {"t": T0}, "references": []}, f)
     _, bad = mc.test_ranges(b, [dict(id="y", file="F.lean", hunks=[], test=("T/NoSrc.lean", "t"))])
     check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
           len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
@@ -371,9 +404,10 @@ try:
         got = {n: rng(e2e, n, "T/E.lean") for n in want}
         for n in want:
             check(f"end to end: the range of {n}", got[n] == want[n])
-    # The same layout with errors in t6, t15 and the `#guard`, on the lines
-    # where s5, 𝔸 and t16 end (the `#guard` where t16's range ends):
-    # Lean's messages (as Lake prints them) count for t6 and t15 only.
+    # The same layout with errors in t6, t15, both `#guard`s (where t16's
+    # and 𝔸𝔹's ranges end) and t28's attribute, on the lines where s5, 𝔸,
+    # t16 and 𝔸𝔹 end: Lean's messages (as Lake prints them) count for t6,
+    # t15 and t28 only.
     badsrc = (fixture.replace('" theorem t6 : True := trivial', '" theorem t6 : True := (rfl : 1 = 2)')
               .replace("theorem t15 : True := trivial", "theorem t15 : (2 : Nat) = 3 := rfl")
               .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2")
@@ -1170,6 +1204,8 @@ try:
         if cmd[:2] == ["lake", "build"]:
             builds.append((cmd, [os.path.relpath(p, cwd) for p in metadata(cwd, "T/H.lean", "T/G.lean")
                                  if os.path.exists(p)]))
+            if "T.Gone" in cmd:  # Lake cannot build a module whose source is missing
+                return 1, "error: no such file or directory (error code: 2)\n  file: ./T/Gone.lean"
             if stub["rc"] or not stub["ilean"]:
                 return stub["rc"], "stub"
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
@@ -1180,7 +1216,7 @@ try:
                     il = mc.ilean_path(cwd, mod.replace(".", "/") + ".lean")
                     os.makedirs(os.path.dirname(il), exist_ok=True)
                     with open(il, "w", encoding="utf-8") as f:
-                        json.dump({"version": 6, "module": mod, "references": [], "decls": decls}, f)
+                        json.dump({"version": 6, "directImports": [], "module": mod, "references": [], "decls": decls}, f)
         return 0, ""
     try:
         mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
@@ -1230,6 +1266,34 @@ try:
         check("main: a failed baseline build stops the run (status 1), before the ranges and any mutant",
               rc == 1 and ranges_called == [] and ["mutant"] not in calls)
         stub["rc"] = 0
+        calls.clear()
+        builds.clear()
+        ranges_called.clear()
+        mc.MUTATIONS = [dict(id="gone", file="T/F.lean", hunks=[("def f", "def f")], test=("T/Gone.lean", "t"),
+                             what="")]
+        out = io.StringIO()
+        mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = mc.main(["gone"])
+        finally:
+            mc.test_ranges = saved_tr
+        check("main: a named test whose source is missing fails the baseline build (status 1), which tried its "
+              "module, before the ranges and any mutant",
+              rc == 1 and "BASELINE FAIL" in out.getvalue() and [c for c, _ in builds] == [["lake", "build", "T.Gone"]]
+              and ranges_called == [] and ["mutant"] not in calls)
+        calls.clear()
+        err = io.StringIO()
+        mc.MUTATIONS = [dict(id="alias", file="T/./H.lean", hunks=[("theorem u", "theorem u")],
+                             test=("T/H.lean", "t"), what="")]
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["alias"])
+        check("setup_errors: a named test's path not in normal form is a setup error, naming it",
+              any("the path T/./H.lean is not in normal form" in e for e in mc.setup_errors(
+                  dtree, [dict(id="a2", file="T/F.lean", hunks=[], test=("T/./H.lean", "t"))], built=False)))
+        check("main: a mutation path not in normal form stops the run before the baseline build (status 2), "
+              "naming it",
+              rc == 2 and ["lake", "build"] not in calls and "the path T/./H.lean is not in normal form" in err.getvalue())
         calls.clear()
         mc.MUTATIONS = [dict(id="n", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "gone"),
                              what="")]

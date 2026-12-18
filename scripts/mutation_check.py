@@ -34,13 +34,15 @@ wholly before the test, on earlier lines keeping their count
 (before_test).
 An error in the test's file counts for the test if it starts inside
 that range, by line and column; an error in another file never does.
-A named test with no recorded range or more than one candidate, whose
-file cannot be read, or whose ilean is missing, malformed, stale or of
-another version than ILEAN_VERSION is a setup error (exit 2) after the
-baseline build, before any mutant is built. A named-test file that does
-not exist fails the baseline build (exit 1) if setup reaches the
-build (a stale hunk in a repository file stops the run before it,
-exit 2; a package's hunks are checked after the build).
+After a baseline build that passes, a named test with no recorded range
+or more than one candidate, whose file cannot be read, or whose ilean
+is missing, malformed, of another version than ILEAN_VERSION or fails
+the source checks (a stale one) is a setup error (exit 2), before any
+mutant is built. A named-test file that does not exist, or that Lean
+cannot parse, fails the baseline build (exit 1) if setup reaches the
+build (a path not in normal form or a stale hunk in a repository file
+stops the run before it, exit 2; a package's hunks are checked after
+the build).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6222,11 +6224,40 @@ def _id_rest(c):
         0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209c or 0x1d62 <= v <= 0x1d6a or v == 0x2c7c)
 
 
-def _location(d):
-    """An ilean v6 reference location: four natural numbers (a range) and
-    an optional parent declaration's name."""
-    return (isinstance(d, list) and len(d) in (4, 5) and all(type(x) is int and x >= 0 for x in d[:4])
-            and (len(d) == 4 or isinstance(d[4], str)))
+def _components(name):
+    """NAME's components, a `«»` component whole (`«N.t»` is one, `«N».t`
+    two); None for a component with an unclosed `«`."""
+    out, cur, i = [], "", 0
+    while i < len(name):
+        if name[i] == "«":
+            j = name.find("»", i)
+            if j < 0:
+                return out + [None]
+            cur += name[i + 1:j]  # its `.`s inside the component
+            i = j + 1
+        elif name[i] == ".":
+            out.append(cur)
+            cur, i = "", i + 1
+        else:
+            cur += name[i]
+            i += 1
+    return out + [cur]
+
+
+def _location(d, lines):
+    """An ilean v6 reference location that fits the source LINES: four
+    natural numbers (a range, its start not after its end, each end at a
+    character boundary of a line) and an optional parent declaration's
+    name."""
+    if not (isinstance(d, list) and len(d) in (4, 5) and all(type(x) is int and x >= 0 for x in d[:4])
+            and (len(d) == 4 or isinstance(d[4], str)) and (d[0], d[1]) <= (d[2], d[3]) and d[2] < len(lines)):
+        return False
+    try:
+        code_point_column(lines[d[0]], d[1])
+        code_point_column(lines[d[2]], d[3])
+    except SpanError:
+        return False
+    return True
 
 
 def decl_range(base, tfile, name):
@@ -6261,6 +6292,8 @@ def decl_range(base, tfile, name):
         raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
                         f"so decl_range must be checked against it (ILEAN_VERSION)")
     mod = module_of(tfile)
+    if not isinstance(data.get("directImports"), list):
+        raise SpanError(f"{rel} has no `directImports` list (not an ilean of version {ILEAN_VERSION}'s format)")
     if data.get("module") != mod:
         raise SpanError(f"{rel} is the ilean of module {data.get('module')!r}, not {mod}")
     decls, refs = data.get("decls"), data.get("references")
@@ -6284,12 +6317,13 @@ def decl_range(base, tfile, name):
     defined, inner = set(decls), set()
     for key, val in zip(refs[0::2], refs[1::2]):
         if not (isinstance(key, list) and len(key) == 3 and type(key[0]) is int and key[0] in (0, 1)
-                and all(isinstance(x, str) for x in key[1:]) and isinstance(val, dict)
-                and isinstance(val.get("usages"), list) and all(_location(u) for u in val["usages"])):
-            raise SpanError(f"{rel}: a reference entry is malformed ({key!r})")
-        d = val.get("definition")
-        if d is not None and not _location(d):
-            raise SpanError(f"{rel}: the definition of the reference {key!r} is malformed ({d!r})")
+                and all(isinstance(x, str) for x in key[1:]) and isinstance(val, dict) and "definition" in val
+                and isinstance(val.get("usages"), list) and all(_location(u, lines) for u in val["usages"])):
+            raise SpanError(f"{rel}: a reference entry is malformed or does not fit {tfile} ({key!r})")
+        d = val["definition"]
+        if d is not None and not _location(d, lines):
+            raise SpanError(f"{rel}: the definition of the reference {key!r} is malformed or does not fit "
+                            f"{tfile} ({d!r})")
         if key[0] == 0 and key[1] == mod and d is not None:
             defined.add(key[2])
             if len(d) == 5 and d[4] not in ("", key[2]):
@@ -6314,10 +6348,10 @@ def decl_range(base, tfile, name):
             raise SpanError(f"{rel}: the range of {full} crosses that of {other} (a malformed ilean)")
     line = lines[sel[0] - 1]
     spelled = line[sel[1]:sel_end[1]]
-    plain, word = full.replace("«", "").replace("»", ""), spelled.replace("«", "").replace("»", "")
-    if word.startswith("_root_."):
-        word = word[len("_root_."):]
-    if (sel[0] != sel_end[0] or not word or not (plain == word or plain.endswith("." + word))
+    plain, word = _components(full), _components(spelled)
+    if word[:1] == ["_root_"]:
+        word = word[1:]
+    if (sel[0] != sel_end[0] or not word or None in word or plain[len(plain) - len(word):] != word
             or (sel_end[1] < len(line) and _id_rest(line[sel_end[1]])
                 and not line.startswith(".{", sel_end[1]))  # .{u}: universes
             or (sel[1] > 0 and _id_rest(line[sel[1] - 1]))):
@@ -6594,7 +6628,11 @@ def setup_errors(base, muts, built):
     build too (test_ranges), since they come from its ileans."""
     if built:
         return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
-    return hunk_errors(base, [m for m in muts if not in_package(m["file"])])
+    # Paths in normal form, as trusted() requires: test_ranges compares the
+    # mutation's file with its test's by path.
+    bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
+           for m in muts for p in (m["file"], m["test"][0]) if os.path.isabs(p) or os.path.normpath(p) != p]
+    return bad + hunk_errors(base, [m for m in muts if not in_package(m["file"])])
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")

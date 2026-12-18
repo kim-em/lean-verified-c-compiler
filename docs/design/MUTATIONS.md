@@ -133,24 +133,32 @@ declaration has no recorded range is still found); a declaration whose
 range lies inside another's (a `where` or `let rec` helper) is no
 candidate, nor is one whose `references` definition names another
 declaration as its parent (a constructor, a structure field); a
-malformed `references` entry is refused. The test's range may not cross
-another declaration's. Every record must fit the source, and the source at the
-test's recorded name position must be exactly the name (a leading
-`_root_.` aside), which also catches an ilean left from an older text.
+malformed `references` entry (a tag other than 0 or 1, no `definition`
+member, a location that is not four naturals with an optional parent,
+or does not fit the source) is refused. The test's range may not cross
+another declaration's. Every record must fit the source, and the source
+at the test's recorded name position must spell the name, component by
+component (a `«»` component whole, so `«N.t»` is not `N.t`; a leading
+`_root_.` aside), which also catches some ileans left from an older
+text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
-loudly instead of being misread. A named test with no recorded range
-or more than one candidate, a test file that cannot be read or is not
-UTF-8, or an ilean that is missing, not JSON, of another module,
-without `decls` or `references`, with a malformed record (eight natural
-numbers, each range non-empty, the name's inside the declaration's) or
-not matching the source is a setup error (exit 2) after the baseline
-build, before any mutant is built. A named-test file that does not
-exist makes the baseline build itself fail (`BASELINE FAIL`, exit 1)
-if setup reaches the build: a stale hunk in a repository file stops the
-run before it (exit 2), and so does a named test's earlier ilean or
-trace that cannot be removed from the private copy; a package's hunks
-are checked after the baseline build, as under `NOPATCH`.
+loudly instead of being misread. After a baseline build that passes, a
+named test with no recorded range or more than one candidate, a test
+file that cannot be read or is not UTF-8, or an ilean that is missing,
+not JSON, of another module, without `decls`, `references` or a
+`directImports` list, with a malformed record (eight natural numbers,
+each range non-empty, the name's inside the declaration's) or not
+matching the source is a setup error (exit 2), before any mutant is
+built. A named-test file that does not exist, or that Lean cannot parse
+(bytes that are not UTF-8 where Lean reads code, say), makes the
+baseline build itself fail (`BASELINE FAIL`, exit 1) if setup reaches
+the build: a mutation's file or test file that is not a path in normal
+form (as `trusted` requires; the same-file rule compares them as
+strings) or a stale hunk in a repository file stops the run before it
+(exit 2), and so does a named test's earlier ilean or trace that cannot
+be removed from the private copy; a package's hunks are checked after
+the baseline build, as under `NOPATCH`.
 
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,
