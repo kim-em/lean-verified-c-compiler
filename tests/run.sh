@@ -1488,10 +1488,11 @@ for order in "val.c decl.c" "decl.c val.c"; do
 done
 #     A unit with only data (.data, .bss or .rodata) has bytes to compare:
 #     NAME, its definition, its main's declaration, a changed definition,
-#     and the ERE of the line its image check must then fail with (for
-#     .bss, whose zeros have no other value, a larger object that does
-#     not fit the image's section).
-while IFS='|' read -r -u 3 dn ddef dext dbad dpat; do
+#     the ERE of the line its image check must then fail with, and what
+#     that failure shows the check compared (for .bss, whose zeros have
+#     no other value, a larger object whose extent does not fit the
+#     image's section).
+while IFS='|' read -r -u 3 dn ddef dext dbad dpat dwhat; do
   dd="$out/stage/dat-$dn"; mkdir -p "$dd"
   printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v[0]; }\n' "$dext" > "$dd/main.c"
   if ! { "$cc" -c "$dd/d.c" -o "$dd/d.o" && "${fcc[@]}" "$dd/main.c" -o "$dd/main.o" \
@@ -1508,15 +1509,15 @@ while IFS='|' read -r -u 3 dn ddef dext dbad dpat; do
   for order in "d.c decl.c" "decl.c d.c"; do
     args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
     "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err"; drc=$?
-    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's data beside declarations ($order, a changed definition)" \
+    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's $dwhat beside declarations ($order, a changed definition)" \
       || { [ "$drc" = 1 ] && grep -Eq "$dpat" "$dd/err" \
-        && pass "--check-image compares a $dn-only unit's data beside declarations ($order; a changed definition is rejected)" \
+        && pass "--check-image compares a $dn-only unit's $dwhat beside declarations ($order; a changed definition is rejected)" \
         || fail "--check-image $dn mismatch ($order): rc=$drc $(head -3 "$dd/err")"; }
   done
 done 3<<'DATA'
-.data|int v[1] = {7};|extern int v[];|int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$
-.bss|int v[1];|extern int v[];|int v[4096];|^  unit .*/dat-\.bss/d\.c: the piece placed by __vcc_bss\..* is not inside the section its symbol names$
-.rodata|const int v[1] = {7};|extern const int v[];|const int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$
+.data|int v[1] = {7};|extern int v[];|int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$|data
+.bss|int v[1];|extern int v[];|int v[4096];|^  unit .*/dat-\.bss/d\.c: the piece placed by __vcc_bss\..* is not inside the section its symbol names$|extent with its section
+.rodata|const int v[1] = {7};|extern const int v[];|const int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$|data
 DATA
 #     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
 #     separately with -pthread, linked by the driver from its object (as
