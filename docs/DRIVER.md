@@ -875,13 +875,15 @@ preprocessor's, and every accepted one is passed on.
 `gnu99`, `iso9899:1999`) whose preprocessing reads `threads.h` from one
 of the host's system include directories (the probed `#include <...>`
 search list) is refused, by compilation, `-fsyntax-only` and every other
-path that elaborates C (`threadsHeaderRead`, in `frontendSliceFull`):
+path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 `<threads.h>` is C11's thread support library (C11 7.26), which C99 does
 not have, so C99 supplies no ISO contract of its functions
 (docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
-is asked of the files the built-in preprocessor read, by identity (the
-resolved path, so through a symbolic link, `.` or `..`, or a relative
-spelling too), however the header is included (`#include
+is asked of the files whose contents the built-in preprocessor read
+while preprocessing the primary input (not that input itself: `-x c
+/usr/include/threads.h` is not refused), by identity (the resolved
+path, taken when the read returned, so through a symbolic link, `.` or
+`..`, or a relative spelling too), however the header is included (`#include
 <threads.h>`, through another header, `-include`, a path) and whatever
 conditional inclusion keeps of it; a header only named in a skipped
 group, or only looked up (`__has_include`), is not read. A user's own
@@ -890,8 +892,9 @@ the source) is another file and is not refused, whatever it says of
 itself (`#pragma GCC system_header`, `#line`); compilation refuses
 `-isystem` with C input. The host preprocessor (`--cpp=external`, for
 frontend API callers; lean-cc uses the built-in one) does not report
-the files it reads, so a C99 unit it preprocesses is refused
-(`threadsUnknownRefusal`). `-E`, `-M` and `-MM` of C99 input make no
+the files it reads, so a C99 unit it would preprocess is refused
+before it runs (`threadsUnknownRefusal`). The refusal comes before the
+refusal of a GNU case range. `-E`, `-M` and `-MM` of C99 input make no
 unit and are the host's, so they do not refuse it. This edition check
 permits the header in a C11 or C17 unit. What the unit then does with it
 is the slice's and the semantics': the driver predefines

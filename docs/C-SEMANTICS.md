@@ -7619,16 +7619,18 @@ definition is not edition-indexed: `type`, `knr` and the binding they
 make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
 the symbol, shared by every unit whatever its edition. The call of
 `exit` that returning from `main` is is judged at `main`'s unit's
-edition (`CStep.mainRet`). Tests: `SemTestsEdition`. A C99 unit
-whose preprocessing reads the system header `<threads.h>`, C11's thread
-support library (C11 7.26), which C99 lacks, is refused by the driver
-(docs/DRIVER.md, *`<threads.h>` in a C99 unit*). A C99 unit that
-declares a function of the same name itself (`thrd_yield`) makes an
-ordinary call: internal if the callee is a function the units define
-(its own `static` definition, or one with external linkage in the
-linked units: `CallStep.internal`), otherwise to the environment, whose
-contract for the caller's edition, if any, the environment supplies
-(C99 has no ISO contract of it).
+edition (`CStep.mainRet`). Tests: `SemTestsEdition`. The driver's intake
+refuses a C99 unit whose built-in preprocessing includes the system
+header `<threads.h>`, C11's thread support library (C11 7.26), which
+C99 lacks (a file the preprocessor read for the unit's primary input,
+not that input itself), and every C99 unit under the host preprocessor,
+which does not report the files it reads (docs/DRIVER.md,
+*`<threads.h>` in a C99 unit*). A call in a C99 unit to a function it
+declares itself under one of the library's names (`thrd_yield`) has no
+treatment particular to the name: it follows the ordinary intake,
+linkage and call rules, and a call that goes to the environment is
+judged by the contract, if any, that the environment supplies for the
+caller's edition (C99 has no ISO contract of it).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to

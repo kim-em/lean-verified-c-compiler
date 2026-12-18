@@ -3302,6 +3302,10 @@ private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/i
   [("/usr/include/stdio.h", "/usr/include/stdio.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
   some "/usr/include/threads.h"
 #guard threadsHeaderIn ⟨.c99, true⟩ sysHeaders [("threads.h", "/usr/local/include/threads.h")] == some "threads.h"
+-- Two matching reads: the first by spelling, not by read order.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/local/include/threads.h", "/usr/local/include/threads.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
+  some "/usr/include/threads.h"
 #guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
   threadsHeaderIn d sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")] == none
 -- Another file, whatever its name.
@@ -3311,8 +3315,8 @@ private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/i
 #guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders [] == none
 #guard threadsHeaderIn ⟨.c99, false⟩ [] [("/usr/include/threads.h", "/usr/include/threads.h")] == none
 
-/-- `threadsHeaderRead` resolves spellings (Codex's third review of PR
-#500): in a scratch directory with a system directory `sys` holding
+/-- Identities resolve spellings (`threadsSysHeaders`, `fileIdentity`;
+Codex's third review of PR #500): in a scratch directory with a system directory `sys` holding
 `threads.h`, a symbolic link `alias` to it and a user directory `user`
 with its own `threads.h`, whether each case is refused. -/
 def threadsIdentity : IO (List Bool) := do
@@ -3323,14 +3327,17 @@ def threadsIdentity : IO (List Bool) := do
     IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
     discard <| IO.Process.output { cmd := "ln", args := #["-s", "sys", d ++ "/alias"] }
     let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
-    let r sys fs := return (← threadsHeaderRead c99 sys fs).isSome
+    let r (sys : Array String) (fs : List String) : IO Bool := do
+      let sh ← threadsSysHeaders c99 sys
+      let ids ← fs.mapM fun f => return (f, (← fileIdentity f).getD f)
+      return (threadsHeaderIn c99 sh ids).isSome
     return [← r #[d ++ "/sys"] [d ++ "/sys/./threads.h"],
       ← r #[d ++ "/sys/"] [d ++ "/user/../sys/threads.h"],
       ← r #[d ++ "/alias"] [d ++ "/sys/threads.h"],
       ← r #[d ++ "/sys"] [d ++ "/alias/threads.h"],
       ← r #[d ++ "/empty", d ++ "/sys"] [d ++ "/user/threads.h"],
       ← r #[d ++ "/empty"] [d ++ "/sys/threads.h"],
-      (← threadsHeaderRead ⟨.c17, false⟩ #[d ++ "/sys"] [d ++ "/sys/./threads.h"]).isSome]
+      (← threadsSysHeaders ⟨.c17, false⟩ #[d ++ "/sys"]).length > 0]
   finally
     IO.FS.removeDirAll d
 
@@ -3338,22 +3345,27 @@ theorem threads_identity : True := by
   run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
   trivial
 
-/-- The intake of a unit with no include under the host preprocessor
-(`--cpp=external`), which reports no files read: refused in a C99
-dialect (`threadsUnknownRefusal`), not in C17. -/
+/-- The intake under the host preprocessor (`--cpp=external`), which
+reports no files read: in a C99 dialect refused before any
+preprocessing (`threadsUnknownRefusal`; the input does not exist, and
+the refusal is still the one given), and a unit with no include accepted
+in C17 (`dep` if a variable of `depEnvVars` is set, which the intake
+then refuses first). -/
 def externalThreads (dl : LeanCFrontend.Dialect) : IO String := do
   let d ← scratchDir "thrx"
   try
+    let f := if dl.std == .c99 then d ++ "/none.c" else d ++ "/m.c"
     IO.FS.writeFile (d ++ "/m.c") "int main(void) { return 0; }\n"
-    match ← frontendSlice { dialect := dl, cpp := .external } (d ++ "/m.c") (fun _ => pure none) with
+    if dl.std != .c99 && (← depEnvSet).isSome then return "dep"
+    match ← frontendSlice { dialect := dl, cpp := .external } f with
     | .ok _ => return "ok"
-    | .error e => return if e == threadsUnknownRefusal (d ++ "/m.c") then "unknown" else s!"other: {e}"
+    | .error e => return if e == threadsUnknownRefusal f then "unknown" else s!"other: {e}"
   finally
     IO.FS.removeDirAll d
 
 theorem external_threads : True := by
   run_tac do expectEq (← externalThreads ⟨.c99, false⟩) "unknown"
-  run_tac do expectEq (← externalThreads ⟨.c17, false⟩) "ok"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩) (if (← depEnvSet).isSome then "dep" else "ok")
   trivial
 -- Through the options of each accepted spelling (`frontendOptions`), and
 -- the default: refused exactly when `editionOf` gives C99.
