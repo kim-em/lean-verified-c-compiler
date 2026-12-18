@@ -3291,12 +3291,22 @@ relocations against `.text`. These unwind tables are
   function (data only, or only functions past the limits) the CFI change
   itself leaves the printed assembly unchanged; replay's other
   requirements still apply (a unit whose output depends on something
-  the record does not hold, such as `__TIME__`, can be stale anyway). Two kinds of object
-  never reach that comparison, CFI or not: one whose record has an
-  older format is refused by its format, and a frozen unit's
-  (`--compile-frozen`) is refused because these checks do not replay
-  frozen units (`UnitRecord.frozenRefusal`; `lean-cc --check-ast-record`
-  checks one against its AST record, docs/DRIVER.md, *Frozen units*).
+  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  whose record has an older format never reaches that comparison: it
+  is refused by its format, CFI or not. A frozen unit's object
+  (`--compile-frozen`) is not replayed from source
+  (`UnitRecord.frozenRefusal`): the checked link replays it from the
+  AST record given with `-fvcc-frozen-record=` (`--check-image`, with
+  `--ast-record=`), and accepts it only if that replay gives exactly
+  the note the object carries, its tag, assembly hash and PIE level
+  (`Driver/Main.lean`; docs/DRIVER.md, *Frozen units*). An AST record
+  is refused unless it names this lean-cc's version
+  (`AstRecord.checkParsed`). If a frozen object and its record from before
+  CFI are still accepted that far, the unit's replay now prints CFI for
+  each function within the limits, so its hash differs from the note's
+  and no record matches: the link is refused the same way, and the unit
+  must be compiled frozen again (its object and its AST record). A unit
+  with no such function gives the same note.
 - **Always on**, for every function within the bounds above. The driver
   accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
   `-fexceptions` (carried out), and `-fno-unwind-tables` with
