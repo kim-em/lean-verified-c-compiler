@@ -421,7 +421,7 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   the AST of a definition the driver keeps (pruning drops an unused one,
   a system header's unused `static inline` function for one) is refused
   by the intake (`slice.builtin`) when its walk reaches the node, until
-  lvcc's semantics has rules for them (#536). A refused parent stops the
+  lvcc's semantics has rules for them (#536). A refused parent can stop the
   walk: `return 1.0 + __builtin_floor(x);` in a `double` function gets
   `slice.type` on the addition and no `slice.builtin`. What decides is
   the AST, not evaluation at run time: `0 && __builtin_floor(1.25)` is
@@ -441,13 +441,14 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   elaborates, and the intake refuses one that gives at least one element
   (`slice.init`, `GlobalInit.flexCount ≠ 0`, also for elements of no bytes;
   the structure type is refused on its own under `slice.type`; empty
-  braces, as in `{1, {}}`, give `flexCount` 0 and so no flexible-member
-  `slice.init`, whatever other refusals the unit gets)
+  braces, as in `{1, {}}`, with no earlier initialiser of the member, give
+  `flexCount` 0 and so no flexible-member `slice.init`, whatever other refusals the unit gets)
   until lvcc's semantics models its extent (#537). The frontend still
   refuses the other forms. `unsupported.flexible-init`, which goes to
-  `flexible-init`, is for forms such as a nested member or a compound
-  literal. `init.flexible-nonstatic`, for an automatic object's braced
-  form (`struct S s = {1, {2}};` in a function), and
+  `flexible-init`, is for forms such as a nested member or a file-scope
+  compound literal. `init.flexible-nonstatic`, for an automatic object's
+  braced form (`struct S s = {1, {2}};` in a function) or a compound
+  literal in a function, and
   `init.flexible-member`, for the static form outside a context where
   GNU extensions are allowed (an `__extension__` declaration reaches the
   slice), go to `frontend`. Under `-std=c17`, a nonempty static form in

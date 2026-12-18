@@ -3738,30 +3738,34 @@ theorem intake_host_disk_guard : True := by
 
 /-- `frontendSliceFull` uses the guarded host: through a symbolic link to
 the probed header cache, `__has_include` of the bundled `<stddef.h>` is
-false (so the unit's `#error` refuses it), and by the cache's own name it
-is true (the unit is accepted). With the unguarded host the link's file is
-found on the disk and both are accepted. The result is (by the link, by
-the own name), each whether the unit is accepted. -/
+false, and by the cache's own name it is true. Each unit has an `#error`
+on the wrong answer, so both are accepted. With the unguarded host the
+link's file is found on the disk and the first is refused. The result is
+(by the link, by the own name), each whether the unit is accepted. The
+cache directory must be absolute (an absolute `XDG_CACHE_HOME` or
+`HOME`). -/
 def intakeSliceDiskGuard : IO (Option (Bool × Bool)) := do
   let fo : LeanCFrontend.Options := {}
   let .ok checked ← LeanCFrontend.ExternalCpp.probeChecked fo | return none
   -- The cache's spelling on the search list (`InternalCpp.envOf`).
   let dir := (← LeanCFrontend.InternalCpp.envOf checked.env fo).frontendIncludeDir
   if dir.isEmpty then return none
+  unless dir.startsWith "/" do throw (IO.userError s!"the cache directory '{dir}' is not absolute")
   let d ← scratchDir "cachealias"
   try
     let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir, d ++ "/alias"] }
     if ln.exitCode != 0 then return none
-    let accepted (h : String) : IO Bool := do
+    let accepted (h : String) (found : Bool) : IO Bool := do
       let f := d ++ "/m.c"
-      IO.FS.writeFile f s!"#if !__has_include(\"{h}\")\n#error not found\n#endif\nint main(void) \{ return 0; }\n"
+      let cond := if found then "!" else ""
+      IO.FS.writeFile f s!"#if {cond}__has_include(\"{h}\")\n#error wrong answer\n#endif\nint main(void) \{ return 0; }\n"
       return (← frontendSliceFull fo f (fun _ => pure none)) matches .ok _
-    return some (← accepted (d ++ "/alias/stddef.h"), ← accepted (dir ++ "/stddef.h"))
+    return some (← accepted (d ++ "/alias/stddef.h") false, ← accepted (dir ++ "/stddef.h") true)
   finally
     IO.FS.removeDirAll d
 
 theorem intake_slice_disk_guard : True := by
-  run_tac do expectEq (← intakeSliceDiskGuard) (some (false, true))
+  run_tac do expectEq (← intakeSliceDiskGuard) (some (true, true))
   trivial
 
 -- Through the options of each accepted spelling (`frontendOptions`), and

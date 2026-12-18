@@ -2906,7 +2906,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   no visible declaration (`unsupported.builtin`), and with a visible
   function prototype elaborates an ordinary call. So they have no rule as
   builtins. The C view already has their operations
-  (`IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
+  (`IEEEFloat.C.UnOp.sqrt`, `IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
   nodes.
 - **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
   and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
