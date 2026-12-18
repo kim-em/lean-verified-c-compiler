@@ -3017,7 +3017,8 @@ the executable-segment rule.
 **Which links get the check** (a summary of the rest of this section):
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
-its inputs: freestanding (`-nostdlib`) or with the host C library, a PIE
+its inputs (a frozen unit's replayed from its AST record,
+`-fvcc-frozen-record=`, and the link refused without it): freestanding (`-nostdlib`) or with the host C library, a PIE
 or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
 makes an object, not an executable, and is checked when it is linked
 into one. Not checked, and said so on standard error, never silently: a

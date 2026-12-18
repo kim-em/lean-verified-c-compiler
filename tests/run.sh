@@ -4041,7 +4041,7 @@ fi # scripts
 
 if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
-python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
 passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))

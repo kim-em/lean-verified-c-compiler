@@ -287,6 +287,8 @@ import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Lower.ExprStepAtTests
+import VerifiedCC.Proof.Lower.StmtAt
+import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid

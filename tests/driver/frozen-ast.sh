@@ -847,15 +847,22 @@ printf 'not json' > t11.json
   || { has "not JSON" < t11.log && pass "check: a non-JSON record is refused by name without sha256sum on PATH" \
        || fail "check: not JSON: $(tail -1 t11.log)"; }
 
-# A frozen object is refused by name by a link by lean-cc (its replay
-# there is IMAGE-CHECK.md's PR 6, part B), and --check-image without its
-# AST record refuses its note (tests/driver/image-ast.sh replays it).
+# A checked link by lean-cc of a frozen object replays it from its AST
+# record (-fvcc-frozen-record=), and refuses it by name without one, as
+# --check-image without --ast-record= does (tests/driver/image-ast.sh has
+# the freestanding links of several).
 cat > main.c <<'C'
 int f(int);
 int main(void) { return f(2) == 7 ? 0 : 1; }
 C
-"$cc" main.c a.o -o linked > l1.log 2>&1 && fail "link: lean-cc linked a frozen object" \
-  || { has "frozen-AST unit" < l1.log && pass "link: lean-cc refuses a frozen object by name" || fail "link: $(tail -1 l1.log)"; }
+"$cc" main.c a.o -o linked > l1.log 2>&1 && fail "link: lean-cc linked a frozen object without its AST record" \
+  || { has "the frozen unit src/m.c" < l1.log && has "has no AST record" < l1.log && [ ! -e linked ] \
+       && pass "link: lean-cc refuses a frozen object without its AST record, by name" || fail "link: $(tail -1 l1.log)"; }
+# With it, the hosted PIE link (-pie, the object at PIE level 2; an
+# ET_DYN executable) is checked.
+"$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json > l1b.log 2>&1 && ./linked && ! has "was not run" < l1b.log \
+  && LC_ALL=C readelf -h linked | has -E 'Type: +DYN' \
+  && pass "link: a hosted PIE link of a frozen object (-fPIE) and a C source is checked, from its AST record" || fail "link: with the record: $(tail -2 l1b.log)"
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
@@ -893,22 +900,22 @@ else fail "check-image: gcc cannot link the fixture"; fi
 printf 'INPUT(a.o)\n' > in.ld
 "$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
   || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit, src/m.c" < l4.log \
-       && ! has "its .c source" < l4.log && ! has "automatic replay" < l4.log && has "a checked link of a frozen unit is not supported yet" < l4.log && [ ! -e scripted ] \
+       && ! has "its .c source" < l4.log && ! has "automatic replay" < l4.log && has "with its AST record (-fvcc-frozen-record=)" < l4.log && [ ! -e scripted ] \
        && pass "link: an unchecked final link refuses a frozen note a linker script brought in, and removes the rejected output" \
        || fail "link: linker script: $(tail -1 l4.log)"; }
 # ... and in a link outside the check's scope (-z lazy), it advises
 # naming the object, which that link then takes (above).
 "$cc" main.o in.ld -Wl,-z,lazy -o scripted2 > l5.log 2>&1 && fail "link: a frozen note from a linker script accepted in a -z lazy link" \
   || { has "frozen-AST unit, src/m.c" < l5.log && has "name the object or archive that holds it on the command line" < l5.log \
-       && ! has "not supported yet" < l5.log && [ ! -e scripted2 ] \
+       && ! has "frozen-record" < l5.log && [ ! -e scripted2 ] \
        && pass "link: in a -z lazy link, the inventory refusal advises naming the object, as the -z lazy link of main.o a.o does" \
        || fail "link: linker script, -z lazy: $(tail -1 l5.log)"; }
 # ... and in a freestanding link (-nostdlib), which a recorded unit makes
-# checked whatever -z lazy says, it does not advise naming the object.
+# checked whatever -z lazy says, it advises naming the object with its AST
+# record.
 "$cc" -nostdlib -Wl,-z,lazy main.o in.ld -o scripted3 > l6.log 2>&1 && fail "link: a frozen note from a linker script accepted in a freestanding link" \
-  || { has "frozen-AST unit, src/m.c" < l6.log && has "a freestanding link (-nostdlib) of a frozen unit is checked" < l6.log \
-       && ! has "name the object or archive that holds it on the command line" < l6.log && [ ! -e scripted3 ] \
-       && pass "link: in a freestanding -z lazy link, the inventory refusal says a checked link of a frozen unit is not supported, not to name the object" \
+  || { has "frozen-AST unit, src/m.c" < l6.log && has "with its AST record (-fvcc-frozen-record=)" < l6.log && [ ! -e scripted3 ] \
+       && pass "link: in a freestanding -z lazy link, the inventory refusal advises naming the object with its AST record" \
        || fail "link: linker script, freestanding: $(tail -1 l6.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"
