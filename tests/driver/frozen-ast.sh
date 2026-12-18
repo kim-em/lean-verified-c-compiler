@@ -345,6 +345,22 @@ PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-re
   && "$cc" --check-ast-record=fr.o.vcc.json fr.o > k14f.log 2>&1 && has "matches" < k14f.log \
   && pass "compile: a fresh compile, with a stat that always fails, writes both outputs, which replay" \
   || fail "compile: fresh without stat: $(cat r14f.log k14f.log 2>/dev/null | tail -1)"
+# Each input's own format version is checked at the compile: the AST,
+# the pinned record and the manifest, each at version 2 in an otherwise
+# valid set, is refused by its diagnostic, and neither output is written.
+sed 's/"version":1,/"version":2,/' fa.ast.json > v2.ast.json; sed 's/"version":1,/"version":2,/' fa.record.json > v2.record.json
+sed 's/"version":1,/"version":2,/' a/m.json > v2.m.json
+for c in "v2.ast.json fa.record.json a/m.json unsupported format version 2" \
+         "fa.ast.json v2.record.json a/m.json unsupported record version 2" \
+         "fa.ast.json fa.record.json v2.m.json unsupported manifest version 2"; do
+  set -- $c; va=$1 vr=$2 vm=$3; shift 3
+  rm -f v2.o v2.rec
+  "$cc" --compile-frozen --ast="$va" --pinned-record="$vr" --manifest="$vm" --package=pkg -o v2.o -fvcc-ast-record=v2.rec -fPIE > v2.log 2>&1 \
+    && fail "refuse: a version-2 input accepted ($va $vr $vm)" \
+    || { has -- "$*" < v2.log && [ ! -e v2.o ] && [ ! -e v2.rec ] \
+         && pass "refuse: an input at another format version ($*) is refused, writing neither output" \
+         || fail "refuse: version-2 input: $(tail -1 v2.log)"; }
+done
 # A destination whose lookup fails other than by its absence (a
 # symbolic link to itself, ELOOP; a directory without search permission,
 # EACCES) is refused before anything runs, not taken as absent: it might
@@ -851,6 +867,13 @@ printf 'INPUT(a.o)\n' > in.ld
        && ! has "not supported yet" < l5.log && [ ! -e scripted2 ] \
        && pass "link: in a -z lazy link, the inventory refusal advises naming the object, as the -z lazy link of main.o a.o does" \
        || fail "link: linker script, -z lazy: $(tail -1 l5.log)"; }
+# ... and in a freestanding link (-nostdlib), which a recorded unit makes
+# checked whatever -z lazy says, it does not advise naming the object.
+"$cc" -nostdlib -Wl,-z,lazy main.o in.ld -o scripted3 > l6.log 2>&1 && fail "link: a frozen note from a linker script accepted in a freestanding link" \
+  || { has "frozen-AST unit, src/m.c" < l6.log && has "a freestanding link (-nostdlib) of a frozen unit is checked" < l6.log \
+       && ! has "name the object or archive that holds it on the command line" < l6.log && [ ! -e scripted3 ] \
+       && pass "link: in a freestanding -z lazy link, the inventory refusal says a checked link of a frozen unit is not supported, not to name the object" \
+       || fail "link: linker script, freestanding: $(tail -1 l6.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

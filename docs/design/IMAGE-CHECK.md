@@ -458,7 +458,11 @@ semantic profile and the PIE level, whose code model
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,
-what the driver accepts, with the same meaning (default visibility; the section flags, the
+what the driver accepts, with the same meaning (default visibility,
+which the source driver checks as the effective value, the last
+`-fvisibility=`, and the frozen command line as its one accepted
+spelling, `-fvisibility=default`, refusing any other even when a later
+one restores the default; the section flags, the
 optimisation levels and the PIE levels as the driver takes them, the
 section flags as provenance). They refuse other visibilities until
 visibility (#245) gives them a meaning, and treat the section flags as

@@ -182,7 +182,9 @@ normal form `Pinned.run` gives it (nonempty components, none `.` or `..`),
 so that each logical path has one normalized spelling, and so one tag
 input (two logical paths of one physical file, through a symlink, are
 two inputs, whose tags are distinct but for a collision of the 64-bit
-hash, which a link's refusal of duplicate tags is for). -/
+hash, which a link's refusal of duplicate tags is for, once a link
+recognises frozen units: IMAGE-CHECK.md section 9, PR 6; today's
+unchecked links of frozen units do not refuse them). -/
 def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String × String) := do
   let some path := (main.dropPrefix? (m.source ++ "/")).map (·.toString)
     | throw s!"the record's primary file '{main}' is not in the manifest's source root '{m.source}'"

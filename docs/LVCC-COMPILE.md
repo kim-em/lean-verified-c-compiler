@@ -432,8 +432,11 @@ folded a builtin into its result
 AST checks nothing to refuse, or left one as an ordinary call that
 survives the intake (GNU17 `__atomic_load(p, out, order)` with a
 runtime `order`, which the frontend emits as a call of
-`__atomic_load`, no atomic node): such a surviving `libatomic` call is
-a foreign call, under the foreign-call contract only, which does not
+`__atomic_load`, no atomic node): such a surviving call is an
+ordinary call of that symbol, a foreign call, under the foreign-call
+contract only, when the symbol resolves to a foreign definition
+(`libatomic`'s; a unit that defines the symbol itself, by an asm label
+say, gets its own definition's internal call), which does not
 supply the C library's requirements (C17 7.17.5.1's for a
 `atomic_is_lock_free` query, say) (docs/C-SEMANTICS.md, on the folded
 builtins; IMAGE-CHECK.md section 5; the theorems are about the AST

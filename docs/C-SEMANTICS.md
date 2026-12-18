@@ -6337,7 +6337,9 @@ frontend (GCC inlines a lock-free operation with a runtime order as
 `seq_cst`). The calls of a runtime-order load and of the generic,
 buffer-taking builtins (`__atomic_load`, `__atomic_store`,
 `__atomic_exchange`, `__atomic_compare_exchange`) have evaluable
-arguments: the semantics sees them as external calls, constrained only
+arguments: the semantics sees them as external calls (where the symbol
+resolves to a foreign definition; a unit's own definition of it, by an
+asm label, is an internal call), constrained only
 by the contract the environment specification gives them (by default
 `Contract.any`: any behaviour the environment may have), not by
 `libatomic`'s documented behaviour, which no contract states yet. So
@@ -6354,8 +6356,8 @@ statement expressions*; `frontend_init_and_loops`). The generic builtins are ato
 when the buffers have the object's type (and are not volatile): with an
 `int` object and an `unsigned int` buffer, `__atomic_load(&x, &out, 5)`
 is a `libatomic` call although the object is lock-free and the order a
-constant, so its behaviour is the external contract's, not
-`AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
+constant, so its behaviour is the external contract's (for a foreign
+`__atomic_load`), not `AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
 object, a flag operation (`__atomic_test_and_set`, `__atomic_clear`) or
 a fence is `seq_cst` instead, an atomic node, as GCC does. An order
 expression with side effects, or a volatile one, is still evaluated, and
@@ -10637,7 +10639,9 @@ contracts'). Two readings apply where C99's words are weaker:
 undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal, blocked on a
 named refusal PR, or, in the *Not yet kept out* row, open and waiting
-for a ruling or for an agreed fix (decision 72; *Conventions*). The
+for a ruling or for an agreed fix (decision 72; *Conventions*), for the
+source path: a frozen AST meets only each row's AST-level guard, where
+the row names one. The
 table is a selected index: an entry tagged in place without an anchor
 may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
