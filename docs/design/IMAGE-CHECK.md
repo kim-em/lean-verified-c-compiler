@@ -769,11 +769,14 @@ so it tests that handoff: a conditional theorem whose exact replay and
 placement facts come from the executed checker, as section 6's trust
 boundary states, not a kernel proof of the concrete link premise. It
 links through `lean-cc`'s checked link path, which `Driver/Main.lean`
-selects for C input or a recognised unit note: since PR 6's second
-part, an object's frozen unit note (section 5) is one, which selects
-checking in a checked link (not a hosted `-Wl,-z,lazy` or `-static` one;
-the chosen profile supplying its own flags and startup
-evidence, as `-fvcc-require-image-check` ensures), and the driver hands it to AST replay from its record
+selects for C input or a recognised unit note, an object's frozen unit
+note (section 5) among them; PR 6's second part adds the replay of a
+frozen note in a checked link (not a hosted `-Wl,-z,lazy` or `-static`
+one, which `-fvcc-require-image-check` refuses). The chosen profile
+supplies its own flags; of the startup, the driver checks only the
+freestanding startup's call of the checked `main` (`checkStartCall`),
+and a hosted startup stays the trusted premise of docs/TRUST.md, which
+the fixture states. The driver hands the frozen note to AST replay from its record
 (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*); a plain
 successful link is not the checked delivery path.
 

@@ -1860,8 +1860,8 @@ assembly hash, PIE level, namespace, root and path), as `--check-image
 or a stale one, of a unit rebuilt since, or one of another PIE level)
 refuses the link, by name, before the image and the linker map are
 published. When the image carries a frozen note, every record given is
-read and replayed first, so one that cannot be replayed (unreadable, of
-another lean-cc, a C source's) refuses the link, and so does a record
+read and replayed first, so one that cannot be replayed (unreadable,
+of an incompatible version, toolchain or pins, a C source's) refuses the link, and so does a record
 given twice; a replayed record of a unit the link did not include (an
 archive member it took nothing from, say) is then neither used nor
 refused (unlike `--check-image`, which
