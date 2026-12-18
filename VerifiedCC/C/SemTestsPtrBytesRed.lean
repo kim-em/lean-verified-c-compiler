@@ -16,8 +16,10 @@ about the step itself, with every result where it says *every*.
 * At the boundary of `y` (block 2) and `x` (block 0), two distinct
   ambiguities with the same candidates (`qm true 2 c`, identifiers 0 and
   1): `<` is 0 and `<=` is 1, `-` is 0, each linking them, in every step
-  (`boundary_rel`, `boundary_diff`; on operand values with empty
-  footprints, and with a read of `p`'s slot in each, `boundary_rel_reads`); `==` is 1 in every step and links
+  on operand values with empty footprints (`boundary_rel`,
+  `boundary_diff`), and `<` 0 and `<=` 1 have a step with a read of `p`'s
+  slot in each operand's footprint (`boundary_rel_reads`, one positive
+  witness each); `==` is 1 in every step and links
   nothing (`boundary_eq_no_link`); with the operands' evaluations writing
   and reading `p`'s slot unsequenced, neither `<` nor `-` has a step
   (`boundary_conflict_none`, 6.5p2).

@@ -1254,7 +1254,7 @@ ambiguous pointers that share a candidate, which a `__builtin_memcpy`
 aimed past a member through a reloaded pointer and the byte, member and
 union views through converted pointers could reach, are defined as TS
 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
-`ambUpLow`, `ambLowUp`); member accesses in unions of two or more members holding a pointer at some depth and
+`ambUpLow`, `ambLowUp`); member accesses to a union with at least two members that contains a pointer at any depth and
 guarded copies to or from pointer-bearing objects stay refused by
 `slice.ptr-bytes` (docs/C-SEMANTICS.md, *The decision-72 refusals*), and
 integer-to-pointer conversions (`(int *)n`) by `slice.conv`, retained

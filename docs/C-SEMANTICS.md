@@ -10670,7 +10670,7 @@ justified*):
    disambiguation resolves an ambiguous value by its use, and no
    interpretation puts the two in one object). A pair sharing a candidate
    in the same position (`(a, b)` against `(a, c)`, or `(a, c)` against
-   `(b, c)`) has a common interpretation (both one past `a`, say), but
+   `(b, c)`), both still ambiguous after `Mem.norm`, has a common interpretation (both one past `a`, say), but
    the model has no rule for it: it needs a zero-size block that no
    program the intake accepts reaches (the intake refuses zero-length
    arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that
@@ -10687,8 +10687,8 @@ justified*):
    refuses every pointer subtraction; `slice.vla` for variably modified
    pointees); the integer-to-pointer refusal of `slice.conv`
    (`(int *)n`, `Slice.checkConv`) and `slice.ptr-bytes` (member accesses
-   in unions of two or more members holding a pointer at some depth and guarded copies to or from
-   pointer-bearing objects, ([`[slice.ptr-bytes]`](#the-decision-72-refusals))) stay until #440 PR 3.
+   to a union with at least two members that contains a pointer at any depth and guarded copies to or from
+   pointer-bearing objects; [`[slice.ptr-bytes]`](#the-decision-72-refusals)) stay until #440 PR 3.
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -11142,7 +11142,7 @@ out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate, which the semantics now
 defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
-refuses member accesses in unions of two or more members holding a pointer at some depth and guarded copies to
+refuses member accesses to a union with at least two members that contains a pointer at any depth and guarded copies to
 or from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
 integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
 PR 3 lifts those refusals (`slice.pun` and the other `slice.conv`
@@ -11298,11 +11298,13 @@ environment, has no such refusal.
   shared block, the same deliberate *more defined than C17* approximation
   ([Structures and unions](#c17-14)). Pairs that share a candidate in
   the same position, `(a, b)` against `(a, c)` or `(a, c)` against
-  `(b, c)`, need a zero-size block, which no program the intake accepts
+  `(b, c)`, both still ambiguous after `Mem.norm` (a raw pair whose
+  other candidate has died normalises to a block pointer, which the block
+  and ambiguity rules take), need a zero-size block, which no program the intake accepts
   reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses
-  member accesses in unions of two or more members holding a pointer at some depth and guarded copies to or
+  member accesses to a union with at least two members that contains a pointer at any depth and guarded copies to or
   from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
   integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
   PR 3 (the inline type-changing views are `slice.pun`'s and the other
