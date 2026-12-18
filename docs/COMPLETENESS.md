@@ -418,19 +418,62 @@ explicit hidden attribute on it, a declaration's included, in every
 unit, and give its definition `visibility("default")` or compile that
 unit without `-fvisibility=hidden`.
 
-**Refused in a position-independent image: a hidden function a PIC unit
-defines with a local alias** (#245, `ImageCheck.hiddenAliased`, round
-10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
-function it defines a local alias, which the unit's own calls bind to;
-GCC calls the function, where it emits the call, through an `R_X86_64_PLT32` relocation, and in a
-PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
-lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses every
-hidden function with a local alias in a position-independent image
-(`ET_DYN`), conservatively, whether or not a unit calls it (an uncalled
-one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too, unless
-something else localises it, `--export-dynamic` say); without PIE both keep it `GLOBAL HIDDEN` and the link is
-checked (tests/visibility's `picinner.c`). Workaround: link with
-`-no-pie`.
+**Refused: a hidden definition the linker made local, outside a
+dynamically linked executable or beside another symbol of its name**
+(#245, `ImageCheck.hiddenLocalUnwitnessed` and `hiddenLocalized`). GNU
+ld makes a hidden definition local, in a dynamically linked executable,
+in a PIE when an `R_X86_64_PLT32` relocation refers to it and under
+`--export-dynamic`; lld always does.
+In a dynamically linked executable the image check reads such a local
+symbol as our definition when it is a function or object of nonzero
+size whose ordinary section index names an allocated, non-thread-local
+section holding it and no
+other local symbol (section and file symbols aside), no non-local symbol
+of `.symtab` and no entry of `.dynsym` has its name, and compares it at
+our definition's address (`Elf.File.localCandidate`, `rawSymbols`). It
+refuses:
+- a localised hidden definition in a static executable (the reader does
+  not read a static executable's locals): GNU ld keeps hidden
+  definitions global in a static non-PIE link, so this is lld's static
+  links (workaround: link with GNU ld, or dynamically);
+- one beside another symbol of its name, such as a foreign object's
+  file-scope `static` of it (tests/visibility's `fstatic.c` with
+  `picinner.c`; workaround: rename one of them);
+- a local symbol of the name the rule does not admit (of zero size, not
+  a function or object, in an unallocated section, or of a reserved
+  section index such as `SHN_ABS`; a thread-local one is not read, and
+  the name is reported as having no definition, `hiddenUndefined`);
+- a localised candidate whose ELF visibility is protected or internal
+  (`visibility`): the linker keeps a hidden definition hidden (lld) or
+  makes it default (GNU ld) when it makes it local;
+- in a shared object, every localised hidden definition, for now
+  (`hiddenLocalized`; the shared-object slice after PIC PR 5);
+- in an executable, a name our units define with the default
+  visibility that the image defines by a local symbol the reader kept as
+  a candidate (`defaultLocalized`): with `--c-unit`, units checked that
+  are not the ones linked (without the visibility options they were
+  compiled with, `-fvisibility=hidden` say, or with sources whose
+  visibility attributes changed since; check with the original
+  inputs), or a default definition the linker
+  made local, as GNU ld does in a PIE to `api` when a foreign
+  object declares it hidden and calls it (tests/visibility's `hider.c`;
+  workaround: drop the foreign hidden declaration, or make the name
+  hidden in our units too).
+
+**Refused: a link with `-x` (`--discard-all`)** (#244, #245). `-x`
+strips the input objects' local symbols, among them the tagged
+section-start labels that place our units' pieces, and keeps the hidden
+definitions the linker made local (GNU ld 2.41 and lld, measured). The
+check cannot tell such a link from one that discarded our units, and a
+localised definition is no witness that the labels were not stripped
+(`ImageCheck.localWitness`), so it refuses (`allDiscarded`,
+`discardUnwitnessed` or `discardDefined` from the driver's link, and
+`anchorMissing` from `--c-unit` or `--unit` against a `-x` image;
+tests/visibility). Workaround:
+link without `-x`, or with `-X`, which keeps them. (Every C unit has
+local anchors; a registry unit given by `--unit` whose pieces are all
+anchored on global symbols, as `ImageUnits.dynMain`, has none to strip, and
+its link with `-x` is checked.)
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an
