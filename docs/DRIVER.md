@@ -394,7 +394,10 @@ hidden under `-fvisibility=hidden` (every external definition without a
 `visibility` attribute, `main` included, as GCC does; an internal one
 stays local and default) or a `visibility("hidden")` attribute (also on
 a declaration, whose undefined symbol is then hidden when the emitted
-code or data refers to it; issue #245). A checked link of hidden code
+code or data refers to it; issue #245). A link outside the check's
+scope (`-static`, `-z lazy`: the unchecked-link note) has no visibility
+check either, and its symbols' final binding or visibility can differ
+from GCC's (#569). A checked link of hidden code
 needs every hidden definition `GLOBAL HIDDEN` in `.symtab`; the check
 refuses a localised one for now, by name (docs/design/LINKING.md,
 *Symbol visibility*). GNU ld 2.41 keeps one global, in the links
