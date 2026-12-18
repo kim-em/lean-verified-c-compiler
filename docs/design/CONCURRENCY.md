@@ -1144,7 +1144,7 @@ environment, during the call, start a new thread whose first action, for a compi
      stays live, may finish with its `threadEnd` and join release while
      the handlers run, and its TLS lives until then. The ended thread's
      synchronisation state (clock, views, `acqPend`) carries over to the
-     handlers and, through `spawn`, to a worker one creates; whether C17 orders the ended thread's evaluations before them is open (7.26.5.5p5's "as if" `exit`; 5.1.2.3p3), so an execution whose race verdict or read depends on that carried state is outside the C17 corollary (6.2), while its automatic and thread-local objects are retired.
+     handlers and, through `spawn`, to a worker one creates; whether C17 orders the ended thread's evaluations before them is open (7.26.5.5p5's "as if" `exit`; 5.1.2.3p3), so the carry-over is an unwitnessed edge of 3.1's removal test, removed together with the unwitnessed channel edges (happens-before recomputed once, every read's eligible entries and every violating pair with its classification compared, in a handler-created worker too), while its automatic and thread-local objects are retired.
      In exit processing the environment may call in the `atexit`
      handlers (7.22.4.4p3), on the ended thread's identifier with a
      fresh empty stack and no thread-local objects; its TSS state is the
@@ -4698,7 +4698,7 @@ containing word with a read-only byte. Ordinary linker output, with
 page-aligned segments, satisfies it; `Open.LinkLoaded` does not imply it
 (`Link.InitMem.mapped` checks only each piece's bytes). The
 environment's whole-page mapping changes (`Open.Scribble`, 5.2)
-preserve it; `mprotect` is outside the model (5.2). It is a
+preserve it; a permission change on pages that stay mapped (`mprotect`) is outside the model (5.2), while a `PROT_NONE` transition is a whole-page mapping change (`docs/TRUST.md`). It is a
 loader assumption, which C6 lists in `docs/TRUST.md` with `Open.LinkLoaded`.
 Tests: deferred to PR C6.
 
@@ -4877,7 +4877,7 @@ execution only under these hypotheses, each stated in 3.1:
 - **memory locations are bytes** and runs of bit-fields (1.2.11), so
   no two accesses of different threads touch disjoint byte sets of one
   scalar object, or of one bit-field run through representation
-  accesses;
+  accesses, and none conflict only on a padding byte a typed aggregate operation spans (3.1's full conflict predicate);
 - every unit call to a C17 library function whose C17 effects include synchronisation (the `<threads.h>` calls, the allocator, the exit functions and handler registrations) is performed by C4c's contract for it, and every other one by a contract that performs its C17 effects, C4c's (or a lifted one where 2.5's eligibility rule admits it) (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
 - every synchronisation it relies on has a **C17 witness** (3.1; "relies on" is 3.1's single predicate: with every unwitnessed edge removed at once and happens-before recomputed, the eligible entries of every read, the violating pairs and their classifications are all unchanged, not only each step's verdict): a
   release and acquire performed by C4c's contracts for **C17** library
@@ -4945,7 +4945,7 @@ execution only under these hypotheses, each stated in 3.1:
   `tss_set`, `thrd_yield`, or a mutex or condition-variable operation
   that needs a calling thread (`mtx_lock`, `mtx_trylock`, `mtx_unlock`,
   `cnd_wait`) (C17 has no current thread there, 7.26.5.5p5, 7.26.5.6p2,
-  7.26.4.3p2, 7.26.4.6p2, 7.26.3.6p2, 7.26.5.8p2), and no race verdict or read there depends on the synchronisation state carried over from the ended thread (2.1);
+  7.26.4.3p2, 7.26.4.6p2, 7.26.3.6p2, 7.26.5.8p2), and its carried-over synchronisation state counts among 3.1's unwitnessed edges (2.1);
   and from that
   entry until `Event.exit`, no evaluation (a handler's, or that of a
   worker or callback it starts) depends on a thread-local object of a
@@ -5835,6 +5835,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
+- Round 154: the `errno` journal at startup; `getpass` as legacy glibc; `Tso.PageMapped` credits `Boundary.guard`; the end-to-end fixtures' paths (`threads_tls.c` adapted); C6 names the driver's `__STDC_NO_ATOMICS__` switch; the `atomic_init` fixture asserts the node; #414 summaries include the bare-`mtx_destroy` relock; the once-reset fixture uses `A` then `B`; "evaluates" for the last-thread TLS summary; the census names the sized test-and-set result gate; SOURCES splits start-routine return from forced unwind; TRUST's `%fs:0` reference is 2.4; C17-PROFILE's #428 summary keeps 3.3's attribution.
 - Round 153 (Claude stand-in): TRUST's self-word premise cites 2.4; TRUST lists the driver refusals premise; COMPLETENESS says unused header declarations are not `pthread_` references; TRUST exempts the runtime's own exit-list registrations; the introduction's item-28 sentence, 1.2.29 and 1.2.30's anchors (`c17-125`, `c17-126`), `relFence`'s carry-over, the failed join's `*res` value, 2.1's "a later thread end" wording.
 - Round 152: 2.3 says `spawn` journals a new worker's `errno` initialisation and the initial thread's zero is the startup image's (7.5p3); `getpass` is listed under the pinned glibc's legacy interfaces; 2.2's pre-publication creation failure is "before the handle write" (stack or TLS setup); the no-waiter regression places its representation read before the call and checks the pending-call exclusion separately.
 - Round 151: `tss_create`'s "on success" covers the registry insertion; `tss_set`'s success gets its own sentence; exit-list selection is "before the handler body begins" (`callIn` for compiled handlers); C4c states a no-waiter `cnd_signal`/`cnd_broadcast` returns `thrd_success` (7.26.3.4p2); the `assert` exception is to the stream gate, not the statement-expression gate; the census points to 2.6's `unsigned char` test-and-set rule; C17-PROFILE's #428 verdict points to 3.3's attribution.
