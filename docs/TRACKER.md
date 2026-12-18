@@ -26,7 +26,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
-| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deploy check's need `jq`, which CI installs) |
+| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
 
@@ -193,7 +193,7 @@ source root within the record, so `glibc-libm/s_floor.c`), to this
 repository, or, for any file under the row's generation directory (a
 Lean row's emitted C, Linux's generated `crc32table.h`), as
 `generated/FILE`;
-system headers keep their path, and any other path, also inside a
+system paths (`/usr/include/`, `/usr/lib/gcc/`) keep their path, and any other path, also inside a
 message (quoted paths with spaces too, and a missing include's unquoted
 path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
 driver's summary lines (`outside the slice (N reasons above)`, `rejected
@@ -572,13 +572,16 @@ statuses beyond the shape check, are not used):
   `?revision=` and a 40-hex SHA deployed that revision: the deploy job
   sets the URL so, and only when `deploy-pages` ran. A success whose URL
   is exactly the page URL (from before the URL carried the revision)
-  deployed the record's own `sha`, which under the earlier rule was main's
-  head and the collected revision. A success with an empty URL is a job
+  deployed the record's own `sha`, which for a successful deployment of
+  the immediately preceding (head-only) workflow was main's head and the
+  collected revision. A success with an empty URL is a job
   that deployed nothing, and is passed over, as is the newest record when
   its latest status is unfinished (`pending`, `queued`, `waiting` or
   `in_progress`) and its log URL is a job of this run in this repository
   (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`): the
-  deploy job's own.
+  deploy job's own, which GitHub creates when the job starts, so it is
+  the newest (if a list ever left it out and began with an earlier
+  attempt's unfinished record, that record would be taken for this one).
   Any other record (a failure or error, which may still have deployed;
   another unfinished one, including an earlier attempt of this run; a
   malformed record or URL), or an API error, stops the search with the
@@ -648,7 +651,8 @@ published only `main`'s head (a deployment it made has the page URL with
 no query, so its `sha` is read as its revision; above). A run of a
 version from before the `pages` group (a re-run of an old run, which
 uses the workflow of its own commit) has neither the group nor the final
-check, and could publish an older revision: do not re-run such runs.
+check, and could publish an older revision: do not re-run such runs, and
+let any such run already in flight settle before relying on the page.
 
 It restores CI's Lake cache (`.lake` alone: ci.yml caches elan apart, and
 this runner installs elan itself), under CI's key, which names the pinned
@@ -695,8 +699,8 @@ is published with the page (`results.json`) and is never committed to
   validated before they are used in file names or links.
 - The results contain the compiler versions, the CPU model, OS and kernel,
   and the diagnostics with sanitised locations. They contain no machine
-  identifier, user name or host path (system headers keep theirs, such
-  as `/usr/include/stdio.h`; Collecting).
+  identifier, user name or host path (system paths keep theirs, such as
+  `/usr/include/stdio.h` or a file under `/usr/lib/gcc/`; Collecting).
 
 Enabling Pages (Settings, Pages, Source: GitHub Actions) is a repository
 setting, done by a maintainer.

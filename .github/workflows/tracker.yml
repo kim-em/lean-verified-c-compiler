@@ -59,8 +59,8 @@ jobs:
           # main's head, or an ancestor of it. In the deploy job (FINAL),
           # an ancestor publishes only if it follows the page's revision,
           # read from the github-pages deployments, newest first, each by
-          # its latest status (or, under an `inactive` one, the status
-          # before it): a success with this repository's page URL deployed
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
           # the URL's revision= (the URL alone, from before it carried
           # one: its own sha); a success with no URL deployed nothing and
           # is passed over, as is the newest record when it is this run's
@@ -266,8 +266,8 @@ jobs:
           # main's head, or an ancestor of it. In the deploy job (FINAL),
           # an ancestor publishes only if it follows the page's revision,
           # read from the github-pages deployments, newest first, each by
-          # its latest status (or, under an `inactive` one, the status
-          # before it): a success with this repository's page URL deployed
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
           # the URL's revision= (the URL alone, from before it carried
           # one: its own sha); a success with no URL deployed nothing and
           # is passed over, as is the newest record when it is this run's
@@ -399,8 +399,8 @@ jobs:
           # main's head, or an ancestor of it. In the deploy job (FINAL),
           # an ancestor publishes only if it follows the page's revision,
           # read from the github-pages deployments, newest first, each by
-          # its latest status (or, under an `inactive` one, the status
-          # before it): a success with this repository's page URL deployed
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
           # the URL's revision= (the URL alone, from before it carried
           # one: its own sha); a success with no URL deployed nothing and
           # is passed over, as is the newest record when it is this run's
@@ -540,8 +540,8 @@ jobs:
           # main's head, or an ancestor of it. In the deploy job (FINAL),
           # an ancestor publishes only if it follows the page's revision,
           # read from the github-pages deployments, newest first, each by
-          # its latest status (or, under an `inactive` one, the status
-          # before it): a success with this repository's page URL deployed
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
           # the URL's revision= (the URL alone, from before it carried
           # one: its own sha); a success with no URL deployed nothing and
           # is passed over, as is the newest record when it is this run's
