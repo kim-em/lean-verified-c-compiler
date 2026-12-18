@@ -924,10 +924,6 @@ loaded).
 | `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
 | `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
 | `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |
-| `link-env-ret-lib` | Link | a `lib` link asks for the return label | LinkTests `lib_env_not_checked` |
-| `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
-| `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`envAddr` then binds it) | LinkTests `lib_exports_none` |
-| `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
 | `link-no-gap` | Link | `layoutFrom`: gaps between pieces dropped | LinkTests `fixture_addrs` |
 | `link-ro-none` | Link | `toImage`: no read-only data | LinkTests `fixture_image` |
 | `tgt-ro-ignored` | X64 | `Image.perms`: a mapped read-only span is writable | LinkTests `rodata_write_refused` |
@@ -937,6 +933,16 @@ loaded).
 | `chk-symbol-value` | LinkCheck | `symOk`: a symbol's value not compared | LinkTests `check_wrong_symbol` |
 | `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
 | `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
+
+The link profile (PIC PR 5, 2026-12-18, not in the run above; each run
+once with `scripts/mutation_check.py -j 4`, 4/4 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-env-ret-lib` | Link | a `lib` link asks for the return label | LinkTests `lib_env_not_checked` |
+| `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
+| `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
+| `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
 
 ### PR 10, first review: linking
 

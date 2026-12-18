@@ -397,7 +397,11 @@ theorem env_not_foreign : errors (link [unitA, libc] "main") = [.envRet "main"] 
 
 /-- A shared object (`Profile.lib`, PIC PR 5) has no environment return
 label: the link `env_not_foreign` rejects is accepted. -/
-theorem lib_env_not_checked : errors (link [unitA, libc] "main" .lib) = [] := by
+theorem lib_env_not_checked : (link [unitA, libc] "main" .lib).toBool = true := by
+  decide +kernel
+
+/-- A self-contained shared object, with no foreign component, links. -/
+theorem lib_alone : (link [unitB] "x" .lib).toBool = true ∧ errors (link [unitB] "x") = [.envRet "x"] := by
   decide +kernel
 
 /-- The C library without the startup code's return label: a shared
@@ -409,7 +413,7 @@ def libcNoEnv : Component :=
 
 /-- A shared object links with no foreign return label at all, where an
 executable's link is refused. -/
-theorem lib_no_env_label : errors (link [unitA, libcNoEnv] "main" .lib) = [] ∧
+theorem lib_no_env_label : (link [unitA, libcNoEnv] "main" .lib).toBool = true ∧
     errors (link [unitA, libcNoEnv] envRetL) = [.envRet envRetL] := by
   decide +kernel
 

@@ -853,7 +853,9 @@ names another, and that PR may refine, merge or replace them.
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
   in the file). An ordinary shared object has neither: since PIC PR 4a
   the driver takes `_fini` for one (`CheckImage.sharedEnvRet`), unless
-  `--env-ret` names a label or the image defines `__vcc_env_ret`. Dropping the lookup is not
+  `--env-ret` names a label or the image defines `__vcc_env_ret`; that
+  is the checker's executable-style link, while the statement's `.lib`
+  link takes a fresh label (`Link.link_lib_envRet`). Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
   piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
   the resolved `envRet` in the code range. A model-only foreign `.text`
@@ -929,15 +931,16 @@ names another, and that PR may refine, merge or replace them.
   by the sharing contract, whether or not the function is exported.
 * **Initialisers.** `ld.so` runs the foreign initialisers, `DT_INIT`
   first (`crti.o`'s `_init`) and then `DT_INIT_ARRAY` (`crtbeginS.o`'s
-  `frame_dummy`), before `dlopen` returns. These are environment code,
+  `frame_dummy`), before the `dlopen` that loads it returns. These are environment code,
   as the startup code is for an executable. A foreign constructor may
   call one of our exports. The library's initial state is therefore the
   state after relocation and `PT_GNU_RELRO` protection, before `ld.so`
   dispatches any initialiser of this load (a newly loaded dependency's
   included; a constructor already running that called `dlopen` is the
-  environment's), and every call
-  an initialiser makes is an ordinary environment call in `Open.lts`
-  from that state. Our units contribute no initialiser of their own.
+  environment's), and each call an initialiser makes into our units is
+  an ordinary call in of `Open.lts` from that state, under the usual
+  call-in conditions (its other calls, `malloc` say, are the
+  environment's own). Our units contribute no initialiser of their own.
   A positive fixture, planned for PR 6b with the checked `-shared`
   link (not yet in tests/link-image.sh), will test that boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object

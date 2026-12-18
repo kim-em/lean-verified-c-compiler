@@ -93,19 +93,22 @@ piece (`Link.link`, `ForeignFor.envRetLabel`), the return address of
 the milestone-2 machine's calls in, while a shared object has no single
 return address, and neither its link nor its load asks for one (its
 link takes a label that resolves nowhere, `Link.link_lib_envRet`, and
-its image exports nothing, `Link.Linked.toImageAs`); `Open.lts` takes
+its legacy loader image `L.toImageAs prof st` exports nothing, while the
+open image's entries are the interface's); `Open.lts` takes
 each call in's own return address, for either profile. For a shared
 object the initial state is the one after `ld.so` has relocated it and
 applied its `PT_GNU_RELRO` protection, before it dispatches any
-initialiser of this load; the facts
-about the real load that this relies on (no call in before then, our
-pieces then holding the checked image's bytes at the bias with its
-relocations applied, one load, one caller stack, imports resolving outside our
-pieces, no tail-jump re-entry) are premises of the trusted base, not
-hypotheses of the theorems (docs/TRUST.md, *Shared objects*). This
-generalises the start only: the caller-owned stack buffers of section
-10, which change the transitions after the start, are not yet modelled
-(#645).
+initialiser of this load; the facts about the real load that this relies
+on (no call in before then, our pieces then holding the checked image's
+bytes at the bias with its relocations applied, one load, one caller
+stack, imports resolving outside our pieces, no tail-jump re-entry that
+keeps a return address of ours) are premises of the trusted base, not
+hypotheses of the theorems (docs/TRUST.md, *Shared objects*). The link
+binds a library's calls to functions it defines to its own definitions
+(D1), whatever an executable's lookup would find for the same name. The
+statements generalise the start only: the caller-owned stack buffers of
+section 10, which change the transitions after the start, are not yet
+modelled (#645).
 
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call

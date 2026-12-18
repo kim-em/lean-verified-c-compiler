@@ -13,9 +13,10 @@ The target semantics of `Target/X64/Machine.lean` runs one `Image`: one Kraken
 `Executable` with the externals' and the environment's addresses inside its
 code. This file lifts it to a *linked program*: one or more of our compiled
 units and foreign components (GCC output, the C library, the startup
-files), placed by the static linker into the output sections `.text`,
-`.rodata`, `.data` and `.bss` of one executable or, since PIC PR 5, one
-shared object (the link's `Profile`). See docs/design/LINKING.md and
+files), placed by the static linker as pieces of the model's kinds
+`.text`, `.rodata`, `.data` and `.bss` (an ELF section such as `.init`,
+`.plt` or `.fini` is a `.text` piece) of one executable or, since PIC
+PR 5, one shared object (the link's `Profile`). See docs/design/LINKING.md and
 docs/TARGET-SEMANTICS.md, *Linked programs*.
 
 * A **piece** is one placed input section: its kind, its load address and
@@ -299,8 +300,9 @@ section 10, D4): what is loaded and how the environment enters it.
   environment calls on its own stack. It has no single return address:
   `Open.lts` takes each call in's own (`Open.ForeignRet`), so no return
   label is asked of the link (`link`), and the milestone-2 machine's
-  call-in protocol, the only reader of `envRet` and of `exported`, does
-  not apply (`Linked.toImageAs`). A `lib` link ignores the `envRet` it
+  call-in protocol, the target semantics' only reader of `envRet` and of
+  `exported` (`Open.lts` ignores both; the linked-image check reads them
+  of its own executable-style link), does not apply (`Linked.toImageAs`). A `lib` link ignores the `envRet` it
   is given and takes `freshLabel` of its program instead, a label that
   resolves nowhere (`link_lib_envRet`), so the loader assumption's
   boundary (`X64.Boundary`: `stub`, `inCode` and `extRet` read the
