@@ -102,7 +102,8 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-fbogus", "x.c"]
 #guard rejected ["-ansi", "x.c"]
 #guard (msg ["-shared", "x.o"]).startsWith "lean-cc: '-shared' is not supported: a shared library is checked as one only from milestone 6's shared-library check"
-#guard msg ["-static-pie", "x.o"] == "lean-cc: '-static-pie' is not supported: a static PIE relocates itself before main, which nothing models (docs/design/CODE-MODELS.md section 6)"
+#guard msg ["-static-pie", "x.o"] == "lean-cc: '-static-pie' is not supported: lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
+#guard (msg ["-symbolic", "x.o"]).startsWith "lean-cc: '-symbolic' is not supported: symbolic binding (-symbolic) is not modelled"
 #guard (msg ["-Wl,-soname,x,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-soname,x,-shared' is not supported"
 #guard (msg ["-Xlinker", "--shared", "x.o"]).startsWith "lean-cc: '-Xlinker --shared' is not supported"
 #guard (msg ["-fstack-protector", "x.c"]).endsWith "silently drop the protection"

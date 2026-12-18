@@ -133,7 +133,7 @@ structure Options where
   record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
   astRecord : Option String := none
   /-- The host gcc's compile default: the PIE level its preprocessor
-  predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
+  predefines given none of the eight code-model flags (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
   needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
   follow it (`Frontend.pieMacros`); its host steps get gcc's own
@@ -451,8 +451,10 @@ where
              "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
       next { o with queries := o.queries.push (.printHost a) }
     -- Link.
-    else if a == "-shared" || a == "-symbolic" then
+    else if a == "-shared" then
       throw (rejectMsg a whyPic)
+    else if a == "-symbolic" then
+      throw (rejectMsg a whySymbolic)
     else if a == "-static-pie" then
       throw (rejectMsg a whyStaticPie)
     else if a == "-l" || a == "-L" then

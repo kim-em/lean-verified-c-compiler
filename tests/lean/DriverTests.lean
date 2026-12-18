@@ -3043,7 +3043,7 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
--- (and `config` beyond the tag, the profile and the PIE level's code model), and the order of the
+-- (and `config` beyond the tag, the profile and the code model of the PIE and PIC levels), and the order of the
 -- profile's members.
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":0,\"pic\":0}},\"object\":1}"
@@ -3125,8 +3125,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1.5,\"pic\":0}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
--- A record's writer refuses a code model other than its PIE level's
--- (`AstRecord.toJson`), and takes the PIE level's.
+-- A record's writer refuses a code model other than its PIE and PIC
+-- levels' (`AstRecord.toJson`), and takes theirs.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩

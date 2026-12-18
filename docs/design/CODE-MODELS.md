@@ -516,7 +516,8 @@ may set the two defaults apart (#187's third and sixth reviews):
     runs at a fixed address too;
   * code compiled for a non-PIE executable linked into a PIE is the
     dangerous case, and never yields a binary silently. Our own code is
-    the same under every level (section 1), takes addresses
+    the same under every PIE level (section 1; the `pic` model of
+    `-fpic`/`-fPIC` adds own-unit aliases), takes addresses
     RIP-relative and holds 8-byte address words, so it links into a PIE
     and is checked under the PIE rules. A foreign `-fno-pie` object with
     an absolute reference that a PIE cannot hold (`R_X86_64_32S`, say)
@@ -547,7 +548,9 @@ Then:
   today;
 * `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
   `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
-  `__pic__`/`__PIC__` likewise. Without them the macros follow the
+  `__pic__`/`__PIC__` likewise (since PIC PR 6a, `-fpic`/`-fPIC` define
+  `__pic__`/`__PIC__` alone, the code model then `pic`: section 10).
+  Without any of the eight code-model flags the macros follow the
   host gcc's compile default, read with `gcc -E -dM` apart from its link
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`

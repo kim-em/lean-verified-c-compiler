@@ -364,8 +364,9 @@ else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; 
 #     __PIC__ are the level and __pie__ and __PIE__ undefined, as in gcc;
 #     the unit compiles under the pic code model, with a local alias for
 #     each external function it defines, which its own calls target. The
-#     record keeps the kind and the level, so every replay (the record's,
-#     --c-unit, --emit-c-unit, the AST record's) compiles under it: the
+#     unit record and the AST record keep the levels, so their replays
+#     (compileRecorded, the AST record's check) compile under them, and
+#     --c-unit and --emit-c-unit under the invocation's flag ($flag): the
 #     unit calls its own function, so a replay under another model has
 #     other assembly, which the stale-unit gate and the AST record's digest
 #     refuse. An object for an executable links checked under either
@@ -399,18 +400,53 @@ for m in -pie -no-pie; do
        && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" $flag 2>>"$out/fakepie/err" \
        && fp $other "$cc" --emit-c-unit="$out/fakepie/pc.c" $flag -o "$app.e.s" 2>>"$out/fakepie/err" \
        && python3 -I -c 'import sys; e=open(sys.argv[1]).read(); assert e and open(sys.argv[2]).read().startswith(e)' "$app.e.s" "$app.s" \
+       && has -E '^\.Lv[^ ]*_a:' < "$app.e.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.e.s" \
        && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
        && rm -f "$out/fakepie/time.jsonl" \
        && fp $m "$cc" -fvcc-require-image-check $flag "$out/fakepie/pc.c" -o "$app.1" --time-report="$out/fakepie/time.jsonl" 2>>"$out/fakepie/err" \
        && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
             "$out/fakepie/time.jsonl" 2>>"$out/fakepie/err" \
-       && LC_ALL=C readelf -h "$app" | grep -q "Type: *$kind" && LC_ALL=C readelf -h "$app.1" | grep -q "Type: *$kind" \
+       && LC_ALL=C readelf -h "$app" | has "Type: *$kind" && LC_ALL=C readelf -h "$app.1" | has "Type: *$kind" \
        && { "$app"; [ $? = "$want" ]; } && { "$app.1"; [ $? = "$want" ]; }; then
       pass "code model: a unit compiled with $flag under a $m default is PIC without PIE, has its aliases, links checked (as $kind, -c and in one invocation, the check run), the record-only check and the AST record replay it under the pic model, --emit-c-unit prints its assembly, and --c-unit agrees with the image"
     else fail "code model: the $flag unit under a $m default: $(head -3 "$out/fakepie/err")"; fi
   done
 done
+# An explicit code-model flag needs no compile-default probe: a -fPIC
+# compile, --c-unit and --emit-c-unit with -fPIC, and the record-only
+# check make none (the wrapper logs each probe), where a bare compile
+# makes one (the control).
+app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/probes.log" "$out/fakepie/np.o" "$out/fakepie/np.s"
+if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c" -o "$out/fakepie/np.o" 2>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIC 2>>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -o "$out/fakepie/np.s" 2>>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/probes.log" ] \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -c "$out/fakepie/pc.c" -o "$out/fakepie/np.o" 2>>"$out/fakepie/err" \
+   && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
+  pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
+else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' < "$out/fakepie/probes.log" 2>/dev/null)"; fi
+# The host preprocessing pass (-MD) follows the last code-model flag
+# and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
+# and -fPIC -U__PIC__ leaves __PIC__ undefined; the dependency file
+# names the header of that branch, and the program its value.
+mkdir -p "$out/fakepie/pm"
+printf '#if __PIC__ == 1 && !defined __PIE__\n#include "one.h"\n#elif __PIC__ == 2\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
+printf '#define V 1\n' > "$out/fakepie/pm/one.h"; printf '#define V 2\n' > "$out/fakepie/pm/two.h"; printf '#define V 5\n' > "$out/fakepie/pm/none.h"
+pm_ok=1; pm_err=
+for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2"; do
+  fl=${c%%:*} hd=${c#*:}; hd=${hd%%:*} rc=${c##*:}
+  rm -f "$out/fakepie/pm/pm.o" "$out/fakepie/pm/pm.d" "$out/fakepie/pm/pm"
+  # shellcheck disable=SC2086
+  if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err" \
+     || ! has -F "$hd" < "$out/fakepie/pm/pm.d" \
+     || [ "$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -cE '^(one|two|none)\.h$')" != 1 ] \
+     || { "$out/fakepie/pm/pm"; [ $? != "$rc" ]; }; then
+    pm_ok=0; pm_err="$pm_err [$fl: $(head -1 "$out/fakepie/err")]"; fi
+done
+[ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -fpic -fPIC): the dependency file and the program take one branch" \
+  || fail "code model: -MD with mixed code-model flags:$pm_err"
 # Without -fpic or -fPIC, no aliases: the code model is the PIE level's.
 if fp -pie "$cc" -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-def.s" 2>"$out/fakepie/err" \
    && fp -pie "$cc" -fPIC -fpie -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-last.s" 2>>"$out/fakepie/err" \
@@ -432,7 +468,7 @@ else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2"
 if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
    && has -F "'-shared' is not supported: a shared library is checked as one only from milestone 6's shared-library check" < "$out/fakepie/err" \
    && [ ! -e "$out/fakepie/pc.so" ]; then
-  pass "code model: -fPIC -shared is refused (the shared-library check is PIC PRs 4 and 5)"
+  pass "code model: -fPIC -shared is refused (the checked shared link is PIC PR 6b, after PRs 4 and 5)"
 else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its
@@ -443,27 +479,37 @@ rm -f "$out/fakepie/pc-over" "$out/fakepie/pc-ctl"
 if gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
    && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl" 2>"$out/fakepie/err" \
    && { "$out/fakepie/pc-ctl"; [ $? = 7 ]; } \
+   && [ "$(LC_ALL=C readelf -sW "$out/fakepie/pc-ctl" | awk '$8 == "helper" {print $3}')" \
+        = "$(LC_ALL=C readelf -sW "$out/fakepie/fh.o" | awk '$8 == "helper" {print $3}')" ] \
    && ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-over" 2>"$out/fakepie/err" \
-   && has -F "the linked image does not match" < "$out/fakepie/err" && has -F helper < "$out/fakepie/err" \
+   && has -F "the linked image does not match" < "$out/fakepie/err" && has -Fx '  image: VerifiedCC.Target.LinkCheck.ImageError.symbol "helper"' < "$out/fakepie/err" \
    && [ ! -e "$out/fakepie/pc-over" ]; then
-  pass "code model: a foreign helper overriding the -fPIC unit's under --allow-multiple-definition (which GNU ld accepts, the program still calling its own) fails the image check, naming helper, and nothing is written"
+  pass "code model: a foreign helper overriding the -fPIC unit's under --allow-multiple-definition (which GNU ld accepts: the public helper is the foreign body, the program still calling its own) fails the image check on the symbol helper, and nothing is written"
 else fail "code model: the overridden -fPIC helper was accepted: $(head -3 "$out/fakepie/err")"; fi
 # Two units of other code models in one executable: a -fPIC unit
 # (calling its own function through its alias, and the other unit's) and
 # a -fPIE or -fno-pie one (calling the first's), linked checked, and
 # checked again from the records alone.
+# cm_word OBJECT: the code-model field of its unit record (the ninth).
+cm_word() {
+  python3 -I - "$1" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+PY
+}
 printf 'int pb(int);\nint pa2(int v) { return v + 1; }\nint pa(int v) { return pa2(v) + pb(v); }\n' > "$out/fakepie/ma.c"
-printf 'int pa(int);\nint pa2(int);\nint pb(int v) { return v * 2; }\nint main(void) { return pa(3) + pa2(0); }\n' > "$out/fakepie/mb.c"
-for mm in "-pie -fPIE DYN" "-no-pie -fno-pie EXEC"; do
-  read -r mdef mflag mkind <<< "$mm"
+printf 'int pa(int);\nint pa2(int);\nint pb(int v) { return v * 2; }\nint main(void) {\n#if __PIE__ == 2\n  return pa(3) + pa2(0) + 20;\n#else\n  return pa(3) + pa2(0);\n#endif\n}\n' > "$out/fakepie/mb.c"
+for mm in "-pie -fPIE DYN 2 31" "-no-pie -fno-pie EXEC 0 11"; do
+  read -r mdef mflag mkind mword mrc <<< "$mm"
   rm -f "$out/fakepie/mix$mdef" "$out/fakepie/ma.o" "$out/fakepie/mb.o"
   if fp $mdef "$cc" -fPIC -c "$out/fakepie/ma.c" -o "$out/fakepie/ma.o" 2>"$out/fakepie/err" \
      && fp $mdef "$cc" $mflag -c "$out/fakepie/mb.c" -o "$out/fakepie/mb.o" 2>>"$out/fakepie/err" \
-     && readelf -p .note.vcc.unit "$out/fakepie/ma.o" | has -F pic2 \
+     && [ "$(cm_word "$out/fakepie/ma.o")" = pic2 ] && [ "$(cm_word "$out/fakepie/mb.o")" = "$mword" ] \
      && fp $mdef "$cc" -fvcc-require-image-check "$out/fakepie/ma.o" "$out/fakepie/mb.o" -o "$out/fakepie/mix$mdef" 2>>"$out/fakepie/err" \
      && fp $mdef "$cc" --check-image="$out/fakepie/mix$mdef" 2>>"$out/fakepie/err" \
-     && LC_ALL=C readelf -h "$out/fakepie/mix$mdef" | grep -q "Type: *$mkind" \
-     && { "$out/fakepie/mix$mdef"; [ $? = 11 ]; }; then
+     && LC_ALL=C readelf -h "$out/fakepie/mix$mdef" | has "Type: *$mkind" \
+     && { "$out/fakepie/mix$mdef"; [ $? = "$mrc" ]; }; then
     pass "code model: a -fPIC unit and a $mflag unit, calling each other, link checked into one $mkind executable, and the record-only check replays each under its own model"
   else fail "code model: the -fPIC and $mflag units: $(head -3 "$out/fakepie/err")"; fi
 done

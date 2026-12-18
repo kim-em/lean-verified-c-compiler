@@ -135,7 +135,11 @@ setup() {
 }
 
 # image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES: both programs pass the
-# linked-image check, with the frontend options they were compiled with.
+# linked-image check, from their unit records (each unit replayed with its
+# own recorded options and code model) and with explicit --c-unit
+# sources, all given one set of frontend options: an agreement check for
+# these sources, which do not branch on the code-model macros (Meson
+# compiles the library's units with -fPIC, the programs' without).
 # lean-cc runs directly, so with the original PATH (its host gcc).
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6
@@ -320,6 +324,16 @@ else
     else fail "meson: meson test with lean-cc: $(tail -5 "$d/lean-test.log" | tr '\n' ' ')"; fi
   else fail "meson: the build with lean-cc fails: $(grep -E 'lean-cc|FAILED' "$d/lean-build.log" | head -3)"; fi
   build_ok "meson: the build" "$inv_build"
+  # b_staticpic's -fPIC reached the static library's compiles (arith.c,
+  # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a).
+  pic_c=0
+  for r in "$inv_build"/inv.*.args; do
+    [ -e "$r" ] || continue
+    if tr '\0' '\n' < "$r" | has -x -- -fPIC && tr '\0' '\n' < "$r" | has -x -- -c \
+       && [ "$(cat "${r%.args}.rc" 2>/dev/null)" = 0 ]; then pic_c=$((pic_c + 1)); fi
+  done
+  [ "$pic_c" -ge 2 ] && pass "meson: b_staticpic's -fPIC reached the library's compiles ($pic_c), which succeeded" \
+    || fail "meson: b_staticpic's -fPIC reached $pic_c successful compiles, not the library's two"
   objects_by_lean meson "$d/lean" 4 "$inv_cfg" "$inv_build"
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
