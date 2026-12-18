@@ -48,6 +48,11 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "ban
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.
 QUOTED = re.compile(r"'([^']*)'")
+# The quoted types of the intake's messages, by the words its templates put
+# before a type (Slice.lean, QualType.show: "has type 'T'", "of type 'T'",
+# "from 'T' to 'U'", "a cast of 'T'", "decay of 'T'", "a comparison of 'T'
+# values"), not the names they quote ("'x' in 'f'", "function 'f'").
+TYPE_QUOTED = re.compile(r"(?:\btype|\bfrom|\bto|\bcast of|\bdecay of|\bcomparison of) '([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
 # C17 6.4.1's keywords: a quoted keyword names a type or construct, not an
 # identifier, and is kept (`'double'`, `'return'`).
@@ -55,9 +60,6 @@ C_KEYWORDS = frozenset("""auto break case char const continue default do double 
 goto if inline int long register restrict return short signed sizeof static struct switch typedef union
 unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
 _Static_assert _Thread_local""".split())
-# The keywords a type the intake prints can be alone: C's, and GNU C's
-# __int128.
-TYPE_WORDS = C_KEYWORDS | {"__int128"}
 
 
 def esc(x):
@@ -117,6 +119,7 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
         rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
+                          type=re.compile(r["type"]) if r.get("type") else None,
                           unblocker=r["unblocker"], also=r.get("also") is True,
                           alone=r.get("alone") is True))
     if "unclassified" not in ubs:
@@ -135,15 +138,9 @@ def fits(r, code, message):
         return False
     if r["match"] is not None and not r["match"].search(message):
         return False
-    return r["quoted"] is None or any(r["quoted"].search(q) for q in type_parts(message))
-
-
-def type_parts(message):
-    """The quoted parts of MESSAGE that can be types: not a lone name (an
-    identifier, GNU `$` included, that is not a keyword), whose letters
-    could otherwise read as a type's ('cache$__int128')."""
-    return [q for q in QUOTED.findall(message)
-            if not (re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$.]*", q) and q not in TYPE_WORDS)]
+    if r.get("type") is not None and not any(r["type"].search(t) for t in TYPE_QUOTED.findall(message)):
+        return False
+    return r["quoted"] is None or any(r["quoted"].search(q) for q in QUOTED.findall(message))
 
 
 def first_rule(code, message, rules):

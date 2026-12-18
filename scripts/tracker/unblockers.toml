@@ -33,22 +33,25 @@
 #              with that prefix; or "*" for any code; or a list of these
 #              (an `also` rule lists its codes exactly)
 #   match      optional regex (Python syntax), searched in the message
-#   quoted     optional regex, searched in each quoted part of the message
-#              that can be a type ('pointer to const char'; not a lone
-#              name, such as 'cache$__int128'), not in the text around them
+#   quoted     optional regex, searched in each quoted part of the message,
+#              not in the text around it
+#   type       optional regex, searched in each type the intake's message
+#              quotes ("has type 'pointer to const char'", "from 'T' to
+#              'U'"), not in the names it quotes ("'x' in 'f'")
 #   unblocker  the [[unblocker]] id
 #   also       optional, true: an additional unblocker, not a candidate
 #              for the first match (below)
 #   alone      optional, true, on a rule without `also`: a refusal that
 #              names its own cause (an alignment, a size, provenance), whose
 #              first match takes no `also` unblocker beside it
-# The first rule without `also` whose code, match and quoted fit wins, so
-# specific rules come before the catch-all of their code. Every `also` rule
-# that fits adds its unblocker as well: a diagnostic whose quoted type
+# The first rule without `also` whose code, match, quoted and type fit
+# wins, so specific rules come before the catch-all of their code. Unless
+# that rule is marked `alone`, every `also` rule that fits adds its
+# unblocker as well: a diagnostic whose quoted type
 # names two restricted features (a 'pointer to volatile __int128') needs
 # both unblockers, so neither is its program's only blocker.
 # tests/tracker_test.py checks that every intake code in the Lean sources
-# has a rule without `also`, `match` or `quoted`.
+# has a rule without `also`, `match`, `quoted` or `type`.
 #
 # When a PR merges or a new one opens, update `prs` here.
 
@@ -433,57 +436,57 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
 # type names one needs its unblocker too. Only the four codes whose
-# messages quote types (QualType.show in Slice.lean) take these rules;
-# others quote pragma text or names. A quoted name never matches: each
-# pattern is a keyword or a phrase bounded by \b ('my_Complex_log' has no
-# word boundary before '_Complex'). long double _Complex is unsupported,
+# messages quote types (QualType.show in Slice.lean) take these rules, and
+# they read only the types those messages quote (`type`), not the names
+# (a local 'x́__int128' or 'cache$__int128') or pragma text they also
+# quote. long double _Complex is unsupported,
 # not complex (PLAN.md, Language scope); the floating and complex
 # patterns leave it, and double _Complex, to their own rules.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\b(long double|__int128)\\b"
+type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "(?<!long )\\b(float|double) _Complex\\b"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\bvolatile\\b"
+type = "\\bvolatile\\b"
 unblocker = "volatile"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\ban enumerated type\\b"
+type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\baligned\\("
+type = "\\baligned\\("
 unblocker = "attributes"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\b_Atomic\\b"
+type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\ba function type\\b"
+type = "\\ba function type\\b"
 unblocker = "fn-ptr"
 also = true
 
@@ -493,7 +496,7 @@ also = true
 # restricted element is credited to that element alone: #666.)
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
-quoted = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
 unblocker = "aggregates"
 also = true
 
@@ -514,27 +517,27 @@ unblocker = "strings"
 # alignment is what the slice refuses, whatever the element type.
 [[rule]]
 code = "slice.type"
-quoted = "\\baligned\\("
+type = "\\baligned\\("
 unblocker = "attributes"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\bvolatile\\b"
+type = "\\bvolatile\\b"
 unblocker = "volatile"
 
 [[rule]]
 code = "slice.type"
-quoted = "(?<!long )\\b(float|double) _Complex\\b"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\b_Atomic\\b"
+type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
 [[rule]]
 code = "slice.type"
-quoted = "function type"
+type = "function type"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the
@@ -543,23 +546,23 @@ unblocker = "fn-ptr"
 # double' would match.
 [[rule]]
 code = "slice.type"
-quoted = "\\b(long double|__int128)\\b"
+type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\b(float|double)\\b"
+type = "\\b(float|double)\\b"
 unblocker = "floats"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\bvoid\\b"
+type = "\\bvoid\\b"
 unblocker = "void-ptr"
 
 # The intake names an enumerated type 'an enumerated type'.
 [[rule]]
 code = "slice.type"
-quoted = "\\benum\\b|enumerated type"
+type = "\\benum\\b|enumerated type"
 unblocker = "enums-abi"
 
 [[rule]]
@@ -613,7 +616,7 @@ alone = true
 
 [[rule]]
 code = "slice.conv"
-quoted = "\\baligned\\("
+type = "\\baligned\\("
 unblocker = "attributes"
 
 # A conversion from or to a type of its own unblocker: complex first
@@ -621,17 +624,17 @@ unblocker = "attributes"
 # double' would be floats), then enumerated types.
 [[rule]]
 code = "slice.conv"
-quoted = "(?<!long )\\b(float|double) _Complex\\b"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.conv"
-quoted = "\\b(long double|__int128)\\b"
+type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
 [[rule]]
 code = "slice.conv"
-quoted = "enumerated type"
+type = "enumerated type"
 unblocker = "enums-abi"
 
 # A conversion from or to an array of arrays or a pointer to an array
@@ -640,7 +643,7 @@ unblocker = "enums-abi"
 # same conversion to 'void *' would otherwise match.
 [[rule]]
 code = "slice.conv"
-quoted = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
 unblocker = "aggregates"
 
 # An array decaying to a pointer to its first element (C17 6.3.2.1p3)
@@ -717,17 +720,17 @@ unblocker = "builtins"
 # would match.
 [[rule]]
 code = "slice.expr"
-quoted = "(?<!long )\\b(float|double) _Complex\\b"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.expr"
-quoted = "\\b(long double|__int128)\\b"
+type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
 [[rule]]
 code = "slice.expr"
-quoted = "enumerated type"
+type = "enumerated type"
 unblocker = "enums-abi"
 
 [[rule]]
@@ -765,7 +768,7 @@ alone = true
 
 [[rule]]
 code = "slice.init"
-quoted = "\\baligned\\("
+type = "\\baligned\\("
 unblocker = "attributes"
 
 [[rule]]

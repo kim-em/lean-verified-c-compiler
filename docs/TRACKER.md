@@ -488,9 +488,12 @@ A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
 `also` adds its unblocker beside the first match, so neither is the
-program's only blocker. These rules read only the types the intake quotes
-(`slice.type`, `slice.conv`, `slice.expr`, `slice.init`), not pragma
-text or names, and match whole keywords. `long double _Complex` is
+program's only blocker. These rules (field `type`) read only the types
+the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
+`slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
+text they also quote. A refusal that names its own cause (an alignment, a
+size, provenance, a volatile string destination; field `alone`) counts
+under its first match only. `long double _Complex` is
 `unsupported` alone, like `long double`; `complex` is `float _Complex`
 and `double _Complex`.
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's

@@ -351,6 +351,7 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
+VF0_ = "function '{}' is variadic; varargs are a later slice"
 alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
 with open(alone_bad_, "w") as f:
     f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
@@ -414,7 +415,20 @@ check("classify_all: names with '$' are not types; a refusal naming its cause st
               "slice") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
-      and raises(lambda: gen.load_unblockers(alone_bad_)))
+      and raises(lambda: gen.load_unblockers(alone_bad_))
+      # Codex #642 round 5: names with extended characters, a missing-
+      # initialiser refusal quoting only names (Slice.lean's template), and
+      # a custom table's quoted-name rule, which keeps matching names.
+      and ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'x\u0301__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'caf\u00e9$_Atomic'")) == ["aggregates"]
+      and ca_("slice.init", "'x\u0301float' in 'f' is a structure or union (or an array of them) without an "
+              "initialiser; such an object needs one in this step (= {0} will do)") == ["aggregates"]
+      and gen.classify("slice.function", VF0_.format("printf"),
+                       [dict(code="slice.function", match=None, quoted=re.compile("^printf$"), unblocker="strings",
+                             also=False),
+                        dict(code="slice.function", match=None, quoted=None, unblocker="functions",
+                             also=False)]) == "strings")
 p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
              diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
                                file="a.c", line=1, col=1)])
@@ -668,13 +682,14 @@ for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
             text_ = f.read()
             codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', text_))
             codes |= set(re.findall(r'\[((?:slice|bounds|names)\.[a-z0-9-]+)\]', text_))
-catch_all = {c for r in rules if not r["also"] and r["match"] is None and r["quoted"] is None for c in gen.rule_codes(r)}
+catch_all = {c for r in rules if not r["also"] and r["match"] is None and r["quoted"] is None and r["type"] is None
+             for c in gen.rule_codes(r)}
 uncovered = sorted(c for c in codes
                    if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
 check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
       + (f" (missing: {', '.join(uncovered)})" if uncovered else ""), len(codes) > 20 and not uncovered)
 check("unblockers.toml: a final '*' rule", gen.rule_codes(rules[-1]) == ("*",) and not rules[-1]["also"]
-      and rules[-1]["match"] is None and rules[-1]["quoted"] is None)
+      and rules[-1]["match"] is None and rules[-1]["quoted"] is None and rules[-1]["type"] is None)
 work = tempfile.mkdtemp(prefix="vcc-tracker-test-")
 try:
     bad = os.path.join(work, "bad.toml")
