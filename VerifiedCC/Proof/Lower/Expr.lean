@@ -118,9 +118,34 @@ theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = so
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
-theorem succ_styOf {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    Succ (styOf Target.x86_64_linux q) (· = sty τ) := by
-  unfold styOf; rw [styOf?_slice h]; exact Succ.pure rfl
+/-! ### The lowering's flag on the slice's types
+
+`styOf?` with `floats` differs from `styOf?` without only on floating
+types, so it agrees with it on every type a `Typed` unit (without
+`floats`) gives a value, and `sigOf?` on every signature of one. -/
+
+theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
+  cases c with
+  | int k => cases k <;> rfl
+  | float k => exact absurd rfl (h k)
+  | _ => rfl
+
+theorem slice_not_float {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : ∀ k, q.ty ≠ .float k := by
+  intro k hk
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at hk; subst hk
+  simp [Slice.QualType.slice?, Slice.CType.slice?] at h
+
+/-- `styOf?` of a slice type, with or without `floats`. -/
+theorem styOf?_sliceFl {q : QualType} {τ : Ty} {fl : Bool} (h : Slice.QualType.slice? q = some τ) :
+    styOf? Target.x86_64_linux q.ty fl = some (sty τ) := by
+  cases fl
+  · exact styOf?_slice h
+  · rw [styOf?_true (slice_not_float h), styOf?_slice h]
+
+theorem succ_styOf {q : QualType} {τ : Ty} {fl : Bool} (h : Slice.QualType.slice? q = some τ) :
+    Succ (styOf Target.x86_64_linux q fl) (· = sty τ) := by
+  unfold styOf; rw [styOf?_sliceFl h]; exact Succ.pure rfl
 
 theorem succ_alignOfQ {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     Succ (alignOfQ Target.x86_64_linux q) (fun _ => True) := by
@@ -149,17 +174,19 @@ theorem succ_asInt' {v : AExpr} (h : IsIntSty v.1) : Succ (asInt v) (fun _ => Tr
 theorem succ_needVal {r : Option AExpr} {v : AExpr} (h : r = some v) : Succ (needVal r) (· = v) := by
   subst h; exact Succ.pure rfl
 
-theorem succ_condOf {v : AExpr} (h : IsIntSty v.1 ∨ v.1 = .ptr) : Succ (condOf v) (fun _ => True) := by
+theorem succ_condOf {v : AExpr} {fl : Bool} (h : IsIntSty v.1 ∨ v.1 = .ptr) :
+    Succ (condOf v fl) (fun _ => True) := by
   obtain ⟨t, e⟩ := v
-  rcases h with ⟨w, s, h⟩ | h <;> cases h
-  · exact Succ.pure trivial
-  · unfold condOf
-    exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+  rcases h with ⟨w, s, h⟩ | h <;> cases h <;> cases fl
+  all_goals first
+    | exact Succ.pure trivial
+    | (unfold condOf
+       exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial)
 
-theorem succ_truthInto {x : Temp .cint} {v : AExpr} (h : IsIntSty v.1 ∨ v.1 = .ptr) :
-    Succ (truthInto x v) (fun _ => True) := by
+theorem succ_truthInto {x : Temp .cint} {v : AExpr} {fl : Bool} (h : IsIntSty v.1 ∨ v.1 = .ptr) :
+    Succ (truthInto x v fl) (fun _ => True) := by
   obtain ⟨t, e⟩ := v
-  rcases h with ⟨w, s, h⟩ | h <;> cases h <;> exact succ_emitI _
+  rcases h with ⟨w, s, h⟩ | h <;> cases h <;> cases fl <;> exact succ_emitI _
 
 theorem succ_setFresh (e : AExpr) : Succ (setFresh e) (fun r => r.1 = e.1) := by
   unfold setFresh
@@ -348,8 +375,8 @@ structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   P : X.P = Y.P
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
 
-theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.slice? q = some τ) : Succ (styOf T q) (· = sty τ) := by
+theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
+    (h : Slice.QualType.slice? q = some τ) : Succ (styOf T q fl) (· = sty τ) := by
   subst hT; exact succ_styOf h
 
 theorem succ_alignOfQ' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
@@ -363,17 +390,17 @@ theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
   rw [hl]; exact Succ.pure trivial
 
-theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) :
-    f.params.mapM (fun q => styOf? T q.ty) = some sig.params := by
+theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
+    f.params.mapM (fun q => styOf? T q.ty fl) = some sig.params := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty) with
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · cases h; rfl
-    · cases hs : styOf? T _ <;> rw [hs] at h <;> cases h; rfl
+    · cases hs : styOf? T f.ret.ty fl <;> rw [hs] at h <;> cases h; rfl
 
 theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
     ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
@@ -405,24 +432,6 @@ theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
     revert hret
     obtain ⟨t, qs, w⟩ := f.ret
     cases t <;> simp [Slice.isVoidTy] <;> intro <;> rfl
-
-/-! ### The lowering's flag on the slice's types
-
-`styOf?` with `floats` differs from `styOf?` without only on floating
-types, so it agrees with it on every type a `Typed` unit (without
-`floats`) gives a value, and `sigOf?` on every signature of one. -/
-
-theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
-  cases c with
-  | int k => cases k <;> rfl
-  | float k => exact absurd rfl (h k)
-  | _ => rfl
-
-theorem slice_not_float {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : ∀ k, q.ty ≠ .float k := by
-  intro k hk
-  obtain ⟨t, qs, w⟩ := q
-  simp only [QualType.ty] at hk; subst hk
-  simp [Slice.QualType.slice?, Slice.CType.slice?] at h
 
 theorem void_not_float {q : QualType} (h : Slice.isVoidTy q = true) : ∀ k, q.ty ≠ .float k := by
   intro k hk

@@ -444,13 +444,6 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact List.mem_zipIdx_iff_getElem?.1 hm
 
-/-- `Typed.globalSize` at the flag. -/
-theorem typedAt_globalSize {fl : Bool} {p : Program} (h : Frontend.TypedAt fl p) :
-    ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
-  simp only [Frontend.TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
-  exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
-
 theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
     (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
@@ -464,7 +457,7 @@ theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
   have hP : P ∈ ps := unitsOf_mem hu
   rw [CStep.comps_of_unit (unitsOf_get hu)] at hn
   have h := (ht P hP).1
-  obtain ⟨sz, hsz, hpos⟩ := option_any (typedAt_globalSize h g (List.mem_filter.1 hg').1 (by simp [hdef]))
+  obtain ⟨sz, hsz, hpos⟩ := option_any (h.globalSize g (List.mem_filter.1 hg').1 (by simp [hdef]))
   rw [hn] at hsz; cases hsz
   exact of_decide_eq_true hpos
 

@@ -74,7 +74,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ
-      rw [hsig hv, styOfT_slice hτ, ← hv1]; rfl
+      rw [hsig hv, styOf?_sliceFl hτ, ← hv1]; rfl
     · obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := by rw [flt?_ty hκ]; simp
       obtain ⟨v, rfl, hv1⟩ := hok.2 κ hκ
