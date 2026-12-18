@@ -1357,9 +1357,9 @@ rm -f "$mm/hang.pid" "$mm"/helper-*.pid
 MPERF_HELPER=1 MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/pint.tsv" fib 2> "$mm/pint.err" &
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
-t0=$(date +%s); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+t0=$(cut -d' ' -f1 /proc/uptime); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 [ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ -s "$mm/helper-fib-lean-cc-O1.pid" ] && gone "$(cat "$mm/helper-fib-lean-cc-O1.pid")" \
-  && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
+  && awk -v a="$t0" -v b="$(cut -d' ' -f1 /proc/uptime)" 'BEGIN { exit !(b - a < 10) }' && [ ! -e "$mm/pint.tsv" ] \
   && pass "micro measure: one SIGTERM during the profiled run kills the workload under perf and the wrapper, exits 143 and writes no report" || fail "micro measure: SIGTERM under perf (rc=$mrc): $(tail -n 2 "$mm/pint.err")"
 # Two signals back to back (SIGINT, then SIGTERM, unsynchronised): the
 # group is still killed, and the signal the script records first decides
@@ -1487,6 +1487,23 @@ rm -f "$mm/helper.pid"
 mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-helper" --levels O1 --out "$mm/helper.tsv" fib 2> "$mm/helper.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/helper.err" && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
   && pass "micro measure: a helper left holding a compile's output is killed with its group at the deadline" || fail "micro measure: leftover helper (rc=$mrc)"
+# A compile that succeeds, leaving a helper that has closed its output:
+# the build is 'ok', and what is left of its group is killed.
+mstub helperc '(exec > /dev/null 2>&1 < /dev/null; exec sleep 1000) & echo $! > "$MM/helperc.pid"'
+rm -f "$mm/helperc.pid"
+mrun helperc --cc "$mm/cc-helperc" --levels O1 fib
+[ $mrc -eq 0 ] && grep -q $'^fib\tlean-cc-O1\tok\t' "$mm/helperc.tsv" && [ -s "$mm/helperc.pid" ] && gone "$(cat "$mm/helperc.pid")" \
+  && pass "micro measure: a helper a successful compile leaves behind (its output closed) is killed with the group" || fail "micro measure: helper after success (rc=$mrc): $(tail -n 2 "$mm/helperc.err")"
+# A signal at the publication point (every run done, every comparison
+# prepared): blocked, so the report and every comparison are published
+# whole and the exit status is the run's (0), not 143.
+counts '*-lean-cc-O1 900'
+MICRO_TEST_SIGNAL_AT_PUBLISH=1 mrun pubsig --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O1
+[ $mrc -eq 0 ] && [ "$(grep -c $'\tok\t' "$mm/pubsig.tsv")" -eq 36 ] && ! grep -q "stopped by signal" "$mm/pubsig.err" \
+  && grep -q "O0: candidate / base instructions, geometric mean" "$mm/pubsig.err" && grep -q "O1: candidate / base instructions, geometric mean 0.9000: fewer;" "$mm/pubsig.err" \
+  && grep -q "wall times are indicative only" "$mm/pubsig.err" \
+  && pass "micro measure: a SIGTERM at the publication point is held off: the whole report and every comparison, exit 0" || fail "micro measure: signal at publication (rc=$mrc): $(tail -n 3 "$mm/pubsig.err")"
+rm -f "$mm/counts"
 # perf's own nonzero exit, all else right: 'mismatch'.
 MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: the workload exited 0, perf exit 5)" "$mm/perfrc.err" \

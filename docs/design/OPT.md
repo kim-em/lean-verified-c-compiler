@@ -459,10 +459,14 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
 form over a rule list per unit index, `Select.correct_units`)*, where
 `selectFor o` is the selector the pipeline runs for options `o`:
 `selectWith (rulesFor o)` since PR 1a, and from B3 on also the unit's
-terminator mode (still to come). It takes the units paired with
-their options, so no unit can be dropped by a length mismatch, and the
-composition in `Main/Compose.lean` and the mixed-level tests use the
-same pairing. The simulation
+terminator mode (still to come). `correct_per` takes the units paired
+with their options, so no unit can be dropped by a length mismatch. The
+composition in `Main/Compose.lean` uses the indexed `correct_units` and
+builds emission's inputs with `zip`, which by itself would truncate
+lists of different lengths; its length guarantee is the pipeline's
+invariant instead: a successful lowering keeps the number of units, and
+`Pipeline` carries that equality of lengths. The mixed-level tests use
+the same pairing. The simulation
 is per activation and each rule carries its own proofs, so this is the
 same proof with the unit's list looked up where it is used. The same
 holds after selection: the unit-to-options pairing is kept through

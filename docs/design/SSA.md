@@ -1740,9 +1740,11 @@ settled details:
   o)`: `[]` at `-O0`, `Rules.opt` otherwise), and its theorem is
   `Select.correct_units O`, with `correct_with` and `correct` its
   constant-rule corollaries. The activation relations (`ARel`, `Bnd`)
-  take the rules `opt` of the activation's own function; the state
-  relation (`R`, `RS`) takes the unit-indexed assignment `O`, each frame
-  carrying its function's rules.
+  take a rule list `opt` witnessing the selection of the activation's own
+  function (not necessarily the unit's assigned list, where both select
+  alike); the state relation (`R`, `RS`) takes the unit-indexed
+  assignment `O` for new calls and call-ins, and each suspended frame
+  (`StkRel`) carries its own saved witness, which the return uses.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
@@ -1847,7 +1849,9 @@ the `.text` saving comes from the virtual register and its moves to and
 from its home, not from an x86 immediate encoding. On the corpus
 (BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
 larger; `compileUnit` time is 3.9 % higher, not separable from the
-host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
+host's noise. With `Rules.opt` (every level but `-O0`, where
+`X64.rulesFor` gives no optional rule, since milestone 8's PR 1a), the
+tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
 `binSwap` and `cmpSwap` at each integer type) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and

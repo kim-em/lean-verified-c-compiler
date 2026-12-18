@@ -25,9 +25,12 @@ different optimisation levels); `correct_with` for one list for every
 unit, and `correct` for `Rules.opt`.
 
 The simulation is per activation: an activation's relation (`ARel`,
-`Bnd`, a suspended frame's `FrRel`) names the optional rules its own
-function was selected with, and a call or call in enters the callee
-selected with its unit's rules.
+`Bnd`, a suspended frame's `FrRel`) names a rule list `opt` that
+witnesses its function's selection (the function is `selFunc opt` of the
+flat one; for a function the optional rules do not change, either list
+is a witness, so `opt` need not be the unit's assigned list). A new call
+or call in enters the callee selected with its unit's rules, `O u`, and
+a return resumes the caller under its own saved witness.
 
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of

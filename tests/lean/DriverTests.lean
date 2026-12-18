@@ -3089,7 +3089,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- Version 1, whose `config.codegen.optLevel` was informational, is
 -- refused at the version, before the producer, the object or the note
--- (a full version-1 header with an object that is not one).
+-- (a minimal version-1 fixture, its producer metadata partial, with an
+-- object that is not one).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\"}}}" ByteArray.empty "" "" none with
   | .error e => e == "an AST record of another version than this lean-cc's (2)" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with

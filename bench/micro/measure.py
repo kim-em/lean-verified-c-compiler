@@ -31,7 +31,11 @@ later ones are ignored, and
 of SIGINT and SIGTERM pending together SIGINT is handled first, as
 Python handles pending signals in signal-number order), and its direct
 child reaped (its descendants, such as `waitstatus` and the workload
-under `perf`, are killed with the group). The
+under `perf`, are killed with the group). An interruption before the
+publication point (every run done, every comparison prepared) stops the
+script with no report and no comparison (exit 128 + the signal); from
+that point SIGINT and SIGTERM are blocked, and the report, every
+comparison and the exit status are published whole. The
 profiled run is under `waitstatus` (bench/micro/waitstatus.c, built
 with gcc, without the C library: it adds about 130 instructions), which
 records the workload's own wait status, since `perf stat` exits 0 for a
@@ -239,10 +243,11 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     seconds from before its launch) for its output and its exit
     together. Its standard output is kept up to `cap` bytes (more is
     `overflow_status`); of its standard error only a rolling 4 KiB tail
-    is kept, for the diagnostic, with no bound. On a timeout, an overflow
-    or a signal (SIGINT, SIGTERM), kill the whole group (whether or not
-    its leader has exited: a descendant may hold the output) and reap the
-    direct child (its descendants, such as `waitstatus` and the workload
+    is kept, for the diagnostic, with no bound. However it ends (a
+    timeout, an overflow, a signal, SIGINT or SIGTERM, or a success),
+    kill what is left of the whole group (whether or not its leader has
+    exited: a descendant may hold the output, or have closed it and stayed
+    behind) and reap the direct child (its descendants, such as `waitstatus` and the workload
     under perf, are killed with the group and reaped by their parents or
     whichever process inherits them)."""
     deadline = time.monotonic() + timeout
@@ -259,7 +264,6 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     _starting[0] = False
     out, err = bytearray(), bytearray()
     failure = None
-    done = False
     late = Failed(timeout_status, f"no result in {timeout} s")
     # Test only (tests/bench-smoke.sh): MICRO_TEST_READ_DELAY=SUFFIX:SECONDS
     # delays each read of a run of an executable named …SUFFIX, a reader
@@ -313,19 +317,20 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
             # An exit observed after the deadline is not in time.
             if failure is None and time.monotonic() > deadline:
                 failure = late
-        done = failure is None
     finally:
-        if not done or _held:
+        # With SIGINT and SIGTERM blocked: whatever is left of the group
+        # is killed (a helper of a run that succeeded too, and whatever a
+        # signal arriving now would have killed), while the unreaped leader
+        # still reserves the group's ID; then the leader is reaped and
+        # forgotten (`_active`), so no handler signals the group of a reaped
+        # leader (whose ID could by then be another group's). A signal
+        # arriving meanwhile is handled once they are unblocked.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        try:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        # The leader is reaped, and forgotten (`_active`), with SIGINT and
-        # SIGTERM blocked, so no handler signals the group of a reaped
-        # leader (whose ID could by then be another group's); one arriving
-        # meanwhile is handled once they are unblocked.
-        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
-        try:
             p.wait()
             _active[0] = None
             sel.close()
@@ -598,8 +603,58 @@ def run(a, ap):
                 rows.append([p, name, "ok", str(i), str(c), str(w), str(t)])
     hdr = ["program", "build", "status", "instructions", "cycles", "wall_ns_median_indicative", "text_bytes"]
     text = "\n".join("\t".join(r) for r in [hdr] + rows) + "\n"
-    # The report reaches its destination before any comparison is
-    # printed: if it cannot be written, there is no verdict.
+    complete = all(r[2] == "ok" for r in rows)
+
+    def pairs(num, den, k):
+        return [(meas[(p, num)][k], meas[(p, den)][k]) for p in progs if (p, num) in meas and (p, den) in meas]
+
+    def part(ps):
+        return "" if len(ps) == len(progs) else f" (PARTIAL: {len(ps)} of {len(progs)} programs)"
+
+    # Every comparison is prepared before anything is published.
+    msgs = []
+    for name, _ in builds:
+        if name == "gcc-O1":
+            continue
+        ps = pairs(name, "gcc-O1", 0)
+        msgs.append(f"measure: {name} instructions / gcc-O1, geometric mean: " +
+                    (f"{geomean([x / y for x, y in ps]):.3f}{part(ps)}" if ps else "no programs measured by both"))
+    if a.base_cc:
+        whole = sorted(progs) == sorted(PROGRAMS)
+        scope = (f"the suite's {len(PROGRAMS)} programs" if whole else
+                 f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
+        for l in levels:
+            ps = pairs(f"lean-cc-{l}", f"base-{l}", 0)
+            if not ps:
+                msgs.append(f"measure: {l}: candidate / base instructions: inconclusive (no programs measured by both); "
+                            f"over {scope}")
+                continue
+            g = geomean([x / y for x, y in ps])
+            # A verdict only over every selected program of a complete
+            # report: a partial comparison is diagnostic data, not a
+            # decision. A subset of the suite is named so: an enablement
+            # is decided on the whole suite (docs/OPTIMISATIONS.md).
+            v = ("inconclusive" if part(ps) else
+                 "inconclusive (the report is incomplete)" if not complete else
+                 verdict(ps) if whole else "no verdict (a subset of the suite)")
+            ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
+            msgs.append(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; over {scope}; "
+                        f"wall time, geometric mean of the per-program median ratios, "
+                        f"{geomean([x / y for x, y in ws]):.3f} (indicative only, never deciding)")
+    msgs.append("measure: wall times are indicative only (not protocol-grade)")
+    if not complete:
+        msgs.append("measure: some builds were not measured; the report is incomplete")
+    # The publication point. A signal before it stops the script with no
+    # report and no comparison (exit 128 + the signal). From here SIGINT
+    # and SIGTERM are blocked, so the publication is never cut short: the
+    # report, then every comparison, then the exit status (a signal
+    # arriving meanwhile is ignored). The report reaches its destination
+    # before any comparison is printed: if it cannot be written, there is
+    # no verdict.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    if os.environ.get("MICRO_TEST_SIGNAL_AT_PUBLISH"):
+        # Test only (tests/bench-smoke.sh): a SIGTERM at the publication point.
+        os.kill(os.getpid(), signal.SIGTERM)
     try:
         if a.out:
             with open(a.out, "w") as f:
@@ -612,48 +667,10 @@ def run(a, ap):
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         print(f"measure: the report could not be written ({e}); no comparison is given", file=sys.stderr)
         sys.exit(1)
-    complete = all(r[2] == "ok" for r in rows)
-
-    def pairs(num, den, k):
-        return [(meas[(p, num)][k], meas[(p, den)][k]) for p in progs if (p, num) in meas and (p, den) in meas]
-
-    def part(ps):
-        return "" if len(ps) == len(progs) else f" (PARTIAL: {len(ps)} of {len(progs)} programs)"
-
-    for name, _ in builds:
-        if name == "gcc-O1":
-            continue
-        ps = pairs(name, "gcc-O1", 0)
-        print(f"measure: {name} instructions / gcc-O1, geometric mean: " +
-              (f"{geomean([x / y for x, y in ps]):.3f}{part(ps)}" if ps else "no programs measured by both"),
-              file=sys.stderr)
-    if a.base_cc:
-        whole = sorted(progs) == sorted(PROGRAMS)
-        scope = (f"the suite's {len(PROGRAMS)} programs" if whole else
-                 f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
-        for l in levels:
-            ps = pairs(f"lean-cc-{l}", f"base-{l}", 0)
-            if not ps:
-                print(f"measure: {l}: candidate / base instructions: inconclusive (no programs measured by both); "
-                      f"over {scope}", file=sys.stderr)
-                continue
-            g = geomean([x / y for x, y in ps])
-            # A verdict only over every selected program of a complete
-            # report: a partial comparison is diagnostic data, not a
-            # decision. A subset of the suite is named so: an enablement
-            # is decided on the whole suite (docs/OPTIMISATIONS.md).
-            v = ("inconclusive" if part(ps) else
-                 "inconclusive (the report is incomplete)" if not complete else
-                 verdict(ps) if whole else "no verdict (a subset of the suite)")
-            ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
-            print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; over {scope}; "
-                  f"wall time, geometric mean of the per-program median ratios, "
-                  f"{geomean([x / y for x, y in ws]):.3f} (indicative only, never deciding)", file=sys.stderr)
-    print("measure: wall times are indicative only (not protocol-grade)", file=sys.stderr)
-    if not complete:
-        print("measure: some builds were not measured; the report is incomplete", file=sys.stderr)
-        sys.exit(1)
-
+    for m in msgs:
+        print(m, file=sys.stderr)
+    sys.stderr.flush()
+    sys.exit(0 if complete else 1)
 
 if __name__ == "__main__":
     main()

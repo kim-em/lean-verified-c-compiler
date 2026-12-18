@@ -21,8 +21,10 @@ checks a separate link by recompiling each recorded unit
 The record is the `--c-unit` data of the unit (`Record`): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
-frontend takes, `Driver.frontendOptions`), the unit tag its anchors carry,
-and a hash of its printed assembly (`fnv1a64`). The hash is a mandatory
+frontend takes, `Driver.frontendOptions`), the PIE level, the
+optimisation level, the include-path variables (`CPATH`,
+`C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
+printed assembly (`fnv1a64`); `Record` lists the fields in order. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
 whose recompiled assembly hashes otherwise is refused, by a link and by
 `--check-image`, before the image is compared (PR 61's third and fourth
