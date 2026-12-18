@@ -116,6 +116,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   included, and with one thread live an `asm` write-only memory operand over
   a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
+* a `goto`, placed after the initialised declaration of an automatic aggregate whose address can escape, to a label before that declaration in its block (CONCURRENCY.md 1.4, N8), which C17 defines;
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
