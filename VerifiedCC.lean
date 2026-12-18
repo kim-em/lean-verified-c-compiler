@@ -7,10 +7,14 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsCallSpec
+import VerifiedCC.C.SemTestsCallSpecBase
+import VerifiedCC.C.SemTestsCallSpecCb
+import VerifiedCC.C.SemTestsCallSpecObs
 import VerifiedCC.C.SemTestsCallSpecInv
 import VerifiedCC.C.SemTestsMInv
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsIndetScalar
 import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall
@@ -417,6 +421,7 @@ import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
+import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot

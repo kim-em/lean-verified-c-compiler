@@ -696,8 +696,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   discarded (`(0, __builtin_memcpy(d, s, 4));`), though C17 6.5.17p2
   and 6.8.3p2 discard the copy's value there too.
 * The lowering gives the pointers' code, then one `copy pd ps n`
-  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
-  as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
+  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the pointer checks
+  and picks of `Red.memcpy` and `Red.memcpyZero`; the IR has no
+  footprints, and a C copy whose operands conflict is undefined, which
+  the lowering proof handles). Selection copies `n / 8`
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.

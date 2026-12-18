@@ -1311,21 +1311,29 @@ format has no rule). -/
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall)
         (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
   /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
-  be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
-  pointer just past an object is not; `Mem.ZeroArg`), and the operands
-  are settled as for `memcpy`, but the memory is unchanged: no byte is
-  accessed, so an ambiguous pointer is valid if either of its blocks
-  makes it so, and keeps both (the first use that tells them apart picks
-  one, `Mem.commit`). The destination must still be writable: a pointer
+  be valid (C17 7.24.1p2: a null or dangling pointer is undefined; a
+  pointer just past an object is not, by the model's reading,
+  `Mem.ZeroArg`), and the operands
+  are settled as for `memcpy`, but no byte is accessed. Validity is
+  judged on the pointer as memory interprets it (`Mem.norm`): an
+  ambiguous pointer with no recorded choice is valid if either of its
+  blocks makes it so. The destination must still be writable: a pointer
   to storage that cannot be modified is an invalid argument for the
-  builtin's `void *` destination (7.1.4p1), even when nothing is written;
-  an ambiguous one is valid when one of its blocks is writable. -/
-  | memcpyZero {args nm fe ty d s n fd fs fn m bd bs blkd} :
+  builtin's `void *` destination (7.1.4p1), even when nothing is written
+  (`Mem.ZeroDst`, which judges a pointer just past an object by that
+  object's writability, the model's reading). An unresolved ambiguous
+  pointer valid under both candidates keeps both; one valid under only
+  one has had this use tell them apart, and the pick is recorded
+  (`Mem.ZeroPick`, `Mem.commit`, TS 6010 user disambiguation): the
+  destination's first, then the source's, normalised in the memory after
+  it, so a pick through the destination reaches a source with the same
+  ambiguity identifier or one in the same representative class (not an
+  unlinked one that merely compares equal). -/
+  | memcpyZero {args nm fe ty d s n fd fs fn m bd bs m₁ m₂} :
       NoConflict [fd, fs, fn] → n.toNat = 0 →
-      Mem.ZeroArg m (m.norm d) bd → Mem.ZeroArg m (m.norm s) bs →
-      m.blocks bd = some blkd → blkd.isWritable →
+      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
-        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂
   -- builtins2: `__builtin_object_size`, the overflow predicates, and
   -- `__builtin_fabs` and `__builtin_sqrt`
   -- (docs/C-SEMANTICS.md, *Object sizes, overflow predicates and the
