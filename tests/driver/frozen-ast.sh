@@ -171,12 +171,15 @@ else fail "classify: exact spelling: unit functions:$efns ($(cat fex.fx.log c4e.
 # (an absolute name in an optional __has_include query, GNU17), writing
 # neither document.
 # The fixture tool reports a failed write of either document (each
-# flushed before its close): /dev/full as the AST, then as the record.
+# flushed before its close): /dev/full as the AST, then as the record,
+# of a unit small enough (`int x;`, no header) that each document fits
+# in one write buffer, so only the flush can report the failure.
+mkdir -p tiny/src tiny/sys; cp a/m.json tiny/m.json; printf 'int x;\n' > tiny/src/m.c
 ln -sfn /dev/full fz1.ast.json; rm -f fz1.record.json
-fixture a fz1 && fail "fixture: a failed write of the AST reported success" \
+fixture tiny fz1 && fail "fixture: a failed write of the AST reported success" \
   || { has -i "no space\|error" < fz1.fx.log && pass "fixture: a failed write of the AST document fails the tool" || fail "fixture: AST write: $(tail -1 fz1.fx.log)"; }
 rm -f fz2.ast.json; ln -sfn /dev/full fz2.record.json
-fixture a fz2 && fail "fixture: a failed write of the pinned record reported success" \
+fixture tiny fz2 && fail "fixture: a failed write of the pinned record reported success" \
   || { has -i "no space\|error" < fz2.fx.log && pass "fixture: a failed write of the pinned record fails the tool" || fail "fixture: record write: $(tail -1 fz2.fx.log)"; }
 mkpkg pe; sed -i 's/"dialect":"c17"/"dialect":"gnu17"/' pe/m.json
 cat > pe/src/m.c <<'C'
