@@ -6062,8 +6062,9 @@ mutation: weakening `visDefB` while `WF.visDef` stays fixed makes the
 checker accept a link the proposition does not admit, which breaks the
 soundness proof, so the build rejects it; weakening `WF.visDef` (the
 specification) can leave the proof valid, since a stricter check stays
-sound, so that side is guarded by the `visibility_links` tests of the
-checker and by review of the proposition's text.
+sound, so that side has a test of the proposition itself
+(`SemTestsLinkAttrs.hidden_use_not_wf`, mutant `vis-wf-def`), beside the
+checker's `visibility_links` tests.
 `vis-img-defined` is killed at the helper: `modelWith` passes
 `visProblems` only the defined symbols (`Elf.File.definedSymbols`), so
 on that path it is equivalent.
@@ -6071,6 +6072,7 @@ on that path it is equivalent.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `vis-visonly-protected` | C/Program | SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it | DriverTests `visibility_links` | not measured |
+| `vis-wf-def` | C/Program | C.Linked.WF.visDef: a used hidden declaration needs no definition (the field's conclusion is True) | C/SemTestsLinkAttrs `hidden_use_not_wf` | not measured |
 | `vis-slice-protected` | Slice | Slice.checkAttrs: protected visibility is in the slice | IntakeTests `visibility_attrs` | not measured |
 | `vis-elf-bits` | Elf | parseSymbols: a symbol's visibility is the low bit of st_other, not the low two | ElfTests `elf_sym_vis` | not measured |
 | `vis-elf-offset` | Elf | parseSymbols: a symbol's visibility is read from st_info, not st_other | ElfTests `elf_sym_vis` | not measured |

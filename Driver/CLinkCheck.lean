@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.Frontend.Slice
 import Std.Data.TreeSet.Lemmas
@@ -790,22 +791,41 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
     exact h2 a ha hat has
 
-/-- `C.Linked.WF.visDef` of one symbol, decided: an external symbol that
-a unit declares hidden and refers to is defined by a unit. The cheap
-tests first: a defined symbol passes before any unit's references are
-computed, and a unit's references (`Linked.unitUses`) only for a hidden
-declaration of it. -/
-def visDefB (L : Linked) (s : Sym) : Bool :=
-  s.unit.isSome || !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty ||
-    !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
-      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name))
+/-- Each unit's references (`usedSyms`), as a set: `Linked.unitUses`,
+computed once per unit (`unitUsesIn_useSets`). -/
+def useSets (L : Linked) : Array (Std.HashSet String) :=
+  L.units.toArray.map fun P => Std.HashSet.ofList (usedSyms P)
 
-theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L s = true) : s.unit = none →
+/-- `Linked.unitUses`, read from `useSets`. -/
+def unitUsesIn (U : Array (Std.HashSet String)) (u : Nat) (n : String) : Bool :=
+  match U[u]? with
+  | some h => h.contains n
+  | none => false
+
+theorem unitUsesIn_useSets (L : Linked) (u : Nat) (n : String) :
+    unitUsesIn (useSets L) u n = L.unitUses u n := by
+  unfold unitUsesIn useSets Linked.unitUses
+  rw [Array.getElem?_map, List.getElem?_toArray]
+  cases L.units[u]? <;> simp
+
+/-- `C.Linked.WF.visDef` of one symbol, decided (with `U`, the units'
+references, `useSets`): an external symbol that a unit declares hidden
+and refers to is defined by a unit. The cheap tests first: a defined
+symbol passes before any reference is looked up, and a unit's
+references only for a hidden declaration of it, from sets computed once
+per unit. -/
+def visDefB (L : Linked) (U : Array (Std.HashSet String)) (s : Sym) : Bool :=
+  s.unit.isSome || !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty ||
+    !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name))
+
+theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L (useSets L) s = true) : s.unit = none →
     ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
       (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
     (L.objDefs s ≠ [] ∨ L.funDefs s ≠ []) := by
   intro hu hh
-  simp only [visDefB, hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_false,
+  simp only [visDefB, unitUsesIn_useSets] at h
+  simp only [hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_false,
     Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
   exact h
 
@@ -821,8 +841,9 @@ thread-local storage yet (`slice.global`), so the link check refuses
 what the semantics alone admits. -/
 def wfCore (L : Linked) : Bool :=
   let KC := keyCache L
+  let U := useSets L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef && L.syms.all (visDefB L)
+    L.units.all noTlsRef && L.syms.all (visDefB L U)
 
 theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
@@ -1041,7 +1062,9 @@ def coreProblem (L : Linked) : Option String :=
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => match L.syms.find? (!visDefB L ·) with
+    | none =>
+      let U := useSets L
+      match L.syms.find? (!visDefB L U ·) with
       | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, which the C semantics does not see (C.Linked.WF.visDef)"
       | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 

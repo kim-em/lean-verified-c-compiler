@@ -22,8 +22,11 @@ them:
   marks no name undefined (`LinkEnv.undefined`) unless it overrides it
   or a unit defines it, whether or not a unit refers to the name. The
   semantics' own environment is one (`nullSym_plain`); one that marks an
-  unrelated name undefined is not, though its resolution is the
-  erasure too. The other attribute fields of a unit (`ownAttrs`,
+  unrelated name undefined is not, and the theorem says nothing of it.
+  That `resolveWith` computes the erasure does not make it a resolution:
+  `Linked.Resolves` also needs `ResolveOK`, which reads the environment
+  (`envStrong`, say: an environment overriding a strong definition of
+  the units has no resolution of them). The other attribute fields of a unit (`ownAttrs`,
   `sharedGlobals`, `sharedFunctions`) are not erased, and `VisOnly`
   says nothing of them;
 * `resolves_visOnly_iff`: such units' resolutions are their erasure
@@ -43,8 +46,9 @@ state. Visibility therefore decides whether a link is admitted
 `ExportReach` do not read it.
 
 A link whose only attributes are on declarations of no symbol of the
-link can be `Linked.plain`; it resolves to itself, attributes and all
-(`resolves_plain`). -/
+link can be `Linked.plain`; `resolveWith` returns it, attributes and
+all, in every environment, and in `LinkEnv.plain` that is its only
+resolution (`resolves_plain`). -/
 
 namespace VerifiedCC.C
 
@@ -238,7 +242,9 @@ def eraseAttrsUnit (P : Program) : Program :=
 `sharedFunctions` are left as they are). -/
 def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map eraseAttrsUnit }
 
-/-- Every attribute of the units is a visibility, default or hidden
+/-- Every attribute of the units' primary entries (the `attrs` of
+`globals` and `functions`; `ownAttrs` and the shared-name entries are
+not constrained) is a visibility, default or hidden
 (`SymbolAttrs.visOnly`), and there is nothing else to resolve: no
 inline-only definition, and every flattened initialiser has its zero
 runs merged (as the frontend makes them, `DataItem.zeros`). -/

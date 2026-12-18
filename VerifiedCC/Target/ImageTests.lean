@@ -385,7 +385,10 @@ theorem visibility_checked : True := by
   run_tac (expectEq (visProblems ({ symAt "gone" 0 with shndx := 0, vis := 2 } :: auxVis 0)
       [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "gone"])
   -- A hidden name whose definition in the image is weak (`WEAK HIDDEN`):
-  -- refused, as the hidden reference needs a strong definition.
+  -- refused. ELF would let a weak hidden definition satisfy the
+  -- reference; the repository asks for a strong one, since the semantics
+  -- has a C unit define the name (`C.Linked.WF.visDef`) and admits no weak
+  -- attribute (`SymbolAttrs.visOnly`).
   run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with vis := 2 } else s)
       [{ ImageUnits.aux with hidden := ["tally"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "tally"])
   -- A hidden definition the linker made local, as lld (LOCAL HIDDEN) and

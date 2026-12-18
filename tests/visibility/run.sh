@@ -30,8 +30,8 @@ gcc -O0 -c "$src/foreign.c" -o "$out/foreign.o" && gcc -O0 -c "$src/hider.c" -o 
   || fail "compile the foreign objects"
 
 # --- The reference: gcc throughout, -fvisibility=hidden.
-gcc -O0 -fvisibility=hidden "$src/api.c" "$src/lib.c" "$src/foreign.c" -o "$out/gcc-ref"
-[ "$(runrc "$out/gcc-ref")" = 23 ] && pass "gcc -fvisibility=hidden reference exits 23" || fail "gcc reference"
+gcc -O0 -fvisibility=hidden "$src/api.c" "$src/lib.c" "$src/foreign.c" -o "$out/gcc-ref" \
+  && [ "$(runrc "$out/gcc-ref")" = 23 ] && pass "gcc -fvisibility=hidden reference exits 23" || fail "gcc reference"
 # The host's default link kind (the CI's gcc links PIEs by default):
 # GNU ld makes a called hidden definition local in a PIE, which the
 # check refuses for now (hiddenLocalized), so the positive links below
@@ -44,7 +44,7 @@ else fail "readelf of the gcc reference"; pie_default=0; fi
 #     symbol, defined or not, of lean-cc's object and gcc's, with and
 #     without -fvisibility=hidden.
 for vis in -fvisibility=hidden -fvisibility=default ""; do
-  for f in api lib hidmain hobj hexp mixa mixb piehid; do
+  for f in api lib hidmain hobj hexp hexpd hinstr undef-hidden mixa mixb piehid; do
     gcc -O0 $vis -c "$src/$f.c" -o "$out/gcc-$f.o" && "$cc" $vis -c "$src/$f.c" -o "$out/lean-$f.o" \
       || { fail "$f.c ${vis:-(no flag)}: compile"; continue; }
     rm -f "$out/gcc-$f.g" "$out/lean-$f.g"
@@ -55,11 +55,17 @@ for vis in -fvisibility=hidden -fvisibility=default ""; do
     else fail "$f.c ${vis:-(no flag)}: symbol tables differ: $(diff "$out/gcc-$f.g" "$out/lean-$f.g" | head -4 | tr '\n' ' ')"; fi
   done
 done
-"$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/api.o"
-globals "$out/api.o" | has -x "api GLOBAL DEFAULT DEF" && globals "$out/api.o" | has -x "helper GLOBAL HIDDEN UND" \
-  && globals "$out/api.o" | has -x "main GLOBAL HIDDEN DEF" && globals "$out/api.o" | has -x "foreign_call GLOBAL DEFAULT UND" \
-  && pass "api.c: LEAN_EXPORT stays default, a hidden declaration and the flag's definitions are hidden, a plain declaration is default" \
-  || fail "api.c: the expected visibilities"
+if "$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/api.o" && globals "$out/api.o" > "$out/api.g"; then
+  has -x "api GLOBAL DEFAULT DEF" < "$out/api.g" && has -x "helper GLOBAL DEFAULT UND" < "$out/api.g" \
+    && has -x "main GLOBAL HIDDEN DEF" < "$out/api.g" && has -x "foreign_call GLOBAL DEFAULT UND" < "$out/api.g" \
+    && pass "api.c: LEAN_EXPORT stays default, the flag's definitions are hidden, plain declarations are default" \
+    || fail "api.c: the expected visibilities"
+else fail "api.c: compile"; fi
+if "$cc" -c "$src/undef-hidden.c" -o "$out/uhc.o" && globals "$out/uhc.o" > "$out/uhc.g"; then
+  has -x "foreign_call GLOBAL HIDDEN UND" < "$out/uhc.g" \
+    && pass "undef-hidden.c: a hidden function declaration the code calls is hidden and undefined" \
+    || fail "undef-hidden.c: $(tr '\n' ' ' < "$out/uhc.g")"
+else fail "undef-hidden.c: compile"; fi
 # Explicit attributes on external definitions: hidden ones stay hidden
 # and a default one default, whatever the flag; the flag decides only
 # the unannotated ones (the differential above compares every symbol
@@ -67,12 +73,17 @@ globals "$out/api.o" | has -x "api GLOBAL DEFAULT DEF" && globals "$out/api.o" |
 for vis in -fvisibility=hidden ""; do
   if "$cc" $vis -c "$src/hexp.c" -o "$out/hexp.o" && globals "$out/hexp.o" > "$out/hexp.g"; then
     if [ -n "$vis" ]; then pv=HIDDEN; else pv=DEFAULT; fi
-    has -x "hfun GLOBAL HIDDEN DEF" < "$out/hexp.g" && has -x "hvar GLOBAL HIDDEN DEF" < "$out/hexp.g" \
-      && has -x "dvar GLOBAL DEFAULT DEF" < "$out/hexp.g" && has -x "pvar GLOBAL $pv DEF" < "$out/hexp.g" \
-      && has -x "main GLOBAL $pv DEF" < "$out/hexp.g" \
-      && pass "hexp.c ${vis:-(no flag)}: hidden and default attributes on a function and objects, the flag on the rest" \
+    printf '%s\n' "hfun GLOBAL HIDDEN DEF" "hvar GLOBAL HIDDEN DEF" "main GLOBAL $pv DEF" "pvar GLOBAL $pv DEF" > "$out/hexp.want"
+    cmp -s "$out/hexp.want" "$out/hexp.g" \
+      && pass "hexp.c ${vis:-(no flag)}: hidden attributes on a function and an object, the flag on the rest" \
       || fail "hexp.c ${vis:-(no flag)}: $(tr '\n' ' ' < "$out/hexp.g")"
   else fail "hexp.c ${vis:-(no flag)}: compile"; fi
+  if "$cc" $vis -c "$src/hexpd.c" -o "$out/hexpd.o" && globals "$out/hexpd.o" > "$out/hexpd.g"; then
+    printf '%s\n' "dvar GLOBAL DEFAULT DEF" "main GLOBAL $pv DEF" "pvar GLOBAL $pv DEF" > "$out/hexpd.want"
+    cmp -s "$out/hexpd.want" "$out/hexpd.g" \
+      && pass "hexpd.c ${vis:-(no flag)}: a default attribute on an object, the flag on the rest" \
+      || fail "hexpd.c ${vis:-(no flag)}: $(tr '\n' ' ' < "$out/hexpd.g")"
+  else fail "hexpd.c ${vis:-(no flag)}: compile"; fi
 done
 # Hidden declarations whose every use is discarded: no hidden undefined
 # symbol (gcc emits none at all), so the object links with gcc; the
@@ -90,18 +101,25 @@ if "$cc" -no-pie "$src/discard.c" -o "$out/discard2" 2>"$out/discard2.err"; then
   fail "discard.c: the lean-cc link must refuse a hidden declaration used and defined nowhere"
 else has "is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/discard2.err" \
   && pass "discard.c: the lean-cc link refuses it (visDef counts the source's use)" || fail "discard2: $(head -3 "$out/discard2.err")"; fi
+globals "$out/lean-hinstr.o" | has -x "hx GLOBAL HIDDEN UND" \
+  && pass "hinstr.c: a hidden object referred to only by the code is hidden and undefined" \
+  || fail "hinstr.c: hx"
+"$cc" -fvcc-require-image-check -no-pie "$src/hinstr.c" "$src/hdef.c" -o "$out/hinstr" 2>"$out/hinstr.err" \
+  && [ ! -s "$out/hinstr.err" ] && [ "$(runrc "$out/hinstr")" = 7 ] \
+  && pass "hinstr.c: linked, checked, with its lean-cc definition (7)" || fail "hinstr: $(head -3 "$out/hinstr.err")"
 globals "$out/lean-hobj.o" | has -x "hx GLOBAL HIDDEN UND" \
   && pass "hobj.c: a hidden object referred to only by an initialiser's address is hidden and undefined" \
   || fail "hobj.c: hx"
 # The internal symbols (tagged in lean-cc's objects): local and default,
 # with and without the flag, also with a visibility attribute.
 for vis in -fvisibility=hidden ""; do
-  "$cc" $vis -c "$src/api.c" -o "$out/loc.o" && LC_ALL=C readelf -sW "$out/loc.o" > "$out/loc.txt" \
-    || { fail "api.c ${vis:-(no flag)}: the local symbols"; continue; }
+  "$cc" $vis -c "$src/api.c" -o "$out/loc.o" && "$cc" $vis -c "$src/lib.c" -o "$out/loc2.o" \
+    && LC_ALL=C readelf -sW "$out/loc.o" > "$out/loc.txt" && LC_ALL=C readelf -sW "$out/loc2.o" >> "$out/loc.txt" \
+    || { fail "api.c, lib.c ${vis:-(no flag)}: the local symbols"; continue; }
   awk '$8 ~ /\.twice2?$/ { print $5, $6 }' "$out/loc.txt" > "$out/loc.g"
   [ "$(sort -u "$out/loc.g")" = "LOCAL DEFAULT" ] && [ "$(wc -l < "$out/loc.g")" = 2 ] \
-    && pass "api.c ${vis:-(no flag)}: the internal twice and twice2 are LOCAL DEFAULT" \
-    || fail "api.c ${vis:-(no flag)}: internal symbols: $(tr '\n' ' ' < "$out/loc.g")"
+    && pass "api.c, lib.c ${vis:-(no flag)}: the internal twice and twice2 (with a hidden attribute) are LOCAL DEFAULT" \
+    || fail "api.c, lib.c ${vis:-(no flag)}: internal symbols: $(tr '\n' ' ' < "$out/loc.g")"
 done
 
 # --- No direct jmp to a global symbol (GNU as would resolve, and could
@@ -137,9 +155,11 @@ if "$cc" -fvcc-require-image-check -fvisibility=hidden $mk "$src/api.c" "$src/li
       || fail "checked link $mk: the image's visibilities"
   else fail "checked link $mk: reading the symbol table"; fi
   if LC_ALL=C readelf --dyn-syms -W "$out/exe$mk" > "$out/dyn.txt"; then
-    grep -qE ' (helper|counter|tail|inner|outer|main)$' "$out/dyn.txt"; rc=$?
-    if [ "$rc" = 1 ]; then pass "checked link $mk: no hidden definition in .dynsym"
-    elif [ "$rc" = 0 ]; then fail "checked link $mk: a hidden symbol exported"
+    # Every definition of the fixture's units, the default api too.
+    awk '$7 != "UND" { print $8 }' "$out/dyn.txt" > "$out/dyndefs.txt"
+    grep -qxE 'api|helper|counter|tail|inner|outer|main' "$out/dyndefs.txt"; rc=$?
+    if [ "$rc" = 1 ]; then pass "checked link $mk: no definition of our units in .dynsym"
+    elif [ "$rc" = 0 ]; then fail "checked link $mk: a definition of ours exported"
     else fail "checked link $mk: grep of .dynsym failed ($rc)"; fi
   else fail "checked link $mk: reading .dynsym"; fi
 else fail "checked link $mk: $(head -3 "$out/exe.err")"; fi
@@ -251,12 +271,11 @@ else fail "mixed gcc link"; fi
 if "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=hidden -o "$out/emh.s" \
    && "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=default -o "$out/emd.s" \
    && "$cc" --emit-c-unit="$src/hexp.c" -o "$out/emn.s"; then
-  grep -E '^[[:space:]]*\.hidden' "$out/emh.s" | sort > "$out/emh.h"
-  grep -E '^[[:space:]]*\.hidden' "$out/emd.s" | sort > "$out/emd.h"
-  grep -E '^[[:space:]]*\.hidden' "$out/emn.s" | sort > "$out/emn.h"
-  [ "$(grep -cE 'hfun|hvar|pvar|main' "$out/emh.h")" = 4 ] && ! grep -q dvar "$out/emh.h" \
-    && [ "$(grep -cE 'hfun|hvar' "$out/emd.h")" = 2 ] && [ "$(wc -l < "$out/emd.h")" = 2 ] \
-    && cmp -s "$out/emd.h" "$out/emn.h" \
+  for e in emh emd emn; do
+    awk '$1 == ".hidden" { print $2 }' "$out/$e.s" | sort > "$out/$e.h"
+  done
+  printf '%s\n' hfun hvar main pvar > "$out/emh.want"; printf '%s\n' hfun hvar > "$out/emd.want"
+  cmp -s "$out/emh.want" "$out/emh.h" && cmp -s "$out/emd.want" "$out/emd.h" && cmp -s "$out/emd.want" "$out/emn.h" \
     && pass "--emit-c-unit: -fvisibility=hidden hides the unannotated definitions; =default is the default" \
     || fail "--emit-c-unit: hidden: $(tr '\n' ' ' < "$out/emh.h") default: $(tr '\n' ' ' < "$out/emd.h")"
 else fail "--emit-c-unit hexp.c"; fi
@@ -287,13 +306,21 @@ done
 # Visibilities the elaborated unit would not show (Driver.VisAttr): two
 # in one declaration (GCC refuses), a redeclaration with another (GCC
 # keeps the first, the frontend the last), and protected on a declaration
-# the unit does not use; the same visibility twice passes.
+# the unit does not use; the same visibility twice passes, and so does an
+# ordinary function named visibility.
 printf '%s\n' 'int __attribute__((visibility("protected"), visibility("hidden"))) f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-ph.c"
 printf '%s\n' 'int __attribute__((visibility("internal"), visibility("hidden"))) f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-ih.c"
 printf '%s\n' '__attribute__((visibility("hidden"))) int f(void);' '__attribute__((visibility("default"))) int f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-hd.c"
 printf '%s\n' '__attribute__((visibility("protected"))) int unused(void);' 'int main(void) { return 0; }' > "$out/c-pu.c"
 printf '%s\n' '__attribute__((visibility("hidden"))) int f(void);' '__attribute__((visibility("hidden"))) int f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-hh.c"
-for c in c-ph c-ih c-hd c-pu; do
+# Two explicit visibilities on different declarators: GCC compiles it;
+# a restriction (one explicit visibility per unit).
+printf '%s\n' 'int a __attribute__((visibility("hidden"))), b __attribute__((visibility("default")));' 'int main(void) { return a + b; }' > "$out/c-ab.c"
+# A function named visibility, called: no attribute (with an int
+# argument, as the slice has no string literals; DriverTests'
+# visibility_attr_guard checks the call with a string).
+printf '%s\n' 'int visibility(int s) { return s; }' 'int main(void) { return visibility(0); }' > "$out/c-fn.c"
+for c in c-ph c-ih c-hd c-pu c-ab; do
   if "$cc" -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
   else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
     && pass "$c.c: refused (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
@@ -303,6 +330,8 @@ else has "this visibility attribute is outside the verified subset" < "$out/c-pu
   && pass "--emit-c-unit c-pu.c: refused (Driver.VisAttr)" || fail "--emit-c-unit c-pu.c: $(head -2 "$out/c-pue.err")"; fi
 "$cc" -c "$out/c-hh.c" -o "$out/c-hh.o" 2>"$out/c-hh.err" && pass "the same visibility on two declarations compiles" \
   || fail "c-hh.c: $(head -2 "$out/c-hh.err")"
+"$cc" -c "$out/c-fn.c" -o "$out/c-fn.o" 2>"$out/c-fn.err" && pass "a function named visibility, called with a string, compiles" \
+  || fail "c-fn.c: $(head -2 "$out/c-fn.err")"
 if "$cc" "$src/undef-hidden.c" "$out/foreign.o" -o "$out/uh" 2>"$out/uh.err"; then
   fail "a hidden reference to a foreign definition must be refused"
 else has "'foreign_call' is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/uh.err" \

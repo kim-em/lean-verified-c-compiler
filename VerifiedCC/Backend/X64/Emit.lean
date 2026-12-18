@@ -289,6 +289,12 @@ def codeExtRefs (u : Mx.Unit) : Std.HashSet String :=
       | _ => acc
     | _ => acc) acc) {}
 
+/-- The references `undefVis` reads (`codeExtRefs` and the initialisers'
+references `data`), computed once per unit, and only when the unit has a
+hidden attribute (otherwise `undefVis` reads none). -/
+def undefRefs (u : Mx.Unit) (data : List String) : Std.HashSet String :=
+  if u.visAttrs.any (·.2) then (codeExtRefs u).insertMany data else {}
+
 /-- The ELF visibility of the undefined symbol of label `n`: hidden when
 the unit declares the external symbol `n` hidden and refers to it
 (`refs`: the code's references, `codeExtRefs`, and its initialisers'),
@@ -328,8 +334,9 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   let refNames : List String :=
     (u.decls.map (symLabel o ·.name)) ++
     (u.globals.filter (·.init.isNone)).map (symLabel o ·.name) ++ dataRefs
+  let refs := undefRefs u dataRefs
   let undefSyms : List Symbol := (refNames.eraseDups.filter (· ∉ definedNames)).map fun n =>
-    { name := n, binding := .global, visibility := undefVis vi ((codeExtRefs u).insertMany dataRefs) n }
+    { name := n, binding := .global, visibility := undefVis vi refs n }
   let defs : List Link.SymDef :=
     (codes.filter (!·.1.name.internal)).map (fun (f, c) =>
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++

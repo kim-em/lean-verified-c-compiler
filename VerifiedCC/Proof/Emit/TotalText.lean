@@ -1129,7 +1129,7 @@ def uRefNames : List String :=
   (m.globals.filter (·.init.isNone)).map (symLabel o ·.name) ++ uDataRefs o m
 
 def uUndefSyms : List Symbol := ((uRefNames o m).eraseDups.filter (· ∉ uDefNames o m a)).map fun n =>
-  { name := n, binding := .global, visibility := undefVis (visIndex m) ((codeExtRefs m).insertMany (uDataRefs o m)) n }
+  { name := n, binding := .global, visibility := undefVis (visIndex m) (undefRefs m (uDataRefs o m)) n }
 
 def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, es) =>
   { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem }

@@ -155,15 +155,17 @@ not, and GCC emits none. `protected` and `internal` are refused, as a
 flag (`Build.verifiedUnhonoured`) and as an attribute: by the intake on
 the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
 and by the driver wherever one is written (`Driver.VisAttr`, which also
-refuses two different visibilities of one declaration or of one name,
-where the frontend keeps the last and GCC the first).
+refuses a second explicit visibility in a unit, a restriction: the
+frontend keeps a symbol's last and GCC its first, and with one per unit
+they agree).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
 executables checked (non-PIE and PIE; `-shared` is refused) no name of
 our units is preemptible at all: `Linked.model` has `pre = false`
-(*Symbol resolution and preemption*). Visibility does not change static
-resolution (a hidden definition is still the one definition of its name
-in the link, and a foreign object linked into the image may still call
+(*Symbol resolution and preemption*). Visibility does not change the static
+binding of an admitted link (a hidden definition is still the one
+definition of its name in the link; a hidden reference no unit defines
+is refused, not bound, and a foreign object linked into the image may still call
 it, as `CallInTarget` admits by address), so `Link.lean` does not
 model it. The linked-image check establishes the rest of the rule of
 the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
@@ -182,8 +184,9 @@ a hidden definition is a matter of its output binding in `.symtab`: it
 keeps it `GLOBAL HIDDEN` in a non-PIE executable without
 `--export-dynamic`; under `--export-dynamic` (PIE or not) it makes every
 hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
-without it, it makes local one that a call refers to through the PLT
-(`R_X86_64_PLT32`, which GCC's code uses too), and keeps global one
+without it, it makes local one that a call refers to by an
+`R_X86_64_PLT32` relocation (which GCC's code uses too; the call then
+binds directly to the definition), and keeps global one
 that is unreferenced or referred to only by address (RIP-relative or in
 data). The bundled `lld` always makes it `LOCAL HIDDEN`. The check
 refuses a localised one by name for now (`hiddenLocalized`), since it
@@ -199,7 +202,8 @@ resolution's rule that a hidden reference is to a symbol a unit defines
 (`visDef`: a hidden declaration counts when its unit refers to the
 name, by the source's references, `usedSyms`; so a discarded address
 still counts, a restriction, and a reference only in a typed
-initialiser, which resolution's `visDef` counts, does not: such a link
+initialiser, which resolution's `visDef` counts, does not: with no unit
+defining the name, such a link
 is admitted by `Linked.WF` and has no resolution, and the driver
 refuses every initialiser that makes one, `Driver.BoolInit`).
 Visibility thus decides whether a link is admitted (`openInit` takes
@@ -216,7 +220,7 @@ those attributes erased (`resolveWith_visOnly`,
 `ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
 `ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); the
 closed start states have premises of their own (`closedInitA`). A plain
-link resolves to itself.
+link resolves to itself in `LinkEnv.plain` (`resolves_plain`; a resolution in another environment also needs `ResolveOK`).
 
 2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
 `srcOf` or of source startup's shared symbols, as the milestone 14 text

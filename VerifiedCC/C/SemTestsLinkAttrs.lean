@@ -1889,6 +1889,17 @@ theorem hidden_undefined_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.visDef 0 _ rfl) (by decide)
 
+/-- A hidden declaration of `w` (no weak attribute) that its unit uses,
+which no unit defines. -/
+def LHidUse : Linked :=
+  LOf [unitOf #[{ gv "w" .external .declaration with attrs := { visibility := some .hidden } }] #[useW]]
+
+/-- **`Linked.WF.visDef` itself** (#245): units that use a hidden
+declaration no unit defines do not link, by the proposition, not only by
+the checker that decides it (`CLinkCheck.visDefB`). -/
+theorem hidden_use_not_wf : ¬ LHidUse.WF := fun h =>
+  absurd (h.visDef ⟨none, "w"⟩ (by decide) rfl (by decide)) (by decide)
+
 /-- GCC ignores the visibility of an internal symbol: a hidden `static`
 definition needs no external definition (the units meet the
 requirements). -/

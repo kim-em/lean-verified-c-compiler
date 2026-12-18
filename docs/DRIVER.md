@@ -357,8 +357,9 @@ a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
 GNU ld without `--export-dynamic` (which makes every hidden definition
-local), and in a PIE only when no hidden definition is called through
-the PLT (GNU ld makes such a one local; so does lld, every one); the
+local), and in a PIE only when no call refers to a hidden definition
+by an `R_X86_64_PLT32` relocation (GNU ld makes such a one local; lld
+makes every one local); the
 check refuses a localised one for now, by name
 (docs/design/LINKING.md, *Symbol visibility*). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library

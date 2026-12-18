@@ -17556,6 +17556,11 @@ MUTATIONS += [
                  "decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden }) ||\n"
                  "    decide (a = { visibility := some .protectedVis })")],
          test=("tests/lean/DriverTests.lean", "visibility_links")),
+    dict(id="vis-wf-def",
+         what="C.Linked.WF.visDef: a used hidden declaration needs no definition (the field's conclusion is True)",
+         file=C_PROG,
+         hunks=[("    (L.objDefs s ≠ [] ∨ L.funDefs s ≠ [])\n  noInlineOnly", "    True\n  noInlineOnly")],
+         test=("VerifiedCC/C/SemTestsLinkAttrs.lean", "hidden_use_not_wf")),
     dict(id="vis-slice-protected",
          what="Slice.checkAttrs: protected visibility is in the slice",
          file=SLICE,

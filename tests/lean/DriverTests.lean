@@ -1721,11 +1721,9 @@ theorem visibility_links : True := by
   trivial
 
 /-- The lines of the visibility attributes `Driver.VisAttr` refuses in
-`src` (`none` if the frontend rejects it). -/
-def visAttrLines (src : String) : Option (List Nat) :=
-  match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((VisAttr.visAttrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map (·.line))
-  | .error _ => none
+`src`. -/
+def visAttrLines (src : String) : List Nat :=
+  (VisAttr.visAttrsIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.line)
 
 private def visConflictSrcs : List String := [
   "int __attribute__((visibility(\"protected\"), visibility(\"hidden\"))) f(void) { return 1; }",
@@ -1733,18 +1731,30 @@ private def visConflictSrcs : List String := [
   "__attribute__((visibility(\"default\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;",
   "__attribute__((visibility(\"protected\"))) int unused(void);\nint main(void) { return 0; }",
   "__attribute__((visibility(\"hidden\"))) int f(void);\nint f(void);\n__attribute__((visibility(\"hidden\"))) int f(void) { return 1; }",
-  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"hidden\"))) int b(void);"]
+  "extern int x __attribute__((visibility((\"hidden\"))));\nint x __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) struct S { int x; } a;\nextern struct S a __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) int a[1] = {0}, b;\nextern int b __attribute__((visibility(\"default\")));",
+  "extern int x __asm__(\"y\") __attribute__((visibility(\"hidden\")));\nextern int x __attribute__((visibility(\"default\")));",
+  "[[gnu::visibility(\"hidden\")]] int a;\n[[gnu::visibility(\"default\")]] int b;",
+  "#define V \"hidden\"\nint a __attribute__((visibility(V)));\nint b __attribute__((visibility(1)));",
+  "int visibility(const char *s) { return *s; }\nint main(void) { return visibility(\"a\"); }",
+  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"default\"))) int b;"]
 
 /-- **`Driver.VisAttr`** (#245): the frontend keeps a symbol's last
-visibility, GCC its first, so the driver refuses, at the attribute, two
-different visibilities in one declaration (both the protected and the
-hidden one), a redeclaration with another (also spelt `__visibility__`,
-with concatenated strings), and protected on an unused declaration; one
-visibility per symbol, repeated or not, and different symbols' different
-visibilities, pass. -/
+visibility, GCC its first, so the driver admits one explicit visibility
+per unit, default or hidden. Refused, at the attribute: protected (alone
+or before hidden), a second visibility (on a redeclaration, spelt
+`__visibility__` with concatenated strings, with a parenthesised
+argument, after a structure's or an initialiser's braces, on an
+assembler-named redeclaration, in C23 `[[gnu::...]]` attributes), and
+an argument that is no string (a macro expanding to one passes, as
+lexed from preprocessed text it is the string; here the source is not
+preprocessed, so `V` is an identifier). Passing: one visibility
+repeated, a function named `visibility` called with a string, and
+`default` throughout (as Lean's generated C). -/
 theorem visibility_attr_guard : True := by
   run_tac (expectEq (visConflictSrcs.map visAttrLines)
-    [some [1, 1], some [2], some [3], some [1], some [], some []])
+    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2], [2, 3], [], []])
   trivial
 
 /-- A unit as a `Linked` program may give it (the frontend refuses the

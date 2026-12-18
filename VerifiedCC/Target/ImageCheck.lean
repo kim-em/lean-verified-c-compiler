@@ -215,8 +215,8 @@ inductive Problem where
   output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
   with a dynamic symbol table, for a hidden symbol it would otherwise
   consider exporting: under `--export-dynamic`, every hidden definition;
-  in a position-independent executable, one a call refers to through the
-  PLT (`R_X86_64_PLT32`); lld does so always. Not supported yet: the
+  in a position-independent executable, one a call refers to by an
+  `R_X86_64_PLT32` relocation; lld does so always. Not supported yet: the
   check reads our definitions from the image's global symbols (issue
   #245's second part). Whatever the link kind, an image whose hidden
   definitions stay global is checked. -/
@@ -327,7 +327,7 @@ instance : ToString Problem where
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link, to one of our units' definitions)"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic, and in a position-independent executable for a symbol called through the PLT; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
+      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic, and in a position-independent executable for a symbol a call refers to by an R_X86_64_PLT32 relocation; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -516,7 +516,8 @@ most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
 name has such a definition, and a strong one (`STB_GLOBAL`, not
 `STB_WEAK`: `hiddenUndefined`). A foreign object that makes one of our
 default definitions hidden is refused, conservatively. The visibility
-wanted comes from the compiled (or replayed) units' own symbol tables.
+wanted comes from the symbol lists of the compiled (or replayed) units'
+assembly (`CUnit.unitOfObj`), not from an object file.
 Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image

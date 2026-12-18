@@ -1,19 +1,18 @@
 /* The unit of the visibility fixture (issue #245), compiled with
    -fvisibility=hidden as Lake compiles: `api` keeps the default
-   visibility, as Lean's LEAN_EXPORT gives it, `helper` is declared hidden and defined by
+   visibility, as Lean's LEAN_EXPORT gives it (the unit's only explicit
+   visibility, as in Lean's generated C: lean-cc admits one per unit,
+   Driver.VisAttr), `helper` is declared plainly and defined hidden by
    lib.c, `counter`, `tail`, `inner`, `outer` and `main` are hidden by
-   the flag, and `twice` and `twice2` are internal (`twice2` with a
-   visibility attribute, which GCC ignores on an internal symbol).
-   `foreign_call` is a gcc object's (foreign.c), which calls the hidden
-   `helper` in the same image. */
+   the flag, and `twice` is internal. `foreign_call` is a gcc object's
+   (foreign.c), which calls the hidden `helper` in the same image. */
 #define LEAN_EXPORT __attribute__((visibility("default")))
-__attribute__((visibility("hidden"))) int helper(int x);
+int helper(int x);
 LEAN_EXPORT int api(int x);
 int foreign_call(void);
 int counter = 3;
 static int twice(int x) { return 2 * x; }
-static __attribute__((visibility("hidden"))) int twice2(int x) { return x + x; }
-LEAN_EXPORT int api(int x) { return helper(x) + twice(counter) - twice2(0); }
+LEAN_EXPORT int api(int x) { return helper(x) + twice(counter); }
 /* Calls in tail position of hidden functions, defined in another unit
    (`helper`) and in this one (`inner`, in the same section): GNU as
    would resolve, and could shorten, a direct `jmp` to a hidden global

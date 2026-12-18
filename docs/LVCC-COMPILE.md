@@ -235,8 +235,11 @@ naming the first check that failed (`AstRecord.checkWith`):
    attribute arguments, overflowing constant
    expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
    could hide a folded pointer-to-`_Bool` conversion (through casts and
-   aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
-   part
+   aggregate initialisers too), designators in initialisers of automatic objects with a volatile
+   part, and visibility attributes the elaborated unit cannot show
+   (more than one explicit visibility in the unit, or one other than
+   default or hidden, `Driver.VisAttr`: the merged AST keeps only the
+   last visibility of each symbol)
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile`, the
    code model of `config.codegen.pie` and the visibility of
@@ -321,9 +324,11 @@ domain*). What follows is how a record's unit enters them.
 returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
-`((⟨tag, C.Profile.base, CUnit.codeModelOf pie⟩ : Opts), q)`, where `q` is
-the AST that `unit.document` encodes, `tag` is `config.unitTag.tag` and
-`pie` is `config.codegen.pie`.
+`(({ unitTag := tag, profile := C.Profile.base, codeModel := CUnit.codeModelOf pie,
+hiddenDefault := hidden } : Opts), q)`, where `q` is the AST that
+`unit.document` encodes, `tag` is `config.unitTag.tag`, `pie` is
+`config.codegen.pie`, and `hidden` is whether `config.codegen.visibility`
+is `"hidden"`.
 
 ### The guarantees
 

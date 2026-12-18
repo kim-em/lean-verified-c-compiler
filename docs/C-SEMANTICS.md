@@ -8673,9 +8673,10 @@ hidden declaration its unit does not refer to does not count), and
 resolution states the same (`ResolveOK.visDef`). The two read a unit's
 references differently: `WF.visDef` reads the source's (`usedSyms`: a
 call, an address in a function body, an address in a flattened
-initialiser), so a discarded address (`(void)&x;`, C17 6.8.3p2), which
-GCC and the compiler emit no relocation for, still needs a definition,
-a restriction; `ResolveOK.visDef` also reads typed initialisers
+initialiser), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
+for an external definition somewhere in the program of an identifier
+used other than in `sizeof`), which GCC and the compiler emit no
+relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.visDef` also reads typed initialisers
 (`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
 flattened form is the byte 1) needs a definition for resolution and
 not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
@@ -8696,7 +8697,7 @@ obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
 state (`resolves_visOnly_iff`). That is a statement about resolution:
 the closed start states have premises of their own (`closedInitA`:
 `noInlineMain`, `mainDefined`, an environment that does not override
-`main`). A plain link resolves to itself. The environment may reach a
+`main`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The environment may reach a
 hidden definition by name (`ExportReach`), as an object file linked
 into the executable can, which over-approximates a shared library
 (*`section`, `visibility`, `used`* below). The compiler's

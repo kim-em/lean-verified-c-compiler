@@ -57,8 +57,13 @@ structure Opts where
   `visibility` attribute hidden ELF visibility (`-fvisibility=hidden`;
   the driver refuses `-fvisibility=protected` and `internal`). A
   `visibility` attribute overrides it; declarations without one keep the
-  default (a declaration's undefined symbol takes its own attribute's),
-  as with GCC. It does not change the source semantics (`Main.srcOf` does
+  default. A declaration's undefined symbol takes its own attribute's
+  visibility when the emitted code or data refers to it, else the
+  default (`Backend.X64.Emit.undefVis`: a use the compiler discarded,
+  `(void)&x`, leaves none, where GNU ld would require a definition of an
+  undefined hidden symbol). GCC emits no symbol for a declaration it
+  does not refer to; it may discard more uses than this compiler
+  (`(void)x` on a non-volatile object, which this compiler loads). It does not change the source semantics (`Main.srcOf` does
   not read it): in the executables the theorems are about, no definition
   can be interposed, and the environment may reach every external
   definition by name whatever its visibility (`C.ExportReach`, an

@@ -1578,7 +1578,8 @@ written, `Driver.VisAttr`, below). What is trusted:
   restriction, though the compiler, as GCC, emits no relocation and no
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
-  is admitted by `Linked.WF` and has no resolution; the driver refuses
+  to a hidden `s` that no unit defines is admitted by `Linked.WF` and
+  has no resolution; the driver refuses
   every such initialiser (`Driver.BoolInit`). Resolving units whose
   only attributes are visibilities, on their primary entries (`globals`,
   `functions`; the shared-name entries' are not erased), with no
@@ -1590,20 +1591,21 @@ written, `Driver.VisAttr`, below). What is trusted:
   `ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
   `ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); a
   statement about resolution, beside which the closed start states have
-  premises of their own (`closedInitA`). A plain link resolves to
-  itself. The theorems' `srcOf` does not take `Opts.hiddenDefault`,
+  premises of their own (`closedInitA`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The theorems' `srcOf` does not take `Opts.hiddenDefault`,
   which changes only unannotated external definitions' visibility: in
   an executable, visibility changes no binding (`Link.lean` models
   none), so it has no C meaning until the shared-library slice
-  (docs/design/LINKING.md, *Symbol visibility*). That an executable's
-  static link binds each reference as `Link.lean` does whatever the
-  visibilities is the trusted premise; the image check below checks its
+  (docs/design/LINKING.md, *Symbol visibility*). That an admitted
+  executable's static link binds each reference as `Link.lean` does,
+  whatever the visibilities of its definitions, is the trusted premise
+  (a hidden reference no unit defines is refused, not bound); the image check below checks its
   result.
 * **The linked-image check.** `visProblems` (`Target/ImageCheck.lean`)
   requires the image's first global definition of each name our units
   define strongly to have the visibility our units give it (`STV_HIDDEN`
-  for a name a unit makes hidden, `CompiledUnit.hidden`, from the
-  object's own symbol table; `STV_DEFAULT` otherwise), and every name a
+  for a name a unit makes hidden, `CompiledUnit.hidden`, read from the
+  symbol list of the verified compilation's assembly, or the replay's,
+  `CUnit.unitOfObj`, not from an object file; `STV_DEFAULT` otherwise), and every name a
   unit makes hidden to have a strong (`STB_GLOBAL`) definition. It does
   not compare our weak definitions (none in the slice), or the foreign
   symbols our units refer to with the default visibility (an ordinary
@@ -1613,18 +1615,23 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
   in `.symtab` (lld always; GNU ld under `--export-dynamic`, and in a
-  PIE for a symbol called through the PLT) is refused for now
+  PIE for a symbol a call refers to by an `R_X86_64_PLT32` relocation) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
   definitions stay global is checked.
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
   GCC keeps the first or refuses the conflict. `Driver.VisAttr` refuses,
-  from the unit's tokens, a visibility other than default or hidden
-  wherever it is written (an unused declaration's too), two different
-  ones in one declaration, and a name two declarations give different
-  ones; so the elaborated unit's visibility is GCC's for every unit
-  compiled. The check is the driver's, not the theorems'.
+  from the unit's tokens, any visibility attribute (in a GNU
+  `__attribute__` or a C23 `[[...]]`) whose argument is not string
+  literals, whose value is not default or hidden (wherever it is
+  written, an unused declaration's too), or whose value is not the
+  unit's first: a unit gives at most one visibility explicitly, so no
+  symbol has two, and the elaborated unit's visibility is GCC's for
+  every unit compiled. A restriction (two declarators with different
+  visibilities are refused); Lean's generated C passes, with
+  `LEAN_EXPORT`'s default only. The check is the driver's, not the
+  theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
   (`vcc-unit-4`) and the AST record carry the visibility, and the
