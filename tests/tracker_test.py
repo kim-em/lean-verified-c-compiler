@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import time
 from html.parser import HTMLParser
 
@@ -2656,6 +2657,8 @@ try:
         """While it is entered: the leaders launched in a session of their
         own (Popen), and each (pid, status) reaped by a waitpid of one's
         group."""
+        def __init__(self, settle=False):
+            self.settle = settle
         def __enter__(self):
             self.leaders, self.waits, self.events = [], [], []
             self.popen, self.waitpid = subprocess.Popen, os.waitpid
@@ -2665,6 +2668,11 @@ try:
                 p_ = self.popen(*a_, **k_)
                 if k_.get("start_new_session"):
                     self.leaders.append(p_.pid)
+                    if self.settle:
+                        # The leader has exited (it is waitable, not reaped)
+                        # before the waiter is entered.
+                        self.waitid(os.P_PID, p_.pid, os.WEXITED | os.WNOWAIT)
+                    self.events.append(("launched", p_.pid))
                 return p_
             def waitpid_(pid_, opts_):
                 if not opts_ & os.WNOHANG:
@@ -2691,9 +2699,10 @@ try:
                 if t_ > 0:
                     self.events.append(("wait", "sigtimedwait"))
                 return self.sigtimedwait(sigs_, t_)
-            def select_(*a_, **k_):
-                self.events.append(("wait", "select"))
-                return self.select(*a_, **k_)
+            def select_(r_, w_, x_, t_=None):
+                if t_ is None or t_ > 0:
+                    self.events.append(("wait", "select"))
+                return self.select(r_, w_, x_, t_)
             subprocess.Popen, os.waitpid, os.waitid, os.killpg = popen_, waitpid_, waitid_, killpg_
             time.sleep, signal.sigtimedwait, select.select = sleep_, sigtimedwait_, select_
             return self
@@ -2701,17 +2710,18 @@ try:
             subprocess.Popen, os.waitpid, os.waitid, os.killpg = self.popen, self.waitpid, self.waitid, self.killpg
             time.sleep, signal.sigtimedwait, select.select = self.sleep, self.sigtimedwait, self.select
         def prompt(self):
-            """Whether each launched leader, once seen to exit, had its
-            group killed before any further wait (a sleep, a sigtimedwait
-            with a timeout, a select, a blocking waitpid or waitid)."""
+            """With settle: whether each leader, exited before the waiter
+            was entered, had its group killed before any wait (a sleep, a
+            sigtimedwait with a timeout, a select, a blocking waitpid or
+            waitid), and was seen to exit (waitid) on the way."""
             for g_ in self.leaders:
                 ev_ = self.events
-                if ("exited", g_) not in ev_ or ("kill", g_) not in ev_:
+                if ("launched", g_) not in ev_ or ("kill", g_) not in ev_:
                     return False
-                i_, j_ = ev_.index(("exited", g_)), ev_.index(("kill", g_))
-                if j_ < i_ or any(e_[0] == "wait" for e_ in ev_[i_:j_]):
+                i_, j_ = ev_.index(("launched", g_)), ev_.index(("kill", g_))
+                if j_ < i_ or ("exited", g_) not in ev_[i_:j_] or any(e_[0] == "wait" for e_ in ev_[i_:j_]):
                     return False
-            return bool(self.leaders)
+            return self.settle and bool(self.leaders)
         def killed(self, pids):
             """Whether each of PIDS (None: a marker not read) was reaped from
             a launched leader's group with a SIGKILL status."""
@@ -2735,19 +2745,21 @@ try:
     # none can take a signal the tests send) after an hour, instead of
     # hanging it. The watchdog is one process (it starts none), says it is
     # armed before the cases begin, and stops by itself once this process
-    # is gone (its parent changes), so that it never signals a reused pid.
+    # is gone (its parent changes); it signals through a pidfd, never a reused pid.
     hang_wd_ = subprocess.Popen([sys.executable, "-I", "-c",
-                                 "import os, sys, time\n"
+                                 "import os, signal, time\n"
                                  "me, end = os.getppid(), time.monotonic() + 3600\n"
+                                 "fd = os.pidfd_open(me)\n"
                                  "print('armed', flush=True)\n"
                                  "while os.getppid() == me:\n"
                                  "    if time.monotonic() > end:\n"
-                                 "        os.kill(me, 9)\n"
+                                 "        signal.pidfd_send_signal(fd, signal.SIGKILL)\n"
                                  "        break\n"
                                  "    time.sleep(1)\n"],
                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True)
-    if hang_wd_.stdout.readline() != "armed\n":
+    if not select.select([hang_wd_.stdout], [], [], 60)[0] or hang_wd_.stdout.readline() != "armed\n":
+        hang_wd_.kill()
         raise SystemExit("tracker_test: the run-wide watchdog did not arm")
     hang_wd_.stdout.close()
     # A generation step that times out is killed with everything it
@@ -2763,29 +2775,36 @@ try:
         # reap: no shell of the step can reap it first. The child publishes
         # its own pid, and only once its parent has changed (it has been
         # adopted): a published pid is one no shell of the step can reap.
-        f.write(f'( up=$BASHPID; ( while [ "$(cut -d" " -f4 /proc/$BASHPID/stat)" = "$up" ]; do sleep 0.01; done; '
-                f'echo $BASHPID >| "{late_}.pid.t" && mv -f "{late_}.pid.t" "{late_}.pid"; '
+        # (Its own pid is read before the command substitution, whose
+        # $BASHPID is the substitution's; a failed read is not adoption.)
+        # The step itself outlives the timeout (400 s against 300 s).
+        f.write(f'( up=$BASHPID; ( me=$BASHPID; until pp=$(cut -d" " -f4 "/proc/$me/stat") && [ -n "$pp" ] '
+                f'&& [ "$pp" != "$up" ]; do sleep 0.01; done; '
+                f'echo "$me" >| "{late_}.pid.t" && mv -f "{late_}.pid.t" "{late_}.pid"; '
                 f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
                 f'touch "{late_}") & )\n'
-                f'sleep 300\n')
+                f'sleep 400\n')
     gen_programs(slowgen_)
     old_timeout_ = collect.TIMEOUT
     # A timeout that fires before the step has published its child tests
-    # nothing (there is no child yet): then again, with a longer one. Each
-    # is shorter than the step's own 300 s, so that it is the timeout that
-    # ends the step.
+    # nothing (there is no child yet): procgroup's clock (monotonic) runs
+    # as the real one until the child is published, then jumps past the
+    # 300 s timeout, so that the deadline passes then, and only then (the
+    # real 300 s bound one that is never published, which fails).
+    for x_ in (late_ + ".pid", late_ + ".pid.t"):
+        if os.path.exists(x_):
+            os.remove(x_)
+    real_pg_time_ = procgroup.time
+    def pg_clock_():
+        return time.monotonic() + (10 ** 6 if os.path.exists(late_ + ".pid") else 0)
+    procgroup.time = types.SimpleNamespace(monotonic=pg_clock_, sleep=lambda t_: time.sleep(t_))
+    collect.TIMEOUT = 300
     try:
-        for t_ in (1, 4, 16, 64, 256):
-            for x_ in (late_ + ".pid", late_ + ".pid.t"):
-                if os.path.exists(x_):
-                    os.remove(x_)
-            collect.TIMEOUT = t_
-            with group_spy_() as spy0_:
-                rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
-            if os.path.exists(late_ + ".pid"):
-                break
+        with group_spy_() as spy0_:
+            rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
     finally:
         collect.TIMEOUT = old_timeout_
+        procgroup.time = real_pg_time_
     check("collect: a generation step that times out is killed with its children; the row is not collected",
           rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
           and spy0_.killed(pids_(late_ + ".pid")) and not os.path.exists(late_))
@@ -2820,7 +2839,7 @@ try:
     # SIGKILL. No clock is read on the passing path.
     collect.TIMEOUT = 400
     try:
-        with group_spy_() as spy_:
+        with group_spy_(settle=True) as spy_:
             rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
     finally:
         collect.TIMEOUT = old_timeout_
@@ -2839,7 +2858,7 @@ try:
     os.environ["SHELLOPTS"] = "braceexpand:monitor"
     collect.TIMEOUT = 400
     try:
-        with group_spy_() as spy3_:
+        with group_spy_(settle=True) as spy3_:
             rcm_, cm_ = run_gen(f'exec {host_gcc} "$@"\n', "cm.json")
     finally:
         collect.TIMEOUT = old_timeout_
@@ -2883,7 +2902,9 @@ try:
         # TICK.ended.
         # TICK.ready marks the first tick written (the handshake waits for
         # it, not for TICK, which exists from before its first byte).
-        f.write(f'( sleep 300 & echo $! >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid" )\n'
+        # The member ignores SIGTERM, SIGHUP and SIGINT: only a SIGKILL
+        # of the group ends it.
+        f.write(f'( (trap "" TERM HUP INT; exec sleep 300) & echo $! >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid" )\n'
                 f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
                 f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
                 f'touch "{tick_}.ended"\n')
@@ -2952,6 +2973,8 @@ try:
                 os.remove(x_)
         real_popen_ = collect.subprocess.Popen
         def popen_then_term_(*a_, **k_):
+            if k_.get("start_new_session"):
+                held_at_launch_.append(sig_ in signal.pthread_sigmask(signal.SIG_BLOCK, []))
             p_ = real_popen_(*a_, **k_)
             if k_.get("start_new_session"):
                 # The handshake: the step has started ticking (bounded,
@@ -2965,7 +2988,7 @@ try:
         collect.subprocess.Popen = popen_then_term_
         # Taken in the wait (its frame), not at the mask's restore once the
         # step had ended by itself.
-        term_frames_ = []
+        term_frames_, held_at_launch_ = [], []
         def term_(signum_, frame_):
             term_frames_.append(frame_.f_code.co_name)
             collect._terminate(signum_, frame_)
@@ -2989,7 +3012,7 @@ try:
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
-              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"])
+              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and held_at_launch_ == [True]
               and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
     hang_wd_.kill()
     try:
