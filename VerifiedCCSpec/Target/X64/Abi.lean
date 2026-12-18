@@ -249,8 +249,8 @@ A call in with an argument the environment did not pass
 (`ArgsInAt`). A call in to a definition the C semantics may call in to
 (`C.CallInTarget`) that the domain does not cover is
 `C.Event.callInUncovered`, at the same address with the same operations:
-the C semantics reads no arguments there. This relation only compares
-the operation lists: whether the source has the event is the C
+the C semantics reads no arguments there. This relation checks only
+that the address and the operation lists are equal: whether the source has the event is the C
 semantics' (`C.EnvViolation`, with the operations checked by
 `C.Mem.EnvOps` and `C.Mem.EnvBadOps`). There it is the environment's
 violation, unless a read among its operations disagrees with memory

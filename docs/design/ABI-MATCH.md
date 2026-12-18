@@ -94,7 +94,8 @@ is (`mapM` over the span):
   access of the step wrote it, even when the step later faults or
   writes it twice; otherwise it is determined only as that write's byte
   is;
-- an unmapped byte is `none` either way.
+- a byte unmapped in the memory the rules above select (before the
+  step for such a read, after it otherwise) is `none`.
 `liftAccesses_isSome` (`VerifiedCC/Target/AccessBytes.lean`) is the
 lemma: a step that ends in a successor state, writes no byte twice and
 has every accessed byte mapped before and after it has every access's
