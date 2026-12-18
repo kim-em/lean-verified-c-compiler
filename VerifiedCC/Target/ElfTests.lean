@@ -2621,7 +2621,10 @@ def rpSec : Elf.Section :=
 def rpLoad (flags filesz : Nat) : Elf.Segment :=
   { index := 3, type := Elf.PT_LOAD, flags, offset := 0x1020, vaddr := 0x402020, filesz, memsz := 0xfe0, align := 0x1000 }
 
-/-- An lld-style RELRO region: `.got` (`gotSize` bytes at `0x402000`, in
+/-- A section-reader fixture in lld's order (its load headers are no
+valid file, `phnum` 0 and `.got` and the padding in separate loads on one
+page, so it is for `rawSections` alone; `rpLld` has lld's load layout,
+through `toRawImage`): `.got` (`gotSize` bytes at `0x402000`, in
 segment 0) and lld's zero-filled `.relro_padding` (`[0x402020, 0x403000)`,
 in segment 3, of flags `padFlags` and `padFilesz` bytes of file contents;
 none when not `padSeg`), with `PT_GNU_RELRO` from `0x402000` to
@@ -2650,6 +2653,16 @@ def rpF (pad : Elf.Section := rpSec) (syms dsyms : List Elf.Symbol := []) (relro
 
 def rpKept : Option (List String) := some [".got", ".relro_padding", ".data"]
 
+/-- `rpF` with extended numbering: the padding at index `0xfff1` (the
+value of `SHN_ABS`), after empty sections, and the symbols `syms` and
+`dsyms`. -/
+def rpAbsF (syms dsyms : List Elf.Symbol) : Elf.File :=
+  let f := rpF (syms := syms) (dsyms := dsyms)
+  let fill := (List.range (0xfff1 - 4)).map fun i => ({ ImageTests.sec0 with index := 4 + i } : Elf.Section)
+  { f with
+    header := { f.header with shnum := 0xfff2 }
+    sections := (f.sections.filter (·.index != 2)) ++ fill ++ [{ rpSec with index := 0xfff1 }] }
+
 def rpNames (f : Elf.File) : Option (List String) :=
   (f.rawSections.map (·.map (·.name))).toOption
 
@@ -2669,6 +2682,14 @@ theorem relro_padding_out : True := by
   -- offset in the TLS block, reads as an address in it.
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1, rpSym 2 "d" 0x403000 3]))) (some [".got", ".data"])
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x402800 1 (type := Elf.STT_TLS)]))) (some [".got", ".data"])
+  -- An absolute symbol (`SHN_ABS`) outside it, in either table, does not
+  -- keep it; nor where extended numbering puts the padding at index
+  -- `0xfff1` (`rpAbsF`): a reserved index names no section (#488's
+  -- fifth review), as the `STT_FILE` symbol every object has shows.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x10 Elf.SHN_ABS]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "z" 0x10 Elf.SHN_ABS]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpAbsF [rpSym 1 "f.c" 0 Elf.SHN_ABS (type := 4) (bind := 0)] [])) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpAbsF [] [rpSym 1 "f.c" 0 Elf.SHN_ABS (type := 4) (bind := 0)])) (some [".got", ".data"])
   trivial
 
 theorem relro_padding_kept : True := by
@@ -2687,6 +2708,11 @@ theorem relro_padding_kept : True := by
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "e" 0x403000 2]))) rpKept
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "f" 0x403000 2]))) rpKept
+  -- Both tables with entries: a blocker in either one keeps it, the
+  -- other holding a harmless `.got` symbol (#488's fifth review).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "c" 0x402100 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "c" 0x402100 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) (some [".got", ".data"])
   -- An absolute symbol (`SHN_ABS`) at an address in it, in either table:
   -- the address alone keeps it (#488's third review).
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
@@ -2733,7 +2759,7 @@ theorem relro_padding_read_first : True := by
 /-- `toRawImage` on a modified parsed record (#488's third review):
 `elf`'s parsed file with lld's padding after its `.bss`,
 `[0x401210, 0x401a00)` (index 7, in segment 1), and a `PT_GNU_RELRO`
-ending with it, at a synthetic address off any page boundary (lld ends
+ending with it, at a synthetic address off a 4 KiB page boundary (lld ends
 the two together on a boundary of its effective common page size; the
 rule asks only that the ends be equal). Segment 1 ends at `loadEnd`,
 with the padding or past it; `kept` adds a symbol of the padding. -/
@@ -2749,35 +2775,45 @@ def rpWhole (kept : Bool := false) (loadEnd : Nat := 0x401a00) : Elf.File :=
       symbols := f.symbols ++ (if kept then [rpSym f.symbols.length "p" 0x401300 7] else []) }
   | .error _ => rpF
 
+/-- `rpLld`'s `PT_TLS` with `tls`: the 8 bytes of its `.tbss`. -/
+def rpTlsSeg : Elf.Segment :=
+  { index := 4, type := 7, flags := 4, offset := 0x208, vaddr := 0x401208, filesz := 0, memsz := 8, align := 8 }
+
 /-- lld's own order through `toRawImage` (#488's fourth review), on a
 modified parsed record: `elf`'s `.data` renamed `.got`, in the file part
 of segment 1; its `.bss` turned into the padding, `[0x401208, 0x402000)`,
 the segment's zero-filled tail, with `PT_GNU_RELRO` `[0x401200,
 0x402000)`; then a new `.data` (8 bytes, index 7) in a new segment at
-`0x402200`. -/
-def rpLld : Elf.File :=
+`0x402240`, whose 8 file bytes (the start of `elf`'s section name
+table) are not `.got`'s; with `tls`, an 8-byte `.tbss` and its `PT_TLS`
+at the padding's address. -/
+def rpLld (tls : Bool := false) : Elf.File :=
   match Elf.parse (elf {}) with
   | .ok f =>
     { f with
-      header := { f.header with phnum := 4, shnum := 8 }
+      header := { f.header with phnum := if tls then 5 else 4, shnum := if tls then 9 else 8 }
       segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := 0xe00 } else g) ++
-        [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x200, vaddr := 0x402200, filesz := 8,
+        [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x240, vaddr := 0x402240, filesz := 8,
            memsz := 8, align := 0x1000 },
          { index := 3, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
-           memsz := 0xe00, align := 1 }]
+           memsz := 0xe00, align := 1 }] ++
+        (if tls then [rpTlsSeg] else [])
       sections := f.sections.map (fun s =>
           if s.index == 2 then { s with name := ".got" }
           else if s.index == 3 then { rpSec with index := 3, addr := 0x401208, offset := 0x208, size := 0xdf8 }
           else s) ++
-        [{ index := 7, name := ".data", type := 1, flags := 3, addr := 0x402200, offset := 0x200, size := 8,
-           link := 0, info := 0, entsize := 0 }] }
+        [{ index := 7, name := ".data", type := 1, flags := 3, addr := 0x402240, offset := 0x240, size := 8,
+           link := 0, info := 0, entsize := 0 }] ++
+        (if tls then [{ tbssSec with index := 8 }] else []) }
   | .error _ => rpF
+
 
 /-- Through `toRawImage`: the padding is omitted and the rest is `elf`'s
 view, sections (with their bytes) and symbols, also when its segment
 runs past it; with a symbol in it, it is kept, writable and `@nobits`,
 with the symbol. In lld's order (`rpLld`) it is omitted between `.got`
-and `.data`. -/
+and `.data`, each section with its own bytes, also beside a `.tbss` at
+the padding's address. -/
 theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole).relroPadding { rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }) true
   run_tac expectEq ((tlsView rpWhole).toOption) (some (okSections, okSyms))
@@ -2786,9 +2822,15 @@ theorem relro_padding_whole : True := by
   run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
     (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
       okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false }])))
+  run_tac expectEq ((rpWhole (loadEnd := 0x401b00)).toRawImage.toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView rpLld).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),
-      (".data", 0x402200, 8, true, false, false)], okSyms)))
+      (".data", 0x402240, 8, true, false, false)], okSyms)))
+  run_tac (expectEq ((rpLld.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList))
+    (some [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0x2e, 0x74, 0x65, 0x78, 0x74, 0, 0x2e]]))
+  -- A `.tbss` at the padding's address (the overlap check leaves it
+  -- out) does not stop the omission (#488's fifth review).
+  run_tac expectEq ((tlsView (rpLld (tls := true))).toOption) ((tlsView rpLld).toOption)
   trivial
 
 end VerifiedCC.Target.ElfTests
