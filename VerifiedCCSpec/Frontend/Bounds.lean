@@ -61,7 +61,7 @@ def checkExpr : Expr → Array Rejection
 
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => #[]
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => checkExpr e
@@ -100,7 +100,7 @@ def checkStmt : Stmt → Array Rejection
   | .while c b | .doWhile b c | .switch c b => checkExpr c ++ checkStmt b
   | .for c s b _ => (c.map checkExpr).getD #[] ++ (s.map checkExpr).getD #[] ++ checkStmt b
   | .case _ _ s | .default s | .label _ s => checkStmt s
-  | .ret (some e) => checkExpr e
+  | .ret (some e) | .computedGoto e => checkExpr e
   | .vlaBound _ e | .vlaAlloc _ e _ => checkExpr e
   | .vlaExit _ j => checkStmt j
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
@@ -125,7 +125,7 @@ def itemLen : DataItem → Nat
   | .float32 _ => 4
   | .float64 _ => 8
   | .float80 _ | .float128 _ => 16
-  | .addr _ _ => 8
+  | .addr _ _ | .labelAddr _ _ => 8
 
 /-- An object the unit defines, or declares and uses (as `Lower.unit`
 keeps it), that is too large: its type's size, or its initialiser's

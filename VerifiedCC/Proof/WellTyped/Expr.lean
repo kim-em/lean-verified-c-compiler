@@ -1313,7 +1313,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           have hgc := hS.globalChecked _ (hS.prog ▸ hg) (hgs ▸ hfu)
           unfold Slice.checkGlobal at hgc
           simp only [rej_append, isEmpty_append] at hgc
-          exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1) g' hg'
+          exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1.1.1) g' hg'
         | varFunction hC'' hcat'' hf hfs hq hcomp =>
           rw [hft'] at hcomp
           have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf
@@ -1707,6 +1707,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
   | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
   | .atomicSignalFence _, _, _, _, _ | .var (.global _ (some _)), _, _, _, _
+  | .labelAddr .., _, _, _, _
   | .vlaBoundExpr .., _, _, _, _ | .vmPtrCompoundAssign .., _, _, _, _
   | .vmPtrIncDec .., _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?]; try (split <;> simp))
 

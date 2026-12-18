@@ -794,7 +794,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
-  | .atomicFence _, _ | .atomicSignalFence _, _ =>
+  | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
@@ -874,7 +874,7 @@ def nlabels : Ast.Stmt → Nat
   | .ite _ t e => nlabels t + nlabels e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => nlabels b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => 0
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => 0
 
 def nlabelsArr : Array Ast.Stmt → Nat
   | ⟨ss⟩ => nlabelsList ss
@@ -894,7 +894,7 @@ def labs : Ast.Stmt → List (Option String)
   | .ite _ t e => labs t ++ labs e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labs b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => []
 
 def labsArr : Array Ast.Stmt → List (Option String)
   | ⟨ss⟩ => labsList ss
@@ -1191,7 +1191,7 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
-  | .asm .., _ | .pragma _, _ => fail "a statement outside the lowering's scope"
+  | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
 
 def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
