@@ -671,10 +671,10 @@ validation seeds (`0x3415,0x3415,0x66`), with a 2000-byte buffer. There are
 two modes:
 
 - **Target mode** (`--mode target`, the default, and the only mode
-  `compare.py --targets` accepts): 400000 iterations, about 14.2 s at
-  `gcc -O1` on the pinned machine (about 28000 iterations/s), so a
-  compiler up to about 1.4x faster than `gcc -O1` on CoreMark still meets
-  the 10 s minimum. Both the timed performance runs and the untimed
+  `compare.py --targets` accepts): 400000 iterations, about 13.9 s at
+  `gcc -O1` on the pinned machine (about 28700 iterations/s), so a
+  compiler up to about 1.39x faster than `gcc -O1` on CoreMark still meets
+  the 10 s minimum (the fastest baseline, `gcc -O2`, takes 12.3 s). Both the timed performance runs and the untimed
   validation run (same iteration count) must print CoreMark's
   "Correct operation validated." with no `ERROR!` and no "Errors
   detected"; CoreMark itself counts a run shorter than 10 s as an error, so
@@ -729,21 +729,25 @@ tree on a cache hit just as after a download.
 ## Sample results
 
 `bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-18 between
-23:28 and 23:52 AEDT under protocol version 4, from commit `6ebecfd8c`
+measurements, not third-party material), taken on 2026-12-19 between
+07:45 and 08:57 AEDT under protocol version 5, from commit `a961f855e`
 (the workload table, `tests/MANIFEST` and the repository inputs of this
-version). `lean-cc` was built on the pinned machine from commit
-`946415805` (whose Lean sources are this version's) and run as
-`--cc lean-cc`, from `PATH`. Every run started with every load average
-at most 0.91 and ended with every one at most 1.08, and none has a noisy
-workload:
+version, which are protocol 4's). They are one matched set: one
+protocol version, the same input fingerprints and the same machine
+(`tests/bench-smoke.sh` checks it). `lean-cc` is protocol 4's binary,
+built on the pinned machine from commit `946415805`, run as
+`--cc lean-cc`, from `PATH`, and re-measured so that its results are of
+this protocol version too. Every run started with every load average at
+most 0.90 and ended with every one at most 1.10:
 
-- `gcc-O1.json`: the baseline, full run in target mode. `compare.py
-  --targets` of the baseline against itself gives a verdict, so it is
-  protocol-grade.
+- `gcc-O1.json`: the baseline (`gcc14-gcc -O1`), full run in target
+  mode. `compare.py --targets` of the baseline against itself gives a
+  verdict, so it is protocol-grade.
 - `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
   other baseline levels.
-- `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
+- `gcc-Os-size.json`: `gcc14-gcc -Os`, sizes only (`--size-only`).
+- `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
+  each level, full runs, the tracker's clang baselines.
 - `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
   of the targets' suite and the compile-time experiment (recorded as
   failures), and builds, runs and checks the two classics.
@@ -752,22 +756,41 @@ workload:
   `--targets`, which fails, as it must while `lean-cc` refuses the
   suite).
 
-`lean-cc -O1` against `gcc -O1` on the classics: `fib` 4.21x (1.94 s
-against 0.46 s), `hanoi` 4.98x (2.05 s against 0.41 s); against
-`gcc -O0`, 3.74x and 3.33x. Against `gcc -O1`, total loadable size 1.18x and 1.23x, object
-`.text` 4.70x and 3.93x.
+A file with a noisy workload was re-measured, and the latest run is the
+one committed: `gcc-O1` and `gcc-O3` once (no noisy workload in either
+now), `clang-O1` once and `clang-O2` and `clang-O3` twice. Clang's
+`hanoi` is noisy in all eight of its runs at `-O1` to `-O3` (spread 16 %
+to 46 %; its samples range from 0.21 to 0.35 s), so the
+committed `clang-O1` to `-O3` files keep it, and `compare.py` marks it
+noisy; `clang-O3` also has `lua-objects` at 5.2 %. Clang is not a base
+of the targets, so none of this affects a verdict. Every other file has
+no noisy workload.
+
+`lean-cc -O1` on the classics (`fib` 1.94 s, `hanoi` 2.05 s) against
+the baselines:
+
+| | gcc -O0 | gcc -O1 | gcc -O2 | gcc -O3 | clang -O0 | clang -O1 | clang -O2 | clang -O3 |
+|---|---|---|---|---|---|---|---|---|
+| `fib` | 3.74x | 4.21x | 13.69x | 14.26x | 3.68x | 7.17x | 7.17x | 7.17x |
+| `hanoi` | 3.31x | 4.98x | 10.95x | 10.77x | 3.90x | 7.64x | 8.83x | 7.49x |
+
+Against `gcc -O1`, total loadable size 1.26x and 1.30x, object `.text`
+4.70x and 3.93x.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geomean over the targets' suite is **1.79x** (13
-workloads, worst `embench-depthconv` 3.37x, CoreMark 3.09x in target
-mode); total loadable size 1.16x, object `.text` 1.53x; and `-O0`
-compiles `sqlite3.c` in 0.38x the time (2.97 s against 7.76 s).
-`embench-tarfind` is faster at `-O0` (0.73x); this is GCC's behaviour on
-this program, reproduced across runs. `gcc -O2` and `-O3` against
-`gcc -O1`: runtime 0.85x and 0.86x. `gcc -Os` against `gcc -O1`: total
-loadable size 0.93x, object `.text` 0.76x.
+both; the runtime geomean over the targets' suite is **1.81x** (13
+workloads, worst `embench-depthconv` 3.57x, CoreMark 3.11x in target
+mode); total loadable size 1.15x, object `.text` 1.47x; and `-O0`
+compiles `sqlite3.c` in 0.35x the time (3.22 s against 9.18 s).
+`embench-tarfind` is faster at `-O0` (0.80x), as it was with GCC 11.
+Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
+`clang -O0` to `-O3` 1.94x, 0.84x, 0.79x and 0.77x; Clang compiles
+`sqlite3.c` at `-O1` in 1.39x `gcc -O1`'s time. `gcc -Os` against
+`gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
 
-There are no clang results: the pinned machine has no clang installed.
+Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
+little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
+compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s.
 
 ## TODO
 
