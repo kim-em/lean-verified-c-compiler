@@ -2841,16 +2841,21 @@ relocations against `.text`. These unwind tables are
   them. `Emit.total` covers them only as far as the asm library's checker
   goes, and a little further (`CheckOk`'s `CfiOk` and `cfiNested`,
   `Proof/Emit/TotalOk.lean`): the operands are in range, every procedure
-  is closed, no restore has no remember, and (stricter than the checker,
-  which does not ask it) each procedure's remembered states are all
-  restored before its `.cfi_endproc`. That the rows describe the frames (the CFA is the
+  is closed, no `.cfi_restore_state` lacks its `.cfi_remember_state`,
+  and (stricter than the checker, which does not ask it) each
+  procedure's remembered states are all restored before its
+  `.cfi_endproc`. The CFA and register-recovery rules the rows state
+  are unverified. That the rows describe the frames (the CFA is the
   frame base, at offset 8 at the entry and `size` after the prologue's
   last `sub rsp`; each saved register is at its save slot from its store
   until its reload in an epilogue; the body's rows hold again after each
   epilogue's `ret`) is not proved; tests/run.sh's `unwind` area checks it
   against gcc's backtrace on one program at each optimisation level, at
   call sites (the rows an unwinder reads in a caller's frame), one of
-  them after an epilogue in address order.
+  them after an epilogue in address order: the return addresses, so the
+  CFA rules there; it does not check the recovered values of the saved
+  registers, nor the rows between a prologue's or an epilogue's
+  instructions.
 - **What trusts them.** Only unwinders, at run time: `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
   `pthread_exit`'s forced unwind passing through compiled frames to the
@@ -2859,7 +2864,10 @@ relocations against `.text`. These unwind tables are
   through compiled frames leaves them without their epilogues, a
   control transfer outside the modelled calls and returns (*Not
   modelled* above, as `longjmp`), so a program that does it is outside
-  the theorem; the tables only make it go where gcc's would.
+  the theorem; the tables only make it go where gcc's would. The C and
+  target execution rules do not consult the rows, but a program that
+  unwinds can observe them (the `unwind` area's prints different output
+  without them).
 - **In the loaded image.** The contents of `.eh_frame` (and of the
   linker's `.eh_frame_hdr`) are not modelled. The linked-image check
   reads these sections as it reads any allocated section of foreign
@@ -2868,20 +2876,25 @@ relocations against `.text`. These unwind tables are
   rules (a read-only one counts in the `.rodata` hull), whoever
   contributed them, our own objects included, with their relocations
   into `.text`, in non-PIE, PIE and Lake links alike. It does not
-  interpret the FDEs; no compiled code reads them, and only unwinders
-  do.
+  interpret the FDEs, and no compiled code reads them; their consumers
+  are unwinders (and tools that inspect the ELF).
 - **Not every function gets CFI.** A function whose frame's CFA offset
   would be `2 ^ 31` or more (the asm library checker's `badCfiOffset`
   limit), or whose code might be `2 ^ 31` bytes or more (15 bytes per
   directive; a bound of this backend's own, so that the FDE's signed
-  32-bit address range covers the function), gets none, and an unwinder
-  stops at its frame (approved narrowing, recorded in the decisions
-  ledger; tests/run.sh's `unwind` area covers the frame bound on both
-  sides).
+  32-bit address range covers the function), gets none, so an unwinder
+  is no longer guaranteed to pass its frame (libgcc's stops there, as the
+  `unwind` area's control without CFI shows; a debugger may still
+  analyse the prologue). This is an approved narrowing, recorded in the
+  decisions ledger; the `unwind` area covers a frame on each side of the
+  frame bound, and `cfiFitsN`'s guards in `VerifiedCC/Proof/Emit/Tests.lean`
+  both exact cutoffs.
 - **Separate links.** A lean-cc object compiled before CFI was emitted
-  records the hash of CFI-free assembly; replaying its unit now gives
-  assembly with CFI, so the separate-link check reports it stale: such
-  objects are recompiled.
+  records the hash of its assembly then. If replaying its unit now gives
+  different assembly (it has a function that now gets CFI), the
+  separate-link check refuses the link as stale and asks for the object
+  to be rebuilt; an object with no such function (data only, or only
+  functions past the limits) replays identically.
 - **Always on**, for every function within the bounds above. The driver
   accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
   `-fexceptions` (carried out), and `-fno-unwind-tables` with

@@ -920,7 +920,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
   dsimp only
   split
   · rename_i hfit
-    simp only [cfiFits, Bool.and_eq_true, decide_eq_true_eq] at hfit
+    simp only [cfiFits, cfiFitsN, Bool.and_eq_true, decide_eq_true_eq] at hfit
     have hsz : c.fr.size < 2 ^ 31 := hfit.1
     have h8 : 8 ≤ c.fr.size := L.size8
     -- the prologue's and the epilogue's CFI

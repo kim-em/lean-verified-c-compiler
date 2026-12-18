@@ -734,7 +734,7 @@ for this project, within these requirements:
   - `-D_FORTIFY_SOURCE`: through the object-size builtins above.
 - **Debug information:**
   - `-g` emits line information. CFI is already emitted at every level,
-    for every function within the asm library's CFI limits (issue #247,
+    for every function within the backend's CFI limits (issue #247,
     docs/TRUST.md, *Call frame information*), so that `gdb` and
     `backtrace()` unwind through those frames.
   - In a later slice, DWARF variable locations: location lists for

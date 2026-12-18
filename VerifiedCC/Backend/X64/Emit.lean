@@ -147,8 +147,10 @@ Each function's `.text` items carry CFI directives (`.cfi_*`, absolute
 forms only), from which the assembler writes the function's `.eh_frame`
 entry, so that unwinders (`_Unwind_Backtrace`, `gdb`'s backtrace, C++
 exceptions through C frames) can pass through its frame. They are not
-in the model (`itemsModel` passes over them) and the theorems say
-nothing about them (docs/TRUST.md, *Call frame information*).
+in the model (`itemsModel` passes over them); the proofs cover only their
+structure (`Emit.total`: operand ranges and nesting, and that erasing
+them gives the model's items), not the CFA and register rules they state
+(docs/TRUST.md, *Call frame information*).
 
 The canonical frame address (CFA) is the frame base `B`, the caller's
 `rsp` before its `call` (`Frame`). At the entry `rsp = B - 8`, the
@@ -163,9 +165,9 @@ The rows:
   rows; inside it, `.cfi_restore r` follows the reload of each saved
   register and `.cfi_def_cfa_offset` each `add rsp, k`.
 
-A function whose frame or code is past the checker's CFI limits (a CFA
-offset of `2 ^ 31` or more, or code that might be `2 ^ 31` bytes or
-more: 15 bytes, the longest instruction, per directive) gets no CFI. -/
+A function past the backend's CFI limits (`cfiFits`: a CFA offset of
+`2 ^ 31` or more, the asm library checker's bound, or code that might be
+`2 ^ 31` bytes or more, this backend's) gets no CFI. -/
 
 /-- The DWARF number of a register (x86-64 psABI, *DWARF Register Number
 Mapping*). -/
@@ -236,10 +238,16 @@ decreasing_by
     simp only [List.length_drop, List.length_cons]; omega
   · simp
 
-/-- Whether a function gets CFI: its frame's CFA offsets and its code's
-size are within the checker's limits. -/
-def cfiFits (c : FCtx) (code : Code) : Bool :=
-  decide (c.fr.size < 2 ^ 31) && decide (15 * code.length < 2 ^ 31)
+/-- Whether a function gets CFI (the backend's CFI limits): its frame's
+size, the largest CFA offset, is below `2 ^ 31` (the asm library
+checker's `badCfiOffset` bound), and its code, at 15 bytes (the longest
+instruction) per directive, is below `2 ^ 31` bytes (this backend's own
+bound, so that the FDE's signed 32-bit range covers it). -/
+def cfiFitsN (size len : Nat) : Bool :=
+  decide (size < 2 ^ 31) && decide (15 * len < 2 ^ 31)
+
+@[inherit_doc cfiFitsN]
+def cfiFits (c : FCtx) (code : Code) : Bool := cfiFitsN c.fr.size code.length
 
 /-- The program items of function `fi`: its code (`emitFunc`), with its
 CFI if it fits (`cfiFits`). -/
@@ -480,8 +488,9 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
 
 /-! ### The model is the program's (`Object.Models`)
 
-Both come from the same items (`EItem.lower`), so the model's directives
-are the program's (`lower_model`, given that every instruction encodes,
+Both come from the same items (`EItem.lower`; for `.text`, the program's
+items with their CFI directives erased, `eraseCfi_text`), so the model's
+directives are the program's (`lower_model`, given that every instruction encodes,
 which `unitChecks`' `dirPlaceable` checks), its sections' alignments the
 largest of their alignment items (`secAlign_eq`), and its symbol
 definitions the program's global symbols (`emitUnit_models`). -/

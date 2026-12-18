@@ -18,7 +18,9 @@ flag qualify this: the layout requests `-ffunction-sections` and
 observations that depend on where objects are placed (C17 6.5.9p6), and
 which this backend accepts and leaves its layout unchanged for
 (*Code-generation settings*); and `-fstack-clash-protection`, the dated
-exception below. Nothing is silently
+exception below. (*Code-generation settings* lists every flag accepted
+though the backend does nothing for it, `-fno-unwind-tables` and
+`-fno-asynchronous-unwind-tables` among them.) Nothing is silently
 dropped: an accepted flag is *recorded*, either in the code-generation
 settings the backend reads (`Driver.Codegen`) or by forwarding it to the
 host steps it concerns, and usually both.
@@ -384,7 +386,8 @@ nothing for them: the layout requests `-ffunction-sections` and
 `-fstack-clash-protection` (the dated exception, *The rule*), and
 `-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the verified
 backend emits its unwind tables all the same, as GCC users expect of most
-code; nothing in the program's meaning depends on them).
+code; the C and target execution rules do not consult them, though a
+program that unwinds through its own frames can observe them).
 The settings that no backend has to act on are `optLevel` (no backend
 runs an optional pass) and `tuning`.
 
@@ -396,12 +399,12 @@ default visibility in `.text`, `.rodata`, `.data` or `.bss`; it emits no debug
 information, no `.ident` and no path; and it gives no library
 function its library semantics. It always emits CFI (every function
 within the CFI limits below), from which the
-assembler writes each function's `.eh_frame` entry, precise at every
+assembler writes an `.eh_frame` FDE for each such function, precise at every
 instruction (asynchronous unwind tables), so that unwinders
 (`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown
 through C frames) can pass through its frames. The CFI is not verified
 (docs/TRUST.md, *Call frame information*), and a function whose frame or
-code is past the asm library's CFI limits gets none. So:
+code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|

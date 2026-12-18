@@ -25,7 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
-  "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the checker's limits"
+  "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
@@ -1406,8 +1406,9 @@ printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
 "$cc" "$sl/a.o" "$sl/b.o" "$sl/t1.o" "$sl/t2.o" -o "$sl/app-twice" 2>"$out/stage.err" && fail "separate link: one source compiled twice must be refused" \
   || { grep -q "two lean-cc units with the tag" "$out/stage.err" && [ ! -e "$sl/app-twice" ] \
     && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
-#     A shared library with a record (t1.o has no relocations, so gcc
-#     makes one of it) is outside the profile.
+#     A shared library with a record (t1.o's only relocations are its
+#     .eh_frame's, PC-relative into its own .text, so gcc makes one of
+#     it) is outside the profile.
 if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
   "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
     || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \
@@ -4030,7 +4031,7 @@ if area unwind; then
 #     and h of tests/unwind/chain.c are compiled by lean-cc at each level,
 #     linked by lean-cc with the linked-image check required (non-PIE and
 #     PIE), and bt (gcc) prints the backtrace; it must be the all-gcc
-#     build's. Controls: the same assembly without its CFI stops at h, and
+#     build's. Controls: the same assembly without its CFI stops at h's frame, and
 #     without its remember/restore pairs it does not reach main.
 uw="$root/tests/unwind"; uo="$out/unwind"; mkdir -p "$uo"
 want="h g f top main "
@@ -4040,7 +4041,7 @@ if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && 
   for lvl in -O0 -O1 -O2; do
     # top's call of f follows one of its epilogues in address order.
     if "$cc" $lvl -S "$uw/chain.c" -o "$uo/chain$lvl.s" \
-       && awk '/^top:/{t=1} t && /^\tret/{r=1} t && r && /^\tcall/{ok=1; exit} END{exit !ok}' "$uo/chain$lvl.s"; then
+       && awk '/^top:/{t=1} t && /^\t\.cfi_endproc/{exit} t && /^\tret/{r=1} t && r && /^\tcall f$/{ok=1; exit} END{exit !ok}' "$uo/chain$lvl.s"; then
       pass "unwind: $lvl: top calls f after an epilogue in address order"
     else fail "unwind: $lvl: top's layout does not put an epilogue before its call (the test needs it)"; fi
     for pie in -no-pie -pie; do
@@ -4074,25 +4075,40 @@ PY
       else fail "unwind: the $lvl $pie image has no retained .rela.eh_frame entry for each compiled function"; fi
     done
   done
-  ctl() {  # ctl NAME PCRE: -O1's assembly without the matching lines, run
-    grep -vP -- "$2" "$uo/chain-O1.s" > "$uo/$1.s" && gcc -no-pie "$uo/$1.s" "$uw/bt.c" -o "$uo/$1" \
-      && { timeout 20 "$uo/$1" > "$uo/$1.txt" 2>/dev/null; true; }
+  # The controls link -O1's assembly by gcc: unchanged it gives gcc's
+  # backtrace; without its CFI the walk ends normally at h's frame, which
+  # has no region (FDE), so it is named "?"; without
+  # its remember/restore pairs it gets past h (so the run reached the
+  # unwinder) and then goes wrong, or crashes. A timeout or a failed
+  # launch fails the control.
+  ctl() {  # ctl NAME PCRE: -O1's assembly without the matching lines, linked and run; sets crc
+    crc=127; grep -vP -- "$2" "$uo/chain-O1.s" > "$uo/$1.s" && gcc -no-pie "$uo/$1.s" "$uw/bt.c" -o "$uo/$1" \
+      && { timeout 20 "$uo/$1" > "$uo/$1.txt" 2>/dev/null; crc=$?; }
   }
-  if ctl nocfi '^\t\.cfi_' && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "h " ]; then
-    pass "unwind: without its CFI the backtrace stops at h (the test sees the CFI)"
-  else fail "unwind: the backtrace without CFI is not 'h': $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
-  if ctl norr '^\t\.cfi_(remember|restore)_state' && [ -e "$uo/norr.txt" ] \
-     && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
-    pass "unwind: without its remember/restore pairs the backtrace is not gcc's (the test sees them)"
-  else fail "unwind: the backtrace without remember/restore pairs is gcc's: the test does not see them"; fi
+  if ctl base '(?!)' && [ "$crc" -eq 0 ] && cmp -s "$uo/base.txt" "$uo/ref.txt"; then
+    pass "unwind: the control path (-O1 assembly linked by gcc) gives gcc's backtrace"
+  else fail "unwind: the control path: exit $crc, $(tr '\n' ' ' < "$uo/base.txt" 2>/dev/null)"; fi
+  if ctl nocfi '^\t\.cfi_' && [ "$crc" -eq 0 ] && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "? " ]; then
+    pass "unwind: without its CFI the backtrace ends at h's frame, which has no FDE (the test sees the CFI)"
+  else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
+  if ctl norr '^\t\.cfi_(remember|restore)_state' && [ "$crc" -ne 124 ] && [ "$crc" -lt 126 ] \
+     && [ "$(head -1 "$uo/norr.txt")" = h ] \
+     && { [ "$crc" -ne 0 ] || [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; }; then
+    pass "unwind: without its remember/restore pairs the walk passes h, then goes wrong (exit $crc: the test sees them)"
+  else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' < "$uo/norr.txt" 2>/dev/null)"; fi
 else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
-# CFI under each flag that asks for none: the tables are always emitted.
-for fl in -fno-unwind-tables -fno-asynchronous-unwind-tables "-fno-unwind-tables -fno-asynchronous-unwind-tables"; do
-  # shellcheck disable=SC2086
-  if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl.s")" = 4 ]; then
-    pass "unwind: $fl: every function still has its CFI"
-  else fail "unwind: $fl: $(head -1 "$uo/fl.err")"; fi
-done
+# The unwind and exception flags, either way and mixed, give the default
+# assembly, CFI and all: the tables are always emitted.
+if "$cc" -S "$uw/chain.c" -o "$uo/fl0.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl0.s")" = 4 ]; then
+  for fl in -fno-unwind-tables -fno-asynchronous-unwind-tables "-fno-unwind-tables -fno-asynchronous-unwind-tables" \
+            -funwind-tables -fasynchronous-unwind-tables -fexceptions "-funwind-tables -fno-asynchronous-unwind-tables" \
+            "-fasynchronous-unwind-tables -fno-unwind-tables" "-fexceptions -fno-unwind-tables -fno-asynchronous-unwind-tables"; do
+    # shellcheck disable=SC2086
+    if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && cmp -s "$uo/fl.s" "$uo/fl0.s"; then
+      pass "unwind: $fl: the default assembly, CFI included"
+    else fail "unwind: $fl: $(head -1 "$uo/fl.err") $(cmp "$uo/fl.s" "$uo/fl0.s" 2>&1 | head -1)"; fi
+  done
+else fail "unwind: the default assembly of chain.c has not one CFI procedure per function: $(head -1 "$uo/fl.err")"; fi
 # A function whose frame's CFA offset would be 2^31 or more gets no CFI
 # (the checker's limit; approved narrowing, docs/TRUST.md); one just below
 # keeps it, and the unit still assembles.

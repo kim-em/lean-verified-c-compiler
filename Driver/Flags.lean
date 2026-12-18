@@ -117,7 +117,10 @@ structure Codegen where
   /-- `-f[no-]asynchronous-unwind-tables`: unwind tables precise at every
   instruction. -/
   asyncUnwindTables : Option Bool := none
-  /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
+  /-- `-fexceptions`: unwinding (a foreign exception, a forced unwind)
+  through the compiled C frames to foreign handlers; the verified backend
+  carries it out by its unwind tables, and compiles no cleanup handler of
+  its own. -/
   exceptions : Bool := false
   /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
   its library semantics beyond the generic external-call contract. -/
