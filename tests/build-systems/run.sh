@@ -19,7 +19,8 @@
 #      - its own tests pass, and the demonstration program prints the
 #        expected text;
 #      - the dependency information the build tool keeps (Automake's
-#        .deps, Ninja's deps log) is gcc's, and touching the header
+#        .deps, Ninja's deps log) is gcc's, less gcc's implicit
+#        <stdc-predef.h> (`without_predef`), and touching the header
 #        rebuilds the objects that include it;
 #      - both linked programs pass the linked-image check: the driver
 #        runs it on the build system's link from the unit records of

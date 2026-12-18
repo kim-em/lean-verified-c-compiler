@@ -97,9 +97,9 @@ structure Options where
   cppFlags : Array String := #[]
   /-- Code-generation settings recorded from the flags (`Driver/Flags.lean`). -/
   codegen : Codegen := {}
-  /-- Dependency-file options (`-M`, `-MD`, `-MF`, `-MT`, `-MQ`, `-MP`,
-  `-MG`), in order; `-MM` and `-MMD` are recorded as `-M` and `-MD`
-  (`allDeps`). -/
+  /-- Dependency-file options (`-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`,
+  `-MQ`, `-MP`, `-MG`), in order, as given (the host preprocessor is given
+  `-M` and `-MD` for `-MM` and `-MMD`, `allDeps`). -/
   depArgs : Array String := #[]
   /-- Options of the preprocessor's output (`-dM`, `-dD`, `-dN`, `-dI`,
   `-dU`, `-C`, `-CC`, `-P`, `-H`): with `-E`, and wherever the host gcc
@@ -151,15 +151,6 @@ those out. A deliberate departure from GCC (docs/DRIVER.md, *Dependency
 files*): a dependency file that lists more is never stale. -/
 def allDeps (w : String) : String :=
   if w == "-MM" then "-M" else if w == "-MMD" then "-MD" else w
-
-/-- The words of `-Wp,` with `allDeps` applied to each option word, the
-operand of `-MF`, `-MT`, `-MQ`, `-MD` and `-MMD` (a file or a target, as
-the preprocessor reads them) left as it is. -/
-def allDepsWords : List String → List String
-  | w :: v :: rest =>
-    if ["-MF", "-MT", "-MQ", "-MD", "-MMD"].contains w then allDeps w :: v :: allDepsWords rest
-    else allDeps w :: allDepsWords (v :: rest)
-  | ws => ws.map allDeps
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the
 last of the eight code-model flags decides it (`-fpie` 1, `-fPIE` 2,
 the others 0: `-fpic` and `-fPIC` give their level in `picLevel`), or
@@ -476,19 +467,12 @@ where
     else if cppJoinable.any (fun p => a.startsWith p && a.length > p.length) then
       next { o with cppArgs := o.cppArgs.push a }
     else if a.startsWith "-Wp," then
-      -- The host preprocessor gets the words with `allDeps`; they are
-      -- judged (`cppFwd`) as the user gave them.
-      let ws := (dropS a 4).splitOn ","
-      next { o with cppArgs := o.cppArgs.push ("-Wp," ++ ",".intercalate (allDepsWords ws)),
-                    cppFwd := o.cppFwd ++ ws.toArray.map (·, a) }
+      next { o with cppArgs := o.cppArgs.push a,
+                    cppFwd := o.cppFwd ++ ((dropS a 4).splitOn ",").toArray.map (·, a) }
     else if a == "-nostdinc" || a == "-undef" || a == "-trigraphs" then
       next { o with cppArgs := o.cppArgs.push a }
     else if a == "-Xpreprocessor" then
-      needArg fun v =>
-        -- `allDeps`, unless the word is the operand of the one before.
-        let v' := if (o.cppFwd.back?.map (["-MF", "-MT", "-MQ", "-MD", "-MMD"].contains ·.1)).getD false then v
-          else allDeps v
-        { o with cppArgs := o.cppArgs ++ #[a, v'], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
+      needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
       throw (rejectMsg a "lean-cc accepts the C99, C11, C17 and C18 dialects and their GNU forms (-std=), not C90 (-ansi) or pre-standard C (-traditional)")
     -- Text of `-E` output only.
@@ -496,9 +480,9 @@ where
       next { o with cppOutArgs := o.cppOutArgs.push a }
     -- Dependency files.
     else if a == "-M" || a == "-MM" then
-      next { o with depArgs := o.depArgs.push (allDeps a), depsOnly := true }
+      next { o with depArgs := o.depArgs.push a, depsOnly := true }
     else if a == "-MD" || a == "-MMD" || a == "-MP" || a == "-MG" then
-      next { o with depArgs := o.depArgs.push (allDeps a) }
+      next { o with depArgs := o.depArgs.push a }
     else if a == "-MF" || a == "-MT" || a == "-MQ" then
       needArg fun v => { o with depArgs := o.depArgs ++ #[a, v] }
     else if (a.startsWith "-MF" || a.startsWith "-MT" || a.startsWith "-MQ") && a.length > 3 then

@@ -8,7 +8,8 @@
 # linking; compiled C's dependency file is lean-cc's own, from the
 # frontend's preprocessing, compared with gcc's where both read the same
 # files),
-# lean-cc and gcc are run with the same arguments in the same directory,
+# lean-cc and gcc are run with the same arguments (gcc with -M and -MD for
+# -MM and -MMD, which lean-cc reads so) in the same directory,
 # and their exit statuses (zero or not), their standard output and every
 # file they leave behind must be identical. Flags lean-cc rejects are
 # checked to be rejected with a diagnostic naming them, and to be accepted
@@ -65,13 +66,17 @@ work="$out/work"
 # same_as_gcc DESC ARGS...: run `gcc BASE ARGS` and `lean-cc ARGS` in the
 # same fresh copy of the template (the same path, so that recorded
 # directories agree), and compare exit status, stdout and the whole tree.
-# gcc is given -M for -MM and -MD for -MMD: lean-cc's -MM and -MMD list
-# system headers too, a deliberate departure from GCC (docs/DRIVER.md,
+# gcc is given -M for the option -MM and -MD for -MMD (not for an operand
+# of -MT, -MQ or -MF so spelled): lean-cc's -MM and -MMD list system
+# headers too, a deliberate departure from GCC (docs/DRIVER.md,
 # Dependency files).
 same_as_gcc() {
   local desc=$1; shift
-  local ga=() a
-  for a in "$@"; do case $a in -MM) ga+=(-M) ;; -MMD) ga+=(-MD) ;; *) ga+=("$a") ;; esac; done
+  local ga=() a op=0
+  for a in "$@"; do
+    if [ $op = 1 ]; then ga+=("$a"); op=0; continue; fi
+    case $a in -MM) ga+=(-M) ;; -MMD) ga+=(-MD) ;; -MT|-MQ|-MF) ga+=("$a"); op=1 ;; *) ga+=("$a") ;; esac
+  done
   rm -rf "$work" "$out/g" "$out/l"
   cp -a "$tmpl" "$work"; (cd "$work" && gcc "${base[@]}" "${ga[@]}" >"$out/g.stdout" 2>"$out/g.stderr" </dev/null); local rg=$?
   mv "$work" "$out/g"
@@ -555,7 +560,7 @@ for f in "-MD" "-MMD -MP" "-MD -MP -MT tg\$t#1 -MQ q\$#2 -MT b -MQ ./c.o"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -c $f -MF odd.dep ./odd.c -o ./odd.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/odd.dep"; then
-    pass "-c $f ./odd.c: the dependency file GCC writes, with names Make needs quoted"
+    pass "-c $f ./odd.c: byte for byte the dependency file GCC writes, quoting and all (Make reads some of these names, : and %, as syntax)"
   else fail "-c $f ./odd.c: the dependency file differs from GCC's: $(diff "$out/gdep" "$work/odd.dep" 2>&1 | head -3 | tr '\n' ' ')"; fi
 done
 rm -f "$tmpl/odd.c" "$tmpl/tab	h.h" "$tmpl/bs\\ .h" "$tmpl/pct%.h" "$tmpl/$long"
@@ -623,19 +628,25 @@ if (cd "$work" && "$cc" -c -MD sz.c -o sz.o 2>"$out/sz.err") && grep -q '/cfront
    && hs=$(tr ' \\' '\n\n' < "$out/sz-gcc.d" | grep -v cfrontend | grep '/stddef\.h$') && [ -n "$hs" ] && grep -qF "$hs" "$work/sz.d"; then
   pass "-c -MD of <stddef.h>: the rule names the frontend's own stddef.h and the host's, which it includes next"
 else fail "-c -MD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
-cp "$work/sz.d" "$out/sz-md.d"
+cp "$work/sz.d" "$out/sz-md.d"; rm -f "$work/sz.d"
 if (cd "$work" && "$cc" -c -MMD sz.c -o sz.o 2>"$out/sz.err") && cmp -s "$out/sz-md.d" "$work/sz.d"; then
   pass "-c -MMD of <stddef.h>: the system headers listed too, the rule -MD writes"
 else fail "-c -MMD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
 # Resources and lookups: an #embed and a __has_embed resource are read
 # and listed; a header only asked about (__has_include) or in a skipped
-# group is not read and not listed; with -MMD too.
+# group is not read and not listed, nor is one found but unreadable
+# (__has_embed of it, its read failing: the control shows it cannot be
+# read); an empty resource is read and listed; with -MMD too.
 rm -rf "$work"; cp -a "$tmpl" "$work"
-printf 'AB' > "$work/data.bin"; printf 'C' > "$work/r2.bin"; printf 'int q;\n' > "$work/q.h"; printf 'int sk;\n' > "$work/skip.h"
-printf '#if !__has_include("q.h")\n#error q.h\n#endif\n#if 0\n#include "skip.h"\n#endif\n#if __has_embed("r2.bin") == __STDC_EMBED_FOUND__\nint r2 = 1;\n#endif\nunsigned char emb[] = {\n#embed "data.bin"\n};\n' > "$work/emb.c"
+printf 'AB' > "$work/data.bin"; printf 'C' > "$work/r2.bin"; printf '' > "$work/empty.bin"; printf 'x' > "$work/nr.bin"; chmod 000 "$work/nr.bin"
+# (Readable when run as root: then it is read and listed.)
+emb_rule="emb.o: emb.c r2.bin data.bin nr.bin empty.bin"; cat "$work/nr.bin" > /dev/null 2>&1 || emb_rule="emb.o: emb.c r2.bin data.bin empty.bin"
+printf 'int q;\n' > "$work/q.h"; printf 'int sk;\n' > "$work/skip.h"
+printf '#if !__has_include("q.h")\n#error q.h\n#endif\n#if 0\n#include "skip.h"\n#endif\n#if __has_embed("r2.bin") == __STDC_EMBED_FOUND__\nint r2 = 1;\n#endif\nunsigned char emb[] = {\n#embed "data.bin"\n};\n#if __has_embed("nr.bin") == __STDC_EMBED_FOUND__\nint nr = 1;\n#endif\nunsigned char e0[] = { 0,\n#embed "empty.bin"\n};\n' > "$work/emb.c"
 for m in -MD -MMD; do
-  if (cd "$work" && "$cc" -c $m emb.c -o emb.o 2>"$out/emb.err") && [ "$(tr -d '\\\n' < "$work/emb.d")" = "emb.o: emb.c r2.bin data.bin" ]; then
-    pass "-c $m of #embed and __has_embed: the resources listed, a header only asked about or skipped not"
+  rm -f "$work/emb.d"
+  if (cd "$work" && "$cc" -c $m emb.c -o emb.o 2>"$out/emb.err") && [ "$(tr -d '\\\n' < "$work/emb.d")" = "$emb_rule" ]; then
+    pass "-c $m of #embed and __has_embed: the resources read listed (an empty one too), a header only asked about or skipped, or a resource that cannot be read, not"
   else fail "-c $m of #embed and __has_embed: $(head -1 "$out/emb.err") $(tr -d '\\\n' < "$work/emb.d" 2>/dev/null)"; fi
 done
 # One prerequisite and one -MP rule for "h.h" and "./h.h" (no guard), and

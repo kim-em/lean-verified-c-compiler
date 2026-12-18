@@ -1828,14 +1828,17 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
 #     preprocesses nothing for the dependency file (issue #540: the
 #     compilation writes it).
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
+# The earlier .d is replaced by a stale one first, so the rule checked is
+# the rebuild's.
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
+  && printf 'stale:\n' > "$sl/cnt/mdapp.d" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
 # A gcc run that preprocesses the source (-E, with mm.c by any path) or
 # writes a dependency file (-MD).
 mmpp=$(awk '{ e = 0; m = 0; d = 0; for (i = 1; i <= NF; i++) { if ($i == "-E") e = 1; if ($i ~ /(^|\/)mm\.c$/) m = 1; if ($i == "-MD") d = 1 }
              if ((e && m) || d) { print; exit } }' "$sl/cnt/log")
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && [ -z "$mmpp" ] && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && ! grep -q '^stale:' "$sl/cnt/mdapp.d" \
+  && [ "$(calls libfoo.a)" -ge 1 ] && [ -z "$mmpp" ] && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
   || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times, preprocessed by: ${mmpp:-none}: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it

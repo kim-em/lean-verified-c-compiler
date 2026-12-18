@@ -33,11 +33,16 @@ reads no implicit `<stdc-predef.h>`):
   `d/h.h` and `x/../d/h.h` are two prerequisites, as they are two for
   Make. (GCC lists a header once per way it was found: `<h.h>` and
   `"inc/h.h"` of one file give it twice; the read set gives it once);
-* a name starts a new line, after ` \`, when the column the line has
-  reached plus the name's length in bytes would pass 72 (`appendName`; the
-  space before it is not counted, as GCC counts);
+* a name but the first starts a new line, after ` \`, when the column the
+  line has reached plus the name's length in bytes would pass 72
+  (`appendName`; the space before it is not counted, as GCC counts, so a
+  line can end at column 73);
 * with `-MP`, a rule `NAME:` of its own for each dependency but the main
   file.
+
+The quoting is GCC's and has its limits: a name with `:`, `%`, `|`, `;`
+or a backslash before `#` is written as GCC writes it, which Make reads
+as syntax, not as a literal name.
 
 `-MMD` gives the rule `-MD` gives, system headers and all (`-MMD` is
 read as `-MD`, `Driver.allDeps`): GCC's `-MMD` leaves out the headers
@@ -78,8 +83,9 @@ partial def stripDot (s : String) : String :=
 def maxColumn : Nat := 72
 
 /-- Append the name `n` to a rule written up to column `col`: on a new
-line (after ` \`) if it would pass `maxColumn` (counted in bytes, as GCC
-counts), after a space unless it is the line's first name. -/
+line (after ` \`) if `col` plus its length in bytes would pass
+`maxColumn` (GCC's check, which leaves out the space before it), after a
+space unless it is the rule's first name, which is never moved. -/
 def appendName (acc : String × Nat) (n : String) : String × Nat :=
   let (out, col) := acc
   let w := n.utf8ByteSize

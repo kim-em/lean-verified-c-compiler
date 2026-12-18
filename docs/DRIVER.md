@@ -252,13 +252,18 @@ is read, and listed, by `-MD` and `-MMD` alike). The rule is GCC 11's: the targe
 quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
 writes `x q p`), or, when the user gives neither, the default target,
 quoted; each without a leading `./`; then the main file and each file
-read, quoted, a name starting a new line (after ` \`) when the column
-the line has reached plus the name's length in bytes would pass 72 (the
-space before it not counted, as GCC counts); with `-MP`, a rule of its
-own for each but the main file. A `-MQ` target that is empty without its
-leading `./` (`-MQ ''`, `-MQ ./`) is refused, a restriction of the
-driver's: GCC 11's preprocessor fails on some uses of one and accepts
-others. lean-cc's -MMD also lists system headers; GCC omits them. A
+read, quoted, each name but the first target starting a new line (after
+` \`) when the column the line has reached plus the name's length in
+bytes would pass 72 (the space before it not counted, as GCC counts, so
+a line can end at column 73); with `-MP`, a rule of its own for each but
+the main file. The quoting is GCC's, byte for byte, and so are its
+limits: a name with `:`, `%`, `|`, `;`, or a backslash before `#`, is
+written as GCC writes it, which Make reads as syntax (a `:` or `%` in a
+prerequisite or target, say, as a pattern), not as a literal name. For compiled C, a `-MQ`
+target that is empty without its leading `./` (`-MQ ''`, `-MQ ./`) is
+refused, a restriction of the driver's: GCC 11's preprocessor fails on
+some uses of one and accepts others (the host preprocessor's own
+dependency output, of `-E`, `-M` or assembly, is gcc's, which takes it). lean-cc's -MMD also lists system headers; GCC omits them. A
 deliberate departure from GCC: `-MMD` gives the rule `-MD` gives and
 `-MM` the one `-M` gives (the driver reads them as `-MD` and `-M`,
 `Driver.allDeps`, for compiled C and for the host preprocessor alike, in
@@ -274,7 +279,9 @@ prerequisites in the same order, the two rules are byte for byte the same (`test
 gcc controls `-ffreestanding`, so with no implicit `<stdc-predef.h>`); gcc lists a header once for each way it is
 found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
 once.
-`-MG` with `-MD` or `-MMD` is refused, as GCC's preprocessor refuses it.
+`-MG` with `-MD` or `-MMD` and no `-M` or `-MM` (a compilation's
+dependency file) is refused, as GCC's preprocessor refuses it; with
+`-M` or `-MM` it is the host preprocessor's (`-M -MD -MG` works).
 Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
 compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
 GCC keeps it) and prints `-H`'s include tree, and writes no dependency
@@ -1549,7 +1556,7 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD` or `-MMD`, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
@@ -1597,7 +1604,8 @@ compiler detection, and each is tested:
   C, link order, step order).
 - `tests/driver/flags.sh`, run by `tests/run.sh`: lean-cc against the host
   gcc, family by family. Wherever lean-cc hands a step to the host, both are
-  run with the same arguments in the same directory, and the exit status,
+  run with the same arguments (gcc with `-M` and `-MD` for `-MM` and
+  `-MMD`, as lean-cc reads them) in the same directory, and the exit status,
   standard output and every file left behind must be identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic

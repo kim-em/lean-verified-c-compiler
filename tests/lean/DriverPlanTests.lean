@@ -165,8 +165,8 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- gcc), alone or with -MD in either order; -MM is -M.
 #guard depSpecs ["-c", "-MMD", "-MD", "x.c"] == depSpecs ["-c", "-MD", "x.c"]
 #guard depSpecs ["-c", "-MD", "-MMD", "x.c"] == depSpecs ["-c", "-MD", "x.c"]
-#guard (parse ["-c", "-MMD", "-MM", "-Wp,-MMD,d.d", "-Xpreprocessor", "-MM", "x.c"]).toOption.map
-    (fun o => (o.depArgs, o.cppArgs)) == some (#["-MD", "-M"], #["-Wp,-MD,d.d", "-Xpreprocessor", "-M"])
+#guard (parse ["-c", "-MMD", "-MM", "-Wp,-MMD,d.d", "-Xpreprocessor", "-MM", "x.c"]).toOption.map cppUser ==
+  some #["-Wp,-MD,d.d", "-Xpreprocessor", "-M", "-MD", "-M"]
 #guard (depSpecs ["-S", "-MD", "x.c", "-o", "q.s"]).map (·.map (·.targets)) == some #[#[("q.s", true)]]
 #guard copies ["-S", "-MD", "x.c", "-o", "q.s"] == some #[("/T/0-x.d", "q.d")]
 #guard (depSpecs ["-S", "-MD", "x.c"]).map (·.map (·.targets)) == some #[#[("x.o", true)]]

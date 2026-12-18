@@ -138,9 +138,51 @@ fourth review). A user's `-mtune=` comes later and wins; so does a code-model fl
 def hostBaseline (_o : Options) : Array String :=
   #["-march=x86-64", "-mtune=generic"]
 
-/-- The user's arguments of every host preprocessing step. -/
+/-- Parsed words with `allDeps` applied to each `-MM` and `-MMD` option
+and its operand, if any (not to an operand that is spelled so, as
+`-MT -MM`'s target). -/
+def allDepsArgs (as : List Arg) : List String :=
+  as.flatMap fun
+    | .opt s _ (w :: rest) => (if s.name == w then allDeps w else w) :: rest
+    | .opt _ _ [] => []
+    | .operand w => [w]
+
+/-- The preprocessor words of `-Wp,` and `-Xpreprocessor` in `cppArgs`
+with `allDeps` applied to their `-MM` and `-MMD` options, read across all
+of them as the preprocessor reads them (`parseCppForwarded`); as given if
+they do not parse (they are refused then). -/
+def cppArgsAllDeps (o : Options) : Array String := Id.run do
+  let some as := (parseCppForwarded o.cppFwd.toList).toOption | return o.cppArgs
+  let ws := (allDepsArgs as).toArray
+  if ws.size != o.cppFwd.size then return o.cppArgs
+  let mut out : Array String := #[]
+  let mut k := 0
+  let mut i := 0
+  while i < o.cppArgs.size do
+    let a := o.cppArgs[i]!
+    if a.startsWith "-Wp," then
+      let n := ((a.drop 4).toString.splitOn ",").length
+      out := out.push ("-Wp," ++ ",".intercalate (ws.extract k (k + n)).toList)
+      k := k + n; i := i + 1
+    else if a == "-Xpreprocessor" && i + 1 < o.cppArgs.size then
+      out := out ++ #[a, ws[k]!]
+      k := k + 1; i := i + 2
+    else
+      out := out.push a; i := i + 1
+  return out
+
+/-- The user's dependency options with `allDeps` applied to `-MM` and
+`-MMD`: the host preprocessor lists system headers too. -/
+def depArgsAllDeps (o : Options) : Array String :=
+  match parseArgs driverTable .asFlag (fun _ _ => none) o.depArgs.toList with
+  | .ok as => (allDepsArgs as).toArray
+  | .error _ => o.depArgs
+
+/-- The user's arguments of every host preprocessing step, `-MM` and
+`-MMD` given as `-M` and `-MD` (`allDeps`), in `-Wp,` and
+`-Xpreprocessor` too. -/
 def cppUser (o : Options) : Array String :=
-  o.cppFlags ++ o.cppArgs ++ o.depArgs ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+  o.cppFlags ++ cppArgsAllDeps o ++ depArgsAllDeps o ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
 
 /-- Arguments common to every host preprocessing step. -/
 def cppCommon (o : Options) : Array String := hostBaseline o ++ cppUser o

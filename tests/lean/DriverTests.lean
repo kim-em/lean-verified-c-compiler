@@ -75,8 +75,8 @@ private def msg (args : List String) : String :=
 #guard (ok ["-c", "-S", "x.c"]).map (·.mode) == some .assemble
 #guard (ok ["-S", "-c", "x.c"]).map (·.mode) == some .assemble
 
--- Joined dependency operands (-MM read as -M, `allDeps`).
-#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.depArgs) == some #["-M", "-MF", "deps.d", "-MT", "tgt"]
+-- Joined dependency operands.
+#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.depArgs) == some #["-MM", "-MF", "deps.d", "-MT", "tgt"]
 
 -- Flags that change the host preprocessor's macros or diagnostics are forwarded.
 #guard (ok ["-O2", "-fno-pie", "-Werror", "x.c"]).map (·.cppFlags) == some #["-O2", "-fno-pie", "-Werror"]
@@ -3720,8 +3720,22 @@ open Driver.DepFile in
 -- its line (column 72), one of 69 wraps before it.
 open Driver.DepFile in
 #guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
-  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n"
--- -MM and -MMD are read as -M and -MD (system headers listed too), in
--- -Wp, as well, an operand left as it is.
-#guard Driver.allDepsWords ["-MMD", "d.d", "-MM", "-MF", "-MM", "-MT", "-MMD", "-MP"] ==
-  ["-MD", "d.d", "-M", "-MF", "-MM", "-MT", "-MMD", "-MP"]
+  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n" &&
+  -- counted in bytes: 34 two-byte letters are 68 bytes, one more byte 69;
+  -- a first target longer than the line stays on it.
+  rule #[("".pushn 'é' 34, false)] #["s.c"] false == "".pushn 'é' 34 ++ ": s.c\n" &&
+  rule #[("".pushn 'é' 34 ++ "a", false)] #["s.c"] false == "".pushn 'é' 34 ++ "a: \\\n s.c\n" &&
+  rule #[("".pushn 'a' 80, false)] #["s.c"] false == "".pushn 'a' 80 ++ ": \\\n s.c\n"
+-- The host preprocessor is given -M and -MD for -MM and -MMD (system
+-- headers listed too), in -Wp, and -Xpreprocessor as well, read across
+-- them as the preprocessor reads them: an operand spelled -MM (an
+-- -include file, a -MT target, split across -Wp, groups or
+-- -Xpreprocessor words) is left as it is.
+#guard (ok ["-MMD", "-MM", "-MT", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-MD", "-M", "-MT", "-MM"]
+#guard (ok ["-E", "-Wp,-MMD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Wp,-MD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-M"]
+#guard (ok ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-MM", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "-M"]
