@@ -151,6 +151,10 @@ theorem seq_retL {I : Image} {F : Fault → Prop} {J : MachineState → Prop} {p
 
 /-! ## `ret` -/
 
+/-- An `Mx` width is a width of an INTEGER value (`retAt_of_rax`). -/
+theorem bits_n_abi (w : Bits) : w.n = 8 ∨ w.n = 16 ∨ w.n = 32 ∨ w.n = 64 := by
+  cases w <;> simp [Bits.n]
+
 theorem bits_n_inj {w w' : Bits} (h : w.n = w'.n) : w = w' := by
   cases w <;> cases w' <;> first | rfl | (simp [Bits.n] at h)
 
@@ -423,8 +427,6 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E)
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hbits : ∀ w : Bits, w.n = 8 ∨ w.n = 16 ∨ w.n = 32 ∨ w.n = 64 := by
-      intro w; cases w <;> simp [Bits.n]
     -- the source's return, whose value `rax` holds (`RetAt`)
     obtain ⟨v', hsrc, hret⟩ : ∃ v', Plus E.src (.run a [] (.ret v) stk m) [.retOut v']
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) ∧ Abi.RetAt v' d := by
@@ -433,7 +435,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E)
         obtain ⟨w', r'⟩ := p
         refine ⟨_, plus_one (L := E.src) (l := some _)
           (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2)), ?_⟩
-        refine AbiClassify.retAt_of_rax (hbits w') ?_
+        refine AbiClassify.retAt_of_rax (bits_n_abi w') ?_
         show d.regs.rax.toBitVec.toNat % 2 ^ w'.n = (Mx.low w' (a.regs r')).toNat
         rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]
         simp [Mx.low, BitVec.toNat_setWidth]
@@ -445,7 +447,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E)
         | some t0 =>
           refine ⟨some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)), plus_one (L := E.src) (l := some _)
             (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2)), ?_⟩
-          refine AbiClassify.retAt_of_rax (hbits _) ?_
+          refine AbiClassify.retAt_of_rax (bits_n_abi _) ?_
           simp [BitVec.toNat_setWidth]
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
