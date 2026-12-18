@@ -5611,8 +5611,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   accesses can differ from the semantics' scalar writes in number, width
   and order (what a volatile
   access is, is implementation-defined, 6.7.3p7). Decision 43 follows GCC
-  where C17 leaves the choice open, so `lean-cc` refuses a designator in such an
-  initialiser (*Restrictions of the supported domain*,
+  where C17 leaves the choice open, so `lean-cc`'s source path refuses a designator in such an
+  initialiser (a source-level check, which `--compile-frozen` does not run; *Restrictions of the supported domain*,
   `Driver/VolInit.lean`, issues #79 and #123), and the refusal stays
   needed (`slice.volatile-designator`, tests/intake/reject/volatile-designator.c, `vol_designators`).
   The semantics evaluates each initialiser just before its store, so
@@ -6759,8 +6759,9 @@ char` reach the rules. So is an `atomic_flag` the environment defines
 exchange and store (kim-em/lean-c-frontend#177; `frontend_flags`), but using `g` asks its declared type to have a size
 (`Linked.WF.objTypes`, `DeclTypeOK`), so the program does not link
 (`atomic_flag_decl_not_ok`).
-None of this is reachable from the compiler yet, by two checks. The
-driver's frontend profile has no atomics (`frontendProfile`:
+None of this is reachable from the compiler's source path yet, by two
+checks (a frozen AST, from its pinned elaboration's profile, meets only
+the second). The driver's frontend profile has no atomics (`frontendProfile`:
 `__STDC_NO_ATOMICS__`, and every use of `_Atomic` or an atomic builtin is
 refused during elaboration, before the slice check). The AST intake (`Slice.check`) refuses
 `_Atomic` types and every atomic node (`slice.atomic`), but not a
@@ -6773,7 +6774,7 @@ without side effects, and one GCC does not evaluate (`p++`, a call,
 `lockFreeEvaluated`), so it also drops undefined behaviour:
 `atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x` returns
 true for `n == 0`, where evaluating the argument is undefined
-(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects. *Less defined than C17 for the library form `atomic_is_lock_free` (6.5.2.2p4, 7.17.5.1; 7.1.4p1 evaluates the argument exactly once), where the fold drops an argument GCC does not evaluate either (a call: `__atomic_is_lock_free(4, f())` folds to true without calling `f`, in GCC 11.5 and in the frontend): kept out by* `profile.atomics` (tests/intake/reject/atomic-lock-free.c: the error is recorded during elaboration, before the fold, and the driver rejects the elaboration's result), for the compiler's programs. A client of the AST intake alone does
+(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects. *Less defined than C17 for the library form `atomic_is_lock_free` (6.5.2.2p4, 7.17.5.1; 7.1.4p1 evaluates the argument exactly once), where the fold drops an argument GCC does not evaluate either (a call: `__atomic_is_lock_free(4, f())` folds to true without calling `f`, in GCC 11.5 and in the frontend): kept out by* `profile.atomics` (tests/intake/reject/atomic-lock-free.c: the error is recorded during elaboration, before the fold, and the driver rejects the elaboration's result), for the programs `lean-cc` elaborates from source. A client of the AST intake alone, `--compile-frozen` included, does
 not get that refusal.
 
 ## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
@@ -11605,7 +11606,7 @@ int a[2] = { [1] = 2, [0] = 1 };` writes `a[1]` first), while GCC 11 at
 `-O0` can change the order, width and number of the writes (that `a` is
 one 8-byte store; `volatile int a[4] = { [0] = 1 }` is two 8-byte zero
 stores and then a 4-byte store back at offset 0), so its volatile
-accesses can differ in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
+accesses can differ in number, width and order; decision 43 follows GCC, so `lean-cc`'s source path refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
 not; a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
 declares no object, only a function (also through a `typedef` name or
@@ -11697,7 +11698,8 @@ symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
 no definition, C17 6.9p5), in the code that accesses a thread-local
 object (`tls_model`, under `-fPIC`; such an object is refused anyway,
 `[slice.global]`), or in which branch of the unit is compiled (a feature
-query). `lean-cc` refuses, as
+query). `lean-cc`'s source path refuses (not `--compile-frozen`, whose
+AST no longer shows them), as
 `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`), the
 following; the two written-attribute cases are looked for in every
 `__attribute__((...))` or `__attribute((...))` group and C23 `[[gnu::...]]`

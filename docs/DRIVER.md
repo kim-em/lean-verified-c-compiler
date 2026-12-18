@@ -1508,7 +1508,8 @@ program, in the frontend's encoding), `--pinned-record=FILE` and
 formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
 last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
 required, each but `-o` given once (a repeat is refused before the input
-documents are read; a response file has been read by then), the PIE level (`-fno-pie`,
+documents are read, after response-file expansion, which has read any
+response files given), the PIE level (`-fno-pie`,
 `-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
 required, since there is no host compile whose default it would follow),
 and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no

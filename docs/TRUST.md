@@ -83,7 +83,9 @@ first review):
   `compileProgram`'s object with the asm library's printing of its
   `asm` (`emitText_eq`, pinned and checked the same way), and
   `compileToAsm`, the normal path of a C input, calls it and both
-  writes that text and records that object for the image check;
+  writes that text and records that object for the image check
+  (`Frozen.compile`, the frozen path, calls it too; the reachability
+  check below covers `compileToAsm`'s path, not the frozen one);
 - the executable's code reaches the compiler only through
   `compileProgram`: from `lean-cc`'s `main`, following the definitions
   its code uses (with their `implemented_by` and `partial`

@@ -261,7 +261,8 @@ structural comparison of `Ast.Program`).
   not pass for a temporary's; the identifier is reserved (C17 7.1.3).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
-  a driver refusal outside `compileUnit`). A `__has_attribute`,
+  a source-path driver refusal outside `compileUnit`, which
+  `--compile-frozen` does not run). A `__has_attribute`,
   `__has_cpp_attribute` or `__has_c_attribute` query that the built-in
   preprocessor evaluates (not one in a skipped group or a bypassed
   `#elif`) on a name the

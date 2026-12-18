@@ -457,10 +457,13 @@ semantic profile and the PIE level, whose code model
 `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
-#466). So the frozen API and its replay accept what the driver accepts,
-with the same meaning (default visibility; the section flags, the
+#466). So the frozen API and its replay accept, of these settings,
+what the driver accepts, with the same meaning (default visibility; the section flags, the
 optimisation levels and the PIE levels as the driver takes them, the
-section flags as provenance). They refuse other settings until
+section flags as provenance); `--compile-frozen` takes only the flags
+docs/DRIVER.md, *Frozen units*, lists, and so refuses some the source
+driver accepts (`-fomit-frame-pointer`, and `-fpic` and `-fPIC`: a
+frozen unit is compiled at PIC level 0). They refuse other settings until
 visibility (#245) gives them a meaning, and until the per-symbol split
 (#244) gives the section flags one.
 

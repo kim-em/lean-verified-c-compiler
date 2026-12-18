@@ -53,8 +53,10 @@ def tagOf (ns root path : String) : String :=
   CUnit.sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit" ++ "_" ++
     String.ofList (Nat.toDigits 16 (hash (ns ++ "\x00" ++ root ++ "\x00" ++ path)).toNat))
 
-/-- The largest number of nodes the tree of a type of a program may have
-for the round-trip comparison (`roundTrip`): the derived `BEq` of
+/-- The largest number of nodes the expanded tree of one type-table
+entry of a program may have (each entry counted on its own: a function
+signature's return and parameter entries separately) for the round-trip
+comparison (`roundTrip`): the derived `BEq` of
 `Ast.QualType` walks the tree, which a program sharing its types can make
 exponentially larger than its encoding (`Ast.TypeIntern`). -/
 def maxTypeTree : Nat := 4096
@@ -62,7 +64,10 @@ def maxTypeTree : Nat := 4096
 /-- The number of nodes of the tree of each entry of the type table of an
 encoded program (`types`, whose entries name their components by their
 indices, each before it), up to `maxTypeTree + 1`, or why the table is not
-one. -/
+one. It expects the encoder's table shape (the caller passes encoder
+output, and decodes it afterwards): it checks the component indices that
+are present, and counts an entry missing a component (a `pointer`
+without `pointee`, say) as one node. -/
 def typeTreeSizes (doc : Json) : Except String (Array Nat) := do
   let some (.arr ts) := doc.get? "types" | throw "the encoding has no type table"
   let mut sizes : Array Nat := #[]
@@ -236,8 +241,9 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
   -- the edition of `-std=`).
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
-  let obj ← CUnit.compileProgram what tag prof (CUnit.codeModelOf s.pie 0) unit
-  let asm := obj.asm.print
+  -- The driver's one emission function (`CUnit.emitText`, pinned by
+  -- `emitText_eq`), as `-c`'s `compileToAsm` uses.
+  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) unit
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0 },

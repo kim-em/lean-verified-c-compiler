@@ -475,10 +475,13 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
   return a
 
 /-- The device and inode of the regular file `p` names in this process,
-or `none` if it names none (absent, as an output not made yet, or not a
-regular file: a pipe, a terminal, a device, which no write truncates).
-The type is that of the file opened through the name, in this process
-(`System.FilePath.metadata`). The identity is `stat`'s, in a child, of a
+or `none` if it names none (confirmed absent, as an output not made yet:
+the lookup reports no such file; or not a regular file: a pipe, a
+terminal, a device, which no write truncates). The type is that of the
+file opened through the name, in this process
+(`System.FilePath.metadata`); a lookup that fails otherwise (`EACCES`,
+`ELOOP`, `EIO`) is refused, not taken as absence, since the name may
+still be one of the inputs. The identity is `stat`'s, in a child, of a
 name that means the same there: for a descriptor of this process
 (`/proc/self/`, `/dev/fd/`, `/dev/stdin` as `/proc/PID/...`, PID in the
 namespace of the mounted `/proc`, the directory `/proc/self` resolves to
@@ -488,7 +491,10 @@ otherwise the real path (`IO.FS.realPath`). A regular
 file whose identity cannot be found is refused, not skipped. (Only names
 compared with an existing destination are looked up: `frozenSameFile`.) -/
 def frozenFileId (p : String) : IO (Option String) := do
-  let some md ← (try pure (some (← System.FilePath.metadata p)) catch _ => pure none) | return none
+  let some md ← (try pure (some (← System.FilePath.metadata p)) catch e =>
+      match e with
+      | .noFileOrDirectory .. => pure none
+      | _ => throw (IO.userError s!"lean-cc: --compile-frozen: {p}: its file type cannot be read ({e}), so it cannot be told apart from the inputs and outputs; refused")) | return none
   unless md.type == .file do return none
   -- This process's directory as the mounted `/proc` names it (its PID in
   -- the mount's PID namespace, which `getPID`'s need not be), as

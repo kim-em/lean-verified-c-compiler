@@ -170,6 +170,14 @@ else fail "classify: exact spelling: unit functions:$efns ($(cat fex.fx.log c4e.
 # The fixture tool refuses an elaboration with pinned-environment errors
 # (an absolute name in an optional __has_include query, GNU17), writing
 # neither document.
+# The fixture tool reports a failed write of either document (each
+# flushed before its close): /dev/full as the AST, then as the record.
+ln -sfn /dev/full fz1.ast.json; rm -f fz1.record.json
+fixture a fz1 && fail "fixture: a failed write of the AST reported success" \
+  || { has -i "no space\|error" < fz1.fx.log && pass "fixture: a failed write of the AST document fails the tool" || fail "fixture: AST write: $(tail -1 fz1.fx.log)"; }
+rm -f fz2.ast.json; ln -sfn /dev/full fz2.record.json
+fixture a fz2 && fail "fixture: a failed write of the pinned record reported success" \
+  || { has -i "no space\|error" < fz2.fx.log && pass "fixture: a failed write of the pinned record fails the tool" || fail "fixture: record write: $(tail -1 fz2.fx.log)"; }
 mkpkg pe; sed -i 's/"dialect":"c17"/"dialect":"gnu17"/' pe/m.json
 cat > pe/src/m.c <<'C'
 #if __has_include("/etc/hostname")
@@ -328,6 +336,30 @@ PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-re
   && "$cc" --check-ast-record=fr.o.vcc.json fr.o > k14f.log 2>&1 && has "matches" < k14f.log \
   && pass "compile: a fresh compile, with a stat that always fails, writes both outputs, which replay" \
   || fail "compile: fresh without stat: $(cat r14f.log k14f.log 2>/dev/null | tail -1)"
+# A destination whose lookup fails other than by its absence (a
+# symbolic link to itself, ELOOP; a directory without search permission,
+# EACCES) is refused before anything runs, not taken as absent: it might
+# still be one of the inputs. No gcc runs, no record is written.
+mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' "touch \"$PWD/gcc-ran\"" 'exit 1' > fk-gccmark/gcc; chmod +x fk-gccmark/gcc
+ln -sfn lp.o lp.o; mkdir -p noacc; rm -f lp.rec gcc-ran
+for o in lp.o noacc/x.o; do
+  [ "$o" = noacc/x.o ] && chmod 000 noacc
+  PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -o "$o" -fvcc-ast-record=lp.rec -fPIE > r16.log 2>&1; rc=$?
+  chmod 755 noacc
+  [ $rc -ne 0 ] && has "its file type cannot be read" < r16.log && [ ! -e lp.rec ] && [ ! -e gcc-ran ] \
+    && pass "refuse: a destination whose lookup fails ($o) is refused before the compile, not taken as absent" \
+    || fail "refuse: failed lookup of $o: $(tail -1 r16.log)"
+done
+# A nonregular object destination (/dev/null) is refused by the
+# destination checks before the compile and the host assembler run,
+# writing no record.
+rm -f nul.rec gcc-ran
+PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o /dev/null -fvcc-ast-record=nul.rec -fPIE > r17.log 2>&1 && fail "refuse: a nonregular object destination accepted" \
+  || { has "'/dev/null' exists and is not a regular file" < r17.log && [ ! -e nul.rec ] && [ ! -e gcc-ran ] \
+       && pass "refuse: a nonregular object destination (/dev/null) is refused before the host assembler runs, no record written" \
+       || fail "refuse: /dev/null object: $(tail -1 r17.log)"; }
 # A regular input whose device and inode cannot be found (stat failing
 # for it alone) is refused, the input kept.
 mkdir -p fk-stat; realstat=$(command -v stat)
@@ -758,6 +790,13 @@ if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinke
     "$cc" --check-image=nowlinked --loader-only > l2c.log 2>&1 && pass "check-image: --loader-only accepts a -z now image with a frozen unit" \
       || fail "check-image: --loader-only, -z now: $(tail -1 l2c.log)"
   else fail "check-image: gcc cannot link the fixture with -z now"; fi
+  # An unchecked final link by lean-cc (-z lazy: the image check not
+  # run, a note) takes the frozen object the pre-scan found, and keeps
+  # its note.
+  "$cc" main.o a.o -Wl,-z,lazy -o lazylinked > l2d.log 2>&1 && has "the linked-image check was not run" < l2d.log \
+    && LC_ALL=C readelf -x .note.vcc.unit lazylinked > note-lazy.txt 2>&1 && has "VCC" < note-lazy.txt && ./lazylinked \
+    && pass "link: an unchecked (-z lazy) final link of a frozen object succeeds, with the note, and keeps the frozen note" \
+    || fail "link: unchecked -z lazy: $(tail -1 l2d.log)"
 else fail "check-image: gcc cannot link the fixture"; fi
 # The mode is the first argument only: an -o operand spelled
 # --compile-frozen is an ordinary compile's output.
