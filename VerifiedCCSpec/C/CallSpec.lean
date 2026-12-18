@@ -23,7 +23,13 @@ about the units' ASTs, which the C semantics gives their meaning.
   (`Sem.InfExec.Progress`), the call does not diverge. The safety parts
   need no progress premise. A contract violation by the environment
   (`envBad`) is excused: the state `envWrong` has no step and is neither
-  undefined behaviour nor stuck.
+  undefined behaviour nor stuck. So is the environment's placement
+  fallback (`EnvPlaceStep`, `Step.envPlaceUB`: a response whose
+  operations need a placement and have no outcome, explicit restriction
+  1 (b), docs/C-SEMANTICS.md, *Restrictions*), which no contract of a C
+  function can rule out; the units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are undefined behaviour the function must rule
+  out.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
   from a waiting configuration every outcome of whose call operations
   satisfies the memory invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
@@ -215,6 +221,22 @@ def CallerStack : List Frame → Prop
   | .internal .. :: _ => False
   | _ => True
 
+/-- **The environment's placement fallback** (`Step.envPlaceUB`;
+explicit restriction 1 (b), docs/C-SEMANTICS.md, *Restrictions*): a
+step from the waiting configuration `c₀`, `.wait stk m`, labelled with
+an environment response `ev` whose operations `ops` (`envRespOps`) fail
+for want of a placement (`Mem.EnvPlaceFail`) and have no outcome
+(`Mem.EnvOps`). The environment caused it, and no contract of a C
+function can rule it out, so `CallInTotal.safe` excuses it, as it
+excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
+no step. The units' own fallbacks (`Step.retOutShareUB`,
+`Step.asmS0PlaceUB`) are steps from computing states and are not
+excused. The tests take it at a call's entry (`h_seven`); the callback
+fixtures (#519) take it during a nested call. -/
+def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
+  ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
+    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
+
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`,
 from the waiting configuration `(.wait stk m, log)`, for the
 specification `spec` (module documentation). The trace `t` in each field
@@ -225,11 +247,14 @@ with no `retOut`, and that frame's later `retOut` would be taken for the
 invocation's. -/
 structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List Frame) (m : Mem) (log : List Event)
     (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop where
-  /-- No execution of the call reaches undefined behaviour, the entry
-  (`callInUB`) included, with no progress premise: also not one that
-  stops inside a callback that never returns, or while the environment
-  idles. -/
-  safe : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t → ¬ (openLTS L E).ub c
+  /-- No step of an execution of the call reaches undefined behaviour,
+  the entry (`callInUB`) included, with no progress premise: also not
+  one that stops inside a callback that never returns, or while the
+  environment idles. The one exception is the environment's placement
+  fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
+  call's: its trace after the entry, `t'`, is inside the call. -/
+  safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →
+    (∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
   /-- No execution of the call reaches a stuck state. -/
   noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t →
     ¬ (openLTS L E).Stuck c
