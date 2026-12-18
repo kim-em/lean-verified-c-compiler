@@ -5545,11 +5545,13 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   pointing to it cannot write it (`vol_ptr_init_private`,
   `vol_ptr_store_private`, `vol_ptr_load_private`,
   `private_ext_no_write`). The access joins the footprint as a read, for
-  the unsequenced-access checks. A read sees the object's current bytes
-  in the modelled memory: those of the last value stored by the units or
-  by the environment's modelled writes, unless an `asm` block's start
-  made them indeterminate (`asmKill`: the bytes a write-only memory
-  output covers that no memory input or read-write memory output
+  the unsequenced-access checks. A read decodes the object's current
+  bytes in the modelled memory, each the last one written there: by the
+  units' stores and initialisations, or by the environment's modelled
+  byte writes (so a write of one byte of an `unsigned int` changes only
+  that byte of the value read). Bytes an `asm` block's start made
+  indeterminate stay so until written (`asmKill`: the bytes a write-only
+  memory output covers that no memory input or read-write memory output
   covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
@@ -7212,9 +7214,10 @@ environment has control (`State.wait`), it may:
 
 When the environment has control with an `asm` block at the head of
 the waiting stack (`State.wait` with a `Frame.asm` first), the block's
-own responses take the place of the successful `extRet`, `envIdle` and
-`envStep`: it ends (`asmRet`), makes operations (`asmStep`), computes
-silently (`asmIdle`) or traps (`asmTrap`), and a callback, `exit` or
+own responses (`asmRet`, which ends it, and `asmStep`, which makes
+operations) take the place of the successful `extRet` and `envStep`,
+and its silent steps (`asmIdle`, and `asmTrap` when its contract allows
+a trap, `AsmContract.trap`) those of `envIdle`; a callback, `exit` or
 `abort` is checked against the block's contract and permissions
 (*Inline assembly*). An `extRet` or `envStep` there is no response to
 a call, and an `asmRet` or `asmStep` with an external call or nothing
