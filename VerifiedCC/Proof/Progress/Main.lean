@@ -15,8 +15,9 @@ the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
 them is final, undefined behaviour, an environment violation or a trap,
 or has a step (`SInvAt.progress`).
 
-`progress_units` is for the units linked at `Target.x86_64_linux` with
-`Profile.base` for every unit, from `(.wait [] m₀, [])` for an `m₀`
+`progress_units` is for the units linked at `Target.x86_64_linux`, at
+any profiles (the composition gives each unit its own, its edition
+among them), from `(.wait [] m₀, [])` for an `m₀`
 with `InitMem` (see it); `Main.progressUnits` states it as lane G's
 `Main.ProgressUnits`, the form with `Typed` and `Scoped`, and
 `ProgressStatement.of_units` lifts that to `ProgressStatement`.
@@ -53,11 +54,13 @@ theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m�
 
 /-- **Progress** for the linked program of a list of units (with their
 options of any type), as lane G's `ProgressStatement` states it, with
-`Typed` and `Scoped` of each unit as hypotheses. -/
-theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (m₀ : Mem)
+`Typed` and `Scoped` of each unit as hypotheses, at every assignment of
+profiles to the units (`profile`; the composition gives the units' own,
+so that a link of units of different editions is covered). -/
+theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (profile : Nat → Profile) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2)
-    (h₀ : InitMem { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } m₀) (tr : List Event) :
-    ¬ Behaves (openLTS { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
+    (h₀ : InitMem { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
+    ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress (fl := false) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

@@ -497,7 +497,7 @@ end
 
 /-! ### The start of a zero initialisation -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **`ZeroH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
@@ -678,8 +678,8 @@ theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
 
 /-- **`StmtFacts.stmt`**, from the step lemmas of calls alone. -/
 theorem stmtFacts_stmt_of_call (F : ExprFacts)
-    (hcall : ∀ {ps us}, Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
-    ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+    (hcall : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
+    ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS

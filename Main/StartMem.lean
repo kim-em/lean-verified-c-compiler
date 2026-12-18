@@ -768,7 +768,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
 unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
 its lowered global's alignment, its definition's; an environment's
 object is aligned to its declarations' (`declsFit_env`). -/
-theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
+theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
     {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map middle))
     (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
       FL.symAddr s = some a → a % d.2.align = 0) :

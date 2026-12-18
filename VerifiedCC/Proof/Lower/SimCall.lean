@@ -44,7 +44,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- A call into a definition of the units, as C makes it at the call's
 node. -/
@@ -62,7 +62,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std log vs m.envView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -143,9 +143,9 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
     (hal : Typed.argList Y cargs.toList fty.params = true) (hft : Typed.funTypeOk fty = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
-    ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
+    ∃ l s, Lc.CallStep us log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
-    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
+    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, -, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
@@ -158,9 +158,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hfi hsg (fun x hx => passable_not_indet (hpass x hx)) hbl'⟩
-  · have hpre' : (E.contract sym).pre log vs m'.envView := by
-      rw [hm₁.eq_withExt] at hpre; exact hpre
-    have hta' := (toAbiList_c habi hta).ext m'.extDefs
+  · have hta' := (toAbiList_c habi hta).ext m'.extDefs
     rw [hm₁] at hta'
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
@@ -169,7 +167,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hes hpre' hta' hlen (hx.ext _)⟩
+      hes hta' hlen (hx.ext _)⟩
 
 theorem plus_of_star_step {σ ε} {L : LTS σ ε} {a b c : σ} {l : Option ε} (h₁ : Star L a [] b) (h₂ : L.step b l c) :
     Plus L a l.toList c := by
@@ -243,7 +241,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-  | external hcv' hev' hcb _ _ hta hlen hx =>
+  | external hcv' hev' hcb _ hta hlen hx =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
@@ -263,16 +261,16 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
 /-- **`StmtFacts`, from the steps at statements**: the calls are
 `call_reach`, the progress `rel_progress`. -/
 theorem stmtFacts_of (F : ExprFacts)
-    (hstmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+    (hstmt : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
     StmtFacts F where
   stmt := hstmt
   call := by
-    intro ps us hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
+    intro ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
     exact call_reach hS hms hinv hR h
   progress := by
-    intro ps us hS E i t s h hf
+    intro ps us _ hS E i t s h hf
     exact rel_progress F hS h hf
 
 end VerifiedCC.Proof.Lower

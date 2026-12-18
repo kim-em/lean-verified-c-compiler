@@ -56,7 +56,7 @@ abbrev ActR := ActRAt false
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/
-theorem ActRAt.atomR {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us)
+theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us)
     {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActRAt fl ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
@@ -67,7 +67,7 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps
     rw [hr.unit]
     exact resolve_refOfAt (T := Target.x86_64_linux) h hr.prog hl
 
-theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
+theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
     {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
   ActRAt.atomR (fl := false) h hr
@@ -211,7 +211,7 @@ theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
 
 /-- **Entering a definition.** The lowered binding of the parameters is
 the C binding, and the activations are related. -/
-theorem actR_entry {ps : List Program} {us : List Lc.Unit} {P : Program} {u : Nat} {d : FunctionDecl}
+theorem actR_entry {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat} {d : FunctionDecl}
     {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P d body = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}

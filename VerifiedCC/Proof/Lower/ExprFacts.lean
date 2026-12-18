@@ -56,7 +56,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 /-- **The objects of the units' definitions have positive sizes** (a fact
 of the first slice): the parameters and automatic objects of every
 definition. -/
-def ObjsPos (ps : List Program) : Prop :=
+def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
@@ -68,7 +68,7 @@ units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
+structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us
   units : Progress.UnitsAt fl (srcL ps)
   defs : DefsOKAt fl ps
@@ -142,7 +142,7 @@ its trace): C silently goes wrong; or it reaches, with the target's
 label, by at least one step, or by none and with a smaller index, a
 state that matches the target's (`MSAt` at the flag `fl`) or has gone
 wrong silently. -/
-def ReachAt (fl : Bool) (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+def ReachAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
     (s : C.State × List C.Event) (l : Option C.Event) (t' : Lc.State) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s',
     (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) ∧
@@ -191,7 +191,7 @@ end
 state that matches the same target state (the next target statement is
 the continuation's, after C has used the expression's value), of a
 smaller measure (`CMeas`), at the flag `fl` (`MSAt`). -/
-def HandoffAt (fl : Bool) (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+def HandoffAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
     (s : C.State × List C.Event) (t : Lc.State) : Prop :=
   ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MSAt EM ps us fl i t s₁.1 ∧ (∃ s k a stk m, s₁.1 = .stmt s k a stk m) ∧
     CMeas s₁.1 < CMeas s.1
@@ -220,7 +220,7 @@ call); the call's type lowers to
 `sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
 destination has (`DstTy`); and the expression
 suspended at the call matches the code after the instruction. -/
-def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
+def CallReady (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
     (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
@@ -248,11 +248,11 @@ structure ExprFacts where
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {ps us}, Setting ps us → ∀ {P X e c k code B a a' stk m mL}, ActR ps us P a a' →
+  start : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {P X e c k code B a a' stk m mL}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → Inv ps (.expr (.src e) c k a stk m) →
     Start (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+  step : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MS (EM ps us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
@@ -261,11 +261,11 @@ structure ExprFacts where
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+  codeOK : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+  call : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
     Inv ps (.expr e c k a stk m) → CallReady (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')

@@ -161,7 +161,7 @@ theorem typed_func {fl : Bool} {P : Program} (hP : TypedAt fl P) {sym : String} 
 
 /-- **Entering a definition**: its body, and the end of the function's
 block (`endBlock bs stop`), are typed. -/
-theorem tinv_entry {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_entry {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) {a : C.Act}
     (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId) :
     ActT ps a fun Y ret => Typed.stmt Y ret body.body fl = true ∧ TypedKAt Y ret fl (.endBlock bs .stop) := by
@@ -182,7 +182,7 @@ theorem tinv_entry {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt f
       cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
 
 /-- A function of units with `Typed` has no volatile parameter. -/
-theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
@@ -198,7 +198,7 @@ theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, Type
       exact Typed.func_noVolParamAt (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
 /-- A definition of typed units is not variadic. -/
-theorem tinv_noVariadic {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVariadic {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     d.type.variadic = false := by
   unfold C.Linked.funDefIn at hd

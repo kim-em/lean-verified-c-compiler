@@ -31,12 +31,12 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- **The call-node search**: an operand match whose remaining code
 starts with a call instruction has the call's operands ready in C. -/
 def CallSearch : Prop :=
-  ∀ {ps us}, Setting ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
+  ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     Inv ps (.expr e c k a stk m) → MemEq m m' →
     MR X.E (a'.ctx us) a'.temps m e n (.instr (.call dst f sig args) :: rest) r n' →
@@ -106,7 +106,7 @@ theorem discard_handoff {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (
 
 /-- **`ExprFacts.call` for the expression match**, from the call-node
 search. -/
-theorem exprMatch_call_of (hC : CallSearch) {ps us} (hS : Setting ps us)
+theorem exprMatch_call_of (hC : CallSearch) {ps us} [Profiles ps] (hS : Setting ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MS (exprMatch us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : Inv ps (.expr e c k a stk m)) :

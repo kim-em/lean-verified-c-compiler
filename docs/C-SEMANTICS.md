@@ -391,7 +391,7 @@ undefined; the caller receives a dangling pointer.
 The semantics does **not** make reading an uninitialised automatic object
 whose address is never taken undefined (6.3.2.1p2 does): it yields an
 indeterminate value as for any object. This is more defined than C, so it
-only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input today; `Profile.std = .c99` once the edition PR lands, docs/design/CHOICE-ORACLE.md, section 10), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object whose address is never taken goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
+only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object whose address is never taken goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
 
 `_Bool` (`Chunk.bool`): a byte other than 0 or 1 read as `_Bool` is a
 non-value representation (6.2.6.1p5, 6.2.5p2), and the read is undefined
@@ -7434,8 +7434,10 @@ Each external function is specified by a `Contract`:
   prototype of its promoted parameter types. A type without a prototype
   makes every call undefined.
 
-* `pre : List Event → List Val → Mem → Prop`, the units' obligation, on
-  the trace of the execution before the call (as for `allowed`), the
+* `pre : Std → List Event → List Val → Mem → Prop`, the units'
+  obligation, at the calling unit's edition (*Edition-indexed library
+  clauses*, below), on the trace of the execution before the call (as
+  for `allowed`), the
   arguments with their provenance and the memory at the call. A call
   violating it is undefined behaviour of the units; each contract cites
   the library clause that makes it so (for example 7.22.3.3p2 for `free`
@@ -7454,19 +7456,20 @@ Each external function is specified by a `Contract`:
   reads it, no `EnvOp` observes it, and the environment cannot observe
   it either: the definitions are its own, fixed before the execution, so
   a contract that wanted to depend on them can state them in `type` and
-  `knr`. Letting `pre` read it would also let a contract tell C from the
-  compiled IRs, which do not keep it (`Lc` and `Cfg` give their
-  preconditions the same view): a call could then be defined in C and
-  undefined in `Lc`, which no compiler can preserve. With the view, a
-  precondition that reads `extDefs` sees none bound, at every call and
-  in every IR (`env_view_ignores_extDefs`, `ext_pre_blind`,
-  `main_ret_pre_blind`; IR/Lc/SemTests `lc_ext_pre_blind`, IR/Cfg/SemTests
-  `ext_pre_blind`).
+  `knr`. Letting `pre` read it would also let a contract tell two C
+  executions apart by bookkeeping the program does not observe. With the
+  view, a precondition that reads `extDefs` sees none bound, at every
+  call (`env_view_ignores_extDefs`, `ext_pre_blind`,
+  `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
+  clause of a contract: they do not know the units' editions, and where
+  C's check fails, C is undefined or its environment has broken its
+  contract, which every behaviour of theirs refines.
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : List Event → List AbiVal → List Event → Event → Prop`, the
-  environment's obligation: which response (`extRet`, `callIn`, `exit`,
+* `allowed : Std → List Event → List AbiVal → List Event → Event → Prop`,
+  the environment's obligation, at the edition of the unit that made the
+  pending call: which response (`extRet`, `callIn`, `exit`,
   `abort`, `envStep`) it may give, given the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
@@ -7476,7 +7479,7 @@ Each external function is specified by a `Contract`:
   and the functions they call, each recorded in the nearest pending
   external call's `hist` only: `recordEv`, `vol_step_event_nearest`). A
   response that is not allowed is a contract violation.
-* `diverge : List Event → List AbiVal → List Event → Prop`, whether, after `log` and `hist`, the
+* `diverge : Std → List Event → List AbiVal → List Event → Prop`, whether, at the pending call's edition and after `log` and `hist`, the
   environment may compute silently for ever instead of responding: the
   environment's obligation (a contract can so tell a function that never
   returns but computes for ever from one that must respond, as `exit`,
@@ -7494,6 +7497,21 @@ Each external function is specified by a `Contract`:
   at once (PR 21's second review; `forbidden_idle_immediate_return`).
   During the `exit` that returning from `main` is, the environment's only
   silent step keeps the call pending (`exit_contract_no_idle`).
+
+**Edition-indexed library clauses** (decision 70(b)). The library
+clauses, `pre`, `allowed` and `diverge`, take the edition (`C.Std`) of
+the unit the call is made from, `(L.profile u).std`: a contract states
+each edition's clause 7 (ISO/IEC 9899:1999 with its corrigenda for
+`.c99`, N1570 with the C17 corrections for `.c17`), and a C99 unit and a
+C11/17 unit calling the same function are each held to their own. A
+response to a pending call (`ContractOK`), and its obligation not to
+diverge, are judged at the edition its call was judged at: the edition
+of the unit of the call's activation, which the pending frame keeps. The
+definition is not edition-indexed: `type`, `knr` and the binding they
+make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
+the symbol, shared by every unit whatever its edition. The call of
+`exit` that returning from `main` is is judged at `main`'s unit's
+edition (`CStep.mainRet`). Tests: `SemTestsEdition`.
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
@@ -8346,12 +8364,18 @@ enforced, *Effective types*), `restrict` (6.7.3.1, `Restrict.ignored`),
 the contraction of floating expressions (6.5p8, `FpContract.off`), the
 termination of iteration statements (6.8.5p6, `LoopProgress.preserved`:
 a loop that does not terminate diverges) and signed overflow (6.5p5,
-`SignedOverflow.undefined`). Each field has one value, the one the
-rest of this document describes, so no rule reads the profile yet; a
-second value comes with the rules that read it. The profile is per unit,
+`SignedOverflow.undefined`). Each of these choice fields has one value,
+the one the rest of this document describes, so no rule reads them yet;
+a second value comes with the rules that read it. The profile also
+records the unit's edition of C (`Profile.std`, `.c99` or `.c17`;
+decision 70(b)), which the library clauses of the contracts read
+(*External contracts*, *Edition-indexed library clauses*); every other
+rule is the same at both editions (*The profile and its costs*, *The
+edition and the C99 citations*). The profile is per unit,
 as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
-which the driver sets from the flags (docs/DRIVER.md, *The profile*).
+which the driver sets from the flags and the edition from `-std=`
+(docs/DRIVER.md, *The profile*, *Dialect*).
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
@@ -10218,7 +10242,9 @@ than C17 says what it forbids (*Conventions*).
 profile record that names them (`C.Profile`, one per unit,
 `Linked.profile`; *Linking*, *The profile of each unit*) and the driver
 flags that select them (docs/DRIVER.md, *The profile*) have landed
-(#232); each field has one value, so no rule reads it yet. The rules
+(#232); each choice field has one value, so no rule reads it yet (the
+profile's edition, `std`, is read by the library clauses alone: *The
+edition and the C99 citations*). The rules
 that will read the fields, with their further values, come later
 (docs/design/C17-PROFILE.md, sections 3 and 8).
 
@@ -10229,6 +10255,84 @@ that will read the fields, with their further values, come later
 | no contraction of floating expressions (docs/PROFILE.md, `FP_CONTRACT` off; an explicit `#pragma STDC FP_CONTRACT ON` is not honoured either, its own row below) | 6.5p8 | contraction that can change the result relative to separate rounding, such as a fused multiply-add whose product is inexact (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction that gives the separately rounded result stays allowed |
 | an iteration statement that does not terminate diverges, also one whose controlling expression is not a constant expression and that makes no input or output, volatile access, synchronisation or atomic operation in its body, its controlling expression or (for `for`) its third expression | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates |
 | signed overflow undefined, as C17 | 6.5p5 | nothing (C17's own choice; `-fwrapv` would be more defined) |
+
+### The edition and the C99 citations
+
+Each unit's profile records its edition of C (`Profile.std`; decision
+70(b)): `.c99` for ISO/IEC 9899:1999 with its corrigenda (cited from
+WG14 N1256), `.c17` for C11 and C17 (cited from N1570, with C17's
+corrections; docs/SOURCES.md). The driver selects it from `-std=`
+(docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
+C18 modes, and no `-std=`, are `.c17`; C23 is refused with C input).
+`Profile.ofStd` is the profile of an edition, `Profile.base` C17's.
+
+Only the library clauses of the contracts read it today, at the edition
+of the unit a call is made from (*Edition-indexed library clauses*).
+Every other rule is the same at both editions: a C99 unit has the
+semantics this document gives. The table below checks that semantics
+against C99 for each choice it resolves: the fields of the choice record
+(docs/design/CHOICE-ORACLE.md, section 3) and the profile's choice
+fields. Where C99 leaves more freedom than C11/17, the semantics keeps
+C11/17's, so a C99 unit's behaviours are among those C99 allows. Where
+C99 leaves less, the row says so. The other C99-only departures are
+listed apart: `c17-127` (*Bytes and the uninitialised-read rule*) and
+the edition-sensitive rules of docs/design/CHOICE-ORACLE.md, section 4.
+
+**Sequencing.** C99 orders evaluation by sequence points (N1256
+5.1.2.3p2, listed in its Annex C). Between two of them, the order of
+evaluation and of side effects is unspecified (6.5p3). An object
+modified twice, or modified and read other than to determine the value
+stored, is undefined (6.5p2). C11 orders evaluation by "sequenced
+before" and indeterminate sequencing (5.1.2.3p3, 6.5p2). The semantics
+reads a C99 unit's evaluation with C11's relation (*Evaluation positions
+and order*, *Unsequenced accesses*), whose edges include every C99
+sequence point. Two readings apply where C99's words are weaker:
+
+* A called function's body runs as a whole, before or after each of the
+  caller's other evaluations (C11 6.5.2.2p10). C99 states no such rule.
+  It has a sequence point before the call (6.5.2.2p10) and one at the
+  end of each full expression of the body (6.8p4), and the semantics
+  reads these as C11 states the rule. A compound assignment's read,
+  with respect to a call in its right operand (C11 6.5.16.2p3), is read
+  the same way.
+* The expressions of one initialiser list are indeterminately sequenced
+  (C11 6.7.9p23). In C99 the order of their side effects is unspecified
+  (6.7.8p23), and an initialiser is one full expression (6.8p4) with no
+  sequence point between its list's expressions. So
+  `int a[2] = { i++, i++ };` is undefined in C99 (6.5p2) and defined in
+  C11. The semantics is more defined than C99 here: it forbids treating
+  such an initialiser in a C99 unit as undefined.
+
+| Field | C11/17 | C99 (N1256) | A C99 unit |
+|---|---|---|---|
+| `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | 6.5p2, p3; 5.1.2.3p2 and Annex C; 6.5.2.2p10 (a sequence point before the call) | C11's, by the reading above |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2 | the same freedom; a store beside a sibling call by the reading above |
+| `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same |
+| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | C11's freedom; the stored value, which the semantics takes, matches C99's words |
+| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 | the same |
+| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | 6.7.8p23 and footnote 132, through 6.5.2.5p7 | as `order.init` |
+| `order.paramWrites` | 6.9.1p10, p11 | 6.9.1p10, p11 | the same |
+| `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 | 6.2.6.1p6 and footnote 42; 6.7.2.1p16 and its example, p17 to p22 (`*s1 = *s2` copies only `n`; elements within the structure's size are copied or overwritten with indeterminate values) | the same |
+| `padding.member` | 6.2.6.1p7 | 6.2.6.1p7 | the same |
+| `padding.memberEnclosing` | 6.2.6.1p6, with the zero padding of 6.7.9p10, p21 | 6.2.6.1p6; 6.7.8p10 and p21 zero an omitted subobject's members, not its padding | C99 leaves more freedom (the padding of an omitted subobject need not stay zero); C11's is kept |
+| `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | 6.2.6.1p6, p7; 6.7.8p9 (unnamed members indeterminate even after initialisation), p10, p21 | C99 leaves more freedom (no zero padding for an omitted subobject); C11's is kept |
+| `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | 6.7.8p10 (null pointers and arithmetic zeros, with no clause on padding), p19, p21, p9; 6.2.6.1p6, p7 | C99 leaves more freedom (padding need not be zero). `Linked.WF` asks C11/17's zero padding of the frontend's bytes in C99 units too, a restriction of the domain that the pinned frontend meets by writing zero throughout |
+| `atomic.weakCas` | 7.17.7.4p3, p4, p5 | none: C99 has no atomics | C11's, reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when its pointee's lifetime ends), with DR 260, a report against C99 | DR 451's reading (a report against C11), as for C11/17 |
+| `strings` | 6.4.5p7, 6.5.2.5p7 (p5 for the storage duration) | 6.4.5p6, 6.5.2.5p8 (p6 for the storage duration) | the same |
+| `inline` | 6.7.4p7 | 6.7.4p6 | the same |
+| `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
+| `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | 6.7.5p3 (the end of a full declarator is a sequence point), 6.8p3, p4, 6.5.2.2p10 | the same; a call in a bound by the reading above |
+| `placement` | 6.2.4p2, 6.5.9p6 | 6.2.4p2, 6.5.9p6 | the same |
+| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8, and 6.6p5, which asks of a translation-time evaluation only at least the execution's range and precision | C99 leaves more freedom at translation time (a constant may be evaluated in a wider format). The frontend folds in the type's format, which C99 allows. The runtime freedom is the same |
+| `vaEnd` | 7.16.1.3p2 | 7.15.1.3p2 | the same |
+| profile `aliasing` | 6.5p7 | 6.5p7 | the same |
+| profile `restrict` | 6.7.3.1 | 6.7.3.1 | the same |
+| profile `fpContract` | 6.5p8 | 6.5p8 | the same |
+| profile `loops` | 6.8.5p6 | none: C99 does not let an implementation assume that a loop terminates | `preserved` is C99's own rule |
+| profile `overflow` | 6.5p5 | 6.5p5 | the same |
 
 **Other choices more defined than C17**, in the order of this document:
 

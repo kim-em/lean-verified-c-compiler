@@ -23,7 +23,7 @@ placed there, `C.InitMem.placed`) and the emitted objects' alignment
 namespace VerifiedCC.Main
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL bind_ok)
+open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
   funcsOf_mem_left funcsOf_mem_right cfg_symOfRef_refOf mem_objDecls objDecls_inv mem_funDecls funDecls_inv
   funDefs_inv objDefs_iff kept_of_def eq_of_nodup_map typed_nodup)
@@ -75,7 +75,7 @@ theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y :
   cases h; rfl
 
 section
-variable {ps : List Ast.Program} {lcs : List Lc.Unit}
+variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit}
 
 theorem gs_get_inv {u : Nat} {G : Cfg.Unit} (h : (lcs.map middle)[u]? = some G) :
     ∃ U, lcs[u]? = some U ∧ G = middle U := by
@@ -83,6 +83,7 @@ theorem gs_get_inv {u : Nat} {G : Cfg.Unit} (h : (lcs.map middle)[u]? = some G) 
   obtain ⟨U, hU, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
 
+omit [Profiles ps] in
 /-- A kept object of a unit is a global of its lowering. -/
 theorem global_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) :
@@ -94,6 +95,7 @@ theorem global_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (h
   obtain ⟨hname, -, hal, hini⟩ := global_ok hgy
   exact ⟨middle U, y, gs_get hU, hy, by rw [hname, cfg_symOfRef_refOf], hal, hini⟩
 
+omit [Profiles ps] in
 /-- A global of the lowered units is the lowering of an object of the unit. -/
 theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (lcs.map middle)[u]? = some G)
     {y : Lc.Global} (hy : y ∈ G.globals) :
@@ -108,6 +110,7 @@ theorem mem_funcsOf_of {u : Nat} {G : Cfg.Unit} (hG : (lcs.map middle)[u]? = som
   unfold Bridge.funcsOf
   exact List.mem_flatMap.2 ⟨(G, u), List.mk_mem_zipIdx_iff_getElem?.2 hG, List.mem_map_of_mem hF⟩
 
+omit [Profiles ps] in
 /-- A defined function of a unit is a function of its lowering. -/
 theorem func_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
@@ -117,6 +120,7 @@ theorem func_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP 
   exact ⟨middle U, middleFunc fn, gs_get hU, mem_middle_of hfn,
     by simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]⟩
 
+omit [Profiles ps] in
 /-- A function of the lowered units is the lowering of a definition of the unit. -/
 theorem funcsOf_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {F : Cfg.Func}
     (h : (u, F) ∈ Bridge.funcsOf (lcs.map middle)) :
@@ -131,6 +135,7 @@ theorem funcsOf_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {F : Cfg.Func}
   obtain ⟨f, hf, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs (lower_ok hlow).2.2) fn hfn
   exact ⟨P, f, b, hP, hf, hb, by simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]⟩
 
+omit [Profiles ps] in
 /-- A used declaration of a `Typed` unit is a declaration of its lowering. -/
 theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)

@@ -28,10 +28,10 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- The step lemma of a call instruction ready in C (`StmtFacts.call`). -/
-def CallH (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def CallH (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MS EM ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
     Inv ps (.expr e c k a stk m) → CallReady EM ps us E log dst f sig args K a' m' e c k a stk m →

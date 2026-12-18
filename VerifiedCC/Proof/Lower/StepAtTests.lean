@@ -112,7 +112,7 @@ def sevenSrc : String :=
 
 /-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
 `lowerAt true`). -/
-example {ps : List Program} {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
   h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,

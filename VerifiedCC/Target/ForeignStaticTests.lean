@@ -57,7 +57,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun log _ _ ev =>
+        allowed := fun _ log _ _ ev =>
           ev = .extRet getRet (if (log.filter (· == .extCall "get" [])).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
@@ -159,7 +159,7 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- **The announced return steps on**, with the pointer to `x` as the

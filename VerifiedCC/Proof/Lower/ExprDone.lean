@@ -76,7 +76,7 @@ theorem cfg_nilD {S : St} {K : Lc.Cont} (h : (cfg S K).1 = []) (hn : NoStutter S
   | seq a b => exact absurd (.inl ⟨a, b, rfl⟩) hn
   | _ => simp [cfg, flatS] at h
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- A silent prefix keeps what a target step reaches. -/
 theorem reach_preD {i : Nat} {s s₁ : C.State × List C.Event} {l t'}

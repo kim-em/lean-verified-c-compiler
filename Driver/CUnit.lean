@@ -133,11 +133,11 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  -- The one profile there is (`C.Profile.base`): every accepted flag
-  -- selects it (`Codegen.profile`), so the standalone check needs no
-  -- record of the flags; the unit record carries the profile once it
-  -- has a second value.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base
+  -- The profile of the options (`Codegen.profile`): the edition of
+  -- their `-std=`, and choices that have one value each, which every
+  -- accepted flag selects, so the standalone check needs no record of
+  -- the flags but the dialect.
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.codegen.profile
       o.pieLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -158,7 +158,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return emitText path (uniqueTag [] (← canonical path)) VerifiedCC.C.Profile.base o.pieLevel p
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.codegen.profile o.pieLevel p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -324,16 +324,20 @@ def resolveHostCC (cc : String) : IO String := do
   -- `/proc/self/cwd/tools`, is outside the threat model; #442's seventh
   -- review).
   return abs r.stdout
+/-- The driver options of the record `r`: its preprocessor arguments, its
+dialect (and so the edition of its profile, `Options.withStd`), `-w`
+and its PIE level. -/
+def replayDriverOptions (r : UnitRecord.Record) : Options :=
+  ({ cppArgs := r.cppArgs.toArray,
+     cppFlags := if r.noWarnings then #["-w"] else #[],
+     codegen := { pie := some r.pie } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
 frontend's allowlist), or why they are not ones it takes. Nothing of a
 record reaches a subprocess but through these (PR 61's second review). -/
 def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options :=
-  frontendOptions { cppArgs := r.cppArgs.toArray,
-                    std := if r.std.isEmpty then none else some r.std,
-                    cppFlags := if r.noWarnings then #["-w"] else #[],
-                    codegen := { pie := some r.pie } }
+  frontendOptions (replayDriverOptions r)
 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
@@ -468,8 +472,8 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
-      -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie p).map fun ob =>
+      -- The profile of its dialect (as `compileCSrc`).
+      return (compileProgram r.path r.tag (replayDriverOptions r).codegen.profile r.pie p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose

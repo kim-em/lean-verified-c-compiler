@@ -34,6 +34,9 @@ namespace VerifiedCC.Proof.Lower.TInvTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests
 
+/-- The tests' units are at today's profile (`C.Profile.base`). -/
+scoped instance (ps : List Program) : Profiles ps := ⟨fun _ => C.Profile.base⟩
+
 /-- A floating condition is a controlling expression only with the flag. -/
 example : condTy true oneD = true ∧ condTy false oneD = false := by decide
 

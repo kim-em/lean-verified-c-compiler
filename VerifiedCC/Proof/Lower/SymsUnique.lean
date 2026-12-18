@@ -160,7 +160,7 @@ theorem flatMap_funcsOf_map (gs : List Cfg.Unit) :
 
 /-- **`Bridge.FuncSymsUnique` of the middle end's outputs for the lowerings of well-formed
 linked units.** -/
-theorem funcSymsUnique {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
+theorem funcSymsUnique {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     (hwf : (srcL ps).WF) : Bridge.FuncSymsUnique (us.map middle) := by
   unfold Bridge.FuncSymsUnique
   have := flatMap_funcsOf_map (us.map middle)

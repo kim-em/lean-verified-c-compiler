@@ -79,7 +79,8 @@ def profileJson (p : C.Profile) : Json :=
          ("restrict", .str (match p.restrict with | .ignored => "ignored")),
          ("fpContract", .str (match p.fpContract with | .off => "off")),
          ("loops", .str (match p.loops with | .preserved => "preserved")),
-         ("overflow", .str (match p.overflow with | .undefined => "undefined"))]
+         ("overflow", .str (match p.overflow with | .undefined => "undefined")),
+         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17"))]
 
 /-- Is `j` the object `e`, its members in any order (each once)? -/
 def sameMembers (j e : Json) : Bool :=
@@ -89,9 +90,11 @@ def sameMembers (j e : Json) : Bool :=
   | _, _ => false
 
 /-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today only `C.Profile.base`, the one profile there is. -/
+in any order): today `C.Profile.ofStd` of an edition, the choice fields
+having one value each. -/
 def profileOf? (j : Json) : Option C.Profile :=
-  if sameMembers j (profileJson C.Profile.base) then some C.Profile.base else none
+  [C.Std.c99, .c17].findSome? fun e =>
+    if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
 
 def optLevelName : OptLevel → String
   | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
@@ -369,6 +372,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The profile's edition is the one the dialect selects (`editionOf`).
+  ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
+    "the record's profile names another edition of C than its dialect selects"
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
   -- not otherwise checked: they change no compiled code).

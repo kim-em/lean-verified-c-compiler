@@ -339,7 +339,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | retOutUB => exact good_nil _
   | retUB => exact good_nil _
   | trap => exact good_nil _
-  | extRet _ hops hor =>
+  | extRet hops hor =>
     refine Good.sub ?_ (h.mono ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)))
     intro x hx
     simp only [liveOf, setDst_live] at hx
@@ -356,7 +356,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | exit => exact good_nil _
   | abort => exact good_nil _
   | envIdle => exact h
-  | envStep _ hops =>
+  | envStep hops =>
     refine Good.sub ?_ (h.mono (OwnK.envOps hops))
     intro x hx
     simpa [liveOf, stkLive_cons, frameAct] using hx

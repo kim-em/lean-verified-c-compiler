@@ -21,12 +21,12 @@ gives every one a size).
 namespace VerifiedCC.Main
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL)
+open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles)
 open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf_mem_left cfg_symOfRef_refOf
   mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_iff kept_of_def)
 
 section
-variable {ps : List Ast.Program} {lcs : List Lc.Unit}
+variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit}
 
 /-- A function type with a signature of the slice has a lowered signature. -/
 theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) :
@@ -64,6 +64,7 @@ theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (lcs.map middle) = 
 theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (lcs.map middle)[u]? = some (middle U) := by
   simp [hU]
 
+omit [Profiles ps] in
 /-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
 theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
@@ -76,6 +77,7 @@ theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program}
   have := Bridge.global_mem_symsOf (gs := lcs.map middle) (gs_get hU) (y := y) hy
   rwa [hname, cfg_symOfRef_refOf] at this
 
+omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
 theorem func_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
@@ -88,6 +90,7 @@ theorem func_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   refine .inr ⟨middleFunc fn, by rw [middle_eq]; exact List.mem_map_of_mem hfn, ?_⟩
   simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]
 
+omit [Profiles ps] in
 /-- A used declaration of a `Typed` unit is a lowered declaration of its symbol. -/
 theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)

@@ -163,7 +163,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | retOutUB => trivial
   | retUB => trivial
   | trap => trivial
-  | extRet _ hops hor =>
+  | extRet hops hor =>
     have hn := ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)).next
     refine ⟨actOK_slots ((h _ (List.mem_cons_self ..)).mono hn) (setDst_slots ..), ?_⟩
     exact stk_mono (fun fr hf => h fr (List.mem_cons_of_mem _ hf)) hn
@@ -174,7 +174,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | exit => trivial
   | abort => trivial
   | envIdle => exact h
-  | envStep _ hops =>
+  | envStep hops =>
     have hn := (OwnK.envOps hops).next
     intro fr hf
     rcases List.mem_cons.1 hf with rfl | hf

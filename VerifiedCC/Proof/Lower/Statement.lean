@@ -38,7 +38,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=
-  ∀ (ps : List Program) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
+  ∀ (ps : List Program) [Profiles ps] (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
     ps.mapM lower = .ok lcs → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     (srcL ps).WF → C.InitMem (srcL ps) m₀ → C.StartupOK (srcL ps) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, [])
@@ -47,6 +47,11 @@ theorem mapM_map' {α β γ ε : Type} (f : α → β) (g : β → Except ε γ)
     ∀ l : List α, (l.map f).mapM g = l.mapM (fun a => g (f a))
   | [] => rfl
   | a :: l => by simp only [List.map_cons, List.mapM_cons, mapM_map' f g l]
+
+/-- The profiles of the programs of `units`, their options' (`srcOf`'s,
+`Opts.profile`): what the composition instantiates `Lower.correct` at. -/
+instance profilesOfUnits (units : List (Opts × Program)) : Profiles (units.map (·.2)) :=
+  ⟨fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base⟩
 
 /-- The statement in the shape of lane G's `Chain.lower_correct`
 (`srcOf .x86_64_linux units` is `srcL (units.map (·.2))`, and `lcInit m₀` is

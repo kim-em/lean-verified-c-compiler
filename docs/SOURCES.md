@@ -14,7 +14,7 @@ semantics.
 
 | Work | Edition | Sections used | Purpose |
 |---|---|---|---|
-| The C99 draft with Technical Corrigenda 1 to 3 (not ISO/IEC 9899:1999 itself) | WG14 N1256 (committee draft, September 2007) | 5.1.2.3, 6.2.6.1, 6.3.2.1, 6.3.2.3, 6.5.5, 6.7.8, 6.8.5, 7.20.3 and 7.20.3.4 in `docs/design/CHOICE-ORACLE.md`; the clauses the C99 citation table maps, a deliverable of the edition PR | the per-unit C99 edition (decision 70(b)): `docs/design/CHOICE-ORACLE.md` and the C99 citation table |
+| The C99 draft with Technical Corrigenda 1 to 3 (not ISO/IEC 9899:1999 itself) | WG14 N1256 (committee draft, September 2007) | 5.1.2.3, 6.2.6.1, 6.3.2.1, 6.3.2.3, 6.5.5, 6.7.8, 6.8.5, 7.20.3 and 7.20.3.4 in `docs/design/CHOICE-ORACLE.md`; in the C99 citation table (`docs/C-SEMANTICS.md`, *The edition and the C99 citations*), 3.17.2, 3.17.3, 5.1.2.3, 5.2.4.2.2, 6.2.4, 6.2.6.1, 6.4.5, 6.5, 6.5.2.2, 6.5.2.4, 6.5.2.5, 6.5.3.1, 6.5.3.3, 6.5.9, 6.5.16, 6.5.16.2, 6.6, 6.7.2.1, 6.7.3.1, 6.7.4, 6.7.5, 6.7.5.2, 6.7.8, 6.8, 6.8.5, 6.9.1, 7.12.7.2, 7.15.1.3 and Annex C | the per-unit C99 edition (decision 70(b)): `docs/design/CHOICE-ORACLE.md` and the C99 citation table |
 | ISO/IEC 9899:2011 (C11) | WG14 N1570 (committee draft, April 2011) | all, as needed | the C semantics; cited clause by clause in `docs/C-SEMANTICS.md` |
 | ISO/IEC 9899:2018 (C17) | final draft (WG14 N2176) | all, as needed | C17 differences from C11 |
 | ISO/IEC 9899:2024 (C23) | final draft; WG14 document number recorded when first used | the frontend's C23 subset | C23 features accepted by the frontend |
