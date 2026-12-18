@@ -254,10 +254,16 @@ also works. Otherwise the reference is refused by the next entry.
 GCC emits** (#245, `Driver.prunedEmittedRef`, round 11 of PR #469).
 This applies when the pruning removes a system-header definition that
 GCC at `-O0` emits, and that definition refers to a name with external
-linkage, whatever the name's visibility. GCC emits a static function
-that is not `inline`, a static object, and every removed definition
-those reach through internal references: a `static inline` helper one
-of them calls, or a function whose address one holds (round 12).
+linkage, whatever the name's visibility. The driver's root set
+approximates what GCC emits, conservatively:
+- a static function that is not `inline`, or that has a declaration
+  after its definition, which could be the first `inline` one (GCC emits
+  a body defined before its first `inline` declaration; round 14);
+- a file-scope static object;
+- every removed definition those reach through internal references: a
+  `static inline` helper one of them calls, a function whose address
+  one holds (round 12), or a block-scope static of a function they reach
+  (round 14). A block-scope static is not a root of its own.
 GCC at `-O0` emits the definition, and its call of the name goes
 through `R_X86_64_PLT32`. In a position-independent executable that
 relocation makes GNU ld localise a hidden definition of the name, in
@@ -285,7 +291,7 @@ is not inline and that nothing emitted refers to can instead be declared
 before its round 11). The names are:
 - the functions of the C17 library (`libraryNames`: Annex B, the
   clauses 7.2 to 7.30, and Annex K's interfaces), with C99's `gets`
-  (removed in C11; glibc still declares it);
+  (removed in C11; glibc declares it in older language or feature modes, as -std=gnu99);
 - the math functions of `<math.h>` and `<complex.h>`, and those C17
   7.31.1 reserves (`mathNames`, with their `f` and `l` variants);
 - the POSIX and glibc functions GCC may call on its own (`bcopy`,

@@ -3078,6 +3078,17 @@ theorem visibility_pruned_ref : True := by
     "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int dead(void) { return bridge(); }" "0") "emitted"
   run_tac do expectEq (← hiddenHeaderIntake
     "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int (*dead)(void) = bridge;" "0") "emitted"
+  -- Round 14: a body defined before its first inline declaration is a
+  -- root; the inline declaration first, and a block-scope static of an
+  -- unused static inline function, are not.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { return hf(); }\nstatic inline int dead(void);" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void);\nstatic inline int dead(void) { return hf(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "emitted"
   -- An internal function with a library name and an ignored hidden
   -- attribute is not refused by name.
   run_tac do expectEq (← hiddenHeaderIntake

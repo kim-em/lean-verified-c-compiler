@@ -183,13 +183,17 @@ done
 # (pruned-o.c, with hdef-h.c), and, round 13, assembly calling h in an
 # emitted body: direct (pruned-a.c), in a static inline helper an
 # emitted function calls (pruned-ab.c) or an emitted object holds
-# (pruned-ao.c), each with hdef-h.c. The control (pruned-i.c): a static inline
+# (pruned-ao.c), each with hdef-h.c; and, round 14, a body defined
+# before its first inline declaration (pruned-l.c, with assembly
+# pruned-la.c). The controls, h GLOBAL HIDDEN in both PIEs: the inline
+# declaration first (pruned-e.c), a block-scope static of an unused
+# static inline function (pruned-s.c), and (pruned-i.c) a static inline
 # helper nothing emitted reaches, h GLOBAL HIDDEN in both PIEs.
 while IFS='|' read -r f flags extra sym; do
   if C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -pie $flags "$src/$f.c" ${extra:+"$src/$extra.c"} -o "$out/gcc-$f" \
      && LC_ALL=C readelf -sW "$out/gcc-$f" > "$out/gcc-$f.s"; then
     awk -v s="$sym" '$8 == s { print $5, $6 }' "$out/gcc-$f.s" > "$out/gcc-$f.x"
-    if [ "$f" = pruned-i ]; then want="GLOBAL HIDDEN"; else want="LOCAL DEFAULT"; fi
+    case $f in pruned-i|pruned-e|pruned-s) want="GLOBAL HIDDEN";; *) want="LOCAL DEFAULT";; esac
     has -x "$want" < "$out/gcc-$f.x" && pass "$f.c: gcc's PIE has $sym $want" \
       || fail "$f.c: gcc's $sym: $(tr '\n' ' ' < "$out/gcc-$f.x")"
   else fail "$f.c: gcc link"; fi
@@ -199,14 +203,14 @@ while IFS='|' read -r f flags extra sym; do
       && pass "$f.c: gcc calls puts_unlocked through R_X86_64_PLT32" || fail "$f.c: gcc's relocations"
   fi
   if C_INCLUDE_PATH="$src/sys" "$cc" -fvcc-require-image-check -pie $flags "$src/$f.c" ${extra:+"$src/$extra.c"} -o "$out/lean-$f" 2>"$out/$f.err"; then
-    if [ "$f" = pruned-i ]; then
+    if [ "$f" = pruned-i ] || [ "$f" = pruned-e ] || [ "$f" = pruned-s ]; then
       LC_ALL=C readelf -sW "$out/lean-$f" | awk '$8 == "h" { print $5, $6 }' | has -x "GLOBAL HIDDEN" \
         && pass "$f.c: accepted, h GLOBAL HIDDEN as gcc's" || fail "$f.c: lean-cc's h"
     else fail "$f.c: an external reference the pruning removes must be refused"; fi
-  elif [ "$f" = pruned-i ]; then fail "$f.c: $(head -2 "$out/$f.err")"
+  elif [ "$f" = pruned-i ] || [ "$f" = pruned-e ] || [ "$f" = pruned-s ]; then fail "$f.c: $(head -2 "$out/$f.err")"
   else
     case $f in pruned-u) msg='the visibility("hidden") of puts_unlocked is outside the verified subset';;
-      pruned-a*) msg="that GCC at -O0 emits (dead, a static function that is not inline or one an emitted definition reaches) has assembly";;
+      pruned-a*|pruned-la) msg="that GCC at -O0 emits (dead, a static function that is not inline or one an emitted definition reaches) has assembly";;
       *) msg="an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to h";; esac
     has "$msg" < "$out/$f.err" && pass "$f.c: refused" || fail "$f.c: $(head -2 "$out/$f.err")"
   fi
@@ -220,6 +224,10 @@ pruned-o||hdef-h|h
 pruned-a||hdef-h|h
 pruned-ab||hdef-h|h
 pruned-ao||hdef-h|h
+pruned-l||hdef-h|h
+pruned-la||hdef-h|h
+pruned-e||hdef-h|h
+pruned-s||hdef-h|h
 pruned-i|-fvisibility=hidden||h
 EOF2
 # -fkeep-inline-functions makes gcc emit the unused static inline helper
@@ -256,10 +264,11 @@ done
 printf '%s\n' 'static __attribute__((visibility("hidden"))) int fopen(void) { return 3; }' 'int main(void) { return fopen(); }' > "$out/sfopen.c"
 if "$cc" -c "$out/sfopen.c" -o "$out/sfopen.o" 2>"$out/sfopen.err" && LC_ALL=C readelf -sW "$out/sfopen.o" > "$out/sfopen.s" \
    && gcc -w -c "$out/sfopen.c" -o "$out/gcc-sfopen.o" && LC_ALL=C readelf -sW "$out/gcc-sfopen.o" > "$out/gcc-sfopen.s"; then
-  awk '$8 ~ /\.fopen$/ { print $5, $6, ($7 == "UND" ? "UND" : "DEF") }' "$out/sfopen.s" > "$out/sfopen.x"
+  # Every fopen entry, tagged (.fopen) or not, in one extraction.
+  awk '$8 ~ /(^|\.)fopen$/ { print $8, $5, $6, ($7 == "UND" ? "UND" : "DEF") }' "$out/sfopen.s" > "$out/sfopen.x"
   awk '$8 == "fopen" { print $5, $6, ($7 == "UND" ? "UND" : "DEF") }' "$out/gcc-sfopen.s" > "$out/gcc-sfopen.x"
-  [ "$(cat "$out/sfopen.x")" = "LOCAL DEFAULT DEF" ] && [ "$(cat "$out/gcc-sfopen.x")" = "LOCAL DEFAULT DEF" ] \
-    && ! awk '$8 == "fopen" { f = 1 } END { exit !f }' "$out/sfopen.s" \
+  [ "$(wc -l < "$out/sfopen.x")" -eq 1 ] && awk '$1 ~ /\.fopen$/ && $2 == "LOCAL" && $3 == "DEFAULT" && $4 == "DEF" { f = 1 } END { exit !f }' "$out/sfopen.x" \
+    && [ "$(cat "$out/gcc-sfopen.x")" = "LOCAL DEFAULT DEF" ] \
     && pass "sfopen.c: an internal fopen with an ignored hidden attribute compiles, one tagged fopen LOCAL DEFAULT as gcc's" \
     || fail "sfopen.c: lean-cc $(tr '\n' ' ' < "$out/sfopen.x"), gcc $(tr '\n' ' ' < "$out/gcc-sfopen.x")"
 else fail "sfopen.c: $(head -2 "$out/sfopen.err")"; fi

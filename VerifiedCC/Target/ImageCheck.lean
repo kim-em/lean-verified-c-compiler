@@ -842,7 +842,7 @@ def libraryNames : List String :=
    "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread",
    "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror",
    "perror",
-   -- C99's `gets` (removed in C11; glibc still declares it)
+   -- C99's `gets` (removed in C11; glibc declares it in older language or feature modes, as -std=gnu99)
    "gets",
    -- <stdlib.h>
    "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll",

@@ -245,9 +245,14 @@ internal one's), the compile a unit's symbol hidden under one
 (`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
 system-header definition holds, which the intake prunes and GCC at
 `-O0` may emit (`Driver.prunedHiddenRef`), or any external reference
-that such a definition GCC emits (a static function that is not inline,
-a static object) holds (`Driver.prunedEmittedRef`: GCC's call through
-`R_X86_64_PLT32` localises a hidden definition in a PIE). In a
+that a definition GCC may emit holds (`Driver.prunedEmittedRef`: GCC's
+call through `R_X86_64_PLT32` localises a hidden definition in a PIE).
+The definitions counted as emitted are a conservative root set (a
+static function that is not inline or whose inline declaration may
+follow its definition, a file-scope static object) and every removed
+definition the roots reach through internal references. An emitted one
+with assembly is refused whatever it names, because the references of
+an `asm` template are not C references. In a
 position-independent image, every hidden function a PIC unit defines
 with a local alias is refused, called or not (`hiddenAliased`): where
 the unit calls it, GCC calls it through `R_X86_64_PLT32`, which makes
