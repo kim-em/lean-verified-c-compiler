@@ -10680,12 +10680,15 @@ justified*):
    arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that,
    after `Mem.norm` at the comparison, are both still unresolved
    ambiguities and share a candidate that is a live object block are
-   compared as TS 6010 does (a candidate that has died by then is
-   normalised away, 6.2.4p2: when normalisation leaves the two operands
-   no common live object block, the comparison has no step; when it
-   leaves one, as when one of two identical candidates dies and both
-   operands normalise to the survivor, the block rules compare them,
-   `free_upper`; the subtraction guards of *Pointer operations*, a positive element size,
+   compared as TS 6010 does (`Mem.norm`, 6.2.4p2: a committed class keeps
+   its choice, also once that block has died, `free_keeps_class`; an
+   uncommitted class with exactly one live candidate normalises to it;
+   one with both dead, to one past the dead lower. When normalisation
+   leaves the two operands no common live object block, the comparison
+   has no step; when it leaves one, as when one of two identical
+   candidates of an uncommitted class dies and both operands normalise
+   to the survivor, the block rules compare them, `free_upper`; the
+   subtraction guards of *Pointer operations*, a positive element size,
    divisibility and representability, still apply) (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs): with the same two
    candidates, at equal offsets, linked so that later uses pick alike
    (`Mem.SameObj.ambLink`, `Mem.link`; both candidates live), and with
