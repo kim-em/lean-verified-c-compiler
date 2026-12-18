@@ -291,15 +291,25 @@ def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
   | some (w, v) => zext w .rax ++ c.stV v .rax
   | none => []
 
+/-- `xor eax, eax`: `%al := 0` before a call. For a call that may reach
+a variadic function, `%al` is an upper bound on the number of vector
+registers the arguments use, at most 8 (psABI §3.5.7). The call does not
+say whether its callee is variadic, so every call sets it (decision 50,
+docs/design/ABI-MATCH.md, Q2): no argument is in a vector register yet
+(emission refuses floating signatures), so `0`. `rax` is caller-saved,
+no argument register, and holds no virtual register (`allocatable`). -/
+def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .rax)))
+
 /-- A System V call through the address in `f`: the arguments as for
 `callSeq`, then `f` into `r10` (caller-saved, not an argument register),
-`call r10`. -/
+`%al := 0` (`alZero`), `call r10`. -/
 def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ c.ldV .r10 f ++ [i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+  argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
 
-/-- A System V call of `target`: the arguments (`argMoves`), `call`, the
-result zero-extended from its width into its home. -/
+/-- A System V call of `target`: the arguments (`argMoves`), `%al := 0`
+(`alZero`), `call`, the result zero-extended from its width into its
+home. -/
 def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ [i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
+  argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
 
 end VerifiedCC.Backend.X64

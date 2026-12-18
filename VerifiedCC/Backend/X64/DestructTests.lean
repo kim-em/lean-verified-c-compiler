@@ -296,4 +296,19 @@ theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VRe
     c.instr (.call f args (some (.b32, some v))) ≠ c.instr (.call f args none) := by
   simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
 
+/-- Every call sets `%al` to `0` (`alZero`, `xor eax, eax`) just before
+the `call` (psABI §3.5.7; decision 50), direct or indirect, after the
+argument moves and, for an indirect call, after the target's load into
+`r10`, so the zeroing cannot clobber an argument or the target. -/
+theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
+    c.instr (.call f args r) = argMoves c.toFCtx args ++
+      [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+  rfl
+
+theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
+    c.instr (.callInd g args r) = argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
+      [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+  rfl
+
+
 end VerifiedCC.Backend.X64.DestructTests
