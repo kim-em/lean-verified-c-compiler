@@ -415,7 +415,7 @@ theorem cc_boundary : X64.Boundary ccI where
     subst this
     exact ⟨_, by rw [cc_addr, cc_addrs.1], cc_fetch⟩
 
-/-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
+/-- The compiled link's image is loaded (`X64.Loaded`; `cc_link_loaded`). -/
 theorem cc_image_loaded : X64.Loaded ccI ccState := by
   have hc := cc_code
   have hs : ccI.guardLo = 0x10000 ∧ ccI.stackLo = 0x11000 ∧ ccI.top = 0x11020 := ⟨rfl, rfl, rfl⟩
@@ -445,6 +445,7 @@ theorem cc_image_loaded : X64.Loaded ccI ccState := by
 theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L.toImage st := by
   simp only [Linked.toImageAs, Linked.toImage, true_and]
 
+/-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
 theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
   refine ⟨by decide +kernel, (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩

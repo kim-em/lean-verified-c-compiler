@@ -176,6 +176,11 @@ theorem pair_fit : ForeignFor [] pair "__vcc_env_ret" where
       rcases this with rfl | rfl | rfl | rfl <;> simp [Link.blank]
   writable := by simp [none_writable]
 
+/-- **The pair fits a shared object with no return label** (PIC PR 5):
+`ForeignFor … .lib` asks for none (`envRetLabel` is an executable's),
+here with a return label that labels nothing. -/
+theorem pair_fit_lib : ForeignFor [] pair "nowhere" .lib := { pair_fit with envRetLabel := nofun }
+
 theorem pair_placed : Placed [] [] pair :=
   ⟨rfl, by simp, by decide, by decide⟩
 

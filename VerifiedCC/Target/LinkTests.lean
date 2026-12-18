@@ -400,8 +400,9 @@ label: the link `env_not_foreign` rejects is accepted. -/
 theorem lib_env_not_checked : errors (link [unitA, libc] "main" .lib) = [] := by
   decide +kernel
 
-/-- A shared object's link keeps every other check. -/
-theorem lib_undefined_ref : errors (link [unitA, libcNoHelper] envRetL .lib) = [.undefinedRef 0 "helper"] := by
+/-- A shared object's link keeps every other check, with a return label
+the executable check would refuse too. -/
+theorem lib_undefined_ref : errors (link [unitA, libcNoHelper] "main" .lib) = [.undefinedRef 0 "helper"] := by
   decide +kernel
 
 /-! ### Read-only data in the image -/
@@ -816,7 +817,51 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
 
 /-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 
-/-- The fixture with an empty data piece of ours at address 0. -/
+/-- The fixture linked as a shared object, with `"main"`, a function of
+ours, passed as the return label (PIC PR 5, round 1): the link takes a
+fresh label instead (`link_lib_envRet`). -/
+def libL : Linked := match link [unitA, libc] "main" .lib with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+theorem libL_envRet : libL.envRet ≠ "main" ∧ fixtureL.addr libL.envRet = none := by decide +kernel
+
+theorem libL_eq : libL = { fixtureL with envRet := libL.envRet } := by
+  have h : ∀ L : Linked, L = { L with } := fun _ => rfl
+  rw [h libL]
+  congr 1 <;> decide +kernel
+
+/-- **A shared object's load asks nothing of the return label it was
+given**: the fixture's link with `"main"` as the return label, which
+`X64.Boundary.stub` would refuse at `main`'s first instruction were the
+label kept, is loaded as a library (`LinkLoaded … .lib`) by the
+fixture's state. -/
+theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
+  have hn : ∀ I : Image, I.exe = fixtureL.exe → I.envRet = libL.envRet → I.addr I.envRet = none := by
+    intro I he hr
+    show I.exe.labels.label? _ = none
+    rw [he, hr, fixtureL.addr_eq]; exact libL_envRet.2
+  have hb : Boundary ({ fixtureL with envRet := libL.envRet }.toImageAs .lib ldSt) :=
+    { stub := by
+        rintro pc (h | ⟨g, n, hg, ha⟩)
+        · rw [hn _ rfl rfl] at h; cases h
+        · exact ld_boundary.stub pc (.inr ⟨g, n, hg, ha⟩)
+      inCode := by
+        rintro pc (h | ⟨g, n, hg, ha⟩)
+        · rw [hn _ rfl rfl] at h; cases h
+        · exact ld_boundary.inCode pc (.inr ⟨g, n, hg, ha⟩)
+      arity := ld_boundary.arity
+      extInj := ld_boundary.extInj
+      extRet := fun g n pc _ _ h => by rw [hn _ rfl rfl] at h; cases h
+      entry := fun _ _ hf => nomatch hf.1
+      extAddr := ld_boundary.extAddr
+      envAddr := fun _ hf => nomatch hf.1
+      entryFetch := fun _ hf => nomatch hf.1 }
+  rw [libL_eq]
+  have h := fixture_loaded
+  exact ⟨h.wf, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
+
+
 def atZeroL : Linked := { fixtureL with pieces := ⟨false, .data, 0, []⟩ :: fixtureL.pieces }
 
 /-- **A piece at address 0 is not loaded** (`LinkLoaded.pieces`; the

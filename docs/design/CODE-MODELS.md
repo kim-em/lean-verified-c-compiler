@@ -875,7 +875,7 @@ names another, and that PR may refine, merge or replace them.
   The static link premise drops the return label: `LinkedFrom` goes
   through `Link.link`, and Theorem 1's `ForeignFor.envRetLabel`
   (`VerifiedCCSpec/Correctness.lean`) asks for it in a linked foreign
-  `.text` piece, which a library link does not have. For the library
+  `.text` piece, which a library has no distinguished one of. For the library
   profile neither `Link.link` nor `ForeignFor` asks for a return label,
   and the rest of their premises apply unchanged. Theorem 1's
   totality, which is decided at static link time with no loaded image
@@ -1538,9 +1538,11 @@ exception or keeps the old interception rule alive.
   PR 5 (#646) implements the start-only part. The statements quantify
   over a link profile (`Link.Profile`: `exe` or `lib`). For `lib`,
   `Link.link` asks for no return label, `ForeignFor.envRetLabel` asks
-  for none, and the image exports no function
-  (`Link.Linked.toImageAs`), so the milestone-2 call-in protocol, the
-  only reader of `envRet` and `exported`, does not apply. The bias, the
+  for none, the link takes a fresh return label that resolves nowhere
+  (`Link.freshLabel`, `Link.link_lib_envRet`), so the load's boundary
+  asks nothing of the one given, and the image exports no function
+  (`Link.Linked.toImageAs`), so the milestone-2 call-in protocol does
+  not apply. The bias, the
   stack, the entries, `ImageStart` and the footprint are as for an
   executable. The proofs prove both profiles, and for `exe` the
   statements are unchanged. The start's trusted premises are in

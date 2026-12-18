@@ -290,20 +290,24 @@ inductive LinkError where
 section 10, D4): what is loaded and how the environment enters it.
 * `exe`: an executable (a PIE or not), started by the kernel or by
   `ld.so` on its own stack. The environment's return label `envRet`
-  is a label of a foreign `.text` piece (the startup code's), the return
-  address the milestone-2 machine pushes when it calls in
-  (`X64.Image.envRet`).
+  is a label of a foreign `.text` piece (the startup code's): the
+  milestone-2 machine's call in requires the environment to leave its
+  address in the return slot (`X64.Image.envRet`).
 * `lib`: a shared object, which `ld.so` maps at a bias of its choosing
   (as a `DT_NEEDED` dependency or through `dlopen`) and which the
   environment calls on its own stack. It has no single return address:
   `Open.lts` takes each call in's own (`Open.ForeignRet`), so no return
   label is asked of the link (`link`), and the milestone-2 machine's
   call-in protocol, the only reader of `envRet` and of `exported`, does
-  not apply (`Linked.toImageAs`). The `envRet` a `lib` link takes is a
-  placeholder that nothing in its guarantee reads.
+  not apply (`Linked.toImageAs`). A `lib` link ignores the `envRet` it
+  is given and takes `freshLabel` of its program instead, a label that
+  resolves nowhere (`link_lib_envRet`), so the loader assumption's
+  boundary (`X64.Boundary`: `stub`, `inCode` and `extRet` read the
+  address of `envRet`) asks nothing of it either.
 
-The other premises of a load are the same for both: the bias is the
-placement (`bases`), as for a PIE, and the stack `Stack` the one every
+The other premises of a load are the same for both: the placement
+(`bases`, each section's link address plus the load's one bias, as for a
+PIE), and the stack `Stack` the one every
 call in runs on (for a library, the caller's; docs/TRUST.md, *Shared
 objects*). -/
 inductive Profile where
@@ -795,13 +799,45 @@ theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
   unfold Linked.relroKept
   split <;> simp_all
 
+/-- **A label of no directive of `ds`** (PIC PR 5): underscores, one
+more than the lengths of all of `ds`'s labels together, so longer than
+each (`labelFrom_freshLabel`). A shared object's link takes it as its
+return label (`link`), which therefore resolves nowhere. -/
+def freshLabel (ds : List SDir) : Label :=
+  String.ofList (List.replicate ((ds.map fun d => match d.directive with
+    | .label l => l.length
+    | _ => 0).sum + 1) '_')
+
+theorem labelFrom_freshLabel (ds : List SDir) (a : Int64) : Linked.labelFrom (freshLabel ds) a ds = none := by
+  suffices h : ∀ (n : Nat) (es : List SDir) (a : Int64),
+      (es.map fun d => match d.directive with | .label l => l.length | _ => 0).sum < n →
+      Linked.labelFrom (String.ofList (List.replicate n '_')) a es = none from
+    h _ ds a (by omega)
+  intro n es
+  induction es with
+  | nil => intro _ _; rfl
+  | cons d es ih =>
+    intro a hn
+    simp only [List.map_cons, List.sum_cons] at hn
+    simp only [Linked.labelFrom]
+    have hd : d.directive.isLabel (String.ofList (List.replicate n '_')) = false := by
+      cases e : d.directive with
+      | label l =>
+        rw [e] at hn
+        simp only [Kraken.Directive.isLabel, beq_eq_false_iff_ne]
+        intro h; subst h; simp at hn; omega
+      | _ => rfl
+    rw [hd]; exact ih _ (by omega)
+
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in
 address order, and take as the boundary the foreign functions with an
 arity (the externals) and our units' functions (the exported ones) that
 won resolution; for an executable (`Profile.exe`, the default) `envRet`
 is a label of a foreign `.text` piece, and a shared object
-(`Profile.lib`) has no such requirement; every
+(`Profile.lib`) has no such requirement: its link ignores `envRet` and
+takes `freshLabel` of its program, which resolves nowhere
+(`link_lib_envRet`); every
 name our units mention whose winner is a foreign function has an arity
 (`LinkError.noArity`: otherwise it is no external, and a call of it gets
 stuck). The names are all those mentioned (`Component.mentions`), not
@@ -845,7 +881,24 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   -- No check above reads `relro`.
-  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs
+  if errs.isEmpty then
+    .ok { L with relro := Linked.relroKept cs L, envRet := if prof == .lib then freshLabel L.exe.program else envRet }
+  else .error errs
+
+/-- **A shared object's return label resolves nowhere** (PIC PR 5): so
+its load asks nothing of it (`X64.Boundary`'s `stub`, `inCode` and
+`extRet` are about the address of `envRet`). -/
+theorem link_lib_envRet {cs : List Component} {envRet : Label} {L : Linked}
+    (h : link cs envRet .lib = .ok L) : L.addr L.envRet = none := by
+  have key : ∀ (b : Prop) [Decidable b] (x : Linked) (e : List LinkError),
+      (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
+    intro b _ x e h
+    by_cases hb : b
+    · simp only [hb, ite_true, Except.ok.injEq] at h; exact h.symm
+    · simp [hb] at h
+  unfold link at h
+  rw [key _ _ _ h]
+  exact labelFrom_freshLabel _ _
 
 /-! ## The loader assumption for a linked program -/
 

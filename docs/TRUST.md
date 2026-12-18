@@ -424,9 +424,10 @@ second conjunct says that units each satisfying `Accepted`, with unit
 tags the asm library accepts (`Opts.TagOk`) and distinct from each
 other, that link as C units (`C.Linked.WF`), compile together
 (`units.mapM compile = .ok objs`) to objects that the model's linker
-links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
-with any foreign components fit for them (`ForeignFor units foreign
-envRet`), at any placement apart from them (`Placed objs bases
+links, for either link profile `prof` (`Link.Profile`, an executable or
+a shared object: `Link.link (placedComps objs bases ++ foreign) envRet
+prof = .ok L`), with any foreign components fit for them (`ForeignFor
+units foreign envRet prof`), at any placement apart from them (`Placed objs bases
 foreign`), and that the link exports exactly the functions of external
 linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
 units`; PR #234's fourth review, the coordinator's ruling (B)): a
@@ -490,9 +491,9 @@ alignment specifiers across units). The premises:
   name the units define), none in the compiler's namespace
   (`Reserved`), and a foreign label that is a name the units define
   only as the label of a (weak) definition, which the units' definitions
-  preempt (`duplicateLabel`); the environment's return label, no name
-  the units define, a surviving label of a foreign `.text` piece
-  (`envRet`); opaque pieces of labels and `Link.blank` bytes only
+  preempt (`duplicateLabel`); for an executable, the environment's
+  return label, no name the units define, a surviving label of a
+  foreign `.text` piece (`envRet`); opaque pieces of labels and `Link.blank` bytes only
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
@@ -2594,9 +2595,11 @@ here.
     places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
     foreign function's address fails), but no guarantee about a shared
     object reads it: a `lib` link asks for no return label (`Link.link`,
-    `ForeignFor.envRetLabel`), and a `lib` image has no exported
-    function, so the milestone-2 call-in protocol, the only reader of
-    `envRet`, does not apply (`Link.Linked.toImageAs`).
+    `ForeignFor.envRetLabel`) and takes a fresh one that resolves
+    nowhere in place of the one it is given (`Link.freshLabel`,
+    `Link.link_lib_envRet`), so the load's boundary asks nothing of it,
+    and a `lib` image has no exported function, so the milestone-2
+    call-in protocol does not apply (`Link.Linked.toImageAs`).
 - **Premises of the library statement** (PR 5; docs/design/CODE-MODELS.md,
   section 10), trusted facts about the real load and its environment,
   not hypotheses of the theorems:
@@ -2608,8 +2611,14 @@ here.
     ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
   - the start: the statement's initial state is the library's after
     `ld.so` has relocated it and applied its `PT_GNU_RELRO` protection,
-    before any initialiser runs, so no call into our units happens before
-    then, and the bytes the check read are the ones there then;
+    before `ld.so` dispatches any initialiser of this load (a newly
+    loaded dependency's included; a constructor already running, one
+    that called `dlopen`, is the environment's), and no call into our
+    units happens before then (an IFUNC resolver run during relocation,
+    say). The memory there then is the checked image's at the load's
+    bias with `ld.so`'s relocations applied (`Elf.dataByteAt` of the
+    bias relocations, `PieTransfer.AtBias.init`), not the file's bytes:
+    a relocated pointer word holds the bias plus its addend;
   - one loaded instance, from that start until a `dlclose` unloads it
     (a later load is a fresh start), and one caller stack: every call
     into our units, those from initialisers and finalisers included,

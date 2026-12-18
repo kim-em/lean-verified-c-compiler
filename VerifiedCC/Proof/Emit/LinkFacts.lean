@@ -375,13 +375,13 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
 
 /-- The read-only ranges of a link with its RELRO ranges set to `r` (as
 `Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
-theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (st : Link.Linked.Stack) :
-    (({ L with relro := r } : Link.Linked).toImage st).readOnly =
+theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (e : Kraken.Label) (st : Link.Linked.Stack) :
+    (({ L with relro := r, envRet := e } : Link.Linked).toImage st).readOnly =
       (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
 
-/-- Setting the RELRO ranges moves no label. -/
-theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (l : Kraken.Label) :
-    ({ L with relro := r } : Link.Linked).addr l = L.addr l := rfl
+/-- Setting the RELRO ranges and the return label moves no label. -/
+theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (e l : Kraken.Label) :
+    ({ L with relro := r, envRet := e } : Link.Linked).addr l = L.addr l := rfl
 
 /-- An object one of our units may modify lies outside the image's
 read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and

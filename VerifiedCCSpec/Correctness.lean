@@ -84,20 +84,23 @@ the guarantee is vacuous for that environment (PLAN.md).
 section 10, D4). The link and the load are of a profile `prof`
 (`Link.Profile`), over which the statements quantify: an executable
 (`exe`), started on its own stack, or a shared object (`lib`), which
-`ld.so` maps at a bias (the placement `bases`, as for a PIE) and which
+`ld.so` maps at a bias (in the placement `bases`, as for a PIE) and which
 the environment (the executable, the other libraries, `ld.so` and the
 initialisers it runs) calls on its stack, `st`. The statements are the
 same for both, and so are their premises, but for the environment's return
 label `envRet`: an executable's link asks for it in a foreign `.text`
-piece (`Link.link`, `ForeignFor.envRetLabel`) and its image pushes it on
+piece (`Link.link`, `ForeignFor.envRetLabel`), the return address of
 the milestone-2 machine's calls in, while a shared object has no single
-return address, and neither its link nor its load asks for one
-(`Link.Linked.toImageAs`); `Open.lts` takes each call in's own return
-address, for either profile. For a shared object the initial state is
-the one after `ld.so` has relocated it and applied its `PT_GNU_RELRO`
-protection, before any initialiser runs; the facts about the real load
-that this relies on (no call in before then, the checked state kept
-until then, one load, one caller stack, imports resolving outside our
+return address, and neither its link nor its load asks for one (its
+link takes a label that resolves nowhere, `Link.link_lib_envRet`, and
+its image exports nothing, `Link.Linked.toImageAs`); `Open.lts` takes
+each call in's own return address, for either profile. For a shared
+object the initial state is the one after `ld.so` has relocated it and
+applied its `PT_GNU_RELRO` protection, before it dispatches any
+initialiser of this load; the facts
+about the real load that this relies on (no call in before then, the
+memory then the checked image's at the bias with its relocations
+applied, one load, one caller stack, imports resolving outside our
 pieces, no tail-jump re-entry) are premises of the trusted base, not
 hypotheses of the theorems (docs/TRUST.md, *Shared objects*). This
 generalises the start only: the caller-owned stack buffers of section
@@ -192,7 +195,7 @@ the linked-image check compares it, `LinkCheck.alignErrors`), are linked, in ord
 before the foreign components `foreign`, into `L`, a link of profile
 `prof` (`Link.Profile`: an executable by default, or a shared object);
 `envRet` is the label the link model requires in foreign code of an
-executable (`Link.link`; a shared object's is a placeholder; the open
+executable (`Link.link`; a shared object's link ignores it; the open
 semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
 statements hold of whatever it computes. -/
@@ -402,7 +405,8 @@ def keptLabels (units : List (Opts × Ast.Program)) (foreign : List Link.Compone
     (Link.erase foreign j p c).labels.filter (· ∉ definedNames units)
 
 /-- **Foreign components fit for the units** (with `envRet` the label the
-link model requires in foreign code, `Link.link`): what each check of
+link model requires in foreign code of an executable, `Link.link`, and
+`prof` the link's profile): what each check of
 the model's linker asks of foreign code, a field per check. Where the
 check reads the link after resolution, so does the field: it reads the
 foreign components' own resolution (`Link.winner`, `Link.erase` and
