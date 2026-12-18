@@ -78,7 +78,8 @@ replaces a short distinctive piece of text in one definition, runs
 * `ENVCHANGED`: the build fails inside the named test, but a module
   between the mutated one and the test adds something different to the
   parser or elaborator than in the baseline (an entry or constant added
-  or removed, an import's flags changed), or its code reaches something
+  or removed, an import's flags changed, a homonym of a parser's name
+  added, removed or changed), or its code reaches something
   different, or code it already reached has changed (its hash;
   `env_recheck`, below);
 * `ENVFAIL`: that check could not be run on the mutant's build;
@@ -193,17 +194,21 @@ checked there. So is any mutation whose test's closure holds compiled
 parser code outside Lean's own modules: it runs while the test is
 parsed and can read the environment by a name it holds as data
 (`ctx.env.contains `M.x`), which reach does not follow; `syntax` and
-`macro` declare a `ParserDescr`, which Lean's own code interprets. None
-of the repository's or its packages' modules holds such code. So is any
+`macro` declare a `ParserDescr`, which Lean's own code interprets. No
+module in a registered named test's closure holds such code (a package's
+other modules may: Kraken.Parser's `asmIdentToken` is one). So is any
 mutation whose test's closure adds or expands a command outside Lean's
 own modules (`command_syntax`): a parser of the `command` category, a
-command elaborator, or a macro whose syntax kind no parser entry of the
-closure registers in another category (a `macro_rules` for Lean's
-built-in `theorem` is one). A declaration such a command emits shares
+command elaborator, or a macro whose syntax kind no parser is
+registered for in another category, Lean's built-in parsers included (a
+`macro_rules` for `#check` is one; one for the term `show ... from` is
+not). The report classifies them (`commands`). A declaration such a command emits shares
 the invocation's range with every other command it emits, a `#guard` or
 an `example`, and a macro can start with `theorem ` itself, which the
-declaration-head check below cannot tell from a theorem. None of the
-repository's or its packages' modules adds or expands a command. The check
+declaration-head check below cannot tell from a theorem. No module in a
+registered named test's closure adds or expands a command (a package's
+other modules may: Kraken.SyntaxAffixed and LeanCFrontendEmbed.Freeze
+do). The compiled-parser check
 is by type, of a module's constants: a parser an initializer builds
 inline and registers itself (`Lean.Parser.registerAlias`, then named
 from a `syntax` declaration) has no such constant and is not seen; no
@@ -218,7 +223,7 @@ A `KILLED` mutant counts only if the same report on the mutant's build
 (`env_recheck`, importing the test's imports in its header's order: the
 test failed, so it has no `.olean`) gives the modules between M and the
 test the baseline's records: imports and their flags, entries,
-constants, roots, reach and hashes. Any difference counts, an addition,
+constants, homonyms, commands, roots, reach and hashes. Any difference counts, an addition,
 a removal or a changed flag alike.
 The hashes catch a root whose value changes with no reference to M (a
 parser chosen by a tactic reading M's definition). Otherwise the mutant
@@ -246,9 +251,10 @@ syntax registered in the test's own module, which is how a tactic block
 could change the test's parse. Other elaboration-time changes to the
 environment or the parser state are a recorded limit, issue #507: code
 of the mutated module run while the test file is elaborated, by a
-tactic block, a command elaborator of a helper (one that evaluates a
-mutated definition and then opens a namespace with scoped syntax, say)
-or a hook like these, can change how a later command parses without
+tactic block (one that evaluates a mutated definition and then opens a
+namespace with scoped syntax, say; a command elaborator would do the
+same, but a test whose closure holds one is refused, above) or a hook
+like these, can change how a later command parses without
 any change the recheck sees. The way out is a check of the mutant's own
 command boundaries (#497). So, too, is a change in which scoped syntax
 or notation is active, through what an `open`, `open scoped`, `hiding`
@@ -262,6 +268,19 @@ exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
 `Σ₁`), the one non-core scoped syntax in any named test's closure; no
 `.lean` file of the repository uses `open scoped`, and no registered
 mutation adds or removes a namespace.
+
+A dynamic quotation `(p| ...)` resolves its parser's name `p` as a
+global name: a declaration nearer the quotation that is no parser stops
+that resolution, and Lean falls back to a parser alias, or to none. The
+report records each module's homonyms of a parser's name (by last
+component): its declarations that are no parser and its `export`
+aliases, each with whether it, or the alias's target, is `protected`.
+They are stable under a change of a body; a mutation that adds, removes,
+renames or unprotects one is `ENVCHANGED`. A reserved name is not
+recorded: a definition `pick` reserves `pick.eq_def` before the theorem
+exists, so a quotation naming a parser `X.pick.eq_def` could be stopped
+by it (a recorded limit; no parser of the repository's or its packages'
+has such a name).
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
 code does reach is refused even if the code would not change, a test

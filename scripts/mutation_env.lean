@@ -18,8 +18,11 @@ their import closure, an object with
   (a `local` handler's registration leaves no exported entry, though a `local syntax`
   still records its kind, and its constant is still in the module);
 * `parsers`: those of them that are compiled parser code (`compiledParserTypes`);
-* `homonyms`: its declarations that are no parser but whose name's last component is a
-  parser's (`parserLasts`; none for Lean's own modules);
+* `homonyms`: its declarations that are no parser, and its `export` aliases, whose
+  name's last component is a parser's, each with whether it (or the alias's target) is
+  `protected` (`homonymsOf`; none for Lean's own modules);
+* `commands`: its entries that add or expand a command (`commandsOf`; none for Lean's
+  own modules);
 * `roots`: those constants and the declarations its entries name (none for Lean's own
   modules);
 * `reach`: for each root, an object
@@ -147,6 +150,57 @@ def parserLasts (env : Environment) : Std.HashSet String :=
       | _ => s
     else s
 
+def lastOf : Name → Option String
+  | .str _ l => some l
+  | _ => none
+
+/-- What in module `i` can stop the resolution of a parser's name (`parserLasts`): its
+declarations that are no parser but share a parser's last component, and its aliases
+(`export`) that do, with whether the declaration or the alias's target is `protected`
+(resolution skips a protected name spelled by its last component alone). Generated and
+underscore-prefixed names are kept: Lean resolves them alike. -/
+def homonymsOf (env : Environment) (lasts : Std.HashSet String) (i : ModuleIdx)
+    (d : ModuleData) : Array String :=
+  let hit (n : Name) := (lastOf n).any lasts.contains
+  (d.constants.filterMap fun c =>
+    if hit c.name && !quotationParserTypes.contains c.type.getAppFn.constName then
+      some s!"{c.name} protected={isProtected env c.name}"
+    else none)
+  ++ ((aliasExtension.getModuleEntries env i).filterMap fun (a, t) =>
+    if hit a then some s!"alias {a} {t} protected={isProtected env t}" else none)
+
+/-- The category of each syntax kind a parser is registered for: Lean's built-in ones,
+and those of every module's parser entries (a `syntax` declaration's kind is its
+parser's name). -/
+def kindCategories (builtin : Parser.ParserCategories) (env : Environment) :
+    Std.HashMap Name Name := Id.run do
+  let mut m : Std.HashMap Name Name := {}
+  for (c, cat) in builtin.toList do
+    for (k, _) in cat.kinds.toList do
+      m := m.insert k c
+  for i in [0:env.header.moduleNames.size] do
+    for e in Parser.parserExtension.ext.getModuleEntries env i do
+      match e with
+      | .global (.parser c d ..) | .scoped _ (.parser c d ..) => m := m.insert d c
+      | _ => pure ()
+  return m
+
+/-- The entries of module `i` that add or expand a command: a parser of the `command`
+category, a command elaborator, or a macro whose syntax kind no parser is registered for
+in another category (`kindCategories`). A declaration such a command emits shares the
+invocation's range with every other command it emits. -/
+def commandsOf (env : Environment) (kindCats : Std.HashMap Name Name) (i : ModuleIdx) :
+    Array String :=
+  let isCmd (k : Name) := (kindCats.get? k).all (· == `command)
+  ((Parser.parserExtension.ext.getModuleEntries env i).filterMap fun
+    | .global (.parser c d ..) | .scoped _ (.parser c d ..) =>
+      if c == `command then some s!"parser command {d}" else none
+    | _ => none)
+  ++ ((Elab.Command.commandElabAttribute.ext.ext.getModuleEntries env i).map fun
+    | .global e | .scoped _ e => s!"command_elab {e.key} {e.declName}")
+  ++ ((Elab.macroAttribute.ext.ext.getModuleEntries env i).filterMap fun
+    | .global e | .scoped _ e => if isCmd e.key then some s!"macro {e.key} {e.declName}" else none)
+
 def strs (a : Array String) : Json := Json.arr (a.map Json.str)
 
 def main (args : List String) : IO UInt32 := do
@@ -167,6 +221,7 @@ def main (args : List String) : IO UInt32 := do
   -- order decides which declaration is kept and which module it is attributed to.
   let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
   let lasts := parserLasts env
+  let kindCats := kindCategories (← Parser.builtinParserCategoriesRef.get) env
   let mut res : Array (String × Json) := #[]
   for h : i in [0:env.header.moduleNames.size] do
     let name := env.header.moduleNames[i]
@@ -179,12 +234,8 @@ def main (args : List String) : IO UInt32 := do
       (cs ++ named).foldl (fun (a : Array Name) r => if a.contains r then a else a.push r) #[]
     let parsers := if isCore name then #[] else d.constants.filterMap fun c =>
       if compiledParserTypes.contains c.type.getAppFn.constName then some c.name else none
-    let homonyms := if isCore name then #[] else d.constants.filterMap fun c =>
-      match c.name with
-      | .str _ l =>
-        if !c.name.isInternalDetail && lasts.contains l
-            && !quotationParserTypes.contains c.type.getAppFn.constName then some c.name else none
-      | _ => none
+    let homonyms := if isCore name then #[] else homonymsOf env lasts i d
+    let commands := if isCore name then #[] else commandsOf env kindCats i
     let rs := roots.map fun r =>
       let (ms, hv) := reach env r
       (r.toString, Json.mkObj [("modules", strs (ms.toList.toArray.map (·.toString))), ("hash", Json.str (toString hv))])
@@ -195,7 +246,8 @@ def main (args : List String) : IO UInt32 := do
       ("syntax_constants", strs (cs.map (·.toString))),
       ("parsers", strs (parsers.map (·.toString))),
       ("roots", strs (roots.map (·.toString))),
-      ("homonyms", strs (homonyms.map (·.toString))),
+      ("homonyms", strs homonyms),
+      ("commands", strs commands),
       ("reach", Json.mkObj rs.toList)])
   IO.FS.writeFile out (Json.mkObj [("modules", Json.mkObj res.toList)]).compress
   return 0

@@ -22,7 +22,8 @@ test's module, and reports
 * `ENVCHANGED` the build fails inside the named test, but a module
   between the mutated one and the test gives the parser or elaborator
   something else than in the baseline (an entry or constant added or
-  removed, an import's flags changed), or its code reaches something
+  removed, an import's flags changed, a homonym of a parser's name
+  added, removed or changed), or its code reaches something
   else, or code it already reached is now different (its hash;
   env_recheck);
 * `ENVFAIL`  that check could not be run on the mutant's build;
@@ -47,7 +48,8 @@ no parser, macro, elaborator or initializer of the mutated module, or of
 a repository module between it and the test (a pinned package's are not
 checked), may reach the mutated module, nor may the test's own module
 declare syntax, nor may its closure hold compiled parser code outside
-Lean's own modules (env_errors, a setup error after the build; env_recheck
+Lean's own modules or add or expand a command outside them, and the
+mutated module must be in the test's import closure (env_errors, a setup error after the build; env_recheck
 for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
@@ -6657,7 +6659,7 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
 ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
-            "homonyms": list, "roots": list, "reach": dict}
+            "homonyms": list, "commands": list, "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
@@ -6727,7 +6729,7 @@ def env_report(base, modules, mode="test"):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
                            f"with no reach (or a reach of no root)")
         core = name.split(".")[0] in ENV_CORE
-        if core and (rec["roots"] or rec["parsers"] or rec["homonyms"]):
+        if core and (rec["roots"] or rec["parsers"] or rec["homonyms"] or rec["commands"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name}, a module of Lean's own, gives it roots")
         if not core and not set(rec["syntax_constants"]) <= set(rec["roots"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
@@ -6788,42 +6790,15 @@ def env_scope(base, mods, mod, test):
     return {mod} | {d for d in env_closure(mods, [test]) if root_module(base, d) and mod in env_closure(mods, [d])}
 
 
-def entry_words(e):
-    """A report entry's words, a `scoped NS` prefix or infix dropped:
-    `scoped NS parser C D ...` and `macro scoped NS K D` are read as
-    `parser C D ...` and `macro K D`."""
-    w = e.split(" ")
-    if w[:1] == ["scoped"]:
-        w = w[2:]
-    if len(w) > 1 and w[1] == "scoped":
-        w = w[:1] + w[3:]
-    return w
-
-
 def command_syntax(mods, closure):
     """The (module, entry) pairs of the modules CLOSURE, outside Lean's
-    own, that add a command or expand one: a parser of the `command`
-    category, a command elaborator, or a macro whose syntax kind no parser
-    entry of CLOSURE registers in another category (a `macro_rules` for
-    Lean's own `theorem`, whose parser is built in, is one). Such a macro
-    can emit a declaration along with a `#guard` or an `example`, every
-    one with the invocation's range."""
-    cat = {}
-    for d in closure:
-        for e in mods[d]["entries"]:
-            w = entry_words(e)
-            if w[0] == "parser" and len(w) > 2:
-                cat[w[2]] = w[1]
-    out = []
-    for d in sorted(closure):
-        if d.split(".")[0] in ENV_CORE:
-            continue
-        for e in mods[d]["entries"]:
-            w = entry_words(e)
-            if ((w[0] == "parser" and w[1:2] == ["command"]) or w[0] == "command_elab"
-                    or (w[0] == "macro" and cat.get(w[1] if len(w) > 1 else "", "command") == "command")):
-                out.append((d, e))
-    return out
+    own, that add a command or expand one (ENV_SCRIPT's `commands`: a
+    parser of the `command` category, a command elaborator, or a macro
+    whose syntax kind no parser is registered for in another category,
+    Lean's built-in ones included: a `macro_rules` for `#check` is one).
+    Such a macro can emit a declaration along with a `#guard` or an
+    `example`, every one with the invocation's range."""
+    return [(d, e) for d in sorted(closure) if d.split(".")[0] not in ENV_CORE for e in mods[d]["commands"]]
 
 
 def env_errors(base, reps, muts):

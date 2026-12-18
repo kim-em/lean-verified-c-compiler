@@ -22,8 +22,9 @@ open VerifiedCC.C.SemTests
 set_option hygiene false in
 /-- The step of `x += y` with `x` at `v`, its right operand's footprint
 `fp`, when the operands do not conflict and the sum is representable
-(C17 6.5p5): it stores and yields the sum (for numerals `v`, `y`, a
-concrete `fp` and the sum `r`, all in `int`'s range). -/
+(C17 6.5p5): it stores and yields the sum (for a concrete footprint `fp`,
+and numerals `v`, `y` and their sum `r`, each representable as an
+`int`). -/
 macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
   refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32)
     (m₁ := (memI $v).commit (.blk 0 0) true) (m₂ := (memI $v).commit (.blk 0 0) true)
