@@ -446,9 +446,15 @@ otherwise `lean-cc` fails listing every problem:
   as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
   The driver does not read it: the check starts from the ELF type of the
   image gcc produced (`ET_DYN` or `ET_EXEC`) and decides whether it is a
-  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image without one, a shared
-  object, is refused, and so is a fixed-address `-pie` link, `ET_EXEC`
-  with it, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
+  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image with `PT_INTERP`
+  and without the marker is refused as a PIE missing it; one with
+  neither `PT_INTERP` nor `DF_1_PIE` is a shared object, which this
+  delivery path does not make before PIC PR 6:
+  `-shared` and the linker's spellings of it are refused; the standalone
+  `--check-image` reads an externally linked shared object by
+  docs/design/CODE-MODELS.md, section 10, and docs/TRUST.md, *Shared
+  objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
+  refused, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
   #187's sixth and twenty-eighth reviews). The
   check supports an `ET_DYN` image only as GNU ld links a PIE: with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
