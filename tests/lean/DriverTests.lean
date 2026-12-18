@@ -3294,15 +3294,20 @@ private def buildHostArgs (args : List String) : Option (Array (Array String)) :
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
--- `<threads.h>` in a C99 unit (`threadsHeaderIn`): a system header of
--- that name among the files of the unit's tokens, in a C99 dialect only.
-#guard threadsHeaderIn ⟨.c99, false⟩ (Std.HashSet.ofList ["/usr/include/stdio.h", "/usr/include/threads.h"]) ==
+-- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): `threads.h` in a
+-- system include directory among the files read, in a C99 dialect only.
+private def sysDirs : Array String := #["/usr/lib/gcc/x86_64-linux-gnu/11/include", "/usr/local/include", "/usr/include/"]
+#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs ["/usr/include/stdio.h", "/usr/include/threads.h"] ==
   some "/usr/include/threads.h"
-#guard threadsHeaderIn ⟨.c99, true⟩ (Std.HashSet.ofList ["/usr/include/threads.h"]) == some "/usr/include/threads.h"
+#guard threadsHeaderIn ⟨.c99, true⟩ sysDirs ["/usr/local/include/threads.h"] == some "/usr/local/include/threads.h"
 #guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
-  threadsHeaderIn d (Std.HashSet.ofList ["/usr/include/threads.h"]) == none
-#guard threadsHeaderIn ⟨.c99, false⟩ (Std.HashSet.ofList ["/usr/include/pthread.h", "/opt/mythreads.h", "/opt/threads.h.in"]) == none
-#guard threadsHeaderIn ⟨.c99, false⟩ {} == none
+  threadsHeaderIn d sysDirs ["/usr/include/threads.h"] == none
+-- Not in a system directory, or another name, or deeper in one.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs
+  ["/home/u/inc/threads.h", "/usr/include/pthread.h", "/usr/include/mythreads.h", "/usr/include/sys/threads.h",
+   "/usr/includex/threads.h", "threads.h"] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs [] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ #[] ["/usr/include/threads.h"] == none
 -- Through the options of each accepted spelling (`frontendOptions`), and
 -- the default: refused exactly when `editionOf` gives C99.
 private def threadsRefusedAt (args : List String) : Option Bool :=
@@ -3310,7 +3315,7 @@ private def threadsRefusedAt (args : List String) : Option Bool :=
   | .error _ => none
   | .ok o => match frontendOptions o with
     | .error _ => none
-    | .ok fo => some (threadsHeaderIn fo.dialect (Std.HashSet.ofList ["/usr/include/threads.h"])).isSome
+    | .ok fo => some (threadsHeaderIn fo.dialect sysDirs ["/usr/include/threads.h"]).isSome
 #guard (knownStd.filter (!c23Std.contains ·)).all fun s =>
   threadsRefusedAt [s!"-std={s}", "-c", "x.c"] == some (editionOf (some s) == some .c99)
 #guard threadsRefusedAt ["-c", "x.c"] == some false

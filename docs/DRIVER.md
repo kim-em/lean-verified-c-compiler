@@ -872,22 +872,28 @@ preprocess (`.S`, `-x assembler-with-cpp`) the dialect is the host
 preprocessor's, and every accepted one is passed on.
 
 **`<threads.h>` in a C99 unit** (decision 70(b)). A C99 unit (`c99`,
-`gnu99`, `iso9899:1999`) that has tokens of a system header named
-`threads.h` is refused, by compilation, `-fsyntax-only` and every other
+`gnu99`, `iso9899:1999`) whose preprocessing reads `threads.h` from one
+of the host's system include directories (the probed `#include <...>`
+search list) is refused, by compilation, `-fsyntax-only` and every other
 path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 `<threads.h>` is C11's thread support library (C11 7.26), which C99 does
 not have, so C99 supplies no ISO contract of its functions
 (docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
-is asked of the provenance of the unit's tokens (the presumed names of
-system-header tokens), not of its `#include` lines: a header whose body
-conditional inclusion skips entirely gives the unit no token and is not
-refused, and neither is a user's own `threads.h` found through `-I`, nor
-a header named by an absolute path in `#include "..."`, which are no
-system headers (compilation refuses `-isystem` with C input). `-E`,
-`-M` and `-MM` make no unit and are the host's, so they do not refuse
-it. This edition check permits the header in a C11 or C17 unit (what
-the unit then uses of it is subject to the slice: `__STDC_NO_THREADS__`
-is defined, and starting a thread is outside the semantics).
+is asked of the file read, however it is included (`#include
+<threads.h>`, through another header, `-include`, an absolute path) and
+whatever conditional inclusion keeps of it. A user's own `threads.h`
+outside the system directories (through `-I`, or beside the source) is
+not the system header and is not refused, whatever it says of itself
+(`#pragma GCC system_header`, `#line`); compilation refuses `-isystem`
+with C input. `-E`, `-M` and `-MM` of C99 input make no unit and are the
+host's, so they do not refuse it. This edition check permits the header
+in a C11 or C17 unit. What the unit then does with it is the slice's and
+the semantics': the driver predefines `__STDC_NO_THREADS__` as 1 (C17
+6.10.8.3), and an environment response that starts a thread
+(`EnvOp.threadStart`, from `thrd_create`) is the environment's violation
+of its contract (`EnvBadOps.threadStart`; docs/C-SEMANTICS.md,
+*Thread-local storage*), so executions
+with a second thread are outside the supported model.
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,

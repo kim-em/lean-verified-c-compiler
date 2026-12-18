@@ -633,24 +633,26 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
-/-- The system header named `threads.h` that tokens of a C99 unit come
-from, if any (`systemFiles`: the presumed names of the files of its
-tokens with `sysFile = true`), which lean-cc refuses (decision 70(b);
-docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
-thread support library (C11 7.26), which C99 does not have, so C99
-supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
-*Edition-indexed library clauses*). Asked of the provenance of the
-unit's tokens, not of the `#include` lines: a header that the
-preprocessor reads but whose body conditional inclusion skips entirely
-gives the unit no token and is not refused, and a user's own
-`threads.h`, found outside the system directories (`-I`), or a header
-named by an absolute path in `#include "..."`, is no system header and
-is not refused either. -/
-def threadsHeaderIn (d : LeanCFrontend.Dialect) (systemFiles : Std.HashSet String) : Option String :=
+/-- The system `<threads.h>` that a C99 unit reads, if any: a file of
+`files` (the files the preprocessor read, `Intake.reads`) that is
+`threads.h` in one of the host's system include directories (`sysDirs`,
+the probed `#include <...>` search list), which lean-cc refuses
+(decision 70(b); docs/DRIVER.md, *`<threads.h>` in a C99 unit*):
+`<threads.h>` is C11's thread support library (C11 7.26), which C99 does
+not have, so C99 supplies no ISO contract of its functions
+(docs/C-SEMANTICS.md, *Edition-indexed library clauses*). Asked of the
+file read, however it was included (`#include <threads.h>`, a wrapper
+header, `-include`, an absolute path) and whatever conditional
+inclusion then keeps of it; a user's own `threads.h` outside the system
+directories (through `-I`, or beside the source) is not the system
+header and is not refused, whatever its contents say of themselves
+(`#pragma GCC system_header`, `#line`). -/
+def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysDirs : Array String) (files : List String) : Option String :=
   if d.std != .c99 then none else
-  (systemFiles.toList.mergeSort (· ≤ ·)).find? fun f => (f.splitOn "/").getLast? == some "threads.h"
+  let dirs := sysDirs.toList.map fun dir => if dir.endsWith "/" then dir else dir ++ "/"
+  (files.mergeSort (· ≤ ·)).find? fun f => dirs.any fun dir => f == dir ++ "threads.h"
 
-/-- The refusal of a C99 unit with tokens of the system header `h`
+/-- The refusal of a C99 unit that reads the system header `h`
 (`threadsHeaderIn`). -/
 def threadsRefusal (path h : String) : String :=
   s!"lean-cc: {path}: <threads.h> ({h}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)"
@@ -736,10 +738,14 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     | some text =>
       let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
-  -- `<threads.h>` in a C99 unit, before elaboration (decision 70(b)).
+  -- `<threads.h>` read by a C99 unit, before elaboration (decision 70(b)).
   -- The diagnostics so far (the preprocessor's and the parser's) are
   -- shown first, as on every other refusal after them.
-  if let some h := threadsHeaderIn fo'.dialect r.systemFiles then
+  -- The files read are the built-in preprocessor's; the host's
+  -- (`--cpp=external`, for frontend API callers) reports none, and then
+  -- the files of the unit's system-header tokens stand for them.
+  if let some h := threadsHeaderIn fo'.dialect checked.env.systemIncludeDirs
+      (reads?.getD r.systemFiles.toList) then
     for d in shownDiagnostics fo.noWarnings r.diagnostics do IO.eprintln d.render
     return .error (threadsRefusal path h)
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
