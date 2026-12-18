@@ -707,7 +707,7 @@ end cross
 section setting
 open LeanCFrontend VerifiedCC.Proof.Iface
 open VerifiedCC.IR hiding Label
-open VerifiedCC.Proof.Lower (srcL lower_ok)
+open VerifiedCC.Proof.Lower (srcL Profiles lower_ok)
 
 /-- The allocated selected linearisation of a lowered unit, as emitted. -/
 abbrev mOf (U : Lc.Unit) : Mx.Unit := prepare (select (middle U))
@@ -1022,7 +1022,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   unfold C.Linked.resolve at hblk
   have hPu : (srcL (units.map (·.2))).units[i]? = some P := hP
   rw [hPu] at hblk
-  obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (·.2))).syms := by
+  obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (fun u : Opts × Ast.Program => u.2))).syms := by
     cases hdl : C.declLinkage P s with
     | none => simp [hdl, C.Linked.strBlock, hstr] at hblk
     | some l =>
