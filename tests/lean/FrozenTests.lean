@@ -1,0 +1,463 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.Frozen
+import Driver.AstRecord
+
+/-! Unit tests for the frozen-AST compile's intake inputs
+(`Driver.FrozenIntake.systemFiles`, the interim classification) and its
+tags (`Driver.Frozen.tagOf`), checked at build time. -/
+
+open Driver LeanCFrontend
+
+namespace FrozenTests
+
+/-- Roots: the frontend's, a system root `sys`, a user root `usr` on the
+search list, the source root `src`, and a system root `inc` nested in
+`src`'s directory (listed after it, so its files' identities are
+`src/...`). -/
+def manifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "src", kind := .package "src" },
+               { name := "sys", system := true, kind := .package "sys" },
+               { name := "usr", kind := .package "usr" },
+               { name := "inc", system := true, kind := .package "src/include" }],
+    source := "src" }
+
+def find (n : String) (quoted : Bool) (dir : Option String) (found : String) (start := 0) : Pinned.Event :=
+  .query (.find "#include" n quoted dir start (some found))
+
+def record (evs : Array Pinned.Event) : Pinned.Record :=
+  { manifest := manifest.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c"] ++ evs }
+
+def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles manifest (record evs)
+
+-- The search list is the roots with `search`, in manifest order.
+#guard FrozenIntake.roleOf manifest "h.h" none 0 "sys/h.h" == .entry true
+#guard FrozenIntake.roleOf manifest "h.h" none 0 "usr/h.h" == .entry false
+#guard FrozenIntake.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
+-- `#include_next` from after `sys`: not the `sys` entry.
+#guard FrozenIntake.roleOf manifest "h.h" none 3 "sys/h.h" == .user
+-- A quoted search whose includer's directory has no candidate falls back
+-- to the search list. C17 6.10.2p3 leaves the quoted search
+-- implementation-defined and, where it fails, reprocesses the directive
+-- as an angled one (6.10.2p2); the includer's directory first, then the
+-- manifest's search list, is the pinned frontend's policy, which this
+-- pins: `"h.h"` from `src/m.c`, found in `sys`, is that system entry's,
+-- and the header is system.
+#guard FrozenIntake.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
+#guard sys #[find "h.h" true (some "src/") "sys/h.h"] == #["sys/h.h"]
+
+-- An aliased system include (`<./h.h>`) and a quoted include beside it:
+-- both system (the second through its includer, by the fixed point).
+#guard sys #[find "./h.h" false none "sys/./h.h", .identity "sys/./h.h" "sys/h.h",
+             find "g.h" true (some "sys/./") "sys/./g.h", .identity "sys/./g.h" "sys/g.h"] ==
+  #["sys/./g.h", "sys/./h.h"]
+
+-- A file reached both through the system root and, beside the primary
+-- file, through a user path: conflicting roles, so kept (user).
+#guard sys #[find "./h.h" false none "sys/./h.h", .identity "sys/./h.h" "sys/h.h",
+             find "../sys/h.h" true (some "src/") "src/../sys/h.h", .identity "src/../sys/h.h" "sys/h.h"] ==
+  #[]
+
+-- A quoted include beside a user root's header: user.
+#guard sys #[find "a.h" false none "usr/a.h", find "b.h" true (some "usr/") "usr/b.h"] == #[]
+
+-- The role, not the identity's root, decides: a header found through
+-- the system root `inc`, nested in `src`, is system though its identity
+-- is in `src`.
+#guard sys #[find "x.h" false none "inc/x.h", .identity "inc/x.h" "src/include/x.h"] == #["inc/x.h"]
+
+-- ... unless that identity is also reached as a user file.
+#guard sys #[find "x.h" false none "inc/x.h", .identity "inc/x.h" "src/include/x.h",
+             find "include/x.h" true (some "src/") "src/include/x.h",
+             .identity "src/include/x.h" "src/include/x.h"] == #[]
+
+-- A system file with the primary file's identity is kept; so is one
+-- with its bytes when the record lacks either identity (the header's,
+-- or the primary file's).
+#guard sys #[find "m.c" false none "sys/m.c", .identity "sys/m.c" "src/m.c"] == #[]
+-- ... also where the primary file's canonical identity is not its lookup
+-- path (`src/m.c` a symlink to `sys/body.c`, which `<body.c>` includes):
+-- the identity, not the path, is compared.
+#guard FrozenIntake.systemFiles manifest
+    { manifest := manifest.digest, main := "src/m.c",
+      events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "sys/body.c",
+                  find "body.c" false none "sys/body.c", .read "sys/body.c" (some "bb"),
+                  .identity "sys/body.c" "sys/body.c"] } == #[]
+#guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")] == #[]
+#guard FrozenIntake.systemFiles manifest
+    { manifest := manifest.digest, main := "src/m.c",
+      events := #[.read "src/m.c" (some "aa"), find "m.h" false none "sys/m.h",
+                  .read "sys/m.h" (some "aa"), .identity "sys/m.h" "sys/m.h"] } == #[]
+-- With both identities known and distinct, equal bytes are two files:
+-- the header is system.
+#guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa"),
+             .identity "sys/m.h" "sys/m.h"] == #["sys/m.h"]
+
+-- A found path no candidate gives, and a name the record has no search
+-- for (a `#line` name), are user.
+#guard sys #[find "h.h" false none "elsewhere/h.h"] == #[]
+#guard !(sys #[find "h.h" false none "sys/h.h"]).contains "sys/line.h"
+
+-- A beside hit no system entry leads to (its only possible includer is
+-- itself, which no system-entry hit seeds): the classification cannot
+-- tell, so it is user; so are quoted siblings no system entry leads to.
+#guard sys #[find "lone.h" true (some "sys/sub/") "sys/sub/lone.h"] == #[]
+#guard sys #[find "one.h" true (some "sys/") "sys/one.h", find "two.h" true (some "sys/") "sys/two.h"] == #[]
+-- A system header that includes itself (quoted, inside its include
+-- guard): its own includer, so system.
+#guard sys #[find "h.h" false none "sys/h.h", find "h.h" true (some "sys/") "sys/h.h"] == #["sys/h.h"]
+
+-- A beside hit in a directory with no included file has an empty set of
+-- possible includers, so it is user, though the same path is also found
+-- through a system entry.
+#guard FrozenIntake.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
+#guard FrozenIntake.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
+#guard sys #[find "sub/../h.h" false none "sys/sub/../h.h", find "../h.h" true (some "sys/sub/") "sys/sub/../h.h"] == #[]
+
+-- Quoted siblings of a system header that include each other: every
+-- includer they can have is system, so both are (no user origin).
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "one.h" true (some "sys/") "sys/one.h",
+             find "two.h" true (some "sys/") "sys/two.h"] == #["sys/one.h", "sys/two.h", "sys/wrap.h"]
+-- ... and with a user entry into one of them (its identity reached
+-- through the user root `usr`): it and the sibling it may include are
+-- user, the system header stays system.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "one.h" true (some "sys/") "sys/one.h",
+             .identity "sys/one.h" "sys/one.h", find "two.h" true (some "sys/") "sys/two.h",
+             find "one.h" false none "usr/one.h", .identity "usr/one.h" "sys/one.h"] == #["sys/wrap.h"]
+
+/-- The roots of `manifest` with a system root `hid` off the search list
+before `sys`. -/
+def manifestHid : Pinned.Manifest :=
+  { manifest with roots := #[manifest.roots[0]!, manifest.roots[1]!,
+      { name := "hid", system := true, search := false, kind := .package "hid" }] ++ manifest.roots.extract 2 }
+
+-- A root off the search list gives no search hit, and `start` indexes
+-- the search list (where `sys` is the third entry).
+#guard FrozenIntake.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
+#guard FrozenIntake.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
+#guard FrozenIntake.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
+
+-- A quoted child of a system header that is later vetoed (also reached
+-- as a user file) is not left system: the fixed point is recomputed
+-- without the vetoed includer (Codex round 1 on #483).
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "nested.h" true (some "sys/") "sys/nested.h",
+             find "../sys/wrap.h" true (some "src/") "src/../sys/wrap.h",
+             .identity "src/../sys/wrap.h" "sys/wrap.h", .identity "sys/wrap.h" "sys/wrap.h"] == #[]
+-- The same with the primary file's bytes as the veto.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", .read "sys/wrap.h" (some "aa"),
+             find "nested.h" true (some "sys/") "sys/nested.h"] == #[]
+-- Without a veto, the child is system through its includer.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "nested.h" true (some "sys/") "sys/nested.h"] ==
+  #["sys/nested.h", "sys/wrap.h"]
+-- A second veto: `<./sub/b.h>` first, then `<a.h>`, which quotes
+-- `"sub/b.h"`, and `a.h` also reached through a user path. The first
+-- veto makes `a.h` user, the recomputation its child `sys/sub/b.h`, and
+-- a second veto the first spelling of that child's identity.
+#guard sys #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+             find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+             find "sub/b.h" true (some "sys/") "sys/sub/b.h", .identity "sys/sub/b.h" "sys/sub/b.h",
+             find "../sys/a.h" true (some "src/") "src/../sys/a.h", .identity "src/../sys/a.h" "sys/a.h"] == #[]
+-- ... and without the user path, all three are system.
+#guard sys #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+             find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+             find "sub/b.h" true (some "sys/") "sys/sub/b.h", .identity "sys/sub/b.h" "sys/sub/b.h"] ==
+  #["sys/./sub/b.h", "sys/a.h", "sys/sub/b.h"]
+-- Two steps of system reachability, through two directories: `<a.h>`
+-- quotes `"sub/b.h"`, which quotes `"leaf.h"`.
+#guard sys #[find "a.h" false none "sys/a.h", find "sub/b.h" true (some "sys/") "sys/sub/b.h",
+             find "leaf.h" true (some "sys/sub/") "sys/sub/leaf.h"] ==
+  #["sys/a.h", "sys/sub/b.h", "sys/sub/leaf.h"]
+
+-- Only searches that include their file are evidence of its role: a
+-- `#pragma GCC dependency`, `__has_include` or `#embed` of a system
+-- header by a user path does not make it user.
+#guard sys #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h",
+             .query (.find "#pragma GCC dependency" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_include" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
+-- ... nor do `#embed`, `__has_embed` and `__has_include_next`.
+#guard sys #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h",
+             .query (.find "#embed" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_embed" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_include_next" "h.h" false none 3 (some "usr/h.h")),
+             .identity "usr/h.h" "sys/h.h",
+             .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
+-- `#include_next` and `#import` are inclusions: an `#include_next` from
+-- after `sys` (start 3, the entry `usr`) that finds the header through
+-- the later system entry `inc` is system, and one that finds it through
+-- `usr` is user.
+#guard sys #[.query (.find "#import" "h.h" false none 0 (some "sys/h.h"))] == #["sys/h.h"]
+#guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "inc/h.h"))] == #["inc/h.h"]
+#guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "usr/h.h"))] == #[]
+
+-- The primary file is a user seed: with the source root itself a system
+-- search root, a header the primary file includes both as `"h.h"`
+-- (beside it) and as `<h.h>` (through the system entry `src`) may have
+-- the primary file as its includer, so it is user.
+def manifestSrcSys : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "src", system := true, kind := .package "src" }], source := "src" }
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "h.h" true (some "src/") "src/h.h", find "h.h" false none "src/h.h"] } == #[]
+-- ... and two steps of user propagation, through two directories: the
+-- primary file quotes `"sub/a.h"`, which quotes `"b.h"`, which the
+-- primary file also includes as `<sub/b.h>`: `b.h` may have `a.h`, a user
+-- file, as its includer, so it is user.
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "sub/a.h" true (some "src/") "src/sub/a.h", find "b.h" true (some "src/sub/") "src/sub/b.h",
+                find "sub/b.h" false none "src/sub/b.h"] } == #[]
+-- (Without the quoted include of `b.h`, the angled hit alone is system.)
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "sub/a.h" true (some "src/") "src/sub/a.h",
+                find "sub/b.h" false none "src/sub/b.h"] } == #["src/sub/b.h"]
+
+-- Tags: the namespace (package name and manifest digest), the root and
+-- the path all count (equal inputs from independent compiles giving equal
+-- tags is tested in tests/driver/frozen-ast.sh).
+#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d2") "src" "m.c"
+#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "q" "d1") "src" "m.c"
+#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "n/m.c"
+#guard (Frozen.tagOf "p@d" "src" "m.c").startsWith "m_"
+#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "lib" "m.c"
+-- A stem `__vcc` (or one sanitized to it) gives no tag with the reserved
+-- prefix `__vcc_` (`Opts.TagOk`).
+#guard (Frozen.tagOf "p@d" "src" "__vcc.c").startsWith "u___vcc_"
+#guard !(Frozen.tagOf "p@d" "src" "?_vcc.c").startsWith "__vcc_" && !(Frozen.tagOf "p@d" "src" "__vcc.c").startsWith "__vcc_"
+
+-- The primary file in the pinned frontend's normal form only.
+#guard (Frozen.rootAndPath manifest "src/m.c").toOption == some ("src", "m.c")
+#guard (Frozen.rootAndPath manifest "src/a/m.c").toOption == some ("src", "a/m.c")
+#guard (Frozen.rootAndPath manifest "src/./m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src/../sys/m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src//m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src/").toOption.isNone
+#guard (Frozen.rootAndPath manifest "sys/m.c").toOption.isNone
+-- A NUL byte in the path, or in the logical root alone, is refused.
+#guard match Frozen.rootAndPath manifest "src/m\x00.c" with
+  | .error e => e == "the primary file's name has a NUL byte" | .ok _ => false
+#guard match Frozen.rootAndPath { manifest with source := "src\x00" } "src\x00/m.c" with
+  | .error e => e == "the primary file's name has a NUL byte" | .ok _ => false
+
+-- The frozen unit record round-trips, and a source record's reader
+-- refuses it by name.
+def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns := "p@d", root := "src", path := "m.c" }
+#guard (UnitRecord.decodeFrozen note.encode).toOption == some note
+#guard match UnitRecord.decode note.encode with
+  | .error e => e == UnitRecord.frozenRefusal
+  | .ok _ => false
+-- Each guard of the frozen reader: another format word, a PIE level
+-- spelled `02` or out of range, an empty tag, namespace, root or path, a
+-- trailing field, a missing final NUL.
+def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "02", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "3", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", ""])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c", "x"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption == some note
+
+-- The type-tree bound of the round trip (`Frozen.typeTreeSizes`).
+#guard (Frozen.typeTreeSizes (Json.obj #[("types", .arr #[
+    .obj #[("kind", .str "int")],
+    .obj #[("kind", .str "function"), ("f", .obj #[("ret", .num 0 0), ("params", .arr #[.num 0 0, .num 0 0])])],
+    .obj #[("kind", .str "pointer"), ("pointee", .num 1 0)],
+    .obj #[("kind", .str "array"), ("elem", .num 2 0)],
+    .obj #[("kind", .str "atomic"), ("base", .num 3 0)]])])).toOption == some #[1, 4, 5, 6, 7]
+-- At the bound: a chain of pointers whose last tree has exactly
+-- `maxTypeTree` nodes, then one over it, then the saturated size.
+def chain (n : Nat) : Json := .obj #[("types", .arr <| #[.obj #[("kind", .str "int")]] ++
+  (List.range n).toArray.map fun i => .obj #[("kind", .str "pointer"), ("pointee", .num i 0)])]
+#guard ((Frozen.typeTreeSizes (chain (Frozen.maxTypeTree + 1))).toOption.map (·.extract (Frozen.maxTypeTree - 1) (Frozen.maxTypeTree + 2))) ==
+  some #[Frozen.maxTypeTree, Frozen.maxTypeTree + 1, Frozen.maxTypeTree + 1]
+-- A program with a type over the bound is refused by the round trip
+-- (function types of function types: T9 has 6 * 3^9 - 1 nodes as a tree).
+#guard match LeanCFrontend.elaborate {} ("typedef int (*T0)(int, int);\n" ++
+    String.join ((List.range 9).map fun i => s!"typedef T{i} (*T{i+1})(T{i}, T{i});\n") ++ "T9 v;\n") "src/m.c" with
+  | .ok e => match Frozen.roundTrip "p" e.program with
+    | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
+    | .ok _ => false
+  | .error _ => false
+
+-- The round trip (`Frozen.roundTrip`, #480), through the library entry
+-- `Frozen.compile`: a program whose encoding reads back as itself
+-- compiles; its structural comparison, which the pinned codec gives no
+-- program to fail, is reached below with a decoder that loses a field
+-- (`Frozen.roundTripWith`).
+def plainManifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
+    source := "src" }
+def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
+    (events : Array Pinned.Event := #[]) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
+  | .ok e =>
+    -- The manifest of the same dialect the program was elaborated in.
+    let m := { plainManifest with target, dialect := (Dialect.parse? dialect).getD default }
+    Frozen.compile { program := e.program, manifest := m, package := "p",
+                     record := { manifest := m.digest, main := "src/m.c", events } } { pie }
+  | .error _ => .error "not elaborated"
+-- The PIE levels the library takes, and the code model it returns.
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1)).toOption.map (·.opts.codeModel)) == some .pie
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 2)).toOption.map (·.opts.codeModel)) == some .pie
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 3) with
+  | .error e => (e.splitOn "PIE level is not 0, 1 or 2").length == 2
+  | .ok _ => false
+-- The output names the compile's inputs and settings, and the AST's
+-- digest is that of its canonical encoding.
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1) with
+  | .ok o => o.settings.pie == 1 && o.note.pie == 1 && o.input.package == "p" &&
+      o.astSha256 == Sha256.hashString o.astDocument &&
+      some o.astDocument == (Ast.JsonCodec.encodeChecked o.input.program).toOption
+  | .error _ => false
+-- The theorem inputs it returns are the compile's, as a pair: the tag of
+-- `opts` is the compiled object's and the note's, and `unitDocument`
+-- encodes `unit` (a unit with a global too).
+#guard match compileSrc "c17" "int g = 3;
+int f(int x) { return x + g; }
+" with
+  | .ok o => o.opts.unitTag == o.obj.tag && o.opts.unitTag == o.note.tag &&
+      (Ast.JsonCodec.encodeChecked o.unit).toOption == some o.unitDocument &&
+      o.unit.globals.any (·.name == "g")
+  | .error _ => false
+-- With no system header, the intake still prunes: the string literal of
+-- an unevaluated `sizeof` operand (C17 6.5.3.4p2), in the program, is
+-- not in the unit, which compiles.
+#guard match compileSrc "c17" "int f(void) { return sizeof \"abc\"; }\n" with
+  | .ok o => o.input.program.strings.size > 0 && o.unit.strings.size == 0
+  | .error _ => false
+-- An in-memory manifest that fails the frontend's validation (its
+-- frontend root not a system root) is refused, though its canonical text
+-- reads back as a valid manifest's (the text omits the frontend root's
+-- `system`).
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with roots := #[{ name := "frontend", kind := .frontend }, plainManifest.roots[1]!] }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2 } with
+    | .error e => (e.splitOn "the manifest: the root 'frontend' is a system root on the search list").length == 2
+    | .ok _ => false
+  | .error _ => false
+#guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
+-- The enumeration whose compatible type is a bit-field's (C23's fixed
+-- underlying type), lossy under the earlier pin, reads back as itself
+-- (lean-c-frontend#276 keeps the width), and two that differ only in that
+-- width, 40 and 48 bits, have different encodings, so `Pinned.sameProgram`
+-- tells them apart (#483's settled ruling 15).
+def bitsEnum (w : Nat) : Option Ast.Program :=
+  (LeanCFrontend.elaborate { dialect := (Dialect.parse? "gnu23").getD default }
+    s!"struct S \{ unsigned long b : {w}; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W \{ A = 1 };\nenum E x;\nint f(void) \{ return 7; }\n"
+    "src/m.c").toOption.map (·.program)
+#guard ((bitsEnum 40).map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
+#guard ((bitsEnum 40).map fun p => (Frozen.roundTrip "p" p).toOption.isSome) == some true
+#guard (do let a ← bitsEnum 40; let b ← bitsEnum 48
+           return (!Pinned.sameProgram a b, (Frozen.roundTrip "a" a).toOption != (Frozen.roundTrip "b" b).toOption)) == some (true, true)
+-- A decoder that loses a field (here every function) makes the comparison
+-- refuse, by the round trip's diagnostic, where the frontend's decoder
+-- accepts the same program.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    (Frozen.roundTrip "p" e.program).toOption.isSome &&
+    match Frozen.roundTripWith (fun j => (Ast.JsonCodec.decode j).map ({ · with functions := #[] })) "p" e.program with
+    | .error m => (m.splitOn "p is not the program its encoding reads back as (at functions").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The frontend's checker runs before the pruning: a program it rejects
+-- (an unused internal function of a system header defined twice, which
+-- elaboration never gives, and which the pruning would remove) is
+-- refused by its diagnostic.
+def sysEvents : Array Pinned.Event := #[.query (.find "#include" "h.h" false none 0 (some "frontend/h.h"))]
+def sysSrc : String := "#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
+def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
+  Frozen.compile { program := p, manifest := plainManifest, package := "p",
+                   record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents } } { pie := 2 }
+-- (Without the duplicate, the pruning removes `g`.)
+#guard ((compileSrc "c17" sysSrc (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["f"]
+#guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
+  | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
+    | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The checker runs after the pruning too: a unit it rejects once an
+-- system-header object is pruned: a `_Bool` initialised from its address
+-- refers to it in the typed initializer, which the flattened reference
+-- scan the pruning reads does not show, #503)
+-- is refused by the second diagnostic.
+#guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
+  | .error e => (e.splitOn "after pruning its system-header definitions the reference scan found unused").length == 2
+  | .ok _ => false
+-- A manifest built in memory whose text does not read back as itself (the
+-- profile's list out of order) is refused before any record could embed
+-- it.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with profile := { rejected := #[.atomics, .vla] } }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2 } with
+    | .error e => (e.splitOn "does not read back from its canonical text").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The round trip accepts a type of exactly `maxTypeTree` nodes (a pointer
+-- to a function returning int and taking 63 copies of a 64-node type and
+-- 61 ints: 2 + 1 + 63 * 64 + 61), and refuses one more.
+def boundSrc (extra : Nat) : String :=
+  let ints (n : Nat) := ", ".intercalate (List.replicate n "int")
+  let as := ", ".intercalate (List.replicate 63 "A")
+  let a := ints 61
+  let b := ints (61 + extra)
+  s!"typedef int (*A)({a});\ntypedef int (*B)({as}, {b});\nB v;\n"
+#guard match LeanCFrontend.elaborate {} (boundSrc 0) "src/m.c" with
+  | .ok e => (Frozen.roundTrip "p" e.program).toOption.isSome
+  | .error _ => false
+#guard match LeanCFrontend.elaborate {} (boundSrc 1) "src/m.c" with
+  | .ok e => match Frozen.roundTrip "p" e.program with
+    | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The profile's edition is the manifest dialect's: C99 for `c99`, C17
+-- for `gnu11`; a C23 manifest has none lean-cc implements.
+def compileDialect (d : Dialect) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate { dialect := d } "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with dialect := d }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    Frozen.compile i { pie := 2 }
+  | .error _ => .error "not elaborated"
+#guard ((compileDialect ⟨.c99, false⟩).toOption.map (·.opts.profile.std)) == some .c99
+#guard ((compileDialect ⟨.c11, true⟩).toOption.map (·.opts.profile.std)) == some .c17
+#guard match compileDialect ⟨.c23, false⟩ with
+  | .error e => (e.splitOn "has no edition lean-cc implements").length == 2
+  | .ok _ => false
+-- A manifest target with the supported name but other facts is refused.
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
+  | .error e => (e.splitOn "must be for the target").length == 2
+  | .ok _ => false
+-- ... and so is a program elaborated for another target with the stock
+-- x86-64 manifest (the program's half of the guard), by the intake's
+-- target diagnostic, not the frontend checker's.
+#guard match LeanCFrontend.elaborate { target := Target.aarch64_linux } "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    e.program.target != Target.x86_64_linux.name &&
+    match Frozen.compile { program := e.program, manifest := plainManifest, package := "p",
+                           record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } } { pie := 2 } with
+    | .error e => (e.splitOn "must be for the target").length == 2
+    | .ok _ => false
+  | .error _ => false
+
+end FrozenTests

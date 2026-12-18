@@ -403,6 +403,8 @@ theorem blockFor_born : (blockFor S FL f₀ sh s).born = 0 := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_died : (blockFor S FL f₀ sh s).died = none := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
+theorem blockFor_regLike : (blockFor S FL f₀ sh s).regLike = false := by
+  unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_key (sh' : Bool) : key (blockFor S FL f₀ sh s) = key (blockFor S FL f₀ sh' s) := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_size (sh' : Bool) (FL' : Bridge.FlatLayout) (f₀' : Nat → Option (BitVec 8)) :
@@ -492,7 +494,8 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
-    ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+    ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ _ hb => by obtain ⟨_, _, rfl⟩ := startMem_blocks hb; exact blockFor_regLike⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩

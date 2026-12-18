@@ -569,10 +569,10 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
     obtain ⟨o, ho, h1, h2, hal0, h16, hoal⟩ := slot_off hfl hd
     have hdm := (slotDecl_mem hd).1
     have hclear := occ_clear hfl (by omega) hocc hd ho (hfresh s (.inl rfl))
-    have hIa := hI.allocAt (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (hpos d hdm)
+    have hIa := hI.allocAt (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) (hpos d hdm)
       (mod_sub hB h16 hoal) (by omega) (by omega) hclear
       (fun i hi => hmap _ (by omega) (by omega))
-    have hea := hI.memExt_alloc (B - o) d.size d.align d.volatile (.object d.writable) .unit
+    have hea := hI.memExt_alloc (B - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
     have hnb : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
       simp [alloc_blocks]
     have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (B - o) :=

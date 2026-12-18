@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Regression tests of the C semantics: a non-character read of a scalar with an indeterminate byte
@@ -163,13 +164,14 @@ theorem x_read_mixed :
   have hl : Mem.Load isMem (.int 4 false) 4 (.blk 0 0) 0 0 isMem xVal :=
     .mk (blk := xBlk) (.blk rfl rfl rfl (by decide) aligned_x) rfl
       (by rw [xBytes_eq]; exact decode_x_ok _)
-  refine ⟨.load (c := .int 4 false) (al := 4) rfl rfl hl (by simp [WriteClash]), ?_⟩
+  refine ⟨.load (c := .int 4 false) (al := 4) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (by simp [WriteClash]), ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uQT, xL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
     obtain ⟨hr, hb, hd⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     cases hb

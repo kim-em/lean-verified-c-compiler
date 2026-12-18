@@ -71,7 +71,7 @@ def Instr.tag : Instr → String
   | .set _ (.itof _) => "set itof"
   | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
-  | .load (t := t) _ _ _ => s!"load {reprStr t}"
+  | .load (t := t) _ _ _ c => s!"load {reprStr t}{if c then " char" else ""}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
@@ -173,7 +173,7 @@ def eNum {t : Sty} : Expr t → String
 what, and what is stored and returned. -/
 def flow : Lc.Stmt → List String
   | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
-  | .instr (.load x _ _) => [s!"t{x.idx} := load"]
+  | .instr (.load x _ _ _) => [s!"t{x.idx} := load"]
   | .instr (.store _ v _) => [s!"store {eNum v}"]
   | .instr (.farith x op a b) =>
     let o := match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"

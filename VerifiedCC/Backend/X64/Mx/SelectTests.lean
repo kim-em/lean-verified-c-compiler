@@ -89,7 +89,7 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 `a` in slot 0. -/
 def incB : Cfg.Block :=
   { params := [],
-    body := [.op (.load (ti 0) (.slot 0) 4), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+    body := [.op (.load (ti 0) (.slot 0) 4 false), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
     term := .ret (some ⟨.cint, .temp (ti 1)⟩) }
 
 def incF : Cfg.Func :=
@@ -320,7 +320,7 @@ theorem ptrAdd_scales : (selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0
 theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).1 =
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
-theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
@@ -427,7 +427,7 @@ theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwap
 function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
 def optB : Cfg.Block :=
   { params := [],
-    body := [.op (.load (ti 0) (.slot 0) 4), .op (.load pt (.slot 1) 8), .op (.load ot (.slot 2) 8),
+    body := [.op (.load (ti 0) (.slot 0) 4 false), .op (.load pt (.slot 1) 8 false), .op (.load ot (.slot 2) 8 false),
       .op (.ptrAdd pq (.temp pt) (.temp ot) 8 none),
       .op (.set (ti 1) (.bin .add (.const 5) (.temp (ti 0)))),
       .op (.set (ti 2) (.cmp .lt (.const 5) (.temp (ti 1))))],
@@ -501,7 +501,7 @@ def allB : Cfg.Block :=
     body := [.alloc [1],
       .op (.set (ti 0) (.bin .add (.un .neg (.temp (ti 9))) (.bin .div (.const 7) (.bin .rem (.temp (ti 9)) (.const 2))))),
       .op (.set (ti 1) (.cmp .ge (.shift .shl (.temp (ti 0)) (.conv (w' := .b32) (s' := true) (.temp x8))) (.lnot (.un .not (.temp (ti 0)))))),
-      .op (.load (ti 2) (.slot 1) 4), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
+      .op (.load (ti 2) (.slot 1) 4 false), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
       .op (.store (.temp pt) (.const (w := .b8) (s := false) 3) 1),
       .op (.ptrAdd pt (.slot 1) (.const 1) 4 none), .op (.ptrCmp (ti 3) .eq (.temp pt) (.sym { name := "g" })),
       .op (.ptrDiff ot (.slot 1) (.temp pt) 4), .op (.ptrToInt (ti 4) (.temp pt)),
@@ -552,7 +552,7 @@ def twoF : Cfg.Func :=
   { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
       (1, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
@@ -571,7 +571,7 @@ def callJumpF : Cfg.Func :=
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [],
-            body := [.op (.load (ti 0) (.slot 0) 4),
+            body := [.op (.load (ti 0) (.slot 0) 4 false),
               .op (.call none (.indirect (.sym { name := "g" })) { params := [.cint], ret := none } [⟨.cint, .const 1⟩]),
               .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .jump ⟨1, [⟨.cint, .const 2⟩]⟩ }),
@@ -591,7 +591,7 @@ def retF : Cfg.Func :=
   { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
       (1, { params := [], body := [], term := .ret (some ⟨.cint, .const 5⟩) }),
       (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
@@ -607,7 +607,7 @@ def branchF : Cfg.Func :=
   { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
       (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
       (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
@@ -625,7 +625,7 @@ def copyF : Cfg.Func :=
     params := [(0, .ptr), (1, .ptr)], entry := 0,
     blocks := [
       (0, { params := [],
-            body := [.op (.load pt (.slot 0) 8), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8),
+            body := [.op (.load pt (.slot 0) 8 false), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 false),
               .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
               .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }

@@ -1270,6 +1270,9 @@ array element within its size (section 8).
 refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
+`c17-140` (a local taken as `register`-like because the frontend erases
+its only address use or alignment specifier, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`), blocked on lean-c-frontend#285 (merged 92db4912; lvcc repin pending),
+a frontend change that keeps those facts in the AST; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a

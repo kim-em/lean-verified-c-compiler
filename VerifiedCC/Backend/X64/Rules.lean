@@ -243,7 +243,7 @@ def sigFltFree (sig : Sig) : Bool := sig.params.all (!·.isFlt) && sig.ret.all (
 floating type in its signature (so none in its arguments or destination,
 which `Instr.sigOk` makes the signature's). -/
 def instrFltFree : IR.Instr → Bool
-  | .set _ e | .load _ e _ => exprFltFree e
+  | .set _ e | .load _ e _ _ => exprFltFree e
   | .store p v _ | .init p v _ => exprFltFree p && exprFltFree v
   | .ptrAdd _ p k _ _ => exprFltFree p && exprFltFree k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprFltFree p && exprFltFree q
@@ -462,7 +462,7 @@ def Pat.matchE (p : Pat) {t : Sty} (ex : Expr t) : Option Match := p.matchAt t e
 /-- Match a pattern against an instruction. -/
 def Pat.matchI : Pat → IR.Instr → Option Match
   | .set t' pe, @IR.Instr.set t _ e => if t = t' then pe.matchE e else none
-  | .load t' pp, @IR.Instr.load t _ p al => if t = t' then withMeta [.nat al] (pp.matchE p) else none
+  | .load t' pp, @IR.Instr.load t _ p al _ => if t = t' then withMeta [.nat al] (pp.matchE p) else none
   | .store t' pp pv, @IR.Instr.store t p v al =>
       if t = t' then withMeta [.nat al] (both (pp.matchE p) (pv.matchE v)) else none
   | .init t' pp pv, @IR.Instr.init t p v al =>
@@ -564,7 +564,7 @@ def Out.toOpnd : Out → Mx.Opnd
 /-- The temporary an instruction defines. -/
 def instrDst : IR.Instr → Option ATemp
   | .set (t := t) x _ => some ⟨t, x⟩
-  | .load (t := t) x _ _ => some ⟨t, x⟩
+  | .load (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAdd x .. => some ⟨.ptr, x⟩
   | .ptrCmp x .. => some ⟨.cint, x⟩
   | .ptrDiff x .. => some ⟨.offset, x⟩
