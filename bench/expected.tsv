@@ -15,6 +15,8 @@ coremark@target	0x65c5
 embench-depthconv	embench: verified (scale 500)
 embench-md5sum	embench: verified (scale 3000)
 embench-tarfind	embench: verified (scale 3000)
+fib	64817cfa255999a6502e569a0747a1d23b8a0d3a0bb1641e6b9d892c9cf9eb93
+hanoi	d7b679f7769fe925336a23ccb0e15cb5dfa2faa5356da014ec11b14d0c15675e
 lua-objects	09c271f73c5109df1753d1f38ec12dd601f74e8f2056e750234839b935aa2e6e
 lua-tables	1990fcf9c8f9d8d0a2cfc12ad87b2e4365b782d4819749a6d8dda1ef90870c25
 sqlite-speedtest1	7531318 d87aab603cff7a6ee840784a613efd5ebaffcbb8a9f16911
