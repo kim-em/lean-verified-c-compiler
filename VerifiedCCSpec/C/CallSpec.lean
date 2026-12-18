@@ -98,7 +98,10 @@ pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
-the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
+a way to discharge its return's sharing obligation in every memory,
+which the baseline `Mem.EnvClosed` gives (`CImplements`; without it the
+return may still succeed in some memories, as in `hMem2 privBlk`, and
+fail in others), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
 are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
@@ -379,9 +382,11 @@ enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
 frees its scopes and shares its result's closure: if two live shared
-objects at one address hold different integer bytes there, no snapshot
-exists and the return has no step; a conflict only in the callee's
-freed locals does not block it; every `MInv` memory has a snapshot,
+objects at one address hold different defined integer bytes there
+(`intByte`), no snapshot exists and `Step.retOut` cannot fire, though
+another return rule still can (a `_Noreturn` function's return steps to
+`.wrong` by `Step.retNoreturnUB`), and a return with no other rule is
+stuck; a conflict only in the callee's freed locals does not block it; every `MInv` memory has a snapshot,
 `snapOK_snapOf`).
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
@@ -405,7 +410,8 @@ holds of the memory the closure starts from, nothing is left to share
 for a result that is no pointer; for `return &x` of a private static
 `x`, the conversion exposes `x`, so `x`, and what `x` points to, are left
 to share. It can fail there even if it held at entry (the call may
-expose a private block, as converting its address to an integer does).
+expose a private block, as `Conv.ptrToInt` does, converting its
+address to an integer type that is not `_Bool`, `(uintptr_t)&x`).
 The semantics establishes it at startup and keeps it at every waiting
 state reachable from startup where a callback is admissible (#496). -/
 def Mem.EnvClosed (m : Mem) : Prop :=

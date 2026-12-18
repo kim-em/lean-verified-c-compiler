@@ -15,8 +15,11 @@ other two: `MInv.bounded` by `bnd_not_minv` (a live block at `next`),
 `MInv.died` by `died_not_minv` (a live block with a recorded death, so
 `Consistent` lets it overlap a block born at that time) and
 `MInv.consistent` by `cons_not_minv` (two live blocks recorded at one
-address). The module imports only the definitions, so a
-mutation of `MInv` is checked here without the proofs that use it.
+address). The module depends on no proof that uses `MInv` (it imports
+the definitions and the shared fixtures of `VerifiedCC.C.SemTests`,
+whose `consistent_one` `bnd_consistent` uses), so a mutation of `MInv`
+is checked here without them; `SemTestsCallSpec` tests the premise's
+use.
 
 For the mutants, see docs/design/MUTATIONS.md.
 -/

@@ -6391,7 +6391,8 @@ outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
 obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
-`VerifiedCC/C/SemTestsCallSpec.lean` that shows the bug: a rejection (a
+`VerifiedCC/C/SemTestsCallSpec.lean` (or, for the three `cs-minv-`
+mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
@@ -6447,8 +6448,9 @@ invariant and a user-invariant test of `KeepsInv.yield`
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
 `died_not_minv` and `cons_not_minv`):
-`bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which imports only the
-definitions) takes a memory with a live block at its `next` that meets
+`bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which depends on no
+proof that uses `MInv`: it imports the definitions and the shared
+fixtures of `VerifiedCC.C.SemTests`) takes a memory with a live block at its `next` that meets
 the other clauses. The 43
 identifiers of the table were run together in one batch (`python3
 scripts/mutation_check.py -j 4` followed by the 43 identifiers, with

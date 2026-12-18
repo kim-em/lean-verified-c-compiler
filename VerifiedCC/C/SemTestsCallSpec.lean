@@ -1130,9 +1130,11 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 parameter of enumerated type is outside the ABI relation's domain
 (`DefCovered`), so a call in to it is `callInUncovered`. Here `cb` is
 callable before any operations, and with none the list has an outcome
-(`EnvOps.nil`), so the call is the environment's violation (for which
-memory `EnvViolation` judges the target in, after an outcome or after a
-violation of the list, see `EnvViolation`). `CallAdmits` checks no
+(`EnvOps.nil`), so the call is the environment's violation.
+`EnvViolation` judges the target in the outcome when the list has one,
+and in the memory before the operations when the list is a violation
+(`EnvBadOps`): a target that the list's read makes callable before a
+forbidden operation does not make the call `callInUncovered`. `CallAdmits` checks no
 binding for it. -/
 
 open SemTestsEnumAbi in
@@ -1850,11 +1852,15 @@ theorem o5_not_admits : ¬ CallAdmits LP EnvSpec.any (oMemOf oBlk cs5 (fun _ => 
   fun h => o5_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
     (.read o5_read68 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
 
-/-- An invariant of the user's: block 2 is at 68. -/
+/-- An invariant of the user's: block 2, whenever it exists, is at 68
+(it holds of a memory with no block 2). -/
 def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
 
-/-- A specification about one call only: the call in at 64 with the
-argument 7 and the read at 128 from `oMemOf oBlk [] _`. -/
+/-- A specification whose precondition checks the entry's three
+fields: the argument 7, the operations `[.read 128 68]` and the
+environment view of `oMemOf oBlk [] _` (any history with these meets
+it). The address, 64, is fixed by `SymAddr` in `CImplementsFrom`, not
+here. -/
 def oSpec : CallSpec where
   pre c := c.args = [.mk 32 7] ∧ c.ops = [.read 128 68] ∧ c.mem = (oMemOf oBlk [] fun _ => none).envView
   post _ _ _ _ := True
