@@ -178,8 +178,10 @@ done
 # -fvisibility=hidden (pruned-p.c), h defined hidden in another unit
 # (pruned-q.c, hdef-h.c), and a call gcc makes itself under an optimise
 # pragma (pruned-u.c: printf_unlocked lowered to puts_unlocked; refused
-# for the hidden puts_unlocked first). The control (pruned-i.c): a
-# static inline helper gcc does not emit, h GLOBAL HIDDEN in both PIEs.
+# for the hidden puts_unlocked first), and, round 12, a static inline
+# helper reached from an emitted function (pruned-b.c) or object
+# (pruned-o.c, with hdef-h.c). The control (pruned-i.c): a static inline
+# helper nothing emitted reaches, h GLOBAL HIDDEN in both PIEs.
 while IFS='|' read -r f flags extra sym; do
   if C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -pie $flags "$src/$f.c" ${extra:+"$src/$extra.c"} -o "$out/gcc-$f" \
      && LC_ALL=C readelf -sW "$out/gcc-$f" > "$out/gcc-$f.s"; then
@@ -209,8 +211,31 @@ pruned-c|||h
 pruned-p|-fvisibility=hidden||h
 pruned-q||hdef-h|h
 pruned-u|||puts_unlocked
+pruned-b|-fvisibility=hidden||h
+pruned-o||hdef-h|h
 pruned-i|-fvisibility=hidden||h
 EOF2
+# -fkeep-inline-functions and -fkeep-static-functions make gcc emit the
+# unused static inline helper of pruned-i.c (round 12 of PR #469): gcc's
+# PIE has h LOCAL DEFAULT, and lean-cc refuses both flags; their -fno-
+# forms compile.
+if C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -pie -fvisibility=hidden -fkeep-inline-functions "$src/pruned-i.c" -o "$out/gcc-pki" \
+   && LC_ALL=C readelf -sW "$out/gcc-pki" | awk '$8 == "h" { print $5, $6 }' | has -x "LOCAL DEFAULT"; then
+  pass "pruned-i.c -fkeep-inline-functions: gcc's PIE has h LOCAL DEFAULT"
+else fail "pruned-i.c -fkeep-inline-functions: gcc"; fi
+for fl in -fkeep-inline-functions -fkeep-static-functions; do
+  if C_INCLUDE_PATH="$src/sys" "$cc" $fl -c "$src/pruned-i.c" -o "$out/pki.o" 2>"$out/pki.err"; then fail "$fl must be refused"
+  else has "it makes GCC emit unused static (and inline) functions" < "$out/pki.err" \
+    && pass "$fl: refused" || fail "$fl: $(head -2 "$out/pki.err")"; fi
+  nf="-fno-${fl#-f}"
+  C_INCLUDE_PATH="$src/sys" "$cc" $nf -c "$src/pruned-i.c" -o "$out/pki.o" 2>"$out/pki.err" \
+    && pass "$nf: compiles" || fail "$nf: $(head -2 "$out/pki.err")"
+done
+# An internal function with a library name and a hidden attribute, which
+# GCC ignores (round 12 of PR #469): accepted, local as gcc's.
+printf '%s\n' 'static __attribute__((visibility("hidden"))) int fopen(void) { return 3; }' 'int main(void) { return fopen(); }' > "$out/sfopen.c"
+"$cc" -c "$out/sfopen.c" -o "$out/sfopen.o" 2>"$out/sfopen.err" && ! globals "$out/sfopen.o" | grep -q fopen \
+  && pass "sfopen.c: an internal fopen with an ignored hidden attribute compiles, local" || fail "sfopen.c: $(head -2 "$out/sfopen.err")"
 # pruned-u.c without the attribute, under -fvisibility=hidden: refused
 # for the pruned helper's reference (printf_unlocked).
 sed 's/__attribute__((visibility("hidden"))) //' "$src/pruned-u.c" > "$out/pruned-u2.c"

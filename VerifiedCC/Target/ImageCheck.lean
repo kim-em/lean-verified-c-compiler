@@ -388,7 +388,7 @@ instance : ToString Problem where
     | .hiddenByReference n =>
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
-      s!"our units make {n} hidden, a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
     | .hiddenAliased n =>
       s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to; where a unit calls it, GCC calls it through an R_X86_64_PLT32 relocation instead, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility could differ from GCC's; the check refuses every such function in a position-independent image, called or not, conservatively (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
@@ -611,7 +611,9 @@ def libraryNames : List String :=
    "vfprintf", "vfscanf", "vprintf", "vscanf", "vsnprintf", "vsprintf", "vsscanf", "fgetc",
    "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread",
    "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror",
-   "perror", "gets",
+   "perror",
+   -- C99's `gets` (removed in C11; glibc still declares it)
+   "gets",
    -- <stdlib.h>
    "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll",
    "strtoul", "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc",
@@ -663,7 +665,9 @@ def libraryNames : List String :=
    -- `_tolower` and `_toupper`
    "_exit", "_setjmp", "_longjmp", "_mcount", "mcount", "_start", "_init", "_fini", "_end",
    "_edata", "_etext", "_tolower", "_toupper",
-   -- POSIX and glibc functions GCC may call on its own
+   -- POSIX and glibc functions GCC may call on its own, and the names
+   -- only GCC's builtins call (`puts_unlocked`, `printf_unlocked` and
+   -- `fprintf_unlocked`, which glibc does not define)
    "bcopy", "puts_unlocked", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
    "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
 
@@ -726,7 +730,11 @@ it, `STV_HIDDEN` if one of them makes it hidden (the linker merges to the
 most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
 name has such a definition, and a strong one (`STB_GLOBAL`, not
 `STB_WEAK`: `hiddenUndefined`). A foreign object that makes one of our
-default definitions hidden is refused, conservatively. The visibility
+default definitions hidden is refused, conservatively, when the image
+keeps a global entry for it: in a shared object, a default definition
+the image has only as a local symbol (a version script's `local:`, or a
+foreign object's hidden reference, merged and localised by the linker)
+is not compared here (round 12 of PR #469). The visibility
 wanted comes from the symbol lists of the compiled (or replayed) units'
 assembly (`CUnit.unitOfObj`), not from an object file.
 A name our units make hidden must also be defined hidden by one of our

@@ -138,7 +138,7 @@ def hiddenLibrarySymbol (ob : Backend.X64.Obj) : Option String :=
 
 /-- The refusal of `hiddenLibrarySymbol`, for the C file `path`. -/
 def hiddenLibraryRefusal (path n : String) : String :=
-  s!"lean-cc: {path}: {n} would be hidden (by -fvisibility=hidden or a visibility attribute), which is outside the verified subset: it is a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own, whose undefined symbol GCC 11 makes default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, or give it visibility(\"default\")"
+  s!"lean-cc: {path}: {n} would be hidden (by -fvisibility=hidden or a visibility attribute), which is outside the verified subset: it is a name of the C library (C17 Annex B, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own, whose undefined symbol GCC 11 makes default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, or give it visibility(\"default\")"
 
 /-- `ob`, unless `hiddenLibrarySymbol` refuses it. -/
 def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Backend.X64.Obj :=

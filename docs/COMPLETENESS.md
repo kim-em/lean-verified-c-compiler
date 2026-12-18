@@ -224,14 +224,19 @@ have the hidden undefined symbol where lean-cc's has none, so the linked
 definition's visibility could differ: the unit is refused,
 conservatively, also when the unit's kept code refers to the symbol too
 (a kept use can be one emission discards, `(void)&x`, `pruned-d.c`).
-Workaround: remove the declaration's attribute (if the symbol must be
-hidden, give its definition the hidden visibility in its own unit).
+Workaround: declare the header's function `static inline`, or include a
+header without the definition. Removing the declaration's attribute is
+not enough when the definition is one GCC emits, because its reference
+is then refused by the next entry.
 
 **Refused: an external reference in an unused system-header definition
 GCC emits** (#245, `Driver.prunedEmittedRef`, round 11 of PR #469).
-This applies when the pruning removes a static function that is not
-`inline`, or a static object, of a system header, and that definition
-refers to a name with external linkage, whatever the name's visibility.
+This applies when the pruning removes a system-header definition that
+GCC at `-O0` emits, and that definition refers to a name with external
+linkage, whatever the name's visibility. GCC emits a static function
+that is not `inline`, a static object, and every removed definition
+those reach through internal references: a `static inline` helper one
+of them calls, or a function whose address one holds (round 12).
 GCC at `-O0` emits the definition, and its call of the name goes
 through `R_X86_64_PLT32`. In a position-independent executable that
 relocation makes GNU ld localise a hidden definition of the name, in
@@ -239,8 +244,10 @@ this unit or another unit, while lean-cc's image keeps it
 `GLOBAL HIDDEN`. Under a pragma that optimises the definition
 (`#pragma GCC optimize`), GCC can also call a name the source does not
 write (`printf_unlocked` lowered to `puts_unlocked`). Refused
-conservatively. A `static inline` definition is still pruned and
-accepted, because GCC does not emit it unused. glibc's headers and
+conservatively. A `static inline` definition that no such definition
+reaches is still pruned and accepted, because GCC does not emit it
+unused. The driver refuses `-fkeep-inline-functions` and
+`-fkeep-static-functions`, which would make GCC emit it. glibc's headers and
 Lean's `lean.h` have no such definitions. Workaround: declare the
 header's function `static inline`, or include a header without it.
 
@@ -248,12 +255,15 @@ header's function `static inline`, or include a header without it.
 `ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
 before its round 11). The names are:
 - the functions of the C17 library (`libraryNames`: Annex B, the
-  clauses 7.2 to 7.30, and Annex K's interfaces);
+  clauses 7.2 to 7.30, and Annex K's interfaces), with C99's `gets`
+  (removed in C11; glibc still declares it);
 - the math functions of `<math.h>` and `<complex.h>`, and those C17
   7.31.1 reserves (`mathNames`, with their `f` and `l` variants);
 - the POSIX and glibc functions GCC may call on its own (`bcopy`,
-  `posix_memalign`, the `_unlocked` output functions, `sincos`,
-  `exp10`, `pow10`);
+  `posix_memalign`, the `_unlocked` output functions glibc defines,
+  `sincos`, `exp10`, `pow10`), and the names only GCC's builtins call
+  (`puts_unlocked`, `printf_unlocked`, `fprintf_unlocked`, which glibc
+  does not define);
 - the string and memory functions whose builtins the frontend lowers to
   calls (`Ast.libcBuiltinNames`: `memchr`, `strdup`, `index`, ...);
 - the library's names of `_` and a lowercase letter that GCC, glibc or

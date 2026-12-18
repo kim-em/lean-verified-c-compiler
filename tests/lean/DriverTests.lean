@@ -3029,6 +3029,15 @@ theorem visibility_pruned_ref : True := by
   run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int (*uncalled)(void) = hf;" "0") "emitted"
   run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "int hf(void) { return 1; }\nstatic int uncalled(void) { return hf(); }") "0") "emitted"
   run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic inline int uncalled(void) { return hf(); }" "0") "ok"
+  -- Round 12: a static inline helper reached from an emitted root.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int dead(void) { return bridge(); }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int (*dead)(void) = bridge;" "0") "emitted"
+  -- An internal function with a library name and an ignored hidden
+  -- attribute is not refused by name.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "static __attribute__((visibility(\"hidden\"))) int fopen(void) { return 3; }" "fopen()") "ok"
   run_tac do expectEq (← hiddenHeaderIntake "static int z;\nstatic int *uncalled = &z;" "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
     "__attribute__((visibility(\"hidden\"))) void *memset(void *, int, unsigned long);" "0") "callTarget"

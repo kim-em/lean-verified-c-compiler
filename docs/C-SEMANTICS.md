@@ -8888,8 +8888,10 @@ flattened form is the byte 1) needs a definition for resolution and
 not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
 resolution. The driver refuses every initialiser of an integer,
 structure or union object that could convert a pointer to `_Bool` and
-so retain a typed-only reference (`Driver.BoolInit`), the frontend's
-only source of one; a pointer object's initialiser whose `_Bool`
+so retain a typed-only reference (`Driver.BoolInit`), the only source
+of one among the forms the slice admits (a GNU builtin in a constant
+expression, as `__builtin_add_overflow_p`'s third operand, can retain
+one too, and the slice refuses it, `slice.builtin`); a pointer object's initialiser whose `_Bool`
 conversion the frontend folds away (`(_Bool)&a[0] ? a : a + 1`)
 retains none. Once a link is admitted, its steps and `ExportReach` do not
 read visibility. Resolving units whose only attributes are

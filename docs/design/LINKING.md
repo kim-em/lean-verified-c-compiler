@@ -184,7 +184,10 @@ the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
 one of our external symbols has, in the image's symbol table, the
 visibility our units give it (the linker merges a symbol's visibilities
 to the most constraining, ELF gABI, so a foreign object that makes one of
-our default definitions hidden is refused; our weak definitions and the
+our default definitions hidden is refused, when the image keeps a global
+entry for it: in a shared object, a default definition the image has
+only as a local symbol, as a version script's `local:` or a foreign
+hidden reference makes it, is not compared; our weak definitions and the
 foreign symbols our units refer to with the default visibility are not
 compared: the checked set is the names our units define strongly and
 those they make hidden); in an executable, a hidden definition is never
@@ -247,7 +250,9 @@ still counts, a restriction, and a reference only in a typed
 initialiser, which resolution's `visDef` counts, does not: with no unit
 defining the name, such a link
 is admitted by `Linked.WF` and has no resolution, and the driver
-refuses every initialiser that makes one, `Driver.BoolInit`).
+refuses every admitted initialiser that makes one, `Driver.BoolInit`;
+the GNU builtins that can retain one, as `__builtin_add_overflow_p`'s
+third operand, are the slice's `slice.builtin` refusal).
 Visibility thus decides whether a link is admitted (`openInit` takes
 `Linked.WF`); once it is, the steps and `ExportReach` do not read it,
 and the environment may reach every external definition by name, a

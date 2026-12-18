@@ -1767,7 +1767,11 @@ written, `Driver.VisAttr`, below). What is trusted:
   not compare our weak definitions (none in the slice), or the foreign
   symbols our units refer to with the default visibility (an ordinary
   import), and a default definition of ours missing from the image is
-  `LinkCheck.symErrors`'s to refuse. In an executable, the dynamic
+  `LinkCheck.symErrors`'s to refuse. In a shared object, a default
+  definition of ours that the image has only as a local symbol (a
+  version script's `local:`, or a foreign object's hidden reference,
+  which the linker merges and localises) has no global entry to compare,
+  and `visProblems` does not refuse it (round 12 of PR #469). In an executable, the dynamic
   check already refuses every definition of ours in `.dynsym`
   (`dynExport`; a shared object's exports are `sharedExportProblems`'). The ELF reader's visibility
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
@@ -1801,7 +1805,8 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Driver.prunedHiddenRef`, whatever the kept code refers to); hidden
   visibility on a library or reserved name, one GCC may call on its own
   (a C17 library function such as `memset`, `memcpy` or `fopen`, a math
-  function, a POSIX or glibc name GCC calls such as `fwrite_unlocked`, a
+  function, a POSIX or glibc name, or a name only GCC's builtins call
+  (`puts_unlocked`, `printf_unlocked`: no glibc symbol), a
   name C17 7.1.3p1 reserves for every use, `__` or `_` and an uppercase letter: `ImageCheck.libraryName`, a conservative
   list; refused at the compile too, `CUnit.hiddenLibrarySymbol`), whose undefined
   symbol GCC emits default for a call it makes itself, and whose hidden
@@ -1812,9 +1817,12 @@ written, `Driver.VisAttr`, below). What is trusted:
   it, GCC calls it through `R_X86_64_PLT32` and GNU ld then localises
   it: `hiddenAliased`, conservative); and an unused system-header
   definition GCC at `-O0` emits (a static function that is not inline, a
-  static object) that refers to an external name, which lean-cc prunes
-  and whose call GCC may make through `R_X86_64_PLT32`
-  (`Driver.prunedEmittedRef`).
+  static object, and every removed definition these reach through
+  internal references, a `static inline` helper one calls included)
+  that refers to an external name, which lean-cc prunes and whose call
+  GCC may make through `R_X86_64_PLT32` (`Driver.prunedEmittedRef`; the
+  driver refuses `-fkeep-inline-functions` and `-fkeep-static-functions`,
+  under which GCC emits every static function).
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
