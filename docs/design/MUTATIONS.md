@@ -265,9 +265,12 @@ Lean prints it, or, spelled `_root_.X`, as exactly X (a private prefix
 aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
 match (a name spelled with `«` or `»` is refused; names that need `«»` are
 not supported; components are compared whole, so `t` does not match
-`«A.t»`; a declaration keyword, `theorem`, `def` and the like, must
-come right before the name, on its line, with only spaces between (so
-not an earlier command's on that line, or one in a comment): a declaration a command macro emits has the
+`«A.t»`; the source from the range's start to the name must be a
+declaration's head: an optional doc comment, attributes `@[...]`,
+modifiers (`private`, `noncomputable` and the like), then a declaration
+keyword, `theorem`, `def`, `class inductive` and the like, with an
+`instance`'s priority allowed, so not a macro's name or an earlier
+command's text before the keyword): a declaration a command macro emits has the
 whole invocation's range, which every other command it emits, a
 `#guard` or an `example`, shares, so it is refused as a named test),
 against every declaration the
@@ -326,7 +329,11 @@ only the source directories `.` and `tests/lean` are supported, and a
 file under another library's source directory is refused), or whose
 module's first component is also a package's (`lean --run` finds a
 module's `.olean` by the search-path directory holding its first
-component, so the report could look in the package's), a mutation of
+component, so the report could look in the package's; the check
+inspects each package's Lean output directory,
+`.lake/packages/<p>/.lake/build/lib/lean`, for `<top>` or `<top>.olean`,
+before the baseline build and again after it, when a package built
+by it could have gained one), a mutation of
 its named test's own file, and a stale
 hunk in a repository file: one whose text occurs other than exactly
 once, overlapping occurrences counted, or that replaces the empty text
@@ -339,7 +346,8 @@ reader on synthetic ileans (private and namespaced names, a duplicate,
 a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
 each refused ilean and name), the same-file refusal, the classifier by
 position (the range's ends, the same line before and after it,
-another file, errors in both), the driver (each mutant's own range),
+another file, errors in both), the driver (its selection of the baseline range that matches each
+mutant's test),
 and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
 fixtures holding the forms the scan misread (fields and `deriving`
 clauses, indented `termination_by`, two commands on a line, a command

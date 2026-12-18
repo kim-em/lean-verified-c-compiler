@@ -6317,8 +6317,47 @@ def _location(d, lines):
 
 
 DECL_KEYWORDS = ("theorem", "lemma", "def", "abbrev", "instance", "opaque", "structure", "inductive", "coinductive",
-                 "class", "axiom", "register_option", "register_builtin_option")
-DECL_HEAD = re.compile(r"(?<![\w'!?.»])(?:" + "|".join(DECL_KEYWORDS) + r")[ \t]*$")
+                 "class", "class inductive", "class abbrev", "axiom", "register_option", "register_builtin_option")
+DECL_MODIFIERS = ("private", "protected", "public", "noncomputable", "partial", "unsafe", "nonrec", "meta")
+DECL_KEYWORD = re.compile(r"(?:" + "|".join(k.replace(" ", r"\s+") for k in DECL_KEYWORDS)
+                          + r")\s*(?:\(priority\s*:=[^()]*\)\s*)?")
+
+
+def decl_head_ok(text):
+    """TEXT, the source from a declaration's recorded start to its name,
+    is a declaration's own head: an optional doc comment, attributes
+    (`@[...]`), modifiers (DECL_MODIFIERS), then a keyword (DECL_KEYWORDS,
+    an `instance`'s priority allowed), with only white space between. A
+    command macro's invocation (`checkPair theorem t ...`) is not: its
+    declarations' range is the whole invocation's."""
+    i = 0
+
+    def ws(i):
+        while i < len(text) and text[i].isspace():
+            i += 1
+        return i
+    i = ws(i)
+    if text.startswith("/--", i):
+        j = text.find("-/", i + 3)
+        if j < 0:
+            return False
+        i = ws(j + 2)
+    while text.startswith("@[", i):
+        depth, j = 0, i + 1
+        while j < len(text):
+            depth += {"[": 1, "]": -1}.get(text[j], 0)
+            j += 1
+            if depth == 0:
+                break
+        if depth:
+            return False
+        i = ws(j)
+    while True:
+        m = re.match(r"(?:" + "|".join(DECL_MODIFIERS) + r")\s+", text[i:])
+        if not m:
+            break
+        i += m.end()
+    return DECL_KEYWORD.fullmatch(text[i:]) is not None
 
 
 def decl_range(base, tfile, name):
@@ -6455,19 +6494,17 @@ def decl_range(base, tfile, name):
             or (rooted and plain != word) or runs_on or runs_in):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
-    # A declaration keyword must come right before the name, on its line
-    # (only spaces between, so not one of an earlier command's or a
-    # comment's): a
-    # declaration a command macro emits has the whole invocation's range,
-    # shared with every other command it emits (a `#guard`, an `example`),
-    # whose errors would count for the test.
-    # On the declaration's first line, only its own text counts (a `'` or
-    # `»` ending the previous command may touch its keyword).
-    if not DECL_HEAD.search(line[start[1]:sel[1]] if start[0] == sel[0] else line[:sel[1]]):
-        raise SpanError(f"{rel}: the name of {full} does not come right after a declaration keyword "
-                        f"({', '.join(DECL_KEYWORDS)}) on its line, with only spaces between: a named test must be "
-                        f"declared so (a declaration a command macro emits has the whole invocation's range, which "
-                        f"the other commands it emits share)")
+    # The text from the declaration's start to its name must be its own
+    # head (decl_head_ok): a declaration a command macro emits has the
+    # whole invocation's range, shared with every other command it emits
+    # (a `#guard`, an `example`), whose errors would count for the test.
+    head = (lines[start[0] - 1][start[1]:sel[1]] if start[0] == sel[0] else
+            "\n".join([lines[start[0] - 1][start[1]:]] + lines[start[0]:sel[0] - 1] + [line[:sel[1]]]))
+    if not decl_head_ok(head):
+        raise SpanError(f"{rel}: the source from the start of {full}'s range to its name, {head[-60:]!r}, is not a "
+                        f"declaration's head (a doc comment, attributes, modifiers, then {', '.join(DECL_KEYWORDS)}): "
+                        f"a named test must be declared so (a declaration a command macro emits has the whole "
+                        f"invocation's range, which the other commands it emits share)")
     return start, end
 
 
@@ -6676,7 +6713,7 @@ def env_report(base, modules, mode="test"):
                 and all(strings(rec[k]) for k in ENV_KEYS if k != "reach")
                 and isinstance(rec["reach"], dict)
                 and all(isinstance(v, dict) and set(v) == {"modules", "hash"} and strings(v["modules"])
-                        and isinstance(v["hash"], str) and re.fullmatch(r"0|[1-9][0-9]*", v["hash"])
+                        and isinstance(v["hash"], str) and re.fullmatch(r"0|[1-9][0-9]{0,19}", v["hash"])
                         and int(v["hash"]) < 2 ** 64 for v in rec["reach"].values())):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
         if len(rec["import_flags"]) != len(rec["imports"]) or not all(
@@ -7029,7 +7066,9 @@ def package_prefix_errors(base, tfiles):
     (env_report) finds a module's .olean by the search-path directory
     holding its first component, and may look in the package's (its Lean
     output directory, which Lake puts on the search path; a source file
-    Lake does not build is no matter)."""
+    Lake does not build is no matter). It looks in each package's
+    .lake/build/lib/lean for <top> or <top>.olean; setup_errors calls it
+    before the baseline build and again after it."""
     bad = []
     pkgs = os.path.join(base, ".lake", "packages")
     out = os.path.join(".lake", "build", "lib", "lean")

@@ -106,7 +106,7 @@ try:
         check(f"decl_range: an ilean holding {c} (not JSON) is refused", "refused" in str(rng(b5)))
     e = rng(tree("escb", "theorem «x»t : True := trivial\n", {"t": [0, 0, 0, 30, 0, 11, 0, 12]}))
     check("decl_range: a name right after a `»` (another token) is not taken as stale (it is refused: no keyword "
-          "right before it)", isinstance(e, str) and "stale" not in e and "right after a declaration keyword" in e)
+          "right before it)", isinstance(e, str) and "stale" not in e and "is not a declaration's head" in e)
     check("decl_range: `_root_` alone, or `_root_.`, names no declaration",
           "names no declaration" in str(rng(b, "_root_")) and "names no declaration" in str(rng(b, "_root_.")))
     check("decl_range: a name spelled `_root_.X` is exactly X",
@@ -204,22 +204,28 @@ try:
         r = rng(tree("kw", src, {"t": [0, 0, 0, len(src) - 1, 0, col, 0, col + 1]}))
         check(f"decl_range: a name after a declaration keyword is accepted ({src.split(' t ')[0]!r})",
               r == ((1, 0), (1, len(src) - 1)))
+    for src, sel in [("/-- doc -/\n@[simp, aesop safe [constructors]] private theorem\n  t : True := trivial\n",
+                      (2, 2)), ("instance (priority := low) t : Inhabited Nat := ⟨0⟩\n", (0, 27))]:
+        ls = src.split("\n")
+        r = rng(tree("head", src, {"t": [0, 0, len(ls) - 2, len(ls[-2]), sel[0], sel[1], sel[0], sel[1] + 1]}))
+        check(f"decl_range: a head with a doc comment, nested attributes, a modifier and a priority, over lines, is "
+              f"accepted ({src[:20]!r})", r == ((1, 0), (len(ls) - 1, len(ls[-2]))))
     for label, b, want in [
             ("a declaration a command macro emits (r13's P1: its range is the invocation's, shared with what else "
              "it emits)", tree("mac", "checkPair t other True.intro Gate.ok\n", {"t": [0, 0, 0, 36, 0, 10, 0, 11]}),
-             "right after a declaration keyword"),
+             "is not a declaration's head"),
             ("a declaration a macro emits, after an earlier command's keyword on its line (r14's P1-3)",
              tree("mac3", "theorem s : True := trivial checkPair t o\n", {"t": [0, 28, 0, 41, 0, 38, 0, 39]}),
-             "right after a declaration keyword"),
+             "is not a declaration's head"),
             ("a declaration a macro emits, after a keyword in a comment (r14's P1-3)",
              tree("mac4", "checkPair /- theorem p -/ t o\n", {"t": [0, 0, 0, 29, 0, 26, 0, 27]}),
-             "right after a declaration keyword"),
-            ("a name on the line after its keyword (r14's P3)", tree("ml", "theorem\n  t : True := trivial\n",
-                                                                       {"t": [0, 0, 1, 20, 1, 2, 1, 3]}),
-             "on its line, with only spaces between"),
+             "is not a declaration's head"),
+            ("a declaration a macro emits after a literal keyword it takes (r17's P1)",
+             tree("mac5", "checkPair theorem t o\n", {"t": [0, 0, 0, 21, 0, 18, 0, 19]}),
+             "is not a declaration's head"),
             ("a declaration a macro named like a keyword emits", tree("mac2", "mk_theorem t\n",
                                                                       {"t": [0, 0, 0, 12, 0, 11, 0, 12]}),
-             "right after a declaration keyword"),
+             "is not a declaration's head"),
             ("a missing ilean", os.path.join(work, "nowhere"), "cannot be read"),
             ("an ilean of another version", tree("v5", one, {"t": T0}, version=5), "has ilean version 5, not 6"),
             ("an ilean without a version", tree("v0", one, {"t": T0}, version=ABSENT),
@@ -487,7 +493,8 @@ try:
                 ("the test's own record missing (it failed)", {k: v for k, v in report(mid_reach={"mac": ["Mid"]}).items()
                                                                if k != "Tst"}, None),
                 ("the mutated module's import no longer public (r10's P1-2)",
-                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init", "Pkg private"])),
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=true all=false meta=false"])),
                  "ENVCHANGED"),
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
@@ -531,13 +538,17 @@ try:
                 ("an import with no flags (r12's P3)", json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=[]),
                                                                               "Init": rec([])}})),
                 ("an import's flags naming another module",
-                 json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Std exported=false"]),
+                 json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Std exported=false all=false meta=false"]),
                                          "Init": rec([])}})),
                 ("a root with no reach (r12's P3: a handler an entry names)",
                  json.dumps({"modules": {"X": dict(rec([]), entries=["parser term X.p false 1000 [p]"], roots=["X.p"])}})),
                 ("an import's flags missing `all` and `meta` (r16's P3)",
                  (json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Init exported=false"]),
                                           "Init": rec([])}}), "does not give each import its flags")),
+                ("a reach hash of 4301 digits (r17's P3: Python's int limit)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    reach={"X.p": {"modules": ["X"], "hash": "9" * 4301}})}}),
+                  "is malformed")),
                 ("a reach hash that is no number (r16's P3)",
                  (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
                                                     reach={"X.p": {"modules": ["X"], "hash": "missing"}})}}),
@@ -1111,9 +1122,14 @@ try:
         f.write("import Lean\nopen Lean\nmacro \"checkPair \" a:ident b:ident pa:term:max flag:term:max : command => do\n"
                 "  let c1 \u2190 `(command| theorem $a : True := $pa)\n"
                 "  let c2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
+                "  return \u27e8mkNullNode #[c1.raw, c2.raw]\u27e9\n"
+                "macro \"checkPairK \" \"theorem \" a:ident b:ident pa:term:max flag:term:max : command => do\n"
+                "  let c1 \u2190 `(command| theorem $a : True := $pa)\n"
+                "  let c2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
                 "  return \u27e8mkNullNode #[c1.raw, c2.raw]\u27e9\n")
     with open(os.path.join(e2e, "T", "Hu.lean"), "w", encoding="utf-8") as f:
-        f.write("import T.Hm\ndef okFlag : Bool := true\ncheckPair named other True.intro okFlag\n")
+        f.write("import T.Hm\ndef okFlag : Bool := true\ncheckPair named other True.intro okFlag\n"
+                "checkPairK theorem named2 other2 True.intro okFlag\n")
     hm_ok = lean_run(["-R", e2e, "-o", os.path.join(e2e, "T", "Hm.olean"), os.path.join(e2e, "T", "Hm.lean")]).returncode == 0
     ilu = mc.ilean_path(e2e, "T/Hu.lean")
     os.makedirs(os.path.dirname(ilu), exist_ok=True)
@@ -1123,7 +1139,8 @@ try:
         print(pu.stdout + pu.stderr)
     check("end to end: a theorem a command macro emits, sharing the invocation's range with another (r13's P1), is "
           "refused as a named test", pu is not None and pu.returncode == 0
-          and "right after a declaration keyword" in str(rng(e2e, "named", "T/Hu.lean")))
+          and "is not a declaration's head" in str(rng(e2e, "named", "T/Hu.lean"))
+          and "is not a declaration's head" in str(rng(e2e, "named2", "T/Hu.lean")))
 
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.

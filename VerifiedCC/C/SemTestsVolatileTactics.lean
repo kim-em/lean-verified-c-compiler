@@ -40,7 +40,8 @@ macro "vslice" : tactic => `(tactic| first
   | vinslice
   | trivial)
 
-/-- Closes each premise of `Step.initZeroVol` for the tests below,
+/-- Closes each premise of `Step.initZeroVol` for the tests in
+`SemTestsVolatile.lean` (`vol_zero_event` and its neighbours),
 independently of its position (whichever alternative proves it). A
 mutant that changes the rule is rejected by the positive or negative
 theorem that distinguishes the changed premise, not by this macro: one
