@@ -2510,7 +2510,8 @@ for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fasynchronous-unwind-ta
          && pass "compile: $f refused with C input" || fail "compile: $f: $(head -3 "$out/s1.err")"; }
 done
 for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
+  rm -f "$out/cg.o"
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
 done
 "$cc" -nostdlib -pie "$s1/accept/control.c" -o "$out/pie" 2>"$out/s1.err" && fail "link: -nostdlib -pie must be refused" \
   || { grep -q "'-pie' is not supported: a freestanding link" "$out/s1.err" && pass "link: -nostdlib -pie refused" || fail "link: -pie: $(head -3 "$out/s1.err")"; }
@@ -2835,30 +2836,47 @@ if area lake; then
 #     *Lean's Lake*). A Lake package pinned to Lean v4.37.0 compiles the C
 #     file of its extern_lib with lean-cc, selected per target through
 #     buildO's compiler argument, under an unmodified Lake; Lake links it
-#     (clang with lld) into a lean_exe, which runs and checks the results.
-#     The package's Lean files are written here, under /var/tmp, from the
-#     heredocs below: the repository tracks no Lean file with the FFI
-#     attribute (scripts/audit_source.py). The C file is scalar-only: it
-#     includes no lean.h, which the intake refuses today (docs/DRIVER.md).
+#     (its bundled clang with lld) into a lean_exe, which runs and checks
+#     the results. The package's Lean files are written here, under
+#     /var/tmp, from the heredocs below: the repository tracks no Lean file
+#     with the FFI attribute (scripts/audit_source.py). The C file is
+#     scalar-only: it includes no lean.h, which lean-cc refuses today
+#     (docs/DRIVER.md).
 lake_tc=leanprover/lean4:v4.37.0
-if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
-else
-lk=$(mktemp -d /var/tmp/vcc-lake.XXXXXX)
-# Throwaway builds: outputs stay in the scratch package, not Lake's
-# shared artifact cache.
-lake_run() { (cd "$lk/pkg" && LAKE_ARTIFACT_CACHE=false timeout 900 elan run --install "$lake_tc" "$@"); }
-mkdir -p "$lk/pkg/c" "$lk/bin"
-echo "$lake_tc" > "$lk/pkg/lean-toolchain"
-# The flags of the pinned leanc, which must be the set this area expects.
-lean_prefix=$(lake_run lean --print-prefix 2> "$lk/err"); cflags=$(lake_run leanc --print-cflags 2>> "$lk/err")
-want="-I $lean_prefix/include -fstack-clash-protection -ffp-contract=off -fdata-sections -ffunction-sections -fPIC -fvisibility=hidden"
-if [ -n "$lean_prefix" ] && [ "$cflags" = "$want" ]; then pass "lake: leanc --print-cflags of $lake_tc is the expected set"
-else fail "lake: leanc --print-cflags of $lake_tc: '$cflags' $(head -1 "$lk/err")"; fi
-# Still refused, each until its dependency lands: -fPIC (milestone 6's
-# PIC compile side) and -fvisibility=hidden (#245). The interim build
-# below takes -fPIE for -fPIC, which suits an executable only.
-gated="-fPIC -fvisibility=hidden"
-cat > "$lk/pkg/c/fx.c" <<'EOF'
+# A Lean string literal of $1 (backslashes and quotes escaped).
+lean_str() { local v=${1//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
+# A Lean array literal of the arguments, each a string literal.
+lean_arr() { local s="" f; for f in "$@"; do s="$s${s:+, }$(lean_str "$f")"; done; printf '#[%s]' "$s"; }
+lake_area() {
+  local lk r f fxo
+  # The scratch package: nothing below runs unless it was made.
+  lk=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) && [ -d "$lk" ] && mkdir -p "$lk/pkg/c" "$lk/bin" \
+    || { fail "lake: cannot make the scratch package under /var/tmp"; return; }
+  # Throwaway builds: outputs stay in the scratch package, not Lake's
+  # shared artifact cache. A global LEAN_CC (or LEAN_AR) would change how
+  # Lake compiles the emitted C and links (docs/DRIVER.md), so it is
+  # cleared: Lake uses its bundled clang and lld.
+  lake_run() { (cd "$lk/pkg" && env -u LEAN_CC -u LEAN_AR LAKE_ARTIFACT_CACHE=false timeout 900 elan run --install "$lake_tc" "$@"); }
+  echo "$lake_tc" > "$lk/pkg/lean-toolchain"
+  # The flags of the pinned leanc, which must be the set this area
+  # expects: the include path, which Lake's pattern passes as weakArgs,
+  # then the rest (traceArgs), each one argument.
+  local lean_prefix cflags
+  lean_prefix=$(lake_run lean --print-prefix 2> "$lk/err"); cflags=$(lake_run leanc --print-cflags 2>> "$lk/err")
+  local inc=(-I "$lean_prefix/include")
+  local rest=(-fstack-clash-protection -ffp-contract=off -fdata-sections -ffunction-sections -fPIC -fvisibility=hidden)
+  if [ -n "$lean_prefix" ] && [ "$cflags" = "${inc[*]} ${rest[*]}" ]; then pass "lake: leanc --print-cflags of $lake_tc is the expected set"
+  else fail "lake: leanc --print-cflags of $lake_tc: '$cflags' $(head -1 "$lk/err")"; rm -rf "$lk"; return; fi
+  # Lake's release build adds -O3 -DNDEBUG.
+  local exact=("${rest[@]}" -O3 -DNDEBUG)
+  # Still refused, each until its dependency lands, with its reason:
+  # -fPIC (milestone 6's PIC compile side) and -fvisibility=hidden (#245).
+  # The interim set takes -fPIE for -fPIC, which suits an executable only.
+  local pic_why="'-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6"
+  local vis_why="'-fvisibility=hidden' is not supported: the verified backend that compiles"
+  local interim=()
+  for f in "${exact[@]}"; do case $f in -fPIC) interim+=(-fPIE) ;; -fvisibility=hidden) ;; *) interim+=("$f") ;; esac; done
+  cat > "$lk/pkg/c/fx.c" <<'EOF'
 /* The C side of the Lake fixture: scalar functions only (no lean.h). */
 static const unsigned weights[4] = {3, 5, 7, 11};
 static unsigned bias = 2;
@@ -2870,35 +2888,33 @@ unsigned vcc_lake_dot(unsigned x) {
   return mix(s, bias);
 }
 EOF
-# Each flag of the set alone, and Lake's -O3 -DNDEBUG: accepted, or for a
-# gated flag refused with its reason; then the whole set, the gated flags
-# replaced as in the interim build, accepted.
-for f in "-I $lean_prefix/include" -fstack-clash-protection -ffp-contract=off -fdata-sections \
-         -ffunction-sections -fPIC -fvisibility=hidden -O3 -DNDEBUG; do
-  rm -f "$lk/one.o"
-  # shellcheck disable=SC2086
-  "$cc" -c $f "$lk/pkg/c/fx.c" -o "$lk/one.o" 2> "$lk/one.err"; r=$?
-  case " $gated " in
-    *" $f "*) if [ "$r" -ne 0 ] && has -F -- "'$f' is not supported" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
-              then pass "lake: $f still refused, with its reason"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
-    *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${f%% *} accepted"
-       else fail "lake: ${f%% *}: $(head -1 "$lk/one.err")"; fi ;;
-  esac
-done
-interim=$(for f in $cflags -O3 -DNDEBUG; do case $f in -fPIC) echo -fPIE ;; -fvisibility=hidden) ;; *) echo "$f" ;; esac; done | paste -sd' ' -)
-# shellcheck disable=SC2086
-"$cc" -c $interim "$lk/pkg/c/fx.c" -o "$lk/one.o" 2> "$lk/one.err" && pass "lake: the interim set ($interim) accepted" \
-  || fail "lake: the interim set: $(head -1 "$lk/one.err")"
-# The package. lean-cc is a copy, so that the digest test below can
-# change it; the flags go in traceArgs, the include path in weakArgs.
-# (cp makes a new file; the build's own lean-cc may be a read-only
-# artifact-cache link, which is never written.)
-cp --reflink=auto "$cc" "$lk/bin/lean-cc" && chmod u+w "$lk/bin/lean-cc"
-lake_flags() { # FLAG... -> a Lean array literal
-  local s="" f; for f in "$@"; do s="$s${s:+, }\"$f\""; done; printf '#[%s]' "$s"; }
-write_lakefile() { # FLAG...
-  local flags; flags=$(lake_flags "$@")
-  cat > "$lk/pkg/lakefile.lean" <<EOF
+  # Each flag alone (the include path as its pair): accepted with an
+  # object, or for a gated flag refused with its reason and no object;
+  # then the interim set as Lake passes it.
+  local why args
+  for f in INC "${exact[@]}"; do
+    if [ "$f" = INC ]; then args=("${inc[@]}"); else args=("$f"); fi
+    rm -f "$lk/one.o"
+    "$cc" -c "${args[@]}" "$lk/pkg/c/fx.c" -o "$lk/one.o" 2> "$lk/one.err"; r=$?
+    case $f in
+      -fPIC|-fvisibility=hidden)
+        why=$pic_why; [ "$f" = -fPIC ] || why=$vis_why
+        if [ "$r" -ne 0 ] && has -F -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
+        then pass "lake: $f still refused, with its reason"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
+      *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
+         else fail "lake: ${args[0]}: $(head -1 "$lk/one.err")"; fi ;;
+    esac
+  done
+  rm -f "$lk/interim.o"
+  if "$cc" -c "${inc[@]}" "${interim[@]}" "$lk/pkg/c/fx.c" -o "$lk/interim.o" 2> "$lk/one.err" && [ -s "$lk/interim.o" ]
+  then pass "lake: the interim set (${interim[*]}) accepted"; else fail "lake: the interim set: $(head -1 "$lk/one.err")"; fi
+  # The package. lean-cc is a copy, so that the digest test below can
+  # change it. cp makes a new file: the build's own lean-cc may be a
+  # read-only artifact-cache link, which is never written.
+  cp --reflink=auto "$cc" "$lk/bin/lean-cc" && chmod u+w "$lk/bin/lean-cc" \
+    || { fail "lake: cannot copy lean-cc into the scratch package"; rm -rf "$lk"; return; }
+  write_lakefile() { # TRACEARG...: the include path is the weakArgs
+    cat > "$lk/pkg/lakefile.lean" <<EOF
 import Lake
 open Lake DSL System
 
@@ -2912,21 +2928,21 @@ lean_lib Fx
 -- lean-cc for this target only, through buildO's compiler argument; its
 -- digest is in the trace, so switching to it or upgrading it rebuilds.
 target fx.o pkg : FilePath := do
-  let cc : FilePath := "$lk/bin/lean-cc"
+  let cc : FilePath := $(lean_str "$lk/bin/lean-cc")
   let srcJob ← inputTextFile <| pkg.dir / "c" / "fx.c"
   let weakArgs := #["-I", (← getLeanIncludeDir).toString]
-  buildO (pkg.buildDir / "c" / "fx.o") srcJob weakArgs $flags cc (computeTrace cc)
+  buildO (pkg.buildDir / "c" / "fx.o") srcJob weakArgs $(lean_arr "$@") cc (computeTrace cc)
 
 extern_lib libfx pkg := do
   let o ← fx.o.fetch
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "fx") #[o]
 EOF
-}
-cat > "$lk/pkg/Fx.lean" <<'EOF'
+  }
+  cat > "$lk/pkg/Fx.lean" <<'EOF'
 @[extern "vcc_lake_add"] opaque lakeAdd : UInt32 → UInt32 → UInt32
 @[extern "vcc_lake_dot"] opaque lakeDot : UInt32 → UInt32
 EOF
-cat > "$lk/pkg/Main.lean" <<'EOF'
+  cat > "$lk/pkg/Main.lean" <<'EOF'
 import Fx
 def main : IO UInt32 := do
   let a := lakeAdd 2 3
@@ -2934,29 +2950,42 @@ def main : IO UInt32 := do
   IO.println s!"add {a} dot {d}"
   return (if a == 5 && d == 2420 then 0 else 1)
 EOF
-# shellcheck disable=SC2086
-write_lakefile $interim
-fxo="$lk/pkg/.lake/build/c/fx.o"
-if lake_run lake build > "$lk/b1.log" 2>&1 && [ -s "$fxo" ] && readelf -S "$fxo" | has -F .note.vcc.unit \
-   && [ "$(timeout 60 "$lk/pkg/.lake/build/bin/lakefx")" = "add 5 dot 2420" ]; then
-  pass "lake: the package builds with lean-cc for its extern_lib, links under Lake, and its test passes"
-else fail "lake: the package: $(grep -m1 -i error "$lk/b1.log")"; fi
-# Unchanged, nothing is rebuilt; a changed lean-cc rebuilds the object.
-lake_run lake build > "$lk/b2.log" 2>&1
-if ! has -F "fx.o" < "$lk/b2.log"; then pass "lake: a second build does not recompile the C file"
-else fail "lake: a second build recompiled the C file"; fi
-if printf '\n' >> "$lk/bin/lean-cc" && lake_run lake build > "$lk/b3.log" 2>&1 && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
-  pass "lake: a changed lean-cc (its digest in the trace) recompiles the C file"
-else fail "lake: a changed lean-cc: $(tail -2 "$lk/b3.log" | tr '\n' ' ')"; fi
-# With the exact set, Lake's build stops at lean-cc's refusal of the first
-# gated flag. This flips when the gates land (#243's exit).
-# shellcheck disable=SC2086
-write_lakefile $cflags -O3 -DNDEBUG
-if lake_run lake build > "$lk/b4.log" 2>&1; then fail "lake: the exact leanc set built, though $gated are refused"
-elif has -F "'-fPIC' is not supported" < "$lk/b4.log"; then pass "lake: with the exact leanc set, the build stops at lean-cc's refusal of -fPIC"
-else fail "lake: the exact leanc set: $(grep -m1 -i error "$lk/b4.log")"; fi
-[ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lk"
-fi
+  write_lakefile "${interim[@]}"
+  fxo="$lk/pkg/.lake/build/c/fx.o"
+  local run_out="" run_rc=1
+  if lake_run lake build > "$lk/b1.log" 2>&1 && [ -s "$fxo" ] && readelf -S "$fxo" | has -F .note.vcc.unit; then
+    run_out=$(timeout 60 "$lk/pkg/.lake/build/bin/lakefx"); run_rc=$?
+  fi
+  if [ "$run_rc" -eq 0 ] && [ "$run_out" = "add 5 dot 2420" ]; then
+    pass "lake: the package builds with lean-cc for its extern_lib, links under Lake, and its test passes"
+  else fail "lake: the package (exit $run_rc, '$run_out'): $(grep -m1 -i error "$lk/b1.log")"; fi
+  # Unchanged, nothing is rebuilt: Lake finds every target up to date.
+  if lake_run lake --no-build build > "$lk/b2.log" 2>&1; then pass "lake: an unchanged package is up to date (lake --no-build build)"
+  else fail "lake: an unchanged package is not up to date: $(tail -2 "$lk/b2.log" | tr '\n' ' ')"; fi
+  # A lean-cc whose bytes change, with its size and modification time
+  # kept, recompiles the C file: its digest is in the trace. The byte is
+  # one of its .comment section's, which nothing executes.
+  local cmt
+  cmt=$(readelf -SW "$lk/bin/lean-cc" | awk '$2 == ".comment" { print $5; exit }')
+  cp -p "$lk/bin/lean-cc" "$lk/stamp"
+  if [ -n "$cmt" ] && printf 'Z' | dd of="$lk/bin/lean-cc" bs=1 seek=$((16#$cmt)) conv=notrunc status=none \
+     && touch -r "$lk/stamp" "$lk/bin/lean-cc" && ! cmp -s "$lk/stamp" "$lk/bin/lean-cc" \
+     && [ "$(stat -c %s.%Y "$lk/stamp")" = "$(stat -c %s.%Y "$lk/bin/lean-cc")" ] \
+     && lake_run lake build > "$lk/b3.log" 2>&1 && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
+    pass "lake: a lean-cc with other bytes (same size and time) recompiles the C file"
+  else fail "lake: a changed lean-cc: $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
+  rm -f "$lk/stamp"
+  # With the exact set, Lake's build stops at lean-cc's refusal of the
+  # first gated flag, with its reason. This flips when the gates land
+  # (#243's exit).
+  write_lakefile "${exact[@]}"
+  if lake_run lake build > "$lk/b4.log" 2>&1; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
+  elif has -F "$pic_why" < "$lk/b4.log"; then pass "lake: with the exact leanc set, the build stops at lean-cc's refusal of -fPIC"
+  else fail "lake: the exact leanc set: $(grep -m1 -i error "$lk/b4.log")"; fi
+  [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lk"
+}
+if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
+else lake_area; fi
 fi # lake
 
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):

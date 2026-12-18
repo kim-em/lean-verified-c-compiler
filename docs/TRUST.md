@@ -2085,16 +2085,23 @@ and its call reaches the compiled `main` of the checked model, so a
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
-- **`-fstack-clash-protection`, a temporary exception (decision 62:b,
-  2026-12-17; PLAN.md, *Hardening options*).** Until milestone 11 the
-  driver accepts the flag, which `leanc` always passes, and emits no
-  further stack probes for it (`Driver.Codegen.stackClashProtection`,
-  docs/DRIVER.md). Nothing above depends on the flag: the probes every
-  frame already has are kept (each growth step is at most `guardSize`,
-  `Backend/X64/Frame.lean`), so exhaustion stays a witnessed fault. What
-  is not yet given is the flag's own guarantee, that the probes never
-  skip the guard page whatever the frame; the exception ends when
-  milestone 11 gives it.
+- **`-fstack-clash-protection`, a temporary exception (decision 62:b of
+  2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
+  milestone 11 the driver accepts the flag, which `leanc` always passes,
+  and emits no stack probes for it beyond those every compiled prologue
+  already has (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md).
+  Nothing above depends on the flag. A compiled prologue grows its frame
+  in steps of at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`),
+  each probed, so that under the guard premise (*The guard width*, in
+  section 4) a compiled frame that does not fit faults in the guard
+  (`grow_fault`, `Proof/Emit/SimCallIn.lean`), and exhaustion stays a
+  witnessed fault. What is not given yet is the flag's own guarantee
+  (milestone 11), which this proof does not provide: that the probes
+  never skip the guard page the stack premise assumes, for every frame
+  the flag covers, beyond the compiled prologues and the modelled
+  mapping (the frames of foreign code, and the main thread's stack
+  growth past the mapping are outside it). The exception ends when
+  milestone 11 gives that guarantee.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

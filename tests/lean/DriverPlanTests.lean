@@ -277,16 +277,23 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- What the verified backend refuses, for C inputs only.
 private def refusal (args : List String) : Option String :=
   (ok args).bind fun o => o.inputs.findSome? (verifiedRefusal o.codegen)
-#guard refusal ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"] == none
+/-- Parsed, and not refused by the verified backend (`refusal` alone is
+`none` on a parse failure too). -/
+private def honoured (args : List String) : Bool := (ok args).isSome && refusal args == none
+#guard honoured ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"]
 #guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
 -- Per-function and per-object sections are layout requests, honoured as
 -- no-ops (one section of each kind per unit; the split is #244's).
-#guard refusal ["f.c", "-ffunction-sections"] == none
-#guard refusal ["f.c", "-fdata-sections"] == none
-#guard refusal ["f.c", "-ffunction-sections", "-fdata-sections", "-fno-function-sections"] == none
+#guard honoured ["f.c", "-ffunction-sections"]
+#guard honoured ["f.c", "-fdata-sections"]
+#guard honoured ["f.c", "-ffunction-sections", "-fdata-sections", "-fno-function-sections"]
 -- -fstack-clash-protection: accepted under the dated exception of
 -- decision 62:b (no further stack probes until milestone 11), recorded.
-#guard refusal ["f.c", "-fstack-clash-protection"] == none
+#guard honoured ["f.c", "-fstack-clash-protection"]
+-- Accepted flags are forwarded to the host steps of the user's own
+-- preprocessing and assembly, these as others.
+#guard (ok ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "x.c"]).map (·.cppFlags) ==
+  some #["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"]
 #guard (cg ["-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
 #guard (cg ["-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map (·.stackClashProtection) == some false
 #guard (cg ["x.c"]).map (·.stackClashProtection) == some false
@@ -299,11 +306,14 @@ private def refusal (args : List String) : Option String :=
 private def leancFlags : List String :=
   ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
    "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
-#guard (msg (leancFlags ++ ["f.c"])).startsWith "lean-cc: '-fPIC' is not supported"
-#guard (refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported") == some true
-#guard refusal ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"]) == none
--- `-O3` means `-O2`: it is recorded as given, and no optional
--- optimisation is specific to it.
+#guard (msg (leancFlags ++ ["f.c"])).startsWith "lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6"
+#guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
+#guard (refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).map
+  (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles") == some true
+#guard honoured ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"])
+-- `-O3` is recorded as given; that it means `-O2` (no optional
+-- optimisation is specific to it) is checked on the assembly
+-- (tests/driver/flags.sh).
 #guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map (·.optLevel) == some .O3
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
@@ -311,14 +321,14 @@ private def leancFlags : List String :=
 -- The two kinds of unwind tables are separate requests, as in gcc.
 #guard (refusal ["f.c", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
 #guard (refusal ["f.c", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
-#guard refusal ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] == none
+#guard honoured ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"]
 #guard (cg ["-funwind-tables", "-fno-asynchronous-unwind-tables", "x.c"]).map (fun c => (c.unwindTables, c.asyncUnwindTables)) == some (some true, some false)
 -- The verified backend's frames are addressed from %rsp: no frame pointer.
 #guard (refusal ["f.c", "-fno-omit-frame-pointer"]).map (·.startsWith "lean-cc: '-fno-omit-frame-pointer'") == some true
 #guard (refusal ["f.c", "-fexceptions"]).isSome
 #guard (refusal ["f.c", "-fno-plt"]).isSome
 -- Other inputs are not compiled by it.
-#guard refusal ["x.s", "lib.o", "-fvisibility=hidden", "-g"] == none
+#guard honoured ["x.s", "lib.o", "-fvisibility=hidden", "-g"]
 
 -- The link of C compiled here: freestanding with -nostdlib (static,
 -- non-PIE, the driver's startup first, relocations kept), refused with

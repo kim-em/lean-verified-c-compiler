@@ -72,16 +72,16 @@ structure Codegen where
   /-- `-ffunction-sections` and `-fdata-sections`: layout requests, which
   do not change what a program means (they let the linker drop unused
   sections). The verified backend honours them as no-ops: it emits one
-  section of each kind per unit, as without the flags (docs/DRIVER.md,
+  section of each kind per unit at most, as without the flags (docs/DRIVER.md,
   *Code-generation settings*; the per-symbol split is #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
   /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
   a dated exception (decision 62:b, PLAN.md *Hardening options*;
-  docs/TRUST.md, *The finite stack*): no further stack probes are emitted
-  for it. The probes the compiler already emits are kept: every frame
-  grows in probed steps no larger than the guard page. The exception
-  ends when milestone 11 gives the flag its guarantee. -/
+  docs/TRUST.md, *The finite stack*): no stack probes are emitted for it
+  beyond those of every compiled prologue, which grows its frame in
+  probed steps of at most `guardSize`. That is not the flag's own
+  guarantee, which milestone 11 gives, ending the exception. -/
   stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none

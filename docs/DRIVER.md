@@ -35,19 +35,21 @@ example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
 
-**`-fstack-clash-protection`: a temporary exception (decision 62:b,
-2026-12-17; PLAN.md, *Hardening options*; docs/TRUST.md, *The finite
-stack*).** `leanc` always passes it (*Lean's Lake*, below), so `lean-cc`
-accepts it before milestone 11, records it
-(`Codegen.stackClashProtection`), and emits no further stack probes for
-it. The probes the compiler already emits are kept: every frame grows in
-probed steps no larger than the guard page (`Backend/X64/Frame.lean`,
-`guardSize`), which the *Finite stack* argument uses, and stack
+**`-fstack-clash-protection`: a temporary exception (decision 62:b of
+2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18;
+docs/TRUST.md, *The finite stack*).** `leanc` always passes it (*Lean's
+Lake*, below), so `lean-cc` accepts it before milestone 11, records it
+(`Codegen.stackClashProtection`), and emits no stack probes for it
+beyond those every compiled prologue already has: a prologue grows its
+frame in steps of at most `guardSize` (4096 bytes,
+`Backend/X64/Frame.lean`), each probed, so that under the guard premise
+a compiled frame that does not fit faults in the guard and stack
 exhaustion stays a witnessed fault under the theorem. What waits is the
-flag's own guarantee (the probes provably never skip the guard page).
-The exception ends when milestone 11 gives that guarantee; until then
-the flag is refused nowhere and its assembly is the same as without it
-(`tests/driver/flags.sh`).
+flag's own guarantee (milestone 11: the probes provably never skip the
+guard page, for every frame the flag covers). The exception ends when
+milestone 11 gives it; until then the assembly is the same with
+`-fstack-clash-protection`, with `-fno-stack-clash-protection` and with
+neither (`tests/driver/flags.sh`).
 
 ### The profile
 
@@ -317,7 +319,7 @@ asks of the backend:
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
-| `functionSections`, `dataSections` | nothing yet: layout requests, which let the linker drop unused sections and do not change what a program means; the verified backend emits one section of each kind per unit, as without them (the per-symbol split, with its placement in the checked object model, is #244's) |
+| `functionSections`, `dataSections` | nothing yet: layout requests, which let the linker drop unused sections and do not change what a program means. GCC splits under them (`.text.f`, `.data.x`); the verified backend does not, by this project's choice (#243), and emits at most one section of each kind per unit, as without them. The per-symbol split, with its placement in the checked object model, is #244's |
 | `stackClashProtection` | nothing before milestone 11 (the dated exception above) |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
@@ -340,7 +342,7 @@ The verified backend (`Compile.compileUnit`, which compiles every C
 input) addresses code and data PC-relatively and calls directly, so its
 code is PIE-compatible and also links without PIE; it keeps no frame
 pointer (frames are addressed from `%rsp`); it gives every definition
-default visibility in `.text`, `.data` or `.bss`; it emits no debug
+default visibility in `.text`, `.rodata`, `.data` or `.bss`; it emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
 
@@ -814,7 +816,8 @@ cycle is an error; a missing file is an ordinary argument).
 ## Lean's Lake
 
 `lean-cc` can be Lake's C compiler for the C files of an `extern_lib`
-(or `moreLinkObjs`) target (milestone 14, #243). The pinned Lake is the
+target, or of an object target that a `moreLinkObjs` field lists
+(milestone 14, #243). The pinned Lake is the
 one in the Lean `v4.37.0` toolchain (`Lake/Build/Common.lean`, `buildO`;
 `Lake/Build/Actions.lean`, `compileO`; docs/SOURCES.md).
 
@@ -868,14 +871,17 @@ at `v4.38.0-rc1`): `-I <toolchain>/include -fstack-clash-protection
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
 | `-fPIC` | refused until milestone 6's PIC compile side lands; an object for an executable can take `-fPIE` instead, as above, but not one for a shared library (Lake's `precompileModules` and shared `lean_lib` facets) |
-| `-fvisibility=hidden` | refused until #245 (symbol visibility); leaving it out gives the definitions default visibility, which only a shared library or an exporting link can observe |
+| `-fvisibility=hidden` | refused until #245 (symbol visibility). Leaving it out, as above, suits an executable that does not export its symbols, as Lake's are by default, but it changes the objects' ELF visibility: an object consumer, a shared library, an exporting link (`-rdynamic`) or `--gc-keep-exported` can tell the two apart. C linkage (C17 6.2.2) is the same either way |
 
 So the whole set is not accepted yet; with the two replaced as the table
 says, the build, the link and the program's tests pass (`tests/run.sh`,
-area `lake`). **The C file must not include `lean.h`** today: the intake
-refuses it (its `noreturn` declarations, and the `<math.h>` it needs), so
-the functions an `extern_lib` gives `lean-cc` take and return scalars
-(`UInt32` is `uint32_t`), as the test's do.
+area `lake`). **The C file must not include `lean.h`** today:
+`lean-cc` refuses it. At `v4.37.0` the first refusal is the frontend's
+elaboration profile rejecting `lean.h`'s atomic reference counts
+(`_Atomic`, `[profile.atomics]`; atomics are milestone 9), and the
+intake would also refuse its `noreturn` declarations (`LEAN_NORETURN`,
+PLAN.md milestone 14). So the functions an `extern_lib` gives `lean-cc`
+take and return scalars (`UInt32` is `uint32_t`), as the test's do.
 
 ## Honest answers
 
@@ -1356,10 +1362,13 @@ compiler detection, and each is tested:
   pinned `leanc --print-cflags` is the expected set; that each of its
   flags and `-O3 -DNDEBUG` is accepted, or, for `-fPIC` and
   `-fvisibility=hidden`, refused with its reason; that the package builds,
-  links and passes its test with `-fPIE` for `-fPIC` and no
-  `-fvisibility=hidden`; that an unchanged rebuild does not recompile the
-  C file and a changed `lean-cc` does; and that with the exact set the
-  build stops at the refusal of `-fPIC`. Skipped without `elan`.
+  links and passes its test (its output and exit status) with `-fPIE`
+  for `-fPIC` and no `-fvisibility=hidden`, with any global `LEAN_CC`
+  cleared; that an unchanged package is up to date (`lake --no-build
+  build`), and that a `lean-cc` whose bytes change, with its size and
+  modification time kept, recompiles the C file; and that with the exact
+  set the build stops at the refusal of `-fPIC`, with its reason. Skipped
+  without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
   toy project configured, built and tested, with gcc's configuration

@@ -217,16 +217,42 @@ for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables
 done
 
 # Honoured as no-ops, so the assembly is the same as without them:
-# -ffunction-sections and -fdata-sections (layout requests; one section of
-# each kind per unit, docs/DRIVER.md), -fstack-clash-protection (the dated
-# exception of decision 62:b: no further stack probes before milestone 11;
-# the probes every frame already has are kept), and -O3, which means -O2.
+# -ffunction-sections and -fdata-sections (layout requests: one section of
+# each kind per unit, docs/DRIVER.md), each alone and together, on a unit
+# of several functions and objects; -fstack-clash-protection and
+# -fno-stack-clash-protection (the dated exception of decision 62:b: no
+# further stack probes before milestone 11), on a frame that grows in
+# several probed steps, which both keep; and -O3, which means -O2, on a
+# unit with a loop and calls.
 rm -rf "$work"; cp -a "$tmpl" "$work"
-if (cd "$work" && "$cc" -O2 -S a.c -o base.s && "$cc" -O2 -ffunction-sections -fdata-sections -S a.c -o sec.s \
-      && "$cc" -O2 -fstack-clash-protection -S a.c -o scp.s && "$cc" -O3 -S a.c -o o3.s) 2>"$out/cg.err" \
-   && cmp -s "$work/base.s" "$work/sec.s" && cmp -s "$work/base.s" "$work/scp.s" && cmp -s "$work/base.s" "$work/o3.s"; then
-  pass "-ffunction-sections, -fdata-sections and -fstack-clash-protection leave the assembly as it is, and -O3 gives -O2's"
-else fail "the no-op settings or -O3 change the assembly: $(head -1 "$out/cg.err")"; fi
+cat > "$work/lay.c" <<'EOF'
+int g1 = 1;
+int g2 = 2;
+static int s1;
+static int helper(int v) { return v * g2 + s1; }
+int fa(int v) { return v + 1; }
+int loop(int n) { int s = 0; for (int i = 0; i < n; i++) s += helper(i); return s + g1; }
+int big(int i) {
+  int a[3000];
+  for (int k = 0; k < 3000; k++) a[k] = k;
+  return a[i & 1023] + fa(i);
+}
+EOF
+nop_ok=1; nop_err=
+if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
+elif [ "$(grep -c '^	subq \$4096, %rsp$' "$work/base.s")" -lt 2 ] || [ "$(grep -c '^	cmpb \$0, (%rsp)$' "$work/base.s")" -lt 2 ]; then
+  nop_ok=0; nop_err="the baseline has no frame grown in several probed steps"
+else
+  for v in "-ffunction-sections" "-fdata-sections" "-ffunction-sections -fdata-sections" \
+           "-fstack-clash-protection" "-fno-stack-clash-protection" "-O3"; do
+    rm -f "$work/v.s"
+    # shellcheck disable=SC2086
+    if ! (cd "$work" && "$cc" -O2 $v -S lay.c -o v.s) 2>"$out/cg.err" || ! cmp -s "$work/base.s" "$work/v.s"; then
+      nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
+  done
+fi
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 leave -O2's assembly as it is (probed frame steps kept)" \
+  || fail "the no-op settings or -O3 change the assembly: $nop_err"
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \
