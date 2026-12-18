@@ -361,9 +361,23 @@ d72_msgs = [
 ]
 with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
     slice_src_ = f.read()
+def emitted_(code_, msg_):
+    # The message is the argument of a `reject "code" loc` call: written
+    # there, or the String definition the call names.
+    for m_ in re.finditer(r'reject "' + re.escape(code_) + r'" \S+\s+("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*)',
+                          slice_src_):
+        arg_ = m_.group(1)
+        if arg_.startswith('"'):
+            if arg_ == '"' + msg_ + '"':
+                return True
+        else:
+            d_ = re.search(r"def " + re.escape(arg_) + r' : String :=\s+("(?:[^"\\]|\\.)*")', slice_src_)
+            if d_ and d_.group(1) == '"' + msg_ + '"':
+                return True
+    return False
 for code_, msg_, _ in d72_msgs:
-    check(f"classify: the {code_} fixture ({msg_[:40]}...) is the message Slice.lean emits",
-          '"' + msg_ + '"' in slice_src_)
+    check(f"classify: the {code_} fixture ({msg_[:40]}...) is the message Slice.lean's reject of {code_} emits",
+          emitted_(code_, msg_))
 for code_, msg_, want_ in d72_msgs:
     got_ = gen.classify(code_, msg_, rules)
     check(f"classify: {code_} ({msg_[:40]}...) is {want_}" + ("" if got_ == want_ else f" (got {got_})"),
