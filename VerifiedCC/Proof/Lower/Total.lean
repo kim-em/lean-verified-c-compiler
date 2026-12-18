@@ -11,11 +11,14 @@ import VerifiedCC.Proof.CStep.Size
 /-!
 # The lowering succeeds on the source domain
 
-`lower_succeeds`: the success half of `Lower.total`
-(`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*): `lower`
-succeeds on every unit in the first slice (`Slice.InSlice`), within the
-bounds of `Bounds`, with the symbol names of `Names` and the facts of
-`Typed` and `Scoped`.
+`total`, `Lower.total` (`docs/design/COMPILER-ARCH.md`, *Lowering*,
+*Totality*), and its success half `lower_succeeds`, at either value of
+the lowering's flag `fl`: `lowerAt fl` succeeds, with a well-formed
+`Lc` unit (`Lc.Ok`), on every unit in the slice at `fl`
+(`Slice.InSliceAt fl`), within the bounds of `Bounds`, with the symbol
+names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `false`
+these are `InSlice`, `Typed` and `lower`; at `true` they take in the
+floats slice.
 
 Owner: lane A.
 -/

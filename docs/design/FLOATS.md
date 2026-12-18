@@ -1097,9 +1097,9 @@ that each lower can define the same external symbol), with its
 `false` (`DefsOKAt` itself is at either flag, and
 `SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
 `Lower.correct` and the lowering's totality (`Lower.total`), all then
-at `false` or open. Part C has since put all but `Lower.total` at the
-flag (`objPos_init`, `rel_progress`, `settingAt`, `correctAt`, below);
-`Lower.total` at the flag is part D.
+at `false` or open. Parts C and D have since put them all at the
+flag (`objPos_init`, `rel_progress`, `settingAt`, `correctAt` in part
+C, `Lower.total` in part D, below).
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
@@ -1172,8 +1172,8 @@ type is its lowered type (`sigOf?_ret_of`). The names without `At` are
 the `false` instances, so the statement simulation is unchanged.
 
 The stages of floats PR 3b-2 after 3b-2g, and where each assumption is
-discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A, B and C have
-landed; the assembly's part D and the pin flip are open:
+discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A to D have
+landed; the pin flip is open:
 - floats PR 3b-2h1: the relations at the flag, above;
 - floats PR 3b-2h2: the relations and statements of the step at the
   flag. These are the overall relation's parts (`StRAt`, `MSAt`,
@@ -1347,7 +1347,7 @@ landed; the assembly's part D and the pin flip are open:
   the signature of the call of `g` from `f`'s lowered body and checks the
   closed unit's lowered declarations of `g` against it, and
   a unit defining a `double` object at startup (`objPos_init`). Still
-  open (part D or later): a concrete matched state with
+  open (later than part D): a concrete matched state with
   `InvAt true` on which the expression step runs (`exprMatch_step_all`,
   and through it `done_cond`, `done_init`, whose handoff (`HandoffAt`,
   C's `Step.initV` done, the match `StRAt.zero` with a `ZeroRun`) leaves
@@ -1370,12 +1370,24 @@ landed; the assembly's part D and the pin flip are open:
   further fixtures (a `float` condition from source, a `for` with a
   first clause and a floating test and step, a floating selector with
   no match and no `default`);
-- the assembly, part D (open): `Lower.total` at the flag: under the
-  intake's premises at the flag, the lowering succeeds with a
-  well-formed `Lc` unit (`∃ q, lowerAt true p = .ok q ∧ Lc.Ok q`, the
-  form composition consumes), from its success on every floating
-  construct of the slice (`stmt_succ`, the `rvalue` cases of
-  `Proof/Lower/Rvalue.lean`, `func_ok`, `unit_ok`);
+- the assembly, part D: `Lower.total` at the flag (`total`,
+  `Proof/Lower/Total.lean`): under the intake's premises at the flag
+  (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`, `Scoped`), the
+  lowering succeeds with a well-formed `Lc` unit
+  (`∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`, the form composition
+  consumes). Its parts are at either flag: the expressions'
+  (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, the
+  calls with floating arguments and results, and the mutual induction
+  `rvalue_succ`, with the floating value's type, `rvalue_succT`; the
+  forms of `Typed.node'` stay in `Proof/Lower/Rvalue.lean`), the
+  statements' (`stmt_succ`: a floating test, `CondOk`; an initialiser's
+  floating store, `succ_initStoreT`; a floating result, `RetOk`), and
+  the functions' and the unit's (`func_ok`, `unit_ok`, with floating
+  parameters and results). `ClosedAtTests` proves the premises at `true`
+  for the closed unit (and that the slice at `false` refuses it) and
+  instantiates `total` there, giving the unit of the closed setting with
+  its `Lc.Ok`. The step-by-step run listed open above is still open;
+  it does not block selection;
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
@@ -1389,10 +1401,9 @@ an activation `ActRAt fl` in the function's context, and a `StartAt fl`
 start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
-Not yet: the lowering's totality with the flag on (`Lower.total`, part
-D, the rest of floats PR 3b-2), which holds at `floats = false` only.
-`Lower.correct`'s conclusion holds at either flag (`correctAt`, part C),
-as do the expression step (`exprMatch_step_all`), the calls
+With part D, floats PR 3b-2 is complete: the lowering's totality
+holds at either flag (`total`, part D), and `Lower.correct`'s conclusion
+holds at either flag (`correctAt`, part C), as do the expression step (`exprMatch_step_all`), the calls
 (`exprMatch_call`, `call_reach`), the returns and the environment
 (`ret_step`, `wait_step`), the target's progress (`rel_progress`), the
 statement simulation (`stmtAt_reach`) and the steps of every matched
@@ -1404,8 +1415,8 @@ its invariant and the target's step; `call_reach` also a ready call
 (`CallReadyAt`); `exprMatch_call`, which gives that readiness or a
 handoff, a match and its invariant, with no target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the
-assembly's parts A, B and C). Before
-the pin flips, `Frontend.Bounds` must also count the parameters per
+assembly's parts A, B and C). Still open: the step-by-step run
+listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
 registers would pass, are refused.

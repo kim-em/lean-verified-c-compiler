@@ -12,8 +12,11 @@ import VerifiedCC.Frontend.TypedFacts
 # The lowering of `Typed` statements, functions and units succeeds
 
 The success half of `Lower.total` (`docs/design/COMPILER-ARCH.md`,
-*Lowering*, *Totality*): `lower_succeeds`, for a unit in the first slice,
-within the bounds of `Bounds`, with the typing facts of `Typed`.
+*Lowering*, *Totality*): `lower_succeeds`, for a unit in the slice at
+the lowering's flag, within the bounds of `Bounds`, with the typing
+facts of `TypedAt` at the same flag. A floating store of an initialiser
+(`succ_initStoreT`), a floating test (`CondOk`) and a floating result
+(`RetOk`) are the flag's own cases.
 
 Owner: lane A.
 -/

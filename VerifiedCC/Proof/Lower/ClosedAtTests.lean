@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.StmtAt
+import VerifiedCC.Proof.Lower.Total
 
 /-!
 # A closed instance of the lowering's refinement with the floats slice
@@ -41,6 +42,11 @@ The lowered call of `g` in `f` has the signature of every lowered
 declaration of `g` (`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
 `true` only, and a startup memory of it has objects of positive sizes
 (`objPos_init`).
+
+The intake's premises at `true` hold for the first unit (and the slice
+at `false` refuses it), so `Lower.total` at `true` (`total`) gives its
+lowering with `Lc.Ok`: the unit of the closed setting. At `false`,
+`total` is the theorem without the floats slice.
 -/
 
 namespace VerifiedCC.Proof.Lower.ClosedAtTests
@@ -259,5 +265,39 @@ type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
     CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
   ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
+
+/-! ### Totality at `true` (`Lower.total`)
+
+The intake's premises at `true` hold for the unit, so `total` gives its
+lowering at `true` and that lowering's `Lc.Ok`. At `false` the slice's
+check refuses the unit, so the premises at `false` do not hold. -/
+
+theorem cUnit_inSlice : Frontend.Slice.InSliceAt true cUnit := by
+  unfold Frontend.Slice.InSliceAt; decide +kernel
+theorem cUnit_notInSlice : ¬ Frontend.Slice.InSliceAt false cUnit := by
+  unfold Frontend.Slice.InSliceAt; decide +kernel
+theorem cUnit_bounds : Frontend.Bounds cUnit := by decide +kernel
+theorem cUnit_names : Frontend.Names cUnit := by decide +kernel
+theorem cUnit_typed : Frontend.TypedAt true cUnit := by
+  show Frontend.Typed.checkAt true cUnit = true; decide +kernel
+theorem cUnit_scoped : Proof.Progress.Scoped cUnit := by decide +kernel
+
+/-- `Lower.total` at `true` for the unit. -/
+theorem cUnit_total : ∃ q, lowerAt true cUnit = .ok q ∧ Lc.Ok q :=
+  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typed cUnit_scoped
+
+/-- The unit that `total` gives is the one the closed setting uses. -/
+example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
+  obtain ⟨q, hq, hok⟩ := cUnit_total
+  have h : [cUnit].mapM (lowerAt true) = .ok [q] := by
+    rw [List.mapM_cons, hq]; rfl
+  rw [cUnit_lowers] at h
+  exact ⟨q, Except.ok.inj h, hok⟩
+
+/-- At `false`, `total` is the theorem without the floats slice: its
+premises are `InSlice` and `Typed`, and its lowering is `lower`. -/
+example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
+    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q :=
+  total (fl := false) h1 h2 hn h3 h4
 
 end VerifiedCC.Proof.Lower.ClosedAtTests
