@@ -185,7 +185,11 @@ try:
              ("left: lean-cc.aB3dE9 .lean-cc-Q1w2E3", "left: lean-cc.XXXXXX .lean-cc-XXXXXX"),
              (f"{wt}/tests/out/l/lean-cc.Zz9yQ1/gcc", "<wt>/tests/out/l/lean-cc.XXXXXX/gcc"),
              ("vcc-tracker-classic-ab_c1x9z", "vcc-tracker-classic-XXXXXX"),
-             ("a work-around in lean-cc.o, inv.123456", "a work-around in lean-cc.o, inv.123456")]
+             ("a work-around in lean-cc.o, inv.123456", "a work-around in lean-cc.o, inv.123456"),
+             ("load of misaligned address 0x62cd01234567 for type", "load of misaligned address 0xADDR for type"),
+             ("pc 0x000000401136 bp 0x7ffc00000010 sp 0x1234567 value 0xdeadbeef", "pc 0xADDR bp 0xADDR sp 0xADDR value 0xdeadbeef"),
+             ("../bench-cache-0123456789abcdef/c-testsuite/00107.c", "../bench-cache-MANIFEST/c-testsuite/00107.c"),
+             ("CMakeFiles/cmTC_a11b2.dir/src.c.o", "CMakeFiles/cmTC_XXXXX.dir/src.c.o")]
     for a, b in cases:
         check(f"normalised: {b}", n(a) == b, n(a))
 
@@ -405,7 +409,22 @@ try:
     r, rep = report(run)
     check("nor without its journal, when an open issue lists the batch",
           len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
+    os.remove(os.path.join(run, "report.json"))
+    with open(os.path.join(run, "filed.json"), "w") as f:
+        f.write("")
+    r, rep = report(run)
+    check("nor with an unreadable journal, when an open issue lists the batch",
+          len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
     open_issues()
+
+    # --- An unreadable pending.json: kept aside, said, and no obstacle.
+    with open(os.path.join(state, "pending.json"), "w") as f:
+        f.write("")
+    r, rep = report(make_run())
+    check("an unreadable pending.json is a setup failure, and the report goes on",
+          rep and rep["new"] == ["setup: pending.json was unreadable; failures it held may not be filed"]
+          and os.path.exists(os.path.join(state, "pending.json")), new(rep))
+    report(make_run())
 
     # --- Only reported runs before this one are baselines.
     report(make_run(tests=tests_out("only-in-unreported")))  # its report.json removed below

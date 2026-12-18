@@ -216,8 +216,10 @@ if [ "$clear" = 1 ] && [ ! -e "$wt" ]; then
   fi
   [ -e "$wt" ] || git -C "$repo" worktree add -q --detach "$wt" "$rev" || err "could not make the worktree $wt at $rev"
 fi
-have=
-if [ "$clear" = 1 ] && [ -z "$nosuite" ] && [ -d "$wt" ]; then
+# refresh: the worktree exactly at $rev; have=$rev if so.
+refresh() {
+  have=
+  [ "$clear" = 1 ] && [ -z "$nosuite" ] && [ -d "$wt" ] || return 0
   # Exactly main's files: tracked files restored (also any that /var/tmp's
   # cleaning removed), untracked and ignored ones removed, except .lake.
   # A test killed part way can leave a directory without permissions,
@@ -227,7 +229,11 @@ if [ "$clear" = 1 ] && [ -z "$nosuite" ] && [ -d "$wt" ]; then
      && git -C "$wt" clean -q -ffdx -e /.lake && st=$(git -C "$wt" status --porcelain --untracked-files=all) && [ -z "$st" ] \
      && [ "$(git -C "$wt" rev-parse --verify -q HEAD)" = "$rev" ]; then have=$rev
   else err "could not refresh $wt to $rev: the suite is not run"; fi
-fi
+}
+refresh
+# ran_suite RUN: whether RUN's suite got as far as the tests (a result or
+# a skip recorded for them).
+ran_suite() { grep -q $'^tests\t' "$1/checks.tsv" 2> /dev/null; }
 
 # --- Main's version of this script, if it has one that differs from the
 #     running one and parses: run as a candidate, still under this lock,
@@ -240,19 +246,25 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # symbolic link to the installed one, switched in one rename.
     ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
     cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=
-    if rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
-       && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" && rm -f "$proof" "$crunf"; then
+    # The installed version's directory (it may be main's, when another
+    # version runs by hand) is never removed or rewritten.
+    active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
+    keep() { [ "$1" = "$active" ] || [ "$1" = "$here" ]; }
+    if { if keep "$cand"; then cmp -s "$wt/scripts/daily-main.sh" "$cand/daily-main.sh" && cmp -s "$wt/scripts/daily_main.py" "$cand/daily_main.py"
+         else rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
+           && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py"; fi; } && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
       DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof DAILY_MAIN_RUNFILE=$crunf \
         DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" bash "$cand/daily-main.sh" "$@"; crc=$?
       pr=$(cat "$proof" 2> /dev/null); crun=$(cat "$crunf" 2> /dev/null); rm -f "$proof" "$crunf"
     fi
-    # Installed only on proof of a report: the candidate names its run,
-    # and that run has report.json.
-    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ -f "$pr/report.json" ]; then
+    # Installed only on proof of a report of a suite that ran: the
+    # candidate names its run, which has report.json and the tests' row.
+    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ -f "$pr/report.json" ] && ran_suite "$pr"; then
       ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh" \
         || echo "daily-main: could not install main's version" >&2
-      for d in "$bin"/v-*; do [ "$d" = "$cand" ] || [ "$d" = "$here" ] || rm -rf "$d"; done
+      active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
+      for d in "$bin"/v-*; do [ "$d" = "$cand" ] || keep "$d" || rm -rf "$d"; done
       exit "$crc"
     fi
     if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
@@ -260,13 +272,16 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Whatever it left running is stopped before this version goes on;
     # then its staging goes.
     clear_scopes
-    if [ "$clear" = 1 ]; then rm -rf "$cand" "$proof" "$crunf"; else have=; fi
+    if [ "$clear" = 1 ]; then keep "$cand" || rm -rf "$cand"; rm -f "$proof" "$crunf"; fi
     # A candidate that ran the whole suite (reported or not) is not
     # followed by another: its run is reported as it is (below, if it was
     # not), and this version's run reports only why (a setup failure).
-    if [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ]; then
+    # Otherwise the worktree is checked (and restored) again first.
+    if [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ] && ran_suite "$crun"; then
       echo "daily-main: main's version ran the suite (run $(basename "$crun")); not running it again"
       have=
+    else
+      refresh
     fi
   else
     err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
@@ -305,7 +320,8 @@ run=$state/runs/$id; i=1
 while ! mkdir "$run" 2> /dev/null; do i=$((i+1)); [ "$i" -le 9 ] || exit 2; run=$state/runs/$id-$i; done
 id=$(basename "$run")
 mkdir "$run/logs" && echo setup > "$run/state.txt" || exit 2
-[ -z "${DAILY_MAIN_RUNFILE:-}" ] || echo "$run" > "$DAILY_MAIN_RUNFILE"
+# (A candidate tells its launcher its run, or runs nothing.)
+[ -z "${DAILY_MAIN_RUNFILE:-}" ] || echo "$run" > "$DAILY_MAIN_RUNFILE" || exit 2
 [ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt" || exit 2
 date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")

@@ -186,8 +186,14 @@ class Normaliser:
         # .tmp.XXXXXX), a whole path component anywhere.
         s = re.sub(r"(/\.?tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
         # User-space addresses (ASLR): twelve hexadecimal digits from 0x55,
-        # 0x56 or 0x7f. Other hexadecimal values are data and are kept.
+        # 0x56 or 0x7f, and any value a sanitizer labels as an address or
+        # register. Other hexadecimal values are data and are kept.
         s = re.sub(r"\b0x(?:55|56|7f)[0-9a-f]{10}\b", "0xADDR", s)
+        s = re.sub(r"\b((?:address|addr|pc|bp|sp|at) )0x[0-9a-f]{6,16}\b", r"\g<1>0xADDR", s)
+        # The daily run's corpus cache (named by tests/MANIFEST's hash, also
+        # in paths relative to the worktree) and CMake's probe directories.
+        s = re.sub(r"\bbench-cache-[0-9a-f]{16}\b", "bench-cache-MANIFEST", s)
+        s = re.sub(r"\bcmTC_[0-9a-f]{5}\b", "cmTC_XXXXX", s)
         return s.rstrip()
 
 
@@ -415,17 +421,32 @@ def open_issue_hashes(slug):
     return out
 
 
-def load_pending(state):
+def load_json(path, default):
+    """PATH's JSON, DEFAULT if it is missing, and None if it is unreadable
+    (a host that lost power part way, say)."""
     try:
-        return json.loads((Path(state) / "pending.json").read_text())
+        return json.loads(path.read_text())
     except FileNotFoundError:
-        return {}
+        return default
+    except (OSError, ValueError) as e:
+        print(f"daily-main: {path} is unreadable ({e})", file=sys.stderr)
+        return None
 
 
 def save(path, data):
+    """Write PATH whole and durably: a host that stops leaves the old file
+    or the new one."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
+    with open(tmp, "w") as f:
+        f.write(json.dumps(data, indent=1))
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+    d = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
 
 
 def report(args):
@@ -433,6 +454,17 @@ def report(args):
     state = Path(args.state).resolve()
     meta = json.loads((run / "meta.json").read_text())
     failures, complete, seen_sources = collect(run)
+    pending = load_json(state / "pending.json", {})
+    if not isinstance(pending, dict):
+        # Kept aside, and said: the failures it held may be unfiled.
+        bad = state / f"pending.json.bad-{run.name}"
+        try:
+            os.replace(state / "pending.json", bad)
+        except OSError:
+            pass
+        failures["setup: pending.json was unreadable; failures it held may not be filed"] = {
+            "source": "setup", "detail": [f"kept as {bad.name} in the state directory"]}
+        pending = {}
     earlier = reported_runs(state, run)
     new, base = compare(failures, seen_sources, earlier)
     summary = collect.summary
@@ -440,10 +472,11 @@ def report(args):
         f"; {len(failures)} failure{'s' if len(failures) != 1 else ''} in all"
     # What to file: the failures earlier runs could not file first, then
     # this run's new ones.
-    pending = load_pending(state)
     # Keys this run filed before it stopped short of its report (replayed).
+    # Unreadable: as if none, and the open issue's marker covers the batch
+    # it filed (batches are made the same way from the same items).
     journal = run / "filed.json"
-    done = set(json.loads(journal.read_text())) if journal.is_file() else set()
+    done = set(load_json(journal, None) or ())
     items = {}
     for k, e in pending.items():
         if k in done:
