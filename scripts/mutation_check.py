@@ -6291,7 +6291,8 @@ def decl_range(base, tfile, name):
     (`references`); one strictly nested in another's range (a `where` or
     `let rec` helper), or whose reference definition lies inside the range
     of the declaration it names as its parent (a constructor, a field), is
-    no candidate. None if the only candidate has no
+    no candidate, as is one naming a parent with no recorded range. None
+    if the only candidate has no
     recorded range (Lean records most declarations, not all: a
     literal-only `def` may have none). SpanError if NAME is spelled with
     `«»` (names that need `«»` are not supported), if the
@@ -6299,9 +6300,11 @@ def decl_range(base, tfile, name):
     `decls` or `references`, or a record that is malformed or does not
     fit the source, if the name has more than one candidate, or if the
     source at the recorded name position is not the name (a stale ilean)."""
-    if "«" in name or name in ("_root_", "_root_."):
+    if "«" in name:
         raise SpanError(f"the test name {name} is spelled with `«»`: spell it as Lean prints it "
                         f"(names that need `«»` are not supported)")
+    if name in ("", "_root_", "_root_."):
+        raise SpanError(f"the test name {name!r} names no declaration: give one (after `_root_.`, if rooted)")
     exact = name[len("_root_."):] if name.startswith("_root_.") else None
     path = ilean_path(base, tfile)
     rel = os.path.relpath(path, base)
@@ -6390,19 +6393,25 @@ def decl_range(base, tfile, name):
     for other, q in pos.items():  # another range: apart from it or inside it (none holds it: not nested)
         if q is not pos[full] and q[0] < end and start < q[1] and not (start <= q[0] and q[1] <= end):
             raise SpanError(f"{rel}: the range of {full} crosses that of {other} (a malformed ilean)")
-    line = lines[sel[0] - 1]
-    spelled = line[sel[1]:sel_end[1]]
+    line, end_line = lines[sel[0] - 1], lines[sel_end[0] - 1]
+    spelled = (line[sel[1]:sel_end[1]] if sel[0] == sel_end[0] else  # a `«»` component may span lines
+               "\n".join([line[sel[1]:]] + lines[sel[0]:sel_end[0] - 1] + [end_line[:sel_end[1]]]))
+    # The characters either side must end the name: an identifier
+    # character continues it, except that `«` after it and `»` before it
+    # start another token, as does anything beside a `«»` edge but `.`.
+    after = end_line[sel_end[1]] if sel_end[1] < len(end_line) else ""
+    before = line[sel[1] - 1] if sel[1] > 0 else ""
+    runs_on = (after and _id_rest(after) and after != "«" and not (spelled.endswith("»") and after != ".")
+               and not end_line.startswith(".{", sel_end[1]))  # .{u}: universes
+    runs_in = before and _id_rest(before) and before != "»" and not (spelled.startswith("«") and before != ".")
     if not (start <= sel and sel_end <= end):
         raise SpanError(f"{rel}: the name of {full} is recorded outside its declaration (a malformed ilean)")
     plain, word = _components(full), _components(spelled)
     rooted = word[:1] == ["_root_"]
     if rooted:  # `_root_.X` declares exactly X
         plain, word = _components(_unprivate(full, mod)), word[1:]
-    if (sel[0] != sel_end[0] or not word or None in word or plain[len(plain) - len(word):] != word
-            or (rooted and plain != word)
-            or (sel_end[1] < len(line) and _id_rest(line[sel_end[1]])
-                and not line.startswith(".{", sel_end[1]))  # .{u}: universes
-            or (sel[1] > 0 and _id_rest(line[sel[1] - 1]))):
+    if (not word or None in word or plain[len(plain) - len(word):] != word
+            or (rooted and plain != word) or runs_on or runs_in):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
     return start, end
@@ -6521,6 +6530,158 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
                 bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
                 break
             s = s.replace(old, new)
+    return bad
+
+
+# Syntax a mutated file may not declare: a test elsewhere is parsed with
+# the syntax its imports declare, so a mutant changing it could move the
+# test's extent away from the baseline's range (an indented tactic
+# becoming a command of its own). Commands at a line's start, and the
+# syntax and parser attributes, outside comments, strings and character
+# literals.
+SYNTAX_CMD = re.compile(
+    r"^[ \t]*(?:@\[[^\]\n]*\][ \t\n]*)?(?:(?:scoped|local|private|public|protected|noncomputable|partial|unsafe|meta)"
+    r"[ \t]+)*(syntax|macro|macro_rules|notation|infix|infixl|infixr|prefix|postfix|declare_syntax_cat|"
+    r"binder_predicate|elab|elab_rules|initialize|builtin_initialize)(?![\w'!?.])", re.M)
+SYNTAX_ATTR = re.compile(r"(?:@\[|\battribute[ \t]*\[)[^\]]*?(?<![\w.])(\w*parser|builtin_macro|macro)(?![\w'!?.])")
+
+
+NEXT_LEXEME = re.compile(r"""--|/-|r#*"|"|'""")
+COMMENT_EDGE = re.compile(r"/-|-/")
+STRING_END = re.compile(r'\\.|"', re.S)
+CHAR_LIT = re.compile(r"'(?:\\.|[^\\'\n])'")
+
+
+def code_only(text):
+    """TEXT with its comments (`--`, nested `/- -/`, doc comments),
+    strings (plain, interpolated, raw) and character literals blanked,
+    line breaks kept, so a scan of it sees only code."""
+    parts, i, n = [], 0, len(text)
+
+    def blank(a, b):
+        parts.append(re.sub(r"[^\n]", " ", text[a:b]))
+    while True:
+        g = NEXT_LEXEME.search(text, i)
+        if not g:
+            parts.append(text[i:])
+            break
+        a, tok = g.start(), g.group()
+        if tok[0] == "r" and a > 0 and _id_rest(text[a - 1]):  # `r` ends an identifier: not a raw string
+            parts.append(text[i:a + 1])
+            i = a + 1
+            continue
+        if tok == "'" and (not CHAR_LIT.match(text, a) or (a > 0 and _id_rest(text[a - 1]))):
+            parts.append(text[i:a + 1])  # a prime in a name, not a character literal
+            i = a + 1
+            continue
+        parts.append(text[i:a])
+        if tok == "--":
+            j = text.find("\n", a)
+            j = n if j < 0 else j
+        elif tok == "/-":
+            depth, j = 1, a + 2
+            while depth:
+                e = COMMENT_EDGE.search(text, j)
+                if not e:
+                    j = n
+                    break
+                depth += 1 if e.group() == "/-" else -1
+                j = e.end()
+        elif tok[0] == "r":
+            k = text.find('"' + tok[1:-1], g.end())
+            j = n if k < 0 else k + len(tok) - 1
+        elif tok == '"':
+            j = g.end()
+            while True:
+                e = STRING_END.search(text, j)
+                if not e:
+                    j = n
+                    break
+                j = e.end()
+                if e.group() == '"':
+                    break
+        else:
+            j = CHAR_LIT.match(text, a).end()
+        blank(a, j)
+        i = j
+    return "".join(parts)
+
+
+_SYNTAX_SEEN = {}
+
+
+def declared_syntax(text):
+    """The first syntax declaration in TEXT (SYNTAX_CMD, SYNTAX_ATTR): its
+    line and keyword, or None."""
+    if text in _SYNTAX_SEEN:
+        return _SYNTAX_SEEN[text]
+    code = code_only(text)
+    hits = [g for g in (SYNTAX_CMD.search(code), SYNTAX_ATTR.search(code)) if g]
+    g = min(hits, key=lambda g: g.start(1)) if hits else None
+    _SYNTAX_SEEN[text] = r = g and (code.count("\n", 0, g.start(1)) + 1, g.group(1))
+    return r
+
+
+LEXICAL = re.compile(r"""["`]|--|/-|-/|r#|'(?:\\.|[^\\'\n])'""")
+
+
+def _mutant_syntax(s, code, old, new):
+    """The first syntax declaration in S once its one hunk OLD -> NEW is
+    applied, given CODE, S's code_only, which declares none. If the hunk,
+    with two characters either side, holds nothing lexical (LEXICAL: no
+    string, comment or character-literal edge), the lexing outside it is
+    unchanged, so only the text around it is scanned again: from the
+    line holding it (or an attribute list still open there) to its end."""
+    i = s.find(old)
+    a, b = max(0, i - 2), i + len(old) + 2
+    if LEXICAL.search(s[a:i] + old + s[i + len(old):b]) or LEXICAL.search(s[a:i] + new + s[i + len(old):b]):
+        return declared_syntax(s.replace(old, new))
+    seg = new if code[i:i + len(old)] == old else re.sub(r"[^\n]", " ", new)  # code, or all inside a comment
+    c = code[:i] + seg + code[i + len(old):]
+    start = c.rfind("\n", 0, i) + 1
+    attr = max(c.rfind("@[", 0, i), c.rfind("attribute", 0, i))
+    if attr >= 0 and "]" not in c[attr:i]:
+        start = min(start, c.rfind("\n", 0, attr) + 1)
+    end = c.find("\n", i + len(seg))
+    window = c[start:len(c) if end < 0 else end]
+    hits = [g for g in (SYNTAX_CMD.search(window), SYNTAX_ATTR.search(window)) if g]
+    if not hits:
+        return None
+    g = min(hits, key=lambda g: g.start(1))
+    return c.count("\n", 0, start + g.start(1)) + 1, g.group(1)
+
+
+def syntax_errors(base, muts, source=read_file):
+    """The mutations whose file (in the tree BASE, before or after their
+    hunks) declares syntax (declared_syntax): refused, since a test is
+    parsed with its imports' syntax. `source` as for hunk_errors; a file
+    it cannot give, or whose hunks do not apply, is left to hunk_errors."""
+    bad, codes = [], {}
+    for m in muts:
+        try:
+            s = source(base, m["file"])
+        except SourceError:
+            continue
+        if not s:
+            continue
+        d, when = declared_syntax(s), ""
+        if d is None:
+            if m["file"] not in codes:
+                codes[m["file"]] = code_only(s)
+            when = " once mutated"
+            if len(m["hunks"]) == 1 and s.count(m["hunks"][0][0]) == 1:
+                d = _mutant_syntax(s, codes[m["file"]], *m["hunks"][0])
+            else:
+                t = s
+                for old, new in m["hunks"]:
+                    if t.count(old) != 1:
+                        break
+                    t = t.replace(old, new)
+                else:
+                    d = declared_syntax(t)
+        if d:
+            bad.append(f"{m['id']}: {m['file']} declares syntax{when} (line {d[0]}, `{d[1]}`), which a mutation's "
+                       f"file may not: a test's extent depends on its imports' syntax")
     return bad
 
 
@@ -6651,7 +6812,8 @@ def setup_errors(base, muts, built):
     checked after the build (test_ranges), since they come from its
     ileans."""
     if built:
-        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
+        pkg = [m for m in muts if in_package(m["file"])]
+        return hunk_errors(base, pkg, require_packages=True) + syntax_errors(base, pkg)
     # Paths in normal form, as trusted() requires: the same-file rule below
     # compares the mutation's file with its test's by path.
     bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
@@ -6665,13 +6827,20 @@ def setup_errors(base, muts, built):
             for m in muts if m["file"] == m["test"][0]]
     # The named test's file must be the source of the module built for it
     # (module_of): an existing `.lean` file whose path has no other `.`
-    # (`Spike.SemTests.lean` would name Spike/SemTests's module).
+    # (`Spike.SemTests.lean` would name Spike/SemTests's module), and the
+    # only one (module_of maps both `tests/lean/X.lean` and `X.lean` to X,
+    # and Lake builds X from one of them).
     for tfile in sorted({m["test"][0] for m in muts}):
+        other = tfile[len(TESTS_SRC):] if tfile.startswith(TESTS_SRC) else TESTS_SRC + tfile
         if not (tfile.endswith(".lean") and "." not in tfile[:-len(".lean")]
                 and os.path.isfile(os.path.join(base, tfile))):
             bad.append(f"the named test file {tfile} is not an existing `.lean` source with no other `.` in its "
                        f"path")
-    return bad + hunk_errors(base, [m for m in muts if not in_package(m["file"])])
+        elif os.path.lexists(os.path.join(base, other)):
+            bad.append(f"the named test file {tfile} and {other} are both sources of the module "
+                       f"{module_of(tfile)}: name the one Lake builds, and remove the other")
+    repo = [m for m in muts if not in_package(m["file"])]
+    return bad + hunk_errors(base, repo) + syntax_errors(base, repo)
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")

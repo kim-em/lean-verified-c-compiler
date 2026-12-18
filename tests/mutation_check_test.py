@@ -88,6 +88,10 @@ try:
           and rng(tree("r1b", "theorem ut : True := trivial\n", {"ut": [0, 0, 0, 28, 0, 8, 0, 10]}), "t") is None)
     check("decl_range: a name spelled with «» is refused, not missed",
           "spell it as Lean prints it" in str(rng(b, "«t»")))
+    check("decl_range: a name right after a `»` (another token) is found, not taken as stale",
+          rng(tree("escb", "theorem «x»t : True := trivial\n", {"t": [0, 0, 0, 30, 0, 11, 0, 12]})) == ((1, 0), (1, 30)))
+    check("decl_range: `_root_` alone, or `_root_.`, names no declaration",
+          "names no declaration" in str(rng(b, "_root_")) and "names no declaration" in str(rng(b, "_root_.")))
     check("decl_range: a name spelled `_root_.X` is exactly X",
           rng(b, "_root_.t") == ((1, 0), (1, 27)) and rng(b, "_root_.u") is None
           and rng(b, "_root_.N.u") == ((3, 0), (3, 27)))
@@ -186,6 +190,10 @@ try:
             ("an empty name range", tree("fsel", one, {"t": [0, 0, 0, 27, 0, 8, 0, 8]}), "is malformed"),
             ("a name range outside the test's declaration", tree("fout", "theorem u : True := trivial\n" + one,
              {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 0, 1, 0, 1, 8, 1, 9]}), "recorded outside its declaration"),
+            ("a stale ilean whose escaped name the source now qualifies",
+             tree("escq", "theorem N.«t» : True := trivial\n", {"t": [0, 0, 0, 31, 0, 10, 0, 13]}), "a stale ilean"),
+            ("a stale ilean whose escaped name the source now continues",
+             tree("escc", "theorem «t».u : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 11]}), "a stale ilean"),
             ("a stale ilean whose name the source now declares at the root",
              tree("rootst", "theorem _root_.t : True := trivial\n", {"FooBar.t": [0, 0, 0, 34, 0, 8, 0, 16]}),
              "a stale ilean"),
@@ -339,6 +347,49 @@ try:
     check("the mutation list has no mutation of its named test's own file",
           [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
 
+    # A mutation's file may not declare syntax, before or after its hunks:
+    # a test's extent depends on its imports' syntax (r8's `mark` repro).
+    synf = os.path.join(work, "syn")
+    os.makedirs(synf, exist_ok=True)
+
+    def syn(src, hunks):
+        with open(os.path.join(synf, "S.lean"), "w", encoding="utf-8") as f:
+            f.write(src)
+        return mc.syntax_errors(synf, [dict(id="y", file="S.lean", hunks=hunks)])
+    mark = ('import Lean\nopen Lean Elab Command\nmacro "mark" : tactic => `(tactic| done)\n'
+            'elab "mark" : command => throwError "mark is outside the proof"\n')
+    e = syn(mark, [('"mark" : tactic', '"mirk" : tactic')])
+    check("syntax_errors: a file declaring `macro \"mark\" : tactic` is refused, naming the line",
+          len(e) == 1 and e[0].startswith("y: S.lean declares syntax (line 3, `macro`)"))
+    e = syn("@[term_parser] def p := 1\n", [("p := 1", "p := 2")])
+    check("syntax_errors: a file with a parser attribute is refused (before its hunks)",
+          len(e) == 1 and e[0].startswith("y: S.lean declares syntax (line 1, `term_parser`)"))
+    e = [x for x in mc.setup_errors(synf, [dict(id="y", file="S.lean", hunks=[("p := 1", "p := 2")], test=("T.lean", "t"))],
+                                    built=False) if "declares syntax" in x]
+    check("setup_errors: a repository file declaring syntax is a setup error before the build", len(e) == 1)
+    with open(os.path.join(ROOT, "VerifiedCCSpec", "C", "Expr.lean"), encoding="utf-8") as f:
+        expr = f.read()
+    check("declared_syntax: Expr.lean's comment line starting `prefix operator's value` is not flagged",
+          "\n  prefix operator's value" in expr and mc.declared_syntax(expr) is None)
+    for label, src, hunks, want in [
+            ("a `notation` line added", "def a := 1\n", [("def a := 1", "def a := 1\nnotation \"x\" => a")], "notation"),
+            ("a commented-out `macro` uncommented", '-- macro "x" : term => `(1)\n', [("-- macro", "macro")], "macro"),
+            ("a keyword formed at a line start (no lexical change)", "def b := 1\nmacrox \"y\"\n", [("macrox", "macro")],
+             "macro"),
+            ("a parser attribute in an attribute list on an earlier line",
+             "@[simp,\n  foo] def p := 1\n", [("foo", "term_parser")], "term_parser"),
+            ("two hunks forming an `infixl` line", "def c := 1\n  inf ixl\n", [("inf ", "inf"), ("c := 1", "c := 2")],
+             "infixl")]:
+        e = syn(src, hunks)
+        check(f"syntax_errors: a mutant declaring syntax is refused: {label}",
+              len(e) == 1 and "declares syntax once mutated" in e[0] and f"`{want}`" in e[0])
+    for label, src, hunks in [
+            ("a keyword inside a comment", "/- doc\n foo\n-/\ndef a := 1\n", [("foo", "notation")]),
+            ("a keyword inside a string", 'def s := "x\nfoo"\n', [("foo", "macro")]),
+            ("a keyword not at a line's start", "def a := foo\n", [("foo", "prefix")]),
+            ("a character literal and a primed name", "def c' := ('\"')\ndef d := 1\n", [("d := 1", "d := 2")])]:
+        check(f"syntax_errors: no syntax declared: {label}", syn(src, hunks) == [])
+
     # apply changes no byte outside its hunks (no newline translation), and
     # refuses a file holding a CR, unchanged; hunk_errors refuses it too.
     crf = os.path.join(work, "cr.lean")
@@ -440,7 +491,12 @@ try:
         "theorem t16 : True := (True.intro)#guard true\n"  # 26 a command right after the range's end
         "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n"  # 27 the same after astral characters
         "@[simp]\n"                                             # 28 a leading attribute on its own line
-        "private theorem t28 : (0 : Nat) + 0 = 0 := rfl\n")
+        "private theorem t28 : (0 : Nat) + 0 = 0 := rfl\n"
+        "theorem «line\n"                                       # 30 an escaped namespace over two lines
+        "break».t30 : True := trivial\n"
+        "theorem«t31» : True := trivial\n"                      # 32 `«` right after the keyword
+        "theorem t32«x» : Nat.succ «x» ≥ 1 := Nat.succ_le_succ (Nat.zero_le _)\n"  # 33 `«` right after
+        "theorem «t33»x : Nat.succ x ≥ 1 := Nat.succ_le_succ (Nat.zero_le _)\n")  # 34 a name right after `»`
     with open(os.path.join(e2e, "T", "E.lean"), "w", encoding="utf-8") as f:
         f.write(fixture)
     il = mc.ilean_path(e2e, "T/E.lean")
@@ -453,7 +509,9 @@ try:
             "t9": ((18, 0), (18, 45)), "t10": ((19, 5), (19, 34)), "r11": ((20, 0), (20, 26)),
             "t12": ((20, 27), (20, 56)), "p13": ((21, 0), (21, 37)), "t14": ((23, 0), (23, 29)),
             "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 62)), "t16": ((26, 0), (26, 34)),
-            "𝔸𝔹": ((27, 0), (27, 33)), "t28": ((28, 0), (29, 46))}
+            "𝔸𝔹": ((27, 0), (27, 33)), "t28": ((28, 0), (29, 46)),
+            "t30": ((30, 0), (31, 28)), "t31": ((32, 0), (32, 30)), "t32": ((33, 0), (33, 69)),
+            "t33": ((34, 0), (34, 67))}
     if p.returncode == 0:
         got = {n: rng(e2e, n, "T/E.lean") for n in want}
         for n in want:
@@ -1254,7 +1312,7 @@ try:
     with open(os.path.join(dtree, "T", "H.lean"), "w", encoding="utf-8") as f:
         f.write("theorem t : True := trivial\ntheorem u : True := trivial\n")
     with open(os.path.join(dtree, "T", "G.lean"), "w", encoding="utf-8") as f:
-        f.write("theorem v : True := trivial\n")
+        f.write("\ntheorem t : True := trivial\n")  # T.H's `t` again, on another line
     with open(os.path.join(dtree, "T", "F.lean"), "w", encoding="utf-8") as f:
         f.write("def f := 1\n")
     with open(os.path.join(dtree, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
@@ -1278,7 +1336,7 @@ try:
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
                 f.write("def pinned := 1\n")
             for mod, decls in [("T.H", {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [1, 0, 1, 27, 1, 8, 1, 9]}),
-                               ("T.G", {"v": [0, 0, 0, 27, 0, 8, 0, 9]})]:
+                               ("T.G", {"t": [1, 0, 1, 27, 1, 8, 1, 9]})]:
                 if mod in cmd:  # what building the module writes
                     il = mc.ilean_path(cwd, mod.replace(".", "/") + ".lean")
                     os.makedirs(os.path.dirname(il), exist_ok=True)
@@ -1355,6 +1413,18 @@ try:
         calls.clear()
         builds.clear()
         ranges_called.clear()
+        os.makedirs(os.path.join(dtree, "tests", "lean", "T"), exist_ok=True)
+        shutil.copy(os.path.join(dtree, "T", "H.lean"), os.path.join(dtree, "tests", "lean", "T", "H.lean"))
+        err = io.StringIO()
+        calls.clear()
+        mc.MUTATIONS = [dict(id="both", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["both"])
+        check("main: a named test file whose module has another source (under tests/lean/) stops the run before "
+              "the baseline build (status 2), naming both",
+              rc == 2 and ["lake", "build"] not in calls
+              and "T/H.lean and tests/lean/T/H.lean are both sources of the module T.H" in err.getvalue())
+        shutil.rmtree(os.path.join(dtree, "tests"))
         for tpath in ("T/Gone.lean", "T.H.lean", "T/H.txt"):  # missing; another module's alias; no .lean
             if tpath != "T/Gone.lean":  # these exist: only their names are wrong
                 with open(os.path.join(dtree, tpath), "w", encoding="utf-8") as f:
@@ -1407,12 +1477,12 @@ try:
         mc.check = lambda *a: seen.append((a[2]["id"], a[5])) or (a[2], "KILLED", "", 0)
         mc.MUTATIONS = [dict(id="k1", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what=""),
                         dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what=""),
-                        dict(id="k3", file="T/F.lean", hunks=[("def f", "def f")], test=("T/G.lean", "v"), what="")]
+                        dict(id="k3", file="T/F.lean", hunks=[("def f", "def f")], test=("T/G.lean", "t"), what="")]
         rc = mc.main(["k1", "k2", "k3"])
         check("main: the baseline builds every test module, each one's earlier ilean, ilean hash and trace "
-              "removed first, and each mutant gets its own test's range",
+              "removed first, and each mutant gets its own test's range (by file and name: two files' `t`)",
               rc == 0 and builds == [(["lake", "build", "T.G", "T.H"], [])]
-              and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27))), ("k3", ((1, 0), (1, 27)))])
+              and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27))), ("k3", ((2, 0), (2, 27)))])
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()
@@ -1444,6 +1514,12 @@ try:
     drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
     for e in drift:
         check("hunk_errors: a hunk does not apply: " + e, False)
+    syn_skipped = {}
+    synbad = mc.syntax_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, syn_skipped, set(), copied=rcopied))
+    check(f"syntax_errors: no mutation's file declares syntax ({len({m['file'] for m in mc.MUTATIONS})} files)",
+          synbad == [])
+    for e in synbad:
+        check("syntax_errors: " + e, False)
     for n in sorted(unpinned):
         check(f"hunk_errors: a mutation names the package {n}, which lake-manifest.json does not pin", False)
     npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))

@@ -117,6 +117,23 @@ file). Any edit there, even a line-preserving one on earlier lines (an
 unclosed string, say) or one after the test (an indented tactic), could
 move the test's extent away from the baseline's range, and Lean writes
 no ilean for the mutant's file, which fails, to read the mutant's own.
+For the same reason a mutation's file may not declare syntax, before or
+after its hunks (`syntax_errors`, a setup error before the build for a
+repository file, after it for a package's, and checked for every
+registered mutation on the merge path by `tests/mutation_check_test.py`):
+a test is parsed with the syntax its imports declare, so a mutant that
+changes it (a tactic's keyword respelt, say) can end the test early,
+and an error in what was its last tactic then lies inside the
+baseline's range though it is now a command of its own. This is a
+checked restriction, not a property of the code: no mutated file
+declares syntax today, and a mutation that needs a file declaring
+syntax would need span-aware handling (the mutant's own parse). Flagged,
+outside comments, strings and character literals: a command at a
+line's start (`syntax`, `macro`, `macro_rules`, `notation`, `infix`,
+`infixl`, `infixr`, `prefix`, `postfix`, `declare_syntax_cat`,
+`binder_predicate`, `elab`, `elab_rules`, `initialize`,
+`builtin_initialize`, after any attributes and modifiers) and a parser
+or macro attribute (`@[…_parser]`, `attribute [macro …]`).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -150,8 +167,11 @@ name's range must lie inside it (another declaration's need not: a
 Every record must fit the source, and the source at the test's recorded
 name position must spell the name, component by component (a `«»`
 component whole, so `«N.t»` is not `N.t`; a spelling `_root_.X` must
-be exactly the name, a private prefix aside), which also catches some
-ileans left from an older text.
+be exactly the name, a private prefix aside; the name may span lines
+inside a `«»` component), and the characters either side must end it
+(an identifier character continues it, except that `«` after it or `»`
+before it starts another token, as does anything but `.` beside a `«»`
+edge), which also catches some ileans left from an older text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
 loudly instead of being misread. After a baseline build that passes, a
@@ -169,7 +189,9 @@ is not a path in normal form (relative, with no empty, `.` or `..`
 component, as `trusted` requires; the same-file rule compares them as
 strings), a named-test file that is not an existing `.lean` file with
 no other `.` in its path (so it is the source of the module built for
-it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), a
+it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), or
+whose module has another source (`X.lean` beside `tests/lean/X.lean`,
+both module `X`), a mutation's file that declares syntax, a
 mutation of its named test's own file, and a stale hunk in a
 repository file (exit 2), and so does a named test's earlier ilean or trace that cannot
 be removed from the private copy; a package's hunks are checked after
