@@ -122,9 +122,10 @@ def anySpec : CallSpec where
   ends _ _ := True
   trap _ _ := True
 
-/-- `int g() { while (1); }`. -/
+/-- The controlling expression `1` of `g`'s loop. -/
 def gCond : Ast.Expr := ex (.intConst 1)
 
+/-- `int g() { while (1); }`. -/
 def gBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .while gCond .null }
 
 def gF : FunctionDecl := { fd "g" .external .external (some gBody) with type := .mk intTy [] false false }

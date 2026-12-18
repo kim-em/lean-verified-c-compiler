@@ -99,7 +99,7 @@ summarised here, not re-argued.
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 | `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
-| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), an invariant asked only while the invocation is open, undefined behaviour at entry and in a callback, the environment's placement failure in a call in during an external call (excused), and which divergences are excused |
+| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), an invariant checked at yields while the invocation is open and at its matching return, undefined behaviour at entry and in a callback, the environment's placement failure in a call in during an external call (excused), and which divergences are excused |
 | `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the environment's entry write), the memory after the matching return, and the invocation's trace |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
