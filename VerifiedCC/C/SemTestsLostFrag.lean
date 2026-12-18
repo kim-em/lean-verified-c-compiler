@@ -184,7 +184,7 @@ def beforeR : RExpr :=
 
 /-- The read of `q[0]` and the read of `saved` touch the bytes they read
 and nothing written, so they clash with nothing. -/
-theorem noClash (fp : Footprint) (t : Touch) (_ht : t.write = false) (hfp : ∀ u ∈ fp, u.write = false) :
+theorem noClash (fp : Footprint) (t : Touch) (hfp : ∀ u ∈ fp, u.write = false) :
     ¬ WriteClash fp t := by
   intro h
   simp only [WriteClash] at h
@@ -201,7 +201,7 @@ theorem lost_frag_before :
     .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk0, rfl, rfl⟩
       (.blk (blk := localBlk0) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
   refine ⟨⟨_, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
-    (noClash _ _ rfl (by simp))⟩, ?_⟩
+    (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -250,7 +250,7 @@ theorem lost_frag_live :
   have hl : Mem.Load lfCopied (.int 1 false) 1 (.blk 1 0) 1 0
       (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
-  refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl hl (noClash _ _ rfl (by simp))⟩, ?_⟩
+  refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -306,7 +306,7 @@ theorem lost_frag_dead :
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
   refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
-    (noClash _ _ rfl (by simp))⟩, ?_⟩
+    (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -380,15 +380,16 @@ theorem lost_frag_use_control (fe : Bool) (a b : Ast.Expr) :
 /-! ### The pointer object's own bytes (`c17-144`)
 
 `static int *p; unsigned char *q = (unsigned char *)&p; { int x; p = &x; }
-return q[0] <= 255;`: once `x` is dead, `p`'s value is indeterminate
+return q[0] <= 255;` (`UCHAR_MAX` is 255 on the pinned target): once `x` is dead, `p`'s value is indeterminate
 (6.2.4p2), and a character read of one of its bytes gives an unspecified
 byte (6.2.6.1p4, p5; `unsigned char` has no trap representation), so C17
 returns 1. Here the read gives `undef`, whose promotion has no step. In
 the fixture, block 0 is `p`, holding the fragments of `&x`, and block 2
 is `x`, freed. -/
 
-/-- The memory with `p` alive and `x` (block 2) dead. -/
-def ownDead : Mem := lfMem.free 2 localBlk
+/-- The memory with `p` alive and `x` (block 2) dead, never exposed (no
+read of `p`'s bytes came before). -/
+def ownDead : Mem := lfMem0.free 2 localBlk0
 
 /-- **The read of `q[0]`** once `x` is dead gives `undef`, and nothing
 else; its promotion to `int` has no step. This flips when C2 of #267's
@@ -400,7 +401,7 @@ theorem own_bytes_dead (fe : Bool) :
         ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) m' r' m'' := by
   have hnl : ¬ Mem.LivePtr ownDead (ownDead.norm (.blk 2 0)) := by
     rintro ⟨blk, hb, ha⟩
-    simp [ownDead, lfMem, lfMem0, Mem.free, Mem.update] at hb
+    simp [ownDead, lfMem0, Mem.free, Mem.update] at hb
     subst hb; simp at ha
   have hnone : ownDead.intBytes [.frag (.blk 2 0) 0] = none := by decide +kernel
   have hdec : ∀ m' v, Mem.Decode ownDead (.int 1 false) [.frag (.blk 2 0) 0] m' v → v = .undef := by
@@ -416,7 +417,7 @@ theorem own_bytes_dead (fe : Bool) :
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
   refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
-    (noClash _ _ rfl (by simp))⟩, ?_⟩
+    (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)

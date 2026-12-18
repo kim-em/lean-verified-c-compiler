@@ -724,6 +724,11 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
   some ["slice.pun"]
 #guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
+-- A copy of it made after the pointee died, and the pairwise rule for a
+-- reloaded character pointer copied onto a visible pointer object.
+#guard accepted "static int *p; unsigned char saved; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } __builtin_memcpy(&saved, q, 1); return saved <= 255; }"
+#guard ids? "int f(void) { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; int *dst; __builtin_memcpy(&dst, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 -- A nested compound assignment it may reach, too (Codex round 20).
