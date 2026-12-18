@@ -145,6 +145,8 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p) with
     | .ok (obj, asm) =>
+      -- A hidden library or reserved name is refused (issue #245).
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome

@@ -173,7 +173,7 @@ done
 # A hidden declaration of memset (round 9 of PR #469): gcc discards the
 # written call and lowers the loop to a call of its own, whose undefined
 # memset is default; lean-cc refuses the attribute on a name GCC may call
-# on its own (ImageCheck.gccCallTarget).
+# on its own (ImageCheck.libraryName).
 if gcc -c "$src/hid-memset.c" -o "$out/gcc-hm.o" && globals "$out/gcc-hm.o" > "$out/gcc-hm.g"; then
   has -x "memset GLOBAL DEFAULT UND" < "$out/gcc-hm.g" && pass "hid-memset.c: gcc's memset is default and undefined" \
     || fail "hid-memset.c: gcc's symbols: $(tr '\n' ' ' < "$out/gcc-hm.g")"
@@ -184,7 +184,7 @@ else has 'the visibility("hidden") of memset is outside the verified subset' < "
   && pass "hid-memset.c: refused (a name GCC may call on its own)" || fail "hid-memset.c: $(head -2 "$out/hm.err")"; fi
 # The frontend's libc builtins (round 10 of PR #469): a hidden declaration
 # of each, called through __builtin_NAME; gcc emits the undefined symbol
-# default, so lean-cc refuses the attribute (gccCallTarget).
+# default, so lean-cc refuses the attribute (libraryName).
 while IFS='|' read -r name proto call; do
   printf '%s\n' "extern $proto __attribute__((visibility(\"hidden\")));" "long use(const char *p, const char *q) { return (long)$call; }" > "$out/hb-$name.c"
   if gcc -O0 -c "$out/hb-$name.c" -o "$out/gcc-hb.o" 2>"$out/hb.err" && globals "$out/gcc-hb.o" > "$out/gcc-hb.g"; then
@@ -206,7 +206,7 @@ EOF2
 # A definition of memset (an assembler name) hidden by the flag: in
 # gcc's PIE, wipe.c's loop becomes a PLT32 call to it, and GNU ld makes
 # it LOCAL DEFAULT; the image check refuses a hidden memset in any image
-# (hiddenCallTarget), here a non-PIE.
+# (hiddenCallTarget, ImageTests); lean-cc refuses the compile first.
 if gcc -O2 -fPIE -fvisibility=hidden -c "$src/wipe.c" -o "$out/gcc-wipe.o" \
    && gcc -O0 -fPIE -fvisibility=hidden -c "$src/rtfill.c" -o "$out/gcc-rtfill.o" \
    && gcc -pie "$out/gcc-wipe.o" "$out/gcc-rtfill.o" -o "$out/gcc-wr" && LC_ALL=C readelf -sW "$out/gcc-wr" > "$out/gcc-wr.s"; then
@@ -215,10 +215,44 @@ if gcc -O2 -fPIE -fvisibility=hidden -c "$src/wipe.c" -o "$out/gcc-wipe.o" \
     && pass "wipe.c+rtfill.c: gcc's PIE calls memset and makes it LOCAL DEFAULT" \
     || fail "wipe.c+rtfill.c: gcc's memset: $(tr '\n' ' ' < "$out/gcc-wr.x")"
 else fail "wipe.c+rtfill.c: gcc link"; fi
+# lean-cc refuses the compile of rtfill.c already (CUnit.hiddenLibrarySymbol);
+# the image check's own refusal is ImageTests' (visibility_checked).
 if "$cc" -fvcc-require-image-check -fvisibility=hidden -no-pie "$src/wipe.c" "$src/rtfill.c" -o "$out/wr" 2>"$out/wr.err"; then
   fail "wipe.c+rtfill.c: a hidden memset must be refused"
-else has "our units make memset hidden, and GCC may emit calls of that name on its own" < "$out/wr.err" \
-  && pass "wipe.c+rtfill.c: refused (hiddenCallTarget)" || fail "wipe.c+rtfill.c: $(head -3 "$out/wr.err")"; fi
+else has "memset would be hidden (by -fvisibility=hidden or a visibility attribute), which is outside the verified subset" < "$out/wr.err" \
+  && pass "wipe.c+rtfill.c: refused (a hidden library name)" || fail "wipe.c+rtfill.c: $(head -3 "$out/wr.err")"; fi
+# The checkpoint ruling before round 11 of PR #469: no symbol of ours may
+# be hidden under a library or reserved name (ImageCheck.libraryName),
+# a definition hidden by -fvisibility=hidden included. Each family: a
+# C17 library function, a math variant, a frontend builtin, a POSIX
+# name, a leading underscore, a C17 7.31 prefix. A default attribute on
+# the definition, or no flag, compiles; a name outside them compiles.
+for name in fopen floorf index posix_memalign _helper total thrd_go; do
+  printf '%s\n' "int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/ln-$name.c"
+  if "$cc" -fvisibility=hidden -c "$out/ln-$name.c" -o "$out/ln.o" 2>"$out/ln.err"; then
+    fail "-fvisibility=hidden: a hidden definition of $name must be refused"
+  else has "$name would be hidden (by -fvisibility=hidden or a visibility attribute)" < "$out/ln.err" \
+    && pass "-fvisibility=hidden: a definition of $name is refused" || fail "ln-$name.c: $(head -2 "$out/ln.err")"; fi
+  "$cc" -c "$out/ln-$name.c" -o "$out/ln.o" 2>"$out/ln.err" \
+    && pass "ln-$name.c: compiles without the flag" || fail "ln-$name.c without the flag: $(head -2 "$out/ln.err")"
+  printf '%s\n' "__attribute__((visibility(\"default\"))) int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/lnd-$name.c"
+  "$cc" -fvisibility=hidden -c "$out/lnd-$name.c" -o "$out/ln.o" 2>"$out/ln.err" \
+    && pass "lnd-$name.c: a default $name compiles under -fvisibility=hidden" || fail "lnd-$name.c: $(head -2 "$out/ln.err")"
+done
+for name in lean_total thrd to_x; do
+  printf '%s\n' "int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/ln-$name.c"
+  "$cc" -fvisibility=hidden -c "$out/ln-$name.c" -o "$out/ln.o" 2>"$out/ln.err" \
+    && pass "-fvisibility=hidden: a definition of $name compiles" || fail "ln-$name.c: $(head -2 "$out/ln.err")"
+done
+# A hidden declaration of memcpy and of fopen (an attribute): refused.
+for name in memcpy fopen; do
+  case $name in memcpy) proto="void *memcpy(void *, const void *, unsigned long)"; call="memcpy(p, p, 1)";;
+    *) proto="void *fopen(const char *, const char *)"; call="fopen(\"x\", \"r\")";; esac
+  printf '%s\n' "extern $proto __attribute__((visibility(\"hidden\")));" "long use(char *p) { return (long)$call; }" > "$out/hd-$name.c"
+  if "$cc" -c "$out/hd-$name.c" -o "$out/hd.o" 2>"$out/hd.err"; then fail "hd-$name.c: a hidden $name must be refused"
+  else has "the visibility(\"hidden\") of $name is outside the verified subset" < "$out/hd.err" \
+    && pass "hd-$name.c: a hidden declaration of $name is refused" || fail "hd-$name.c: $(head -2 "$out/hd.err")"; fi
+done
 # A PIC unit calling its own hidden function (round 10 of PR #469):
 # gcc's PIE localises inner (its call is R_X86_64_PLT32), lean-cc's calls
 # the local alias, so the image check refuses lean-cc's PIE
@@ -246,13 +280,14 @@ for pl in -fpic -fPIC; do
 done
 # GCC -O2 lowers a discarded fputs_unlocked of a constant string to
 # fwrite_unlocked (or fputc_unlocked for one character), round 10: a
-# definition of either hidden by the flag is refused in the image too.
+# definition of either hidden by the flag is refused (at its compile,
+# CUnit.hiddenLibrarySymbol; the image check's refusal is ImageTests').
 for name in fwrite_unlocked fputc_unlocked; do
   printf '%s\n' "int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/ul-$name.c"
   if "$cc" -fvcc-require-image-check -fvisibility=hidden -no-pie "$out/ul-$name.c" -o "$out/ul" 2>"$out/ul.err"; then
     fail "$name: a hidden $name must be refused"
-  else has "our units make $name hidden, and GCC may emit calls of that name on its own" < "$out/ul.err" \
-    && pass "$name hidden by the flag: refused (hiddenCallTarget)" || fail "$name: $(head -3 "$out/ul.err")"; fi
+  else has "$name would be hidden (by -fvisibility=hidden or a visibility attribute)" < "$out/ul.err" \
+    && pass "$name hidden by the flag: refused (a hidden library name)" || fail "$name: $(head -3 "$out/ul.err")"; fi
 done
 # The internal symbols (tagged in lean-cc's objects): local and default,
 # with and without the flag, also with a visibility attribute.

@@ -123,6 +123,29 @@ theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : Veri
       Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden p) :=
   rfl
 
+/-- **A hidden library or reserved name in a compiled unit** (issue #245,
+the ruling before round 11 of PR #469): an external symbol of the
+object `ob` that is hidden, by an attribute or by `-fvisibility=hidden`
+(`Compile.Opts.hiddenDefault`), and named as `ImageCheck.libraryName`
+refuses (the check of a link refuses it too, `hiddenCallTarget`).
+GCC may emit calls of such a name on its own, whose undefined symbol is
+default, so the linked visibility would depend on GCC's code; refused
+(a restriction). -/
+def hiddenLibrarySymbol (ob : Backend.X64.Obj) : Option String :=
+  ob.asm.symbols.findSome? fun s =>
+    if s.binding != .local && s.visibility == .hidden && VerifiedCC.Target.ImageCheck.libraryName s.name
+    then some s.name else none
+
+/-- The refusal of `hiddenLibrarySymbol`, for the C file `path`. -/
+def hiddenLibraryRefusal (path n : String) : String :=
+  s!"lean-cc: {path}: {n} would be hidden (by -fvisibility=hidden or a visibility attribute), which is outside the verified subset: it is a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves (a leading underscore, or a prefix of the future library directions, C17 7.31: is, to, str, mem, wcs, atomic_, cnd_, mtx_, thrd_ or tss_ and a lowercase letter), and GCC may emit calls of such names on its own, whose undefined symbol GCC 11 makes default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, or give it visibility(\"default\")"
+
+/-- `ob`, unless `hiddenLibrarySymbol` refuses it. -/
+def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Backend.X64.Obj :=
+  match hiddenLibrarySymbol ob with
+  | some n => .error (hiddenLibraryRefusal path n)
+  | none => .ok ob
+
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the elaborated source, or say why it cannot be. `o` are
 the driver options whose frontend options (`frontendOptions`: `-D`, `-U`,
@@ -144,8 +167,8 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- profile from the dialect alone. The unit it reconstructs still
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.cProfile
-      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).map (p, ·)
+  | .ok p => return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
+      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -165,7 +188,10 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p
+  | .ok p =>
+    let tag := uniqueTag [] (← canonical path)
+    return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind
+      fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 

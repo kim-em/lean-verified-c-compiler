@@ -226,26 +226,44 @@ conservatively, also when the unit's kept code refers to the symbol too
 Workaround: remove the declaration's attribute (if the symbol must be
 hidden, give its definition the hidden visibility in its own unit).
 
-**Refused: hidden visibility on a name GCC may call on its own** (#245,
-`ImageCheck.gccCallTarget`, rounds 9 and 10 of PR #469): `memset`,
-`memcpy`, `memmove`, `memcmp` and the other output (the `_unlocked`
-forms too), allocation and math functions of `gccCallNames` and
-`gccMathNames` (with their `f` and `l` variants), the string and memory
-functions whose builtins the frontend lowers to calls
-(`Ast.libcBuiltinNames`: `memchr`, `strdup`, `index`, ...), and every
-ELF name with a leading underscore (a conservative filter; C17 7.1.3
-reserves such identifiers at file scope; libgcc's helpers). The lists
-are conservative, not GCC's complete set of library builtins. GCC can discard a call the
-source writes and lower a loop to a call of its own, whose undefined
-symbol is default whatever the declaration's attribute (GCC 11,
-measured with `memset` and `memcpy` at `-O2`); and in a
-position-independent executable GNU ld makes a hidden definition local
-when such a call refers to it. So the intake refuses an explicit hidden
-attribute on such a name (`Driver.hiddenCallTarget`), and the image
-check any such name our units make hidden, `-fvisibility=hidden`'s
-definitions included (`hiddenCallTarget`). Workaround: leave the symbol
-default (`visibility("default")` on its definition, or its unit without
-`-fvisibility=hidden`).
+**Refused: hidden visibility on a library or reserved name** (#245,
+`ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
+before its round 11). The names are:
+- the functions of the C17 library (`libraryNames`: Annex B, the
+  clauses 7.2 to 7.30, and Annex K's interfaces);
+- the math functions of `<math.h>` and `<complex.h>`, and those C17
+  7.31.1 reserves (`mathNames`, with their `f` and `l` variants);
+- the POSIX and glibc functions GCC may call on its own (`bcopy`,
+  `posix_memalign`, the `_unlocked` output functions, `sincos`,
+  `exp10`, `pow10`);
+- the string and memory functions whose builtins the frontend lowers to
+  calls (`Ast.libcBuiltinNames`: `memchr`, `strdup`, `index`, ...);
+- the names C17 7.1.3 reserves for external linkage
+  (`reservedName`): every ELF name with a leading underscore, and the
+  prefixes of the future library directions (C17 7.31: `is`, `to`, `str`,
+  `mem`, `wcs`, `atomic_`, `cnd_`, `mtx_`, `thrd_` and `tss_`, each
+  followed by a lowercase letter, so `total` and `string` too).
+
+The lists are conservative, not GCC's complete set of library builtins.
+GCC can discard a call the source writes and lower a loop to a call of
+its own, whose undefined symbol is default whatever the declaration's
+attribute (GCC 11, measured with `memset` and `memcpy` at `-O2`); and
+in a position-independent executable GNU ld makes a hidden definition
+local when such a call refers to it.
+
+So lean-cc refuses:
+- at intake, an explicit hidden attribute on such a name, a
+  declaration's too (`Driver.hiddenCallTarget`);
+- at the compile, a symbol of the compiled unit hidden under such a
+  name, `-fvisibility=hidden`'s definitions included
+  (`CUnit.hiddenLibrarySymbol`);
+- in the image check, any such name our units make hidden
+  (`hiddenCallTarget`).
+
+Workaround: rename the symbol, or leave it default (`visibility("default")`
+on its definition, or its unit without `-fvisibility=hidden`). A Lean
+program's C compiled with `-fvisibility=hidden` needs `LEAN_EXPORTING`
+defined, so that `LEAN_EXPORT` gives `_lean_main` the default visibility.
 
 **Refused in a position-independent image: a hidden function a PIC unit
 calls through its local alias** (#245, `ImageCheck.hiddenAliased`, round

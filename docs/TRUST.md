@@ -1799,9 +1799,11 @@ written, `Driver.VisAttr`, below). What is trusted:
   refused by name: a hidden reference in an unused definition of a
   system header, which the intake prunes and GCC at `-O0` may emit
   (`Driver.prunedHiddenRef`, whatever the kept code refers to); hidden
-  visibility on a name GCC may call on its own (`memset`, `memcpy`,
-  `memchr`, `fwrite_unlocked`, a math function, a reserved name:
-  `ImageCheck.gccCallTarget`, a conservative list), whose undefined
+  visibility on a library or reserved name, one GCC may call on its own
+  (a C17 library function such as `memset`, `memcpy` or `fopen`, a math
+  function, a POSIX or glibc name GCC calls such as `fwrite_unlocked`, a
+  name C17 7.1.3 reserves: `ImageCheck.libraryName`, a conservative
+  list; refused at the compile too, `CUnit.hiddenLibrarySymbol`), whose undefined
   symbol GCC emits default for a call it makes itself, and whose hidden
   definition GNU ld makes local in a PIE when such a call refers to it
   (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the

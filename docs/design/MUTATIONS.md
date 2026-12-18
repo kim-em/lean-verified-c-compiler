@@ -6267,7 +6267,13 @@ on that path it is equivalent.
 | `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
 | `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
 | `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
-| `vis-img-calltarget` | ImageCheck | visProblems: a name GCC may call on its own (memset) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-calltarget` | ImageCheck | visProblems: a library or reserved name (memset) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-underscore` | ImageCheck | libraryName: a name with a leading underscore (C17 7.1.3) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-prefix` | ImageCheck | libraryName: a name with a prefix of C17 7.31's future library directions (total) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-lowercase` | ImageCheck | libraryName: a reserved prefix followed by any character (to_x) counts as reserved | ImageTests `visibility_checked` | not measured |
+| `vis-name-library` | ImageCheck | libraryName: a C17 library function (fopen) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-img-aliased` | ImageCheck | visProblems: a hidden function a PIC unit calls through its local alias passes in a position-independent image | ImageTests `visibility_checked` | not measured |
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |

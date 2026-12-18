@@ -2993,7 +2993,7 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
     | .ok _ => return "ok"
     | .error e =>
       return if e.contains "an unused definition of a system header refers to" then "pruned"
-        else if e.contains "is outside the verified subset: GCC may emit calls of that name" then "callTarget"
+        else if e.contains "is outside the verified subset: it is a name of the C library" then "callTarget"
         else s!"other: {e}"
   finally
     IO.FS.removeDirAll d

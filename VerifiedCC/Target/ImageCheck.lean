@@ -235,15 +235,17 @@ inductive Problem where
   default, so the linked visibility would depend on the compiler;
   refused (a restriction: round 8 of PR #469). -/
   | hiddenByReference (name : Label)
-  /-- A name one of our units makes hidden is one GCC may call on its own
-  (`gccCallTarget`): GCC can lower a loop to a call of `memset` or
+  /-- A name one of our units makes hidden is a library or reserved name
+  (`libraryName`), one GCC may call on its own: GCC can lower a loop to a call of `memset` or
   `memcpy` in a unit whose source calls neither, and in a
   position-independent executable GNU ld makes a hidden definition local
   when such a call (`R_X86_64_PLT32`) refers to it; an undefined
   reference GCC makes itself is default whatever the declaration's
   visibility (GCC 11, measured). The linked visibility would depend on
-  what GCC emits for the other units; refused, in every image
-  (a restriction: round 9 of PR #469). -/
+  what GCC emits for the other units; refused, in every image, for every
+  such name, the refusal broadened from GCC's calls to the library and
+  reserved names (a restriction: round 9 of PR #469, and the ruling
+  before its round 11). -/
   | hiddenCallTarget (name : Label)
   /-- In a position-independent image (`ET_DYN`), a name one of our units
   makes hidden is a function that unit defines with a local alias
@@ -383,7 +385,7 @@ instance : ToString Problem where
     | .hiddenByReference n =>
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
-      s!"our units make {n} hidden, and GCC may emit calls of that name on its own (it lowers loops to memset or memcpy, and calls the names C17 7.1.3 reserves), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves (a leading underscore, or a prefix of the future library directions, C17 7.31: is, to, str, mem, wcs, atomic_, cnd_, mtx_, thrd_ or tss_ and a lowercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
     | .hiddenAliased n =>
       s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to: GCC calls it through an R_X86_64_PLT32 relocation, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility would differ from GCC's; the check refuses it in a position-independent image (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
@@ -568,48 +570,127 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
-/-- The names GCC 11 may emit calls of on its own, in code whose source
-calls none of them (GCC's manual, *C Language Standards*: a freestanding
-environment must provide `memcpy`, `memmove`, `memset` and `memcmp`):
-the string, memory and output functions its builtins lower to or from,
-the allocation and math functions it combines calls into, and every
-name with a leading underscore (libgcc's helpers, `__stack_chk_fail`):
-`gccCallTarget` filters ELF names so, conservatively (C17 7.1.3 reserves
-every identifier with a leading underscore at file scope, and an
-assembler label can spell one too). A list kept conservatively broad. -/
-def gccCallNames : List String :=
-  ["memcpy", "memmove", "memset", "memcmp", "bcopy",
-   "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "printf", "fprintf",
-   "vprintf", "vfprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
-   "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked", "fwrite_unlocked",
-   "printf_unlocked", "fprintf_unlocked",
-   "malloc", "calloc", "realloc", "free", "aligned_alloc", "posix_memalign", "abort", "exit",
-   "abs", "labs", "llabs", "imaxabs",
-   "sincos", "cexp", "cexpi", "cabs", "cpow", "exp10", "pow10"]
+/-- **The library names** (issue #245, the checkpoint ruling before round
+11 of PR #469), the names a hidden symbol may not have
+(`libraryName`): the functions of the C17 library (Annex B, its
+clauses 7.2 to 7.30, and Annex K's bounds-checking interfaces), the math
+functions apart (`mathNames`), and the POSIX and glibc functions GCC 11
+may call on its own (GCC's manual, *C Language Standards*: a freestanding
+environment must provide `memcpy`, `memmove`, `memset` and `memcmp`; the
+`_unlocked` output functions its builtins lower `fputs_unlocked` and
+`printf_unlocked` to; `bcopy`, `posix_memalign`, `sincos`, `exp10`,
+`pow10`). GCC can emit calls of these in code whose source calls none
+of them, and GCC 11 gives such a call's undefined symbol the default
+visibility whatever the declaration's attribute. A list kept
+conservatively broad. -/
+def libraryNames : List String :=
+  -- <assert.h>, <ctype.h>, <locale.h>, <setjmp.h>, <signal.h>
+  ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint",
+   "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper",
+   "setlocale", "localeconv", "setjmp", "longjmp", "signal", "raise",
+   -- <fenv.h>, <inttypes.h>
+   "feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept",
+   "fegetround", "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv",
+   "imaxabs", "imaxdiv", "strtoimax", "strtoumax", "wcstoimax", "wcstoumax",
+   -- <stdatomic.h>
+   "atomic_thread_fence", "atomic_signal_fence", "atomic_flag_test_and_set",
+   "atomic_flag_test_and_set_explicit", "atomic_flag_clear", "atomic_flag_clear_explicit",
+   -- <stdio.h>
+   "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf",
+   "setvbuf", "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf",
+   "vfprintf", "vfscanf", "vprintf", "vscanf", "vsnprintf", "vsprintf", "vsscanf", "fgetc",
+   "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread",
+   "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror",
+   "perror", "gets",
+   -- <stdlib.h>
+   "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll",
+   "strtoul", "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc",
+   "realloc", "abort", "atexit", "at_quick_exit", "exit", "getenv", "quick_exit",
+   "system", "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "mblen",
+   "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+   -- <string.h>
+   "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp",
+   "strcoll", "strncmp", "strxfrm", "memchr", "strchr", "strcspn", "strpbrk", "strrchr",
+   "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+   -- <threads.h>
+   "call_once", "cnd_broadcast", "cnd_destroy", "cnd_init", "cnd_signal", "cnd_timedwait",
+   "cnd_wait", "mtx_destroy", "mtx_init", "mtx_lock", "mtx_timedlock", "mtx_trylock",
+   "mtx_unlock", "thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit",
+   "thrd_join", "thrd_sleep", "thrd_yield", "tss_create", "tss_delete", "tss_get", "tss_set",
+   -- <time.h>, <uchar.h>
+   "clock", "difftime", "mktime", "time", "timespec_get", "asctime", "ctime", "gmtime",
+   "localtime", "strftime", "mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb",
+   -- <wchar.h>, <wctype.h>
+   "fwprintf", "fwscanf", "swprintf", "swscanf", "vfwprintf", "vfwscanf", "vswprintf",
+   "vswscanf", "vwprintf", "vwscanf", "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc",
+   "fputws", "fwide", "getwc", "getwchar", "putwc", "putwchar", "ungetwc", "wcstod",
+   "wcstof", "wcstold", "wcstol", "wcstoll", "wcstoul", "wcstoull", "wcscpy", "wcsncpy",
+   "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm",
+   "wmemcmp", "wcschr", "wcscspn", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok",
+   "wmemchr", "wcslen", "wmemset", "wcsftime", "btowc", "wctob", "mbsinit", "mbrlen",
+   "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs", "iswalnum", "iswalpha", "iswblank",
+   "iswcntrl", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace",
+   "iswupper", "iswxdigit", "iswctype", "wctype", "towlower", "towupper", "towctrans",
+   "wctrans",
+   -- Annex K (bounds-checking interfaces)
+   "set_constraint_handler_s", "abort_handler_s", "ignore_handler_s", "getenv_s",
+   "bsearch_s", "qsort_s", "wctomb_s", "mbstowcs_s", "wcstombs_s", "memcpy_s", "memmove_s",
+   "strcpy_s", "strncpy_s", "strcat_s", "strncat_s", "strtok_s", "memset_s", "strerror_s",
+   "strerrorlen_s", "strnlen_s", "tmpfile_s", "tmpnam_s", "fopen_s", "freopen_s",
+   "fprintf_s", "fscanf_s", "printf_s", "scanf_s", "snprintf_s", "sprintf_s", "sscanf_s",
+   "vfprintf_s", "vfscanf_s", "vprintf_s", "vscanf_s", "vsnprintf_s", "vsprintf_s",
+   "vsscanf_s", "gets_s", "asctime_s", "ctime_s", "gmtime_s", "localtime_s",
+   -- POSIX and glibc functions GCC may call on its own
+   "bcopy", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
+   "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
 
-/-- The math functions of `<math.h>` GCC knows as builtins and may call
-in another's place (`pow (2, x)` as `exp2 (x)`, a `sin` and `cos` pair as
-`sincos`), each with its `float` (`f`) and `long double` (`l`)
-variants. -/
-def gccMathNames : List String :=
+/-- The math functions of C17's `<math.h>` and `<complex.h>`, and those
+C17 7.31.1 reserves for `<complex.h>`, with GCC's `sincos`, `cexpi`,
+`exp10` and `pow10` (GCC may call one in another's place: `pow (2, x)` as
+`exp2 (x)`, a `sin` and `cos` pair as `sincos`), each with its `float`
+(`f`) and `long double` (`l`) variants (`libraryName`). -/
+def mathNames : List String :=
   ["acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign",
    "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma",
    "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp", "lgamma", "llrint",
-   "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf",
+   "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nan",
    "nearbyint", "nextafter", "nexttoward", "pow", "remainder", "remquo", "rint", "round",
    "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc",
-   "sincos", "cexp", "cabs", "cpow", "exp10", "pow10"]
+   "cacos", "cacosh", "casin", "casinh", "catan", "catanh", "ccos", "ccosh", "cexp", "clog",
+   "cimag", "conj", "cpow", "cproj", "creal", "csin", "csinh", "csqrt", "ctan", "ctanh",
+   "cabs", "carg", "cerf", "cerfc", "cexp2", "cexpm1", "clog10", "clog1p", "clog2",
+   "clgamma", "ctgamma",
+   "sincos", "cexpi", "exp10", "pow10"]
 
-/-- Is `n` a name GCC may call on its own: one of `gccCallNames`, a math
-function of `gccMathNames` or its `f` or `l` variant, a string or memory
+/-- Does `n` begin with `p` followed by a lowercase letter? -/
+def lowerAfter (p n : String) : Bool :=
+  n.startsWith p && match (n.toList.drop p.length) with
+    | c :: _ => 'a' ≤ c && c ≤ 'z'
+    | [] => false
+
+/-- **The names C17 7.1.3 reserves** for identifiers with external
+linkage, as an ELF name spells them: every name with a leading underscore
+(reserved at file scope, and libgcc's helpers and `__stack_chk_fail`
+among them; an assembler label can spell one too), and the prefixes of
+the future library directions (C17 7.31: `is` and `to` (7.31.2,
+7.31.17), `str` (7.31.12, 7.31.13), `mem` and `wcs` (7.31.13, 7.31.16),
+`atomic_` (7.31.8), and `cnd_`, `mtx_`, `thrd_` and `tss_` (7.31.15),
+each followed by a lowercase letter). The library's own names are
+`libraryNames`' and `mathNames`'. -/
+def reservedName (n : String) : Bool :=
+  n.startsWith "_" ||
+    ["is", "to", "str", "mem", "wcs", "atomic_", "cnd_", "mtx_", "thrd_", "tss_"].any (lowerAfter · n)
+
+/-- Is `n` a name no symbol of ours may make hidden (`hiddenCallTarget`):
+reserved (`reservedName`), a library function of `libraryNames`, a math
+function of `mathNames` or its `f` or `l` variant, or a string or memory
 function the frontend lowers its builtin to (`Ast.libcBuiltinNames`:
-`memchr`, `strdup`, `index`, ...), or an ELF name with a leading
-underscore (a conservative filter: C17 7.1.3 reserves such identifiers
-at file scope)? Kept conservatively broad; a later GCC builtin
-outside these lists is not covered (docs/COMPLETENESS.md). -/
-def gccCallTarget (n : String) : Bool :=
-  n.startsWith "_" || gccCallNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
-    gccMathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
+`memchr`, `strdup`, `index`, ...)? GCC may emit calls of such names on
+its own. Kept conservatively broad; a later GCC builtin outside these
+names is not covered (docs/COMPLETENESS.md). -/
+def libraryName (n : String) : Bool :=
+  reservedName n || libraryNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
+    mathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
 
 /-- The names whose definition label follows a local alias in one of the
 unit's pieces (a `.Lv…_a` label, `Seq.aliasLabel`, directly before the
@@ -686,7 +767,7 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     ((∅ : Std.HashSet String), ([] : List Label))).2.reverse
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
-    if hidden.contains l && gccCallTarget l then some (.hiddenCallTarget l) else
+    if hidden.contains l && libraryName l then some (.hiddenCallTarget l) else
     if pic && hidden.contains l && aliased.contains l then some (.hiddenAliased l) else
     match globalDef[l]? with
     | some s =>

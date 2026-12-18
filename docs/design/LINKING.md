@@ -221,11 +221,13 @@ units make hidden must also be one a unit of ours defines hidden
 a default definition hidden, and whether a compiler keeps the reference
 is not fixed by the source (GCC drops one in code it discards). Nor
 may it be a name GCC may call on its own (`hiddenCallTarget`,
-`gccCallTarget`: `memset`, `memcpy`, a reserved name): GCC lowers a loop
+`libraryName`: a C17 library, math, POSIX or glibc name such as `memset`
+or `memcpy`, or a name C17 7.1.3 reserves): GCC lowers a loop
 to such a call, whose undefined symbol it emits default, and in a PIE
 the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
 The intake refuses the same names' explicit hidden attribute
-(`Driver.hiddenCallTarget`), and a hidden reference that an unused
+(`Driver.hiddenCallTarget`), the compile a unit's symbol hidden under one
+(`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
 system-header definition holds, which the intake prunes and GCC at
 `-O0` may emit (`Driver.prunedHiddenRef`). In a position-independent
 image, a hidden function a PIC unit calls through its local alias is
