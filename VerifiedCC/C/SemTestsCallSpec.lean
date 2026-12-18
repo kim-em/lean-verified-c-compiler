@@ -728,7 +728,7 @@ def hBlk : Block := blk0 1 1 (.function (some 0) "h") .unit (some 64) true
 /-- `h`'s block and a second block `b₁`. -/
 def hMem2 (b₁ : Block) : Mem :=
   { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁).blocks b = some blk) :
     (b = 0 ∧ blk = hBlk) ∨ (b = 1 ∧ blk = b₁) := by
@@ -915,7 +915,7 @@ placement makes consistent, which `EnvPlaceStep` is stated for). -/
 def mFrI : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.bigSh else if b = 1 then some SemTestsDeep.fragSh
       else if b = 2 then some SemTestsDeep.oneBlk else if b = 3 then some intSh else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFrI_no_reveal : ¬ ∃ m' a, mFrI.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -1147,7 +1147,7 @@ def unplacedBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
 def ucMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cb") .unit (some 64) true)
       else if b = 1 then some unplacedBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open SemTestsEnumAbi in
 theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 0 ∧ d = cbDecl ∧ body = cbBody := by
@@ -1566,7 +1566,7 @@ def hgMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
 call in at 64 may start either. -/
@@ -1574,7 +1574,7 @@ def hgMem64 : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call in at 64 in `hgMem64` may start `h`. -/
 theorem hg64_h : CallInTarget LHG hgMem64 64 0 hF hBody := ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -1743,7 +1743,7 @@ def oBuf : Block :=
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
-    next := 3, clock := 1, constraints := cs, extDefs := e, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 1, constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 /-- After the read revealed `o` at `a`, exposed and shared it. -/
 def oAt (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) (a : Nat) : Mem :=
   oMemOf { oBlk with addr := some a, exposed := true, shared := true } cs e
