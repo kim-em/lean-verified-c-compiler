@@ -4986,7 +4986,9 @@ enumeration table of a home unit, chosen by the first call and recorded
 in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
 was run once (`scripts/mutation_check.py`) and killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
 `c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
-second batch, the same way, each killed by the named test.
+second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
+same review's two fixes to the open model) in a third, the same way,
+each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -5197,7 +5199,9 @@ re-anchored. Each mutant below, with those two, was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
 killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
 `c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
-second batch, the same way, each killed by the named test.
+second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
+same review's two fixes to the open model) in a third, the same way,
+each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -6505,7 +6509,9 @@ retargeted ones and `fabi-slot-ldbl64` were run once in one batch
 (`scripts/mutation_check.py -j 4`, without the artifact cache), each
 killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
 `c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
-second batch, the same way, each killed by the named test.
+second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
+same review's two fixes to the open model) in a third, the same way,
+each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -6516,6 +6522,8 @@ second batch, the same way, each killed by the named test.
 | `c2c-xchg-never` | Target/X64/Open | xchgAt: no instruction is a memory xchg, so an xchg's read and write never match one volatile write | Target/OpenVolTests `xchg_tags` | not measured |
 | `c2c-xchg-always` | Target/X64/Open | xchgAt: every instruction is tagged as a memory xchg | Target/OpenVolTests `xchg_tags` | not measured |
 | `c2c-hwfault-silent` | Target/X64/Open | Step.hwFault: a hardware fault's step is silent, dropping the accesses granted before it | Target/OpenVolTests `hwFault_keeps_read` | not measured |
+| `c2c-ourrefs-symmods` | Target/X64/Open | ourRefsOf: only modified references (symMods) count, so a plain reference of our code to a foreign label is no relocation target | Target/OpenTests `ourRefs_plain_label` | not measured |
+| `c2c-noreturn-any-exit` | Target/X64/Open | NoReturn: a call out at the address of any label exit never returns, even when the units do not use exit | Target/OpenTests `exitAlias_returns` | not measured |
 | `open-retout-anywhere` | Target/X64/Open | Step.retOut: the unit returns to the environment at any address, not at the return address of the call in | Target/OpenTests `retOut_only_at_ra` | not measured |
 | `open-retout-df` | Target/X64/Open | Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity) | Target/OpenTests `retOut_needs_df_clear` | not measured |
 | `open-retout-saved` | Target/X64/Open | Step.retOut (target): the saved registers need not be restored (the premise sv.Holds s.data.regs becomes True, same arity) | Target/OpenTests `retOut_needs_saved` | not measured |
