@@ -3179,7 +3179,15 @@ it (`Driver.uncheckedFinalLink`, decided from the plan, not from the
 kinds of the inputs; PR 21's ninth and tenth reviews).
 `lean-cc --check-image=FILE --c-unit=FILE.c...` checks an image against
 given sources, and `lean-cc --check-image=FILE` alone against its records
-(tests/run.sh does, for the fixtures linked by `ld`). The startup code of
+(tests/run.sh does, for the fixtures linked by `ld`). Its frozen units
+are replayed from their AST records (`--ast-record=`), every visible
+frozen note's, and with `--certificate=` the kept ones (a unit the link
+discarded whole is not) compared, in the image's order, with a
+certificate's programs and profiles (`Driver.ImageCert`; docs/LVCC-COMPILE.md,
+*Checking an image of frozen units*): an executed check, trusted as the
+run of every image check is, whose reader and comparison are trusted
+tooling, not kernel facts (docs/design/IMAGE-CHECK.md section 6, *Trust
+boundary*). The startup code of
 a link is foreign (the environment's) and trusted to call `main` and end
 the process as the open semantics' environment does. For a freestanding
 link the driver checks that much of its own startup in the linked image

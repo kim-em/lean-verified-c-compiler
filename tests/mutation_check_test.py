@@ -1,13 +1,26 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
-the test-span classifier (decl_span, classify), the private scratch
+the named tests' ranges from the ilean (decl_range, test_ranges,
+classify; end to end through `lean -i` and `lean -o` on fixtures that
+import Lean and other fixture modules: the pinned `lean` must be on PATH,
+or those checks FAIL), the environment checks (env_report, env_errors,
+env_recheck, quotation_errors), the private scratch
 copies (copy_private, copy_file), sharding (shard_of), the scope of
-the mutations (trusted) and that every hunk applies (hunk_errors). Needs no Lean build. Prints one PASS/FAIL line per
+the mutations (trusted) and that every hunk applies (hunk_errors). The
+merge-path section at the end builds the project's named test modules
+(`lake build`, restoring their artifacts) to check every registered
+mutation. Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
+import contextlib
+import io
 import os
 import shutil
 import sys
 import tempfile
+
+if sys.version_info < (3, 11):  # lib_roots reads lakefile.toml with tomllib (docs/TOOLCHAIN.md)
+    print(f"FAIL mutation-check: Python 3.11 or later is needed (tomllib), not {sys.version.split()[0]}")
+    sys.exit(1)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -23,616 +36,1342 @@ def check(name, ok):
         fails += 1
 
 
-def span(text, name="t"):
-    return mc.decl_span_lines(text.split("\n"), name)
-
-
 work = tempfile.mkdtemp(prefix="vcc-mutation-test-")
 try:
-    # --- The classifier: an `opaque` (and every other command) after the
-    #     named theorem ends its span, so an error there is not KILLED.
-    src = ("theorem t : True := by\n"
-           "  trivial\n"
-           "\n"
-           "opaque o : Nat\n"
-           "theorem u : True := trivial\n")
-    os.makedirs(os.path.join(work, "T"), exist_ok=True)
-    with open(os.path.join(work, "T", "X.lean"), "w", encoding="utf-8") as f:
-        f.write(src)
-    m = dict(test=("T/X.lean", "t"))
-    check("span of a theorem followed by opaque ends at the opaque", span(src) == (1, 4))
-    st, _ = mc.classify(work, m, 1, "error: T/X.lean:4:7: unknown\n")
-    check("an error in an opaque after the named test is ELSEWHERE", st == "ELSEWHERE")
-    st, _ = mc.classify(work, m, 1, "error: ./T/X.lean:2:2: failed\n")
-    check("an error inside the named test is KILLED", st == "KILLED")
-    st, _ = mc.classify(work, m, 0, "")
-    check("no error is SURVIVED", st == "SURVIVED")
+    # --- Ranges from the ilean (#417): synthetic trees, no Lean needed.
+    import json  # noqa: E402
+    import re  # noqa: E402
+    import subprocess  # noqa: E402
+    ABSENT = object()
 
-    body = "theorem t : True := by\n  trivial\n"
-    starts = ["opaque o : Nat", "axiom a : False", "instance : Inhabited Nat := ⟨0⟩",
-              "abbrev A := Nat", "structure S where", "inductive I where", "class C where",
-              "def d := 0", "lemma l : True := trivial", "example : True := trivial",
-              "namespace N", "end N", "section", "open Nat", "set_option pp.all true",
-              "#guard 1 = 1", "#eval 1", "@[simp] theorem s : True := trivial",
-              "/-- doc -/", "/-! section doc -/", "private def p := 0", "protected def q := 0",
-              "noncomputable def r := 0", "partial def f : Nat → Nat", "unsafe def g := 0",
-              "nonrec def h := 0", "macro \"m\" : term => `(0)", "syntax \"s\" : term",
-              "notation \"n\" => 0", "elab \"e\" : term => pure default", "variable (x : Nat)",
-              "mutual", "initialize pure ()", "attribute [simp] foo", "universe u",
-              "deriving instance Repr for Nat", "someFutureCommand x"]
-    bad = [c for c in starts if span(body + c + "\n") != (1, 3)]
-    check("every column-0 command ends the span", bad == [])
+    def tree(name, src, decls, version=6, module=None, defined=(), refs=None, imports=()):
+        """A tree WORK/NAME with T/X.lean holding SRC and the ilean of T.X
+        (VERSION ABSENT: no version key; DECLS None: no `decls`; IMPORTS
+        ABSENT: no `directImports`), whose `references` define DEFINED
+        besides DECLS's names."""
+        base = os.path.join(work, name)
+        os.makedirs(os.path.join(base, "T"), exist_ok=True)
+        with open(os.path.join(base, "T", "X.lean"), "w", encoding="utf-8", newline="") as f:
+            f.write(src)
+        il = mc.ilean_path(base, "T/X.lean")
+        os.makedirs(os.path.dirname(il), exist_ok=True)
+        if refs is None:
+            refs = []
+            for n in list(decls or {}) + list(defined):
+                refs += [[0, module or "T.X", n], {"definition": [0, 0, 0, 1], "usages": []}]
+            refs += [[0, "Init.Core", "True"], {"definition": None, "usages": []}]
+        data = {"module": module or "T.X"}
+        if imports is not ABSENT:
+            data["directImports"] = list(imports) if imports is not None else None
+        if refs is not ABSENT:
+            data["references"] = refs
+        if version is not ABSENT:
+            data["version"] = version
+        if decls is not None:
+            data["decls"] = decls
+        with open(il, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return base
 
-    # --- Lean ignores indentation between commands: an indented command
-    #     after the test ends its span too (review 22).
-    isrc = ("theorem t : True := by\n"
-            "  trivial\n"
-            "  opaque o : Nat\n"
-            "theorem u : True := trivial\n")
-    with open(os.path.join(work, "T", "I.lean"), "w", encoding="utf-8") as f:
-        f.write(isrc)
-    mi = dict(test=("T/I.lean", "t"))
-    check("span of a theorem followed by an indented opaque ends at the opaque", span(isrc) == (1, 3))
-    st, _ = mc.classify(work, mi, 1, "error: T/I.lean:3:9: unknown\n")
-    check("an error in an indented opaque after the named test is ELSEWHERE", st == "ELSEWHERE")
-    st, _ = mc.classify(work, mi, 1, "error: T/I.lean:2:2: failed\n")
-    check("an error before the indented opaque is KILLED", st == "KILLED")
-    istarts = ["opaque o : Nat", "axiom a : False", "instance : Inhabited Nat := ⟨0⟩",
-               "abbrev A := Nat", "structure S where", "inductive I where", "class C where",
-               "def d := 0", "theorem v : True := trivial", "example : True := trivial",
-               "namespace N", "end N", "end", "section", "mutual", "universe u",
-               "variable (x : Nat)", "attribute [simp] foo", "@[simp] theorem s : True := trivial",
-               "private def p := 0", "noncomputable def r := 0", "@[simp] private def q := 0",
-               "macro \"m\" : term => `(0)", "syntax \"s\" : term", "notation \"n\" => 0",
-               "elab \"e\" : term => pure default", "initialize pure ()",
-               "deriving instance Repr for Nat", "local notation \"x\" => 0"]
-    bad = [c for c in istarts for ind in ("  ", "    ", "\t")
-           if span(body + ind + c + "\n") != (1, 3)]
-    check("every indented command-only keyword ends the span", bad == [])
-    check("an indented named test is found", span("  theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
-    check("an indented array literal continues the span",
-          span("def t : Array Nat :=\n  #[1, 2]\nopaque o : Nat\n") == (1, 3))
-
-    # A line that may or may not start a command inside the span, or a
-    # name declared twice, is refused, here and as a setup error.
-    def refused(text):
+    def rng(base, name="t", tfile="T/X.lean"):
+        """decl_range's range, or its refusal."""
         try:
-            span(text)
-            return False
-        except mc.SpanError:
-            return True
-    amb = ["open Nat in", "set_option pp.all true in", "/-- doc -/", "/-! doc -/", "@[simp]",
-           "private x : Nat", "protected y : Nat", "#guard 1 = 1", "#eval 1", "local x"]
-    bad = [c for c in amb if not refused(body + "  " + c + "\n  trivial\n")]
-    check("an ambiguous indented line inside the span is refused", bad == [])
-    check("an ambiguous line after the span is not refused",
-          span(body + "opaque o : Nat\n  open Nat in\n") == (1, 3))
-    check("a name declared twice is refused", refused(body + "namespace N\ntheorem t : True := trivial\n"))
-    with open(os.path.join(work, "T", "A.lean"), "w", encoding="utf-8") as f:
-        f.write(body + "  open Nat in\n  trivial\n")
-    st, _ = mc.classify(work, dict(test=("T/A.lean", "t")), 1, "error: T/A.lean:2:2: failed\n")
-    check("classify reports an undeterminable span as NOSPAN", st == "NOSPAN")
-    errs = mc.test_span_errors(work, [dict(test=("T/A.lean", "t")), dict(test=("T/X.lean", "t")),
-                                      dict(test=("T/X.lean", "missing"))])
-    check("test_span_errors reports the ambiguous and the missing test only",
-          len(errs) == 2 and "T/A.lean" in errs[0] and "missing" in errs[1])
-
-    # --- Indented commands no list names (review 24): a command-shaped
-    #     word not known as a term or tactic word is refused, so an error
-    #     in such a command is never credited to the named test.
-    uncommon = ["register_option foo : Bool := { defValue := false }", "declare_syntax_cat cat",
-                "add_decl_doc foo", "initialize pure ()", "builtin_initialize pure ()",
-                "run_cmd pure ()", "#check Nat", "register_simp_attr my_simp",
-                "init_quot", "gen_injective_theorems% Nat", "someFutureCommand x".lower()]
-    bad = [c for c in uncommon for ind in ("  ", "    ")
-           if not refused(body + ind + c + "\n  trivial\n")
-           and span(body + ind + c + "\n  trivial\n") != (1, 3)]
-    check("an indented uncommon command inside the span is refused or ends it", bad == [])
-    bad = [c for c in ["register_option foo : Bool := {}", "add_decl_doc foo", "run_cmd pure ()",
-                       "register_simp_attr my_simp", "init_quot"]
-           if not refused(body + "  " + c + "\n")]
-    check("an indented unknown command-shaped word is refused", bad == [])
-    # A comment delimiter or other non-identifier character directly after
-    # the word ends it (review 25): `run_cmd/- c -/` is the word run_cmd.
-    glued = ["run_cmd/- c -/ pure ()", "run_cmd-- c", "run_cmd/-c-/", "add_decl_doc/- x -/foo",
-             "init_quot--", "register_simp_attr/- a -/ my_simp", "run_cmd\"x\""]
-    bad = [c for c in glued if not refused(body + "  " + c + "\n")]
-    check("an unknown word glued to a comment or other non-identifier character is refused",
-          bad == [])
-    check("FIRST_WORD stops at a comment delimiter",
-          [mc.FIRST_WORD.match("  " + c).group(1) for c in ("run_cmd/- c -/", "run_cmd--x", "x.y'!")]
-          == ["run_cmd", "run_cmd", "x.y'!"])
-    with open(os.path.join(work, "T", "R.lean"), "w", encoding="utf-8") as f:
-        f.write(body + "  register_option foo : Bool := { defValue := false }\n")
-    st, _ = mc.classify(work, dict(test=("T/R.lean", "t")), 1, "error: T/R.lean:3:2: failed\n")
-    check("an error in an indented register_option is not KILLED (NOSPAN)", st == "NOSPAN")
-    check("no known continuation word is a command keyword",
-          not mc.CONT_WORDS & {"register_option", "declare_syntax_cat", "add_decl_doc", "initialize",
-                               "builtin_initialize", "run_cmd", "init_quot", "theorem", "def", "open",
-                               "set_option", "end", "section", "namespace", "variable", "universe",
-                               "omit", "include", "export", "attribute", "macro", "syntax",
-                               "notation", "elab", "example", "instance", "mutual", "deriving"})
-    tcont = ("theorem t : P := by\n"
-             "  simp only [foo,\n"
-             "    forall_eq]\n"
-             "  exact h\n"
-             "  s = x ∧\n"
-             "    ctl ?_ e\n"
-             "  ret_plain ▸ rfl\n"
-             "  firstUnmapped_base h\n"
-             "  letI := 0\n"
-             "  X64.Step s\n"
-             "  s₁.data\n"
-             "opaque o : Nat\n")
-    check("tactics, term continuations and identifiers continue the span", span(tcont) == (1, 12))
-    # The two forms of #386: a `replace` tactic line, and an argument line
-    # that begins with the hypothesis `ha` (VerifiedCC/C/SemTestsCompLit.lean
-    # `lit_inits_no_conflict`, VerifiedCC/C/SemTestsComplex.lean
-    # `complexPart_lvalue`).
-    treplace = ("theorem t : P := by\n"
-                "  replace hi := f hi; replace hj := f hj\n"
-                "  exact h\n"
-                "opaque o : Nat\n")
-    check("a `replace` tactic line continues the span", span(treplace) == (1, 4))
-    tha = ("theorem t : P := by\n"
-           "  exact ⟨.mk rfl e hs (.blk rfl)\n"
-           "      ha (.inl hal) (.blk rfl),\n"
-           "    .mk rfl e hs (.blk rfl)\n"
-           "      ha (.inl hal) (.blk rfl)⟩\n"
-           "opaque o : Nat\n")
-    check("an argument line beginning with `ha` continues the span", span(tha) == (1, 6))
-
-    # --- #410's forms (#411). A check not marked "still" fails with
-    #     main's parser (an error in the following command or in the
-    #     literal could be misattributed, or the setup check stopped with
-    #     a traceback); "still" marks a result main's parser already gave
-    #     (a boundary, continuation or refusal the change keeps). Every
-    #     fixture is valid Lean, except the malformed whitespace in
-    #     `deriving` lines (Lean rejects a tab, a form feed, a lone CR).
-    def tryspan(text, name="t"):
-        try:
-            return span(text, name)
-        except mc.SpanError:
-            return "refused"
-    def refusal(text, name="t"):
-        try:
-            span(text, name)
+            return mc.decl_range(base, tfile, name)
         except mc.SpanError as e:
-            return str(e)
-        return None
-    # deriving: the two command spellings end the span; a column-0 clause
-    # continues it and an indented one is refused, as on main (the lines
-    # after it follow the other rules); any other spelling is refused.
-    pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
-    for ind in ("", "  "):
-        for cmd in ("deriving noncomputable instance Repr for S", "deriving noncomputable  instance Repr for S"):
-            check(f"{'an indented' if ind else 'a column-0'} {cmd!r} ends the span",
-                  tryspan(pre + ind + cmd + "\nopaque o : Nat\n") == (3, 4))
-        check(f"still: {'an indented' if ind else 'a column-0'} `deriving instance` ends the span",
-              tryspan(pre + ind + "deriving instance Repr for S\nopaque o : Nat\n") == (3, 4))
-        for cmd in ("deriving noncomputable /- note -/ instance Repr for S",
-                    "deriving /- note -/ noncomputable instance Repr for S",
-                    "deriving /- note -/ instance Repr for S",
-                    "deriving noncomputable\ninstance Repr for S",
-                    "deriving\nnoncomputable instance Repr for S",
-                    "deriving -- note\ninstance Repr for S"):
-            check(f"{'still: an indented' if ind else 'a column-0'} {cmd!r} is refused",
-                  tryspan(pre + ind + cmd + "\nopaque o : Nat\n") == "refused")
-    check("still: a column-0 `deriving Repr` clause continues the span",
-          tryspan("inductive t where\n  | a\nderiving Repr\nopaque o : Nat\n") == (1, 4))
-    for cls in ("«Repr»", "@[expose] Repr"):
-        check(f"still: a column-0 `deriving {cls}` clause continues the span",
-              tryspan(f"inductive t where\n  | a\nderiving {cls}\nopaque o : Nat\n") == (1, 4))
-    for src, still in [("inductive t where\n  | a\n  deriving Repr,\nBEq\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\n  deriving Repr\n, BEq\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\n  deriving Repr\n-- another\n, BEq\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\n  deriving @[expose]\nRepr\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\n  deriving @[expose\n]\nRepr\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\n  deriving Repr, @[expose\n]\nBEq\naxiom o : Nat\n", True),
-                       ("def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n", True),
-                       # in a syntax quotation, a command is a term of the declaration
-                       ("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command|\n"
-                        "  deriving noncomputable instance Repr for S)\naxiom o : Nat\n", True),
-                       ("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command|\n"
-                        "deriving noncomputable instance Repr for S)\naxiom o : Nat\n", False)]:
-        check(f"{'still: ' if still else ''}refused: {src.splitlines()[-3][:45]!r}...",
-              tryspan(src) == "refused")
-    # Ruling C (#411): a raw string or a block comment opened after a token
-    # and closed on a later line, anywhere in a file, refuses every span in
-    # it; main's parser referees the `deriving` rules in files the quote
-    # toggling may misplace.
-    for q in ("t", "s", "u", "missing"):
-        e = refusal('theorem t : True := trivial\ndef s : String := r#"a "quote\nopaque inside the string"#\ntheorem u : True := by\n  trivial\nopaque o : Nat\n', q)
-        check(f'a raw string with hashes refuses every span in its file ({q})',
-              e is not None and e.startswith('line 2 has the text `r#"`'))
-    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := r##"x"##\n')
-    check('the error names the hashes found (`r##"`)', e is not None and e.startswith('line 3 has the text `r##"`'))
-    check('still: a hashless raw string in code refuses the file',
-          tryspan('def t : String := r"a\\"\nopaque o : Nat\n', 't') == 'refused')
-    check('a raw string with hashes in a comment refuses the file',
-          tryspan('-- an example: r#"x"#\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    check('a raw string after `...` refuses the file',
-          tryspan('def t (x : Nat) := x...r#"a " quote\n  opaque inside"#.length\naxiom o : Nat\n', 't') == 'refused')
-    check('a raw string after a bracket refuses the file',
-          tryspan('def t : List String := [r#"a "quote\nopaque inside the string"#]\nopaque o : Nat\n', 't') == 'refused')
-    check('a hashless raw string after `...` refuses the file',
-          tryspan('def t (x : Nat) := x...r"x".length\naxiom o : Nat\n', 't') == 'refused')
-    check('a hashless raw string after a bracket refuses the file',
-          tryspan('def t : List String := [r"x"]\naxiom o : Nat\n', 't') == 'refused')
-    for q in ("t", "missing"):
-        e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := r"x"\n', q)
-        check(f'a raw string after a boundary refuses {"an earlier declaration" if q == "t" else "a missing name"} in its file, naming its line',
-              e is not None and e.startswith('line 3 has a raw string literal'))
-    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := "r#"\n')
-    check('the text `r#"` in a string refuses the file, named as text',
-          e is not None and e.startswith('line 3 has the text `r#"`'))
-    check('an `r"` the quote toggling leaves in code (`"\\r"` in an interpolation) refuses the file',
-          tryspan('def f (v : String) : String := s!"\'{v.replace "\\n" "\\\\n" |>.replace "\\r" "\\\\r"}\'"\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    check('an identifier ending in `r` directly before a string refuses the file',
-          tryspan('def oldr : Nat := 0\n@[deprecated oldr"message" (since := "2026-01-01")] def t := 0\naxiom o : Nat\n') == 'refused')
-    for cmt in ('-- Example: r"x"', '/- Example: r"x" -/'):
-        check(f'still: a hashless `r"` in a comment is no trigger: {cmt!r}',
-              tryspan(cmt + '\ntheorem t : True := trivial\naxiom o : Nat\n') == (2, 3))
-    e = refusal('local notation "r# " => (1 : Nat)\ndef t := s!"{r#}"\naxiom o : Nat\n')
-    check('an `r#` in an interpolation refuses the file (a conservative text trigger)',
-          e is not None and e.startswith('line 2 has a `/-`, `--`'))
-    # Round 14: a `/--` opener is three characters.
-    for ind in ("", "  "):
-        e = refusal('structure S where\n  x : Nat\ninductive t where /--/\n' + ind
-                    + 'deriving noncomputable instance Repr for S\n  -/ | a\naxiom o : Nat\n')
-        check(f"{'an indented' if ind else 'a column-0'} command after a `/--/` doc comment left open is refused at the comment's line",
-              e is not None and e.startswith('line 3 has a block comment opened after a token'))
-    check('a theorem after a `/--/` doc comment left open is refused',
-          tryspan('theorem t : True := trivial /--/\n-- Note\n  -/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    e = refusal('inductive t where\n/-- Plain note /- inner\n-/ -/ | a\naxiom o : Nat\n')
-    check('a nested comment opened after a doc comment\'s opener and left open refuses the file at its line',
-          e is not None and e.startswith('line 2 has a block comment opened after a token'))
-    # Round 15: a parser registered through qualified names, by `run_tac`.
-    for ind in ("", "  "):
-        e = refusal('import Lean\nset_option Elab.async false\ndef commandWords : Lean.Parser.Parser :=\n'
-                    '  Lean.Parser.node `Lean.Parser.Term.sorry\n'
-                    '    (Lean.Parser.symbol "deriving" >> Lean.Parser.symbol "noncomputable" >> Lean.Parser.symbol "instance")\n'
-                    'theorem registerWords : True := by\n  run_tac\n'
-                    '    Lean.Parser.parserExtension.add (.parser `term `commandWords true commandWords 1000) .local\n'
-                    '  trivial\ndef t : Nat :=\n' + ind + 'deriving noncomputable instance\naxiom o : Nat\n')
-        check(f"{'an indented' if ind else 'a column-0'} command spelling a qualified-name parser makes a term: the referee refuses",
-              e is not None and "main's parser" in e)
-    for marker in ("open Lean Parser", "-- run_tac", "-- Lean.Parser.parserExtension"):
-        e = refusal(marker + '\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n')
-        check(f'the marker {marker!r} alone makes the file murky (the referee refuses the command spelling)',
-              e is not None and "main's parser" in e)
-    for name in ("instanceFoo", "instance_foo", "instance2"):
-        check(f"still: a column-0 `deriving {name}` clause continues the span, as on main",
-              tryspan(f'class {name} (α : Type) where\n  n : Nat\ninstance : {name} Nat := ⟨0⟩\ndef t := Nat\nderiving {name}\naxiom o : Nat\n') == (4, 6))
-    e = refusal("def f?' : Nat := 0\ndef t : Nat := 0 where @[deprecated f?'\"'\nderiving noncomputable instance Repr for S\n"
-                '-- end of the string" (since := "2026-01-01")] x : Nat := 0\naxiom o : Nat\n')
-    check("a `'\"'` after `?` refuses the file at its line", e is not None and e.startswith("line 2 has a `'\"'`"))
-    e = refusal('structure S where\n  x : Nat\ndef t : String := if !\'\\"\'.isAlpha then "\n'
-                'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n')
-    check("an escaped `'\\\"'` after `!` refuses the file at its line", e is not None and e.startswith("line 3 has a `'\\\"'`"))
-    pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
-    for ind in ("", "  "):
-        check(f"{'an indented' if ind else 'a column-0'} `deriving  noncomputable instance` (two spaces) ends the span",
-              tryspan(pre + ind + "deriving  noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 4))
-    check("a command after an inline leading comment ends the span",
-          tryspan(pre + "/- c -/ deriving noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 4))
-    check("a command after a leading comment on two lines ends the span",
-          tryspan(pre + "/- c\n-/ deriving noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 5))
-    e = refusal('def t : String := r"x" -- also r##"\naxiom o : Nat\n')
-    check('on one line, the `r#"` text is reported before a code opener', e is not None and e.startswith('line 1 has the text `r##"`'))
-    e = refusal('def t : String := r"x"\n-- also r##"\naxiom o : Nat\n')
-    check('the earliest line is reported', e is not None and e.startswith('line 1 has a raw string literal'))
-    e = refusal('structure S where\n  x : Nat\nnamespace A\ntheorem t : True := trivial\nderiving /- c -/ noncomputable instance Repr for S\n'
-                'end A\nnamespace B\ntheorem t : True := trivial\nend B\n')
-    check("still: a duplicate declaration is reported before a #411 refusal in its span",
-          e is not None and "declared more than once (lines 4 and 8)" in e)
-    # Round 16: a syntax word glued to a literal; a `'"'` after a symbol.
-    for glue in ("0", "'x'"):
-        for ind in ("", "  "):
-            check(f"{'still: an indented' if ind else 'a column-0'} command spelling a notation declared right after {glue!r}: the referee refuses",
-                  tryspan(f'def marker := {glue}notation "deriving" "noncomputable" "instance" => (0 : Nat)\ndef t : Nat :=\n'
-                          + ind + 'deriving noncomputable instance\naxiom o : Nat\n') == 'refused')
-    for sym in ("²", "?1", "§a"):
-        e = refusal(f'local prefix:max "{sym}" => Char.isAlpha\ntheorem t : True := by\n  have h : {sym}\'"\' = false := by decide\n'
-                    f'  trivial /- note\n-/ theorem u : True := trivial\ndef q := {sym}\'"\'\naxiom o : Nat\n')
-        check(f"a `'\"'` after the symbol {sym!r} refuses the file at its line",
-              e is not None and e.startswith("line 3 has a `'\"'`"))
-    # Round 17: the uncertain-quote message; character literals after `:=` and `,`.
-    e = refusal('def oldx\' : Nat := 0\n@[deprecated oldx\'"\'" (since := "2026-01-01")] def t := 0\naxiom o : Nat\n')
-    check("the uncertain-quote refusal names the character before it",
-          e is not None and e.startswith("line 2 has a `'\"'` after 'x'"))
-    for pre in ("def t : Char :=", "def t : List Char := [' ',"):
-        check(f"still: a `'\"'` after {pre[-1]!r} is a character literal, as on main",
-              tryspan(pre + '\'"\'' + (']' if '[' in pre else '') + '\naxiom o : Nat\n') == (1, 2))
-    # Round 19: a `'"'` inside an interpolation; the duplicate referee.
-    for src, q in (('def t : String := s!"{\'"\'}" /- note\n-/ theorem u : True := trivial\ndef q : Char := \'"\'\naxiom o : Nat\n', 't'),
-                   ('def s : String := s!"{\'"\'}"\ndef t : Nat := 0 /- note\n-/ theorem u : True := trivial\ndef q : Char := \'"\'\naxiom o : Nat\n', 's')):
-        e = refusal(src, q)
-        check(f"a `'\"'` in an interpolation refuses the file at its line ({q})",
-              e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or quote character literal"))
-    pre = "structure S where\n  x : Nat\n"
-    check("a line quoting 'is declared more than once' is no duplicate: the deriving command ends the span",
-          tryspan('def pick (_ : String) := Nat\ninductive S where\n  | a\ntheorem t : True := trivial\n'
-                  'deriving noncomputable instance Repr for\n  pick "is declared more than once"\n') == (4, 5))
-    check("a comment quoting 'is declared more than once' is no duplicate: the deriving command ends the span",
-          tryspan('def A := Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for\n'
-                  '  open Nat -- is declared more than once\n  in A\n') == (2, 3))
-    e = refusal(pre + 'theorem t : True := trivial\n  deriving /- c -/ instance Repr for S\naxiom o : Nat\n')
-    check("an indented `deriving` with a comment is refused as such, not as a clause",
-          e is not None and "has a comment or a line break after a `deriving` keyword" in e)
-    # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
-    for opener in ('"', 's!"{1} '):
-        for ind in ("", "  "):
-            check(f"{'still: an indented' if ind else 'a column-0'} deriving command in a string after `!'\"'` ({opener!r}) is refused",
-                  tryspan('structure S where\n  x : Nat\ndef t : String := if !\'"\'.isAlpha then ' + opener + '\n' + ind
-                          + 'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n') == 'refused')
-    check('a trailing comment after `!\'"\'` refuses the file',
-          tryspan('theorem t : True := by\n  have h : !\'"\'.isAlpha = true := by decide\n  trivial /- note\n-/ theorem u : True := trivial\n'
-                  'def q : Bool := !\'"\'.isAlpha\naxiom o : Nat\n') == 'refused')
-    for sym in ("℀", "℁"):
-        for ind in ("", "  "):
-            check(f"{'still: an indented' if ind else 'a column-0'} deriving command after `f{sym}'\"` is refused",
-                  tryspan(f'structure S where\n  x : Nat\ndef f{sym}\' : Nat := 0\ndef t : Nat := 0 where @[deprecated f{sym}\'"\'\n' + ind
-                          + 'deriving noncomputable instance Repr for S\n-- end of the string" (since := "2026-01-01")] x : Nat := 0\naxiom o : Nat\n', 't') == 'refused')
-    # Round 14: parsers registered through `parserExtension` make the file murky.
-    check('a term parser added by `parserExtension.add`: the referee refuses',
-          tryspan('import Lean\nopen Lean Parser\ndef commandWords : Parser :=\n'
-                  '  node `Lean.Parser.Term.sorry (symbol "deriving" >> symbol "noncomputable" >> symbol "instance")\n'
-                  'run_cmd\n  parserExtension.add (.parser `term `commandWords true commandWords 1000) .local\n'
-                  'def t : Nat :=\nderiving noncomputable instance\naxiom o : Nat\n') == 'refused')
-    check("a column-0 `deriving instance.foo` (a command a `parserExtension` adds) is refused, not taken for a clause",
-          tryspan('import Lean\nopen Lean Parser\ndef commandWords : Parser :=\n'
-                  '  node `Lean.Parser.Command.check (symbol "deriving" >> node `Lean.Parser.Term.sorry (symbol "instance.foo"))\n'
-                  'run_cmd do\n  parserExtension.add (.token "instance.foo") .local\n'
-                  '  parserExtension.add (.parser `command `commandWords true commandWords 1000) .local\n'
-                  'theorem t : True := trivial\nderiving instance.foo\naxiom o : Nat\n') == 'refused')
-    check('still: an identifier ending in `r` before an operator is no raw string',
-          tryspan('structure R where\n  r : String\ndef t (x : R) : String := x.r ++ "a"\naxiom o : Nat\n', 't') == (3, 4))
-    check('still: a hashless `r"` inside a string is not detected (by design; #417)',
-          tryspan('def t : String := "+r"\naxiom o : Nat\n', 't') == (1, 2))
-    check('a block comment opened after a token and closed on a later line refuses the file',
-          tryspan('theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n', 't') == 'refused')
-    check('such a comment before the named test refuses its file too',
-          tryspan('theorem previous : True := trivial /- note\n-/ theorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    check('such a comment after `|` refuses the file',
-          tryspan('inductive t where\n  | /- ctor\n-/ theorem\naxiom o : Nat\n', 't') == 'refused')
-    check('a nested comment opened after a token refuses the file',
-          tryspan('theorem t : True := trivial /- outer /- inner -/\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    check("a comment opened on a string's closing line refuses the file",
-          tryspan('def t : String := "first\nsecond" /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    e = refusal('/- one\n-/ def t : Nat := 0 + 1 /- two\n-/ theorem u : True := trivial\naxiom o : Nat\n')
-    check("a comment opened on a comment's closing line refuses the file at its line",
-          e is not None and e.startswith('line 2 has a block comment opened on a line that began inside a comment'))
-    e = refusal('theorem t : True := by\n/- outer\n  /- inner\n  -/\n-/  trivial\naxiom o : Nat\n')
-    check('a nested comment opened inside a comment and open at the end of its line refuses the file',
-          e is not None and e.startswith('line 3 has a block comment opened on a line that began inside a comment'))
-    check('still: a nested comment closed on its line, inside a comment, is no trigger (the span is main\'s)',
-          tryspan('theorem t : True := by\n/- outer\n  /- inner -/ still the outer\n-/  trivial\naxiom o : Nat\n') == (1, 4))
-    for src, line in (('def t : String := s!"{r"one\nopaque inside\nmore"}"\naxiom o : Nat\n', 1),
-                      ('def t : String := s!"{1 /- example quote: "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 1),
-                      ('def t : String := s!"{1 -- a "quote\n  + 1}"\naxiom o : Nat\n', 1),
-                      ('def t : String := s!"a {\n  1 /- x "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 2)):
-        e = refusal(src)
-        check(f'an opener in an interpolated string\'s `{{...}}` refuses the file: {src.splitlines()[line - 1][-22:]!r}',
-              e is not None and e.startswith(f'line {line} has a `/-`, `--`'))
-    for src in ('def t : String := "int f(int n) { if (n--) return 0; }"\naxiom o : Nat\n',
-                'def t : String := s!"{1} -- literal suffix"\naxiom o : Nat\n'):
-        check(f'still: no trigger in an ordinary string or after an interpolation closes: {src.splitlines()[-2][-28:]!r}',
-              tryspan(src) == (1, 2))
-    check('a second comment on a line, left open, refuses the file',
-          tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    e = refusal('theorem t : True := trivial\n/- first\n-/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n')
-    check("a comment opened on a comment's closing line, after a leading comment, refuses the file at its line",
-          e is not None and e.startswith('line 3 has a block comment opened on a line that began inside a comment'))
-    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := 0 /- late\n-/\n')
-    check('a trailing comment after the span refuses the file at its line',
-          e is not None and e.startswith('line 3 has a block comment opened after a token and still open'))
-    check('still: a comment opened after a token and closed on its line is no trigger',
-          tryspan('theorem t : True := trivial /- a note -/\naxiom o : Nat\n', 't') == (1, 2))
-    check('still: a leading comment closed on a later line is no trigger',
-          tryspan('/- a note\n   on two lines -/\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == (3, 4))
-    check('still: a doc comment closed on a later line is no trigger',
-          tryspan('/-- A doc comment\non two lines. -/\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == (3, 4))
-    check('still: an indented leading comment closed on a later line is no trigger',
-          tryspan('theorem t : True := by\n  /- a note\n  -/ trivial\naxiom o : Nat\n', 't') == (1, 4))
-    check('still: a multi-line `deriving (` term is refused',
-          tryspan('def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n', 't') == 'refused')
-    check('still: an escaped class name holding a quote is refused',
-          tryspan('class «C"» (α : Type) where\n  v : α\n-- "\ninstance : «C"» Nat := ⟨0⟩\n-- "\ndef t := Nat\n  deriving «C"»\ntheorem u : True := trivial\n-- "\naxiom o : Nat\n', 't') == 'refused')
-    check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
-          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax := `(command| theorem u : True := trivial)\nderiving instance Repr for S -- noncomputable\naxiom o : Nat\n', 't') == (4, 5))
-    check('a column-0 `deriving` split from `noncomputable instance` is refused',
-          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving\nnoncomputable instance Repr for S\naxiom o : Nat\n', 't') == 'refused')
-    check('still: a column-0 `deriving.x` continues the span, as on main',
-          tryspan('def deriving.x : Nat := 1\ndef t : Nat := 0 +\nderiving.x\naxiom o : Nat\n', 't') == (2, 4))
-    check("still: a column-0 `deriving'` continues the span, as on main",
-          tryspan("def deriving' : Nat := 1\ndef t : Nat := 0 +\nderiving'\naxiom o : Nat\n", 't') == (2, 4))
-    check('still: a column-0 `deriving!` continues the span, as on main',
-          tryspan('def deriving! : Nat := 1\ndef t : Nat := 0 +\nderiving!\naxiom o : Nat\n', 't') == (2, 4))
-    check('still: a column-0 `deriving?` continues the span, as on main',
-          tryspan('def deriving? : Nat := 1\ndef t : Nat := 0 +\nderiving?\naxiom o : Nat\n', 't') == (2, 4))
-    check('a non-ASCII character continuing `deriving` is refused',
-          tryspan('def deriving℀ : Nat := 0\ndef t : Nat :=\nderiving℀\naxiom o : Nat\n', 't') == 'refused')
-    check('a non-ASCII symbol after `deriving` is refused',
-          tryspan('local notation "§" => Repr\ndef t := Nat\nderiving§\naxiom o : Nat\n', 't') == 'refused')
-    check('a non-ASCII character after `deriving instance` is refused',
-          tryspan('class instance℀ (α : Type) where\n  n : Nat\ninstance : instance℀ Nat := ⟨0⟩\ndef t := Nat\nderiving instance℀\naxiom o : Nat\n', 't') == 'refused')
-    check('still: a command keyword before a non-ASCII symbol ends the span, as on main',
-          tryspan('local notation "∘" => (pure () : IO Unit)\ndef t := 0\n  initialize∘\naxiom o : Nat\n', 't') == (2, 3))
-    check('a deriving command in an escaped identifier: the referee refuses',
-          tryspan('structure S where\n  x : Nat\ndef t («token\nderiving noncomputable instance Repr for S\n  X» : Nat) : Nat := 0\naxiom o : Nat\n', 't') == 'refused')
-    check('a deriving command in an interpolation: the referee refuses',
-          tryspan('structure S where\n  x : Nat\ndef t : String := s!"{"text\nderiving noncomputable instance Repr for S"}"\naxiom o : Nat\n', 't') == 'refused')
-    check('a deriving command in a file with a quotation, where main is wrong: the referee refuses',
-          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S -- `(\naxiom o : Nat\n', 't') == 'refused')
-    check('still: a deriving clause in an escaped identifier: the referee refuses',
-          tryspan('def t («name\n  deriving Repr\n/- tail» : Nat) : Nat := 0\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
-    check('still: a deriving clause in an interpolation: the referee refuses',
-          tryspan('def t : String := s!"{"name\n  deriving Repr\n/- tail"}"\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
-    check('a `{` in a comment does not make the file murky',
-          tryspan('-- "{"\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n', 't') == (4, 5))
-    check("still: a declaration holding a string with balanced braces ends at the next command",
-          tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
-    check('a string with braces makes the file murky: the referee refuses a deriving span',
-          tryspan('structure S where\n  x : Nat\ndef s := "{}"\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
-    # Round 11: syntax declared in the file.
-    for ind in ("  ", ""):
-        check(f"{'still: an indented' if ind else 'a column-0'} notation spelled as a deriving command, declared in the file, is refused",
-              tryspan('local notation "deriving" "noncomputable" "instance" "Repr" "for" "S" => (0 : Nat)\ndef t : Nat :=\n'
-                      + ind + 'deriving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
-    for ind in ("", "  "):
-        check(f"{'still: an indented' if ind else 'a column-0'} deriving command spelled in a `raw⟦` term: the referee refuses",
-              tryspan('def t : Nat := raw⟦\n  let deriving : (forall (x : @Nat), forall (y : @Nat), @Nat) := fun (x : @Nat) (y : @Nat) => x;\n'
-                      '  let noncomputable : @Nat := 1;\n  let instance : @Nat := 2;\n  (\n' + ind + 'deriving noncomputable instance\n  )\n  ⟧\naxiom o : Nat\n') == 'refused')
-        check(f"{'still: an indented' if ind else 'a column-0'} deriving command a `@[term_parser]` makes a term: the referee refuses",
-              tryspan('import Lean\nopen Lean Parser\n@[term_parser] def derivingLookalike : Parser :=\n'
-                      '  node `Lean.Parser.Term.sorry (symbol "deriving" >> symbol "noncomputable" >> symbol "instance")\n'
-                      'def t : Nat :=\n' + ind + 'deriving noncomputable instance\naxiom o : Nat\n') == 'refused')
-    for sep in ("\f", "\r", "\t"):
-        for cmd in (f"deriving{sep}instance Repr for S", f"deriving noncomputable{sep}instance Repr for S"):
-            check(f"whitespace other than spaces in {cmd!r} is refused",
-                  tryspan("structure S where\n  x : Nat\ntheorem t : True := trivial\n" + cmd + "\naxiom o : Nat\n") == "refused")
-    check('a Unicode letter continuing `deriving` is refused',
-          tryspan('def derivingα : Nat := 0\ndef t : Nat :=\nderivingα\naxiom o : Nat\n') == 'refused')
-    for ind in ("  ", ""):
-        check(f"{'still: an indented' if ind else 'a column-0'} Unicode letter after `deriving instance` is refused",
-              tryspan('class instanceα (α : Type) where\n  n : Nat\ninstance : instanceα Nat := ⟨0⟩\ndef t := Nat\n'
-                      + ind + 'deriving instanceα\naxiom o : Nat\n') == 'refused')
-    # Round 21: the order of the refusals, and the referee's `macro` and
-    # `elab` words alone.
-    e = refusal('namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n'
-                'def raw : String := r"x"\n')
-    check("a whole-file refusal is reported before a duplicate", e is not None and e.startswith("line 7 has a raw string literal"))
-    e = refusal('def t : String × Int := (r"x", -\'"\'.toNat)\naxiom o : Nat\n')
-    check("on one line, a raw opener is reported before an uncertain `'\"'`",
-          e is not None and e.startswith("line 1 has a raw string literal"))
-    e = refusal('def t : Int × String := (-\'"\'.toNat, s!"{1 /- note -/}")\naxiom o : Nat\n')
-    check("on one line, an uncertain `'\"'` is reported before the interpolation text",
-          e is not None and e.startswith("line 1 has a `\'\"\'` after \'-\'"))
-    e = refusal('def t := s!"{1 /- note -/}" /- late\n-/ theorem u : True := trivial\naxiom o : Nat\n')
-    check("on one line, the interpolation text is reported before a block comment still open",
-          e is not None and e.startswith("line 1 has a `/-`, `--`, `r\"`, `r#` or quote character literal"))
-    for decl in ('macro "deriving" "noncomputable" "instance" : term => return Lean.Syntax.mkNumLit "0"',
-                 'elab "deriving" "noncomputable" "instance" : term => return Lean.mkNatLit 0'):
-        e = refusal('import Lean\n' + decl + '\ndef t : Nat :=\nderiving noncomputable instance\naxiom o : Nat\n')
-        check(f"a file with `{decl.split()[0]}` alone: the referee refuses a span other than main's",
-              e is not None and "another span than main's parser" in e)
-    # Lean's lines end at LF: a lone CR inside a string is no line break.
-    with open(os.path.join(work, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
-        f.write('theorem t : True := trivial\naxiom o : Nat\ndef s := "x\ry"\ndef r0 := r"x"\n')
-    try:
-        mc.decl_span(os.path.join(work, "Cr.lean"), "t")
-        e = None
-    except mc.SpanError as x:
-        e = str(x)
-    check("a refusal names Lean's line, a lone CR not counted as a break",
-          e is not None and e.startswith("line 4 "))
-    with open(os.path.join(work, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
-        f.write('def q := "a\rb"\r\ntheorem t : True := trivial\r\n#check t\r\n')
-    check("spans use Lean's lines: CRLF is one break, a lone CR none",
-          mc.decl_span(os.path.join(work, "Cr.lean"), "t") == (2, 3))
-    # A named-test file that cannot be read.
-    try:
-        errs = mc.test_span_errors(work, [dict(test=("T/Gone.lean", "t"))])
-    except OSError:
-        errs = None
-    check("a missing named-test file is a setup error, not a traceback",
-          errs is not None and len(errs) == 1 and "T/Gone.lean" in errs[0] and "cannot be read" in errs[0])
-    try:
-        st, _ = mc.classify(work, dict(test=("T/Gone.lean", "t")), 1, "")
-    except OSError:
-        st = None
-    check("classify reports a missing named-test file as NOTEST", st == "NOTEST")
-    with open(os.path.join(work, "T", "Bad.lean"), "wb") as f:
-        f.write(b"theorem t : True := trivial\n\xff\n")
-    try:
-        errs = mc.test_span_errors(work, [dict(test=("T/Bad.lean", "t"))])
-    except ValueError:
-        errs = None
-    check("a named-test file that is not UTF-8 is a setup error, not a traceback",
-          errs is not None and len(errs) == 1 and "cannot be read" in errs[0])
-    try:
-        st, det = mc.classify(work, dict(test=("T/Bad.lean", "t")), 1, "")
-    except ValueError:
-        st, det = None, ""
-    check("classify reports a named-test file that is not UTF-8 as NOTEST", st == "NOTEST" and "T/Bad.lean" in det)
+            return "refused: " + str(e)
 
-    # Continuations in column 0, blank lines and comments do not end it.
-    cont = ("def t : Nat → Nat\n"
-            "| 0 => 0\n"
-            "| n + 1 => t n\n"
-            "termination_by n => n\n"
-            "decreasing_by\n"
-            "  omega\n"
-            "\n"
-            "-- a comment\n"
-            "/- a plain block comment\n"
-            "theorem notADecl : True := trivial\n"
-            "-/\n"
-            "  -- indented\n"
-            "where\n"
-            "  aux := 0\n"
-            "theorem next : True := trivial\n")
-    check("match arms, clauses, blank lines and comments continue the span", span(cont) == (1, 15))
-    strs = ('def t : String := "line one\n'
-            'opaque inside the string\n'
-            'still"\n'
-            "  ++ toString '\"'\n"
-            "opaque o : Nat\n")
-    check("column-0 text inside a string literal does not end the span", span(strs) == (1, 5))
-    nested = ("theorem t : True := by\n"
-              "  /- outer /- inner -/\n"
-              "opaque still_comment\n"
-              "  -/\n"
-              "  trivial\n"
-              "opaque o : Nat\n")
-    check("nested block comments are skipped", span(nested) == (1, 6))
-    check("a doc comment after the test ends its span",
-          span(body + "/-- doc\nof the next -/\ntheorem u : True := trivial\n") == (1, 3))
-    check("a test introduced by attributes and modifiers is found",
-          span("@[simp] private theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
-    check("a test whose name is only a prefix is not found", span("theorem t' : True := trivial\n") is None)
-    check("a test inside a block comment is not found",
-          span("/-\ntheorem t : True := trivial\n-/\n") is None)
-    check("a test at the end of the file spans to the end", span(body) == (1, 4))
+    src = "theorem t : True := trivial\nnamespace N\ntheorem u : True := trivial\nend N\n"
+    T0, U0 = [0, 0, 0, 27, 0, 8, 0, 9], [2, 0, 2, 27, 2, 8, 2, 9]
+    check("ilean_path: a module's ilean under .lake/build/lib/lean",
+          mc.ilean_path("B", "T/X.lean") == os.path.join("B", ".lake", "build", "lib", "lean", "T", "X.ilean")
+          and mc.ilean_path("B", "tests/lean/VoidPtrTests.lean")
+          == os.path.join("B", ".lake", "build", "lib", "lean", "VoidPtrTests.ilean"))
+    b = tree("r1", src, {"t": T0, "N.u": U0})
+    check("decl_range: 1-based lines, 0-based columns, the end excluded", rng(b) == ((1, 0), (1, 27)))
+    check("decl_range: no recorded name is None", rng(b, "v") is None)
+    check("decl_range: a name in a namespace is found by its last components",
+          rng(b, "u") == ((3, 0), (3, 27)) and rng(b, "N.u") == ((3, 0), (3, 27)))
+    check("decl_range: a name is not a suffix of a longer component",
+          rng(b, "N.uu") is None
+          and rng(tree("r1b", "theorem ut : True := trivial\n", {"ut": [0, 0, 0, 28, 0, 8, 0, 10]}), "t") is None)
+    check("decl_range: a name spelled with «» is refused, not missed",
+          "spell it as Lean prints it" in str(rng(b, "«t»")))
+    b5 = tree("guil", "theorem «A.t» : True := trivial\n", {"«A.t»": [0, 0, 0, 31, 0, 8, 0, 13]})
+    check("decl_range: a name holding a stray `»` (r9's `t»` against «A.t») is refused, not matched",
+          "spell it as Lean prints it" in str(rng(b5, "t»")))
+    check("decl_range: `t` is no suffix of the one component «A.t»",
+          rng(b5, "t") is None)
+    b5 = tree("nan", "theorem t : True := trivial\n", {"t": T0})
+    with open(mc.ilean_path(b5, "T/X.lean"), encoding="utf-8") as f:
+        nan = f.read()
+    for c in ("NaN", "Infinity", "-Infinity"):
+        with open(mc.ilean_path(b5, "T/X.lean"), "w", encoding="utf-8") as f:
+            f.write(nan[:-1] + f', "extra": {c}}}')
+        check(f"decl_range: an ilean holding {c} (not JSON) is refused", "refused" in str(rng(b5)))
+    e = rng(tree("escb", "theorem «x»t : True := trivial\n", {"t": [0, 0, 0, 30, 0, 11, 0, 12]}))
+    check("decl_range: a name right after a `»` (another token) is not taken as stale (it is refused: no keyword "
+          "right before it)", isinstance(e, str) and "stale" not in e and "is not a declaration's head" in e)
+    check("decl_range: `_root_` alone, or `_root_.`, names no declaration",
+          "names no declaration" in str(rng(b, "_root_")) and "names no declaration" in str(rng(b, "_root_.")))
+    check("decl_range: a name spelled `_root_.X` is exactly X",
+          rng(b, "_root_.t") == ((1, 0), (1, 27)) and rng(b, "_root_.u") is None
+          and rng(b, "_root_.N.u") == ((3, 0), (3, 27)))
+    b = tree("exact", "theorem A.t : True := trivial\nnamespace B.A\ntheorem t : True := trivial\nend B.A\n",
+             {"A.t": [0, 0, 0, 29, 0, 8, 0, 11], "B.A.t": [2, 0, 2, 27, 2, 8, 2, 9]})
+    check("decl_range: `_root_.A.t` selects A.t beside B.A.t, while `A.t` and `t` are ambiguous",
+          rng(b, "_root_.A.t") == ((1, 0), (1, 29)) and rng(b, "_root_.B.A.t") == ((3, 0), (3, 27))
+          and "declared more than once (A.t, B.A.t)" in str(rng(b, "A.t"))
+          and "declared more than once (A.t, B.A.t)" in str(rng(b, "t")))
+    b = tree("exactp", "private theorem A.t : True := trivial\n", {"_private.T.X.0.A.t": [0, 0, 0, 37, 0, 16, 0, 19]})
+    check("decl_range: `_root_.A.t` selects a private A.t", rng(b, "_root_.A.t") == ((1, 0), (1, 37)))
+    b = tree("ctor", "inductive S where\n  | t\ntheorem t : True := trivial\n",
+             {"S": [0, 0, 1, 5, 0, 10, 0, 11], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
+             refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
+                   [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
+    check("decl_range: a constructor (a reference naming its parent, no range) is no candidate",
+          rng(b) == ((3, 0), (3, 27)))
+    b = tree("ctor2", "inductive S where\n  | t\ntheorem t : True := trivial\n",
+             {"S.t": [1, 4, 1, 5, 1, 4, 1, 5], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
+             refs=[[0, "T.X", "S"], {"definition": [0, 10, 0, 11], "usages": []},
+                   [0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
+                   [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
+    check("decl_range: a constructor with a range of its own, naming its parent, is no candidate",
+          rng(b) == ((3, 0), (3, 27)))
+    b = tree("mutpar", "theorem u : True := trivial\ntheorem t : True := trivial\n",
+             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [1, 0, 1, 27, 1, 8, 1, 9]},
+             refs=[[0, "T.X", "u"], {"definition": [0, 8, 0, 9], "usages": []},
+                   [0, "T.X", "t"], {"definition": [1, 8, 1, 9, "u"], "usages": []}])
+    check("decl_range: a declaration whose parent's range does not hold it (a `mutual` block's) is a candidate",
+          rng(b) == ((2, 0), (2, 27)))
+    b = tree("eqspan", "structure L where\n  x : Nat\n", {"L": [0, 0, 1, 9, 0, 10, 0, 11], "L.data": [0, 0, 1, 9, 0, 10, 0, 11]},
+             refs=[[0, "T.X", "L"], {"definition": [0, 10, 0, 11], "usages": []},
+                   [0, "T.X", "L.data"], {"definition": [0, 10, 0, 11], "usages": []}])
+    check("decl_range: a declaration sharing its range with a generated one (Lean.Level and Level.data) is found",
+          rng(b, "L") == ((1, 0), (2, 9)))
+    b = tree("imp", "theorem t : True := trivial\n", {"t": [0, 0, 0, 27, 0, 8, 0, 9]},
+             imports=[["Init", False, False, False]])
+    check("decl_range: an ilean with a well-formed import is read", rng(b) == ((1, 0), (1, 27)))
+    check("decl_range: a defined name with no recorded range is None (no recorded range)",
+          rng(tree("noref", src, {"N.u": U0}, defined=["t"])) is None)
+    b = tree("root", "theorem _root_.t : True := trivial\n", {"t": [0, 0, 0, 34, 0, 8, 0, 16]})
+    check("decl_range: a declaration spelled with `_root_.` in its source is found", rng(b) == ((1, 0), (1, 34)))
+    b = tree("univ", "theorem t.{u} : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 9]})
+    check("decl_range: a name followed by its universes is found", rng(b) == ((1, 0), (1, 31)))
+    b = tree("auxsel", "macro_rules\n  | `(x) => `(1)\ntheorem t : True := trivial\n",
+             {"_aux_T_X___macroRules_x_1": [0, 0, 1, 16, 0, 0, 1, 16], "_aux_T_X___macroRules_y_1": [0, 0, 0, 11, 0, 0, 1, 16],
+              "t": [2, 0, 2, 27, 2, 8, 2, 9]})
+    check("decl_range: another declaration's name recorded outside its range (a `macro_rules` auxiliary) is no error",
+          rng(b) == ((3, 0), (3, 27)))
+    b = tree("esc2", "theorem «N».t : True := trivial\n", {"N.t": [0, 0, 0, 31, 0, 8, 0, 13]})
+    check("decl_range: a qualified name whose namespace component the source escapes is found",
+          rng(b) == ((1, 0), (1, 31)))
+    b = tree("r2", src, {"_private.T.X.0.t": T0})
+    check("decl_range: a private name is found", rng(b) == ((1, 0), (1, 27)))
+    b = tree("r3", "namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n",
+             {"A.t": [1, 0, 1, 27, 1, 8, 1, 9], "B.t": [4, 0, 4, 27, 4, 8, 4, 9]})
+    e = str(rng(b))
+    check("decl_range: a name declared twice is refused, naming both",
+          e.startswith("refused: t is declared more than once") and "A.t" in e and "B.t" in e)
+    b = tree("nest", "def roObj : Nat := go\nwhere go : Nat := 0\ntheorem t : True := trivial\n",
+             {"roObj": [0, 0, 1, 19, 0, 4, 0, 9], "roObj.go": [1, 6, 1, 19, 1, 6, 1, 8],
+              "t": [2, 0, 2, 27, 2, 8, 2, 9]})
+    check("decl_range: a `where` helper inside another declaration is no candidate",
+          rng(b, "go") is None and rng(b) == ((3, 0), (3, 27)))
+    check("decl_range: a declaration holding a `where` helper is found", rng(b, "roObj") == ((1, 0), (2, 19)))
+    b = tree("selfpar", "namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n",
+             {"A.t": [1, 0, 1, 27, 1, 8, 1, 9]},
+             refs=[[0, "T.X", "A.t"], {"definition": [1, 8, 1, 9], "usages": []},
+                   [0, "T.X", "B.t"], {"definition": [4, 8, 4, 9, "B.t"], "usages": []}])
+    check("decl_range: a reference naming itself as its parent is a candidate (here a duplicate)",
+          str(rng(b)).startswith("refused: t is declared more than once"))
+    b = tree("abut", "theorem t : True := (True.intro)theorem u : True := trivial\n",
+             {"t": [0, 0, 0, 32, 0, 8, 0, 9], "u": [0, 32, 0, 59, 0, 40, 0, 41]})
+    check("decl_range: a declaration starting at the test's end does not cross it",
+          rng(b) == ((1, 0), (1, 32)) and rng(b, "u") == ((1, 32), (1, 59)))
+    b = tree("r4", "theorem 𝔸 : True := trivial theorem t : True := trivial\n", {"t": [0, 29, 0, 56, 0, 37, 0, 38]})
+    check("decl_range: UTF-16 columns become code-point columns (an astral character before)",
+          rng(b) == ((1, 28), (1, 55)))
+    b = tree("r5", "def q := \"a\rb\"\r\ntheorem t : True := trivial\r\n", {"t": [1, 0, 1, 27, 1, 8, 1, 9]})
+    check("decl_range: Lean's lines (CRLF one break, a lone CR none)", rng(b) == ((2, 0), (2, 27)))
+    b = tree("r6", "def q := \"a\rb\" theorem t : True := trivial\n", {"t": [0, 15, 0, 42, 0, 23, 0, 24]})
+    check("decl_range: a lone CR before the test on its line counts as a column", rng(b) == ((1, 15), (1, 42)))
+    one = "theorem t : True := trivial\n"
+    for src, at in [("def c : Char := 'a'theorem t : True := trivial\n", 19),
+                    ("theorem p : True := «q»theorem t : True := trivial\n", 23)]:
+        col = src.index(" t ") + 1
+        r = rng(tree("kwprev", src, {"t": [0, at, 0, len(src) - 1, 0, col, 0, col + 1]}))
+        check(f"decl_range: a declaration right after a `'` or `»` ending the previous command is accepted (r16's P2: "
+              f"{src[at - 3:at + 9]!r})", r == ((1, at), (1, len(src) - 1)))
+    for src in ("theorem t : True := trivial\n", "private  theorem t : True := trivial\n", "theorem\t t := 0\n",
+                "@[simp] def t : Nat := 0\n", "noncomputable instance t : Inhabited Nat := ⟨0⟩\n"):
+        col = src.index(" t ") + 1
+        r = rng(tree("kw", src, {"t": [0, 0, 0, len(src) - 1, 0, col, 0, col + 1]}))
+        check(f"decl_range: a name after a declaration keyword is accepted ({src.split(' t ')[0]!r})",
+              r == ((1, 0), (1, len(src) - 1)))
+    for src, sel in [("/-- doc -/\n@[simp, aesop safe [constructors]] private theorem\n  t : True := trivial\n",
+                      (2, 2)), ("instance (priority := low) t : Inhabited Nat := ⟨0⟩\n", (0, 27))]:
+        ls = src.split("\n")
+        r = rng(tree("head", src, {"t": [0, 0, len(ls) - 2, len(ls[-2]), sel[0], sel[1], sel[0], sel[1] + 1]}))
+        check(f"decl_range: a head with a doc comment, nested attributes, a modifier and a priority, over lines, is "
+              f"accepted ({src[:20]!r})", r == ((1, 0), (len(ls) - 1, len(ls[-2]))))
+    for label, b, want in [
+            ("a declaration a command macro emits (r13's P1: its range is the invocation's, shared with what else "
+             "it emits)", tree("mac", "checkPair t other True.intro Gate.ok\n", {"t": [0, 0, 0, 36, 0, 10, 0, 11]}),
+             "is not a declaration's head"),
+            ("a declaration a macro emits, after an earlier command's keyword on its line (r14's P1-3)",
+             tree("mac3", "theorem s : True := trivial checkPair t o\n", {"t": [0, 28, 0, 41, 0, 38, 0, 39]}),
+             "is not a declaration's head"),
+            ("a declaration a macro emits, after a keyword in a comment (r14's P1-3)",
+             tree("mac4", "checkPair /- theorem p -/ t o\n", {"t": [0, 0, 0, 29, 0, 26, 0, 27]}),
+             "is not a declaration's head"),
+            ("a declaration a macro emits after a literal keyword it takes (r17's P1)",
+             tree("mac5", "checkPair theorem t o\n", {"t": [0, 0, 0, 21, 0, 18, 0, 19]}),
+             "is not a declaration's head"),
+            ("a declaration a macro named like a keyword emits", tree("mac2", "mk_theorem t\n",
+                                                                      {"t": [0, 0, 0, 12, 0, 11, 0, 12]}),
+             "is not a declaration's head"),
+            ("a missing ilean", os.path.join(work, "nowhere"), "cannot be read"),
+            ("an ilean of another version", tree("v5", one, {"t": T0}, version=5), "has ilean version 5, not 6"),
+            ("an ilean without a version", tree("v0", one, {"t": T0}, version=ABSENT),
+             "has ilean version 'absent', not 6"),
+            ("an ilean with a null version", tree("vn", one, {"t": T0}, version=None), "version None, not 6"),
+            ("another module's ilean", tree("mod", one, {"t": T0}, module="T.Y"), "not T.X"),
+            ("an ilean without `decls`", tree("nod", one, None), "has no declaration ranges"),
+            ("a four-field record", tree("f4", one, {"t": [0, 0, 0, 27]}), "is malformed"),
+            ("a record with a string field", tree("fs", one, {"t": [0, 0, 0, 27, "x", 8, 0, 9]}), "is malformed"),
+            ("a record with a negative field", tree("fn", one, {"t": [0, 0, 0, 27, 0, -1, 0, 9]}), "is malformed"),
+            ("a record with a Boolean field", tree("fb", one, {"t": [0, 0, 0, 27, 0, True, 0, 9]}), "is malformed"),
+            ("an empty name range", tree("fsel", one, {"t": [0, 0, 0, 27, 0, 8, 0, 8]}), "is malformed"),
+            ("a name range outside the test's declaration", tree("fout", "theorem u : True := trivial\n" + one,
+             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 0, 1, 0, 1, 8, 1, 9]}), "recorded outside its declaration"),
+            ("a stale ilean whose escaped name the source now qualifies",
+             tree("escq", "theorem N.«t» : True := trivial\n", {"t": [0, 0, 0, 31, 0, 10, 0, 13]}), "a stale ilean"),
+            ("a stale ilean whose escaped name the source now continues",
+             tree("escc", "theorem «t».u : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 11]}), "a stale ilean"),
+            ("a stale ilean whose name the source now declares at the root",
+             tree("rootst", "theorem _root_.t : True := trivial\n", {"FooBar.t": [0, 0, 0, 34, 0, 8, 0, 16]}),
+             "a stale ilean"),
+            ("an ilean version that is a float", tree("vf", one, {"t": T0}, version=6.0), "version 6.0, not 6"),
+            ("an ilean version that is a Boolean", tree("vb", one, {"t": T0}, version=True), "version True, not 6"),
+            ("another declaration's record past the source",
+             tree("fpast", one, {"t": T0, "u": [0, 70, 0, 99, 0, 72, 0, 73]}), "does not fit"),
+            ("a duplicate whose other declaration has no recorded range",
+             tree("dupref", one, {"t": T0}, defined=["N.t"]), "t is declared more than once (N.t, t)"),
+            ("a stale ilean whose name is a prefix of the source's",
+             tree("pre", "theorem t' : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a stale ilean whose name a letter-like symbol continues in the source",
+             tree("ll", "theorem t℀ : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a range crossing another declaration's",
+             tree("cross", "theorem u : True := trivial\n" + one,
+                  {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 20, 1, 27, 1, 8, 1, 9]}), "crosses that of u"),
+            ("an ilean without `references`", tree("nor", one, {"t": T0}, refs=ABSENT), "no `references`"),
+            ("`references` that is no list", tree("rd", one, {"t": T0}, refs={}), "no `references`"),
+            ("`references` of odd length", tree("ro", one, {"t": T0}, refs=[[0, "T.X", "t"]]), "no `references`"),
+            ("a reference entry that is no triple", tree("r3x", one, {"t": T0}, refs=[3, 7]), "is malformed"),
+            ("a reference entry with no information", tree("rn", one, {"t": T0}, refs=[[0, "T.X", "N.t"], None]),
+             "is malformed"),
+            ("a reference whose name is a list",
+             tree("rl", one, {"t": T0}, refs=[[0, "T.X", ["t"]], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference with a Boolean tag",
+             tree("rb", one, {"t": T0}, refs=[[False, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference with an empty definition",
+             tree("re", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [], "usages": []}]),
+             "is malformed"),
+            ("a reference with a negative definition coordinate",
+             tree("rneg", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [0, -1, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference whose usages are no list",
+             tree("ru", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": None}]),
+             "is malformed"),
+            ("a stale ilean whose name a Coptic letter continues in the source",
+             tree("cop", "theorem t϶ : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a stale ilean whose name a Coptic letter precedes in the source",
+             tree("cop2", "theorem ϶t : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
+            ("a reference with a tag other than 0 or 1",
+             tree("rt2", one, {"t": T0}, refs=[[2, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("an ilean without `directImports`", tree("di0", one, {"t": T0}, imports=ABSENT), "no `directImports`"),
+            ("an ilean whose `directImports` is null", tree("din", one, {"t": T0}, imports=None),
+             "no `directImports`"),
+            ("an ilean with a malformed import", tree("dim", one, {"t": T0}, imports=[None]), "no `directImports`"),
+            ("an ilean with an import of the wrong shape",
+             tree("dim2", one, {"t": T0}, imports=[["Init", False, False]]), "no `directImports`"),
+            ("a reference naming a parent the module does not define (hiding a duplicate)",
+             tree("badpar", "theorem t : True := trivial\nnamespace N\ndef t := 0\nend N\n", {"t": T0},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                        [0, "T.X", "N.t"], {"definition": [2, 4, 2, 5, "N.typo"], "usages": []}]),
+             "which T.X does not define"),
+            ("a reference key recorded twice",
+             tree("dupkey", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                                  [0, "T.X", "t"], {"definition": None, "usages": []}]),
+             "recorded twice"),
+            ("a reference without a `definition` member (hiding a duplicate)",
+             tree("rnd", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                               [0, "T.X", "N.t"], {"usages": []}]), "is malformed"),
+            ("a reference definition ending before it starts, with a made-up parent (hiding a duplicate)",
+             tree("rrev", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                                [0, "T.X", "N.t"], {"definition": [0, 10, 0, 3, "madeUp"],
+                                                                    "usages": []}]), "does not fit"),
+            ("a reference definition past the file's end",
+             tree("rpast", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [999, 10, 999, 12],
+                                                                     "usages": []}]), "does not fit"),
+            ("a reference usage past the file's end",
+             tree("rupast", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9],
+                                                                    "usages": [[999, 10, 999, 12]]}]), "does not fit"),
+            ("a reference usage inside a surrogate pair",
+             tree("rusur", "theorem t : 𝔸 := trivial\n", {"t": [0, 0, 0, 25, 0, 8, 0, 9]},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [[0, 13, 0, 14]]}]),
+             "does not fit"),
+            ("a reference usage ending inside a surrogate pair",
+             tree("rusur2", "theorem t : 𝔸 := trivial\n", {"t": [0, 0, 0, 25, 0, 8, 0, 9]},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [[0, 12, 0, 13]]}]),
+             "does not fit"),
+            ("a stale ilean whose qualified name the source spells as one escaped component",
+             tree("esc1", "theorem «N.t» : True := trivial\n", {"N.t": [0, 0, 0, 31, 0, 8, 0, 13]}),
+             "a stale ilean"),
+            ("a reference with a usage that is no location",
+             tree("run", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [None]}]),
+             "is malformed"),
+            ("a stale ilean whose name ends the source's",
+             tree("suf", "theorem xt : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
+            ("an empty range", tree("fe", one, {"t": [0, 0, 0, 0, 0, 8, 0, 9]}), "is malformed"),
+            ("a malformed record of another declaration", tree("fo", one, {"t": T0, "u": []}),
+             "the record of u is malformed"),
+            ("a range past the file's end", tree("past", one, {"t": [0, 0, 5, 0, 0, 8, 0, 9]}), "past the end"),
+            ("a name position that does not spell the name (a stale ilean)",
+             tree("stale", one, {"t": [0, 0, 0, 27, 0, 0, 0, 7]}), "a stale ilean"),
+            ("a column inside a surrogate pair",
+             tree("mid", "theorem 𝔸 : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}),
+             "not a character boundary")]:
+        e = rng(b)
+        check(f"decl_range: {label} is refused", isinstance(e, str) and want in e)
+    b = tree("junk", one, {"t": T0})
+    with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
+        f.write("{not json")
+    check("decl_range: an ilean that is not JSON is refused", "cannot be read" in rng(b))
+    with open(mc.ilean_path(b, "T/X.lean"), "wb") as f:
+        f.write(b"\xff")
+    check("decl_range: an ilean that is not UTF-8 is refused", "cannot be read" in rng(b))
+    with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
+        f.write("[" * 200000 + "]" * 200000)
+    check("decl_range: an ilean nested past Python's recursion limit is refused (r11's P3)", "cannot be read" in rng(b))
+    for order, label in [('"t": [], "t": [0, 0, 0, 27, 0, 8, 0, 9]', "a malformed one first"),
+                         ('"t": [0, 0, 0, 27, 0, 8, 0, 9], "t": []', "a malformed one last")]:
+        with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
+            f.write('{"version": 6, "module": "T.X", "directImports": [], "references": [], "decls": {%s}}' % order)
+        check(f"decl_range: an ilean repeating a declaration's member is refused ({label})",
+              "cannot be read" in rng(b) and "repeated" in rng(b))
+    b = tree("ok", one, {"t": T0})
+    ranges, bad = mc.test_ranges(b, [dict(id="a", file="F.lean", hunks=[], test=("T/X.lean", "t")),
+                                     dict(id="b", file="F.lean", hunks=[], test=("T/X.lean", "gone")),
+                                     dict(id="c", file="F.lean", hunks=[], test=("T/Gone.lean", "t"))])
+    check("test_ranges: the found range, a missing name and a missing ilean",
+          ranges == {("T/X.lean", "t"): ((1, 0), (1, 27))} and len(bad) == 2
+          and any("no recorded range for gone in T/X.lean" in x for x in bad)
+          and any(x.startswith("T/Gone.lean: ") and "cannot be read" in x for x in bad))
+    with open(mc.ilean_path(b, "T/Bin.lean"), "w", encoding="utf-8") as f:
+        json.dump({"version": 6, "directImports": [], "module": "T.Bin", "decls": {"t": T0}, "references": []}, f)
+    with open(os.path.join(b, "T", "Bin.lean"), "wb") as f:
+        f.write(b"\xff\n")
+    _, bad = mc.test_ranges(b, [dict(id="x", file="F.lean", hunks=[], test=("T/Bin.lean", "t"))])
+    check("test_ranges: a test file that is not UTF-8 (its ilean fine) is a setup error, not a traceback",
+          len(bad) == 1 and "T/Bin.lean" in bad[0] and "cannot be read" in bad[0])
+    with open(mc.ilean_path(b, "T/NoSrc.lean"), "w", encoding="utf-8") as f:
+        json.dump({"version": 6, "directImports": [], "module": "T.NoSrc", "decls": {"t": T0}, "references": []}, f)
+    _, bad = mc.test_ranges(b, [dict(id="y", file="F.lean", hunks=[], test=("T/NoSrc.lean", "t"))])
+    check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
+          len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
 
-    # --- Leading block comments (review 23): a line is judged by its
-    #     first token after them, so `/- note -/ opaque other` ends the
-    #     span; nested and several comments, and ones closing on a later
-    #     line, are skipped first.
-    lead = ["/- note -/ opaque other : Nat := 0", "/- a -/ /- b -/ opaque o : Nat",
-            "/- a /- nested -/ still -/ opaque o : Nat", "/- n -/ someFutureCommand x",
-            "/- n -/ /-- doc -/", "/- n -/ @[simp] theorem s : True := trivial",
-            "/- n -/\topaque o : Nat", "/- multi\nline -/ opaque o : Nat",
-            "/- multi /- nested\n-/ still\n -/ opaque o : Nat",
-            "  /- n -/ opaque o : Nat", "  /- multi\n  -/ opaque o : Nat"]
-    # (A multi-line comment's earlier lines stay in the span; the span
-    # ends at the line holding the token, where its errors are reported.)
-    bad = [c for c in lead if span(body + c + "\n") != (1, 3 + c.count("\n"))]
-    check("a command after leading block comments ends the span", bad == [])
-    lcont = ["/- n -/ -- a line comment", "/- n -/", "/- n -/ | 0 => 0", "/- a -/ /- b -/",
-             "  /- n -/ trivial", "/- multi\nline -/", "  /- multi\n -/ simp"]
-    bad = [c for c in lcont if span(body + c + "\nopaque o : Nat\n")
-           != (1, 3 + c.count("\n") + 1)]
-    check("a continuation after leading block comments continues the span", bad == [])
-    bad = [c for c in ["/- n -/ open Nat in", "/- a -/ /- b -/ #guard 1 = 1", "/- n -/ @[simp]"]
-           if not refused(body + "  " + c + "\n  trivial\n")]
-    check("an ambiguous token after leading block comments is refused", bad == [])
-    check("a test after a leading block comment is found",
-          span("/- c -/ theorem t : True := trivial\nopaque o : Nat\n") == (1, 2))
-    check("a second declaration after a leading block comment is refused",
-          refused(body + "/- c -/ theorem t : True := trivial\n"))
-    check("a span running into an unterminated block comment is refused",
-          refused(body + "/- never closed\nopaque o : Nat\n"))
-    with open(os.path.join(work, "T", "L.lean"), "w", encoding="utf-8") as f:
-        f.write(body + "/- note -/ opaque other : Nat := 0\n")
-    ml = dict(test=("T/L.lean", "t"))
-    st, _ = mc.classify(work, ml, 1, "error: T/L.lean:3:18: failed\n")
-    check("an error in an opaque after a leading comment is ELSEWHERE", st == "ELSEWHERE")
-    with open(os.path.join(work, "T", "U.lean"), "w", encoding="utf-8") as f:
-        f.write(body + "/- never closed\nopaque o : Nat\n")
-    st, _ = mc.classify(work, dict(test=("T/U.lean", "t")), 1, "error: T/U.lean:2:2: failed\n")
-    check("classify reports a span into an unterminated comment as NOSPAN", st == "NOSPAN")
+    # A mutation of its named test's own file is refused before the build,
+    # wherever its hunks are: even a line-preserving edit on earlier lines
+    # can move the test's extent (r5's unclosed string).
+    def same(src, hunks, file="T/X.lean"):
+        b = tree("same", src, {})
+        e = mc.setup_errors(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))], built=False)
+        return [x for x in e if "changes its named test's own file" in x]
+    r5 = 'def gate : String := "ok"\ntheorem t : ("]" : String) = "]" := rfl\n'
+    for label, src, hunks in [
+            ("an unclosed string on an earlier line (r5's input)", r5, [('"ok"', '"ok')]),
+            ("a hunk at the next declaration that continues the test (r4's input)",
+             "theorem t : True := by\n  trivial\ndef later : Nat := 0\n", [("def later", "  exact True.intro\ndef later")]),
+            ("a line-preserving hunk on an earlier line", r5, [('"ok"', '"no"')])]:
+        e = same(src, hunks)
+        check(f"setup_errors: a mutation of its test's own file is refused: {label}",
+              e == ["s changes its named test's own file T/X.lean: name a test in another file"])
+    check("setup_errors: a mutation of another file is not refused as same-file", same(r5, [("x", "y")], "F.lean") == [])
+    check("the mutation list has no mutation of its named test's own file",
+          [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
+    for f in ("VerifiedCCSpec/C/Pointer-Rules.lean", "VerifiedCCSpec/C/Pointer.Rules.lean",
+              ".lake/packages/P/A/Bad-Name.lean"):
+        e = mc.setup_errors(ROOT, [dict(id="esc", file=f, hunks=[], test=("VerifiedCC/C/SemTests.lean", "t"))],
+                            built=False)
+        check(f"setup_errors: a mutated file whose module Lean would escape ({f}) is refused (r24's P2)",
+              any("whose module's components are all plain identifiers" in x for x in e))
+    check("module_components: escaped components are unescaped",
+          mc.module_components("VerifiedCC.C.«Pointer-RulesTactics»") == ["VerifiedCC", "C", "Pointer-RulesTactics"]
+          and mc.module_components("A.«B.C».D") == ["A", "B.C", "D"])
+
+    # --- What a test is parsed with (env_errors, env_recheck): code that
+    #     a parser, macro, elaborator or initializer in the mutated module,
+    #     or in a module of the repository between it and the test, runs,
+    #     may not reach the mutated module (r9's P1-4: a parser in B that
+    #     reads A's definition); a KILLED mutant counts only if those
+    #     modules' records are the baseline's.
+    envt = os.path.join(work, "envt")
+    for f in ("M.lean", "Mid.lean", "Side.lean", "tests/lean/Tst.lean"):
+        os.makedirs(os.path.dirname(os.path.join(envt, f)), exist_ok=True)
+        with open(os.path.join(envt, f), "w", encoding="utf-8") as fh:
+            fh.write("\n")
+
+    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=(), commands=()):
+        """A module's record: REACH maps a root to the modules it reaches (its hash 0)."""
+        return dict(imports=list(imports), import_flags=list(flags if flags is not None else
+                                                             [f"{i} exported=false all=false meta=false"
+                                                              for i in imports]),
+                    entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
+                    commands=list(commands), roots=list(reach or {}),
+                    reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
+
+    def errs(rep, muts):
+        """env_errors on REP as the report of each mutation's test."""
+        return mc.env_errors(envt, {mc.module_of(m["test"][0]): rep for m in muts}, muts)
+
+    def report(mid_reach=None, m_reach=None, side_reach=None, pkg_reach=None):
+        return {"Init": rec([]), "Pkg": rec(["Init"], pkg_reach), "M": rec(["Init", "Pkg"], m_reach),
+                "Mid": rec(["M"], mid_reach), "Side": rec(["Init"], side_reach), "Tst": rec(["Mid", "Side"])}
+    em = dict(id="e", file="M.lean", hunks=[], test=("tests/lean/Tst.lean", "t"))
+    check("env_errors: no parser, macro or elaborator code reaching the mutated module: not refused",
+          errs(report(mid_reach={"mac": ["Mid"]}, side_reach={"s": ["Side", "M"]}), [em]) == [])
+    e = errs(report(mid_reach={"Mid.markTac": ["Mid", "M"]}), [em])
+    check("env_errors: a parser in a module between the mutated one and the test, whose code reaches the mutated "
+          "module (r9's P1-4), is refused, naming both",
+          len(e) == 1 and e[0].startswith("e: Mid.markTac, a parser, macro, elaborator or initializer of Mid, can run "
+                                          "code of M, the mutated module, while Tst is parsed"))
+    e = errs(report(m_reach={"M.mark": ["M"], "M.init": ["M"]}), [em])
+    check("env_errors: syntax of the mutated module itself is refused (it reaches its own module)",
+          len(e) == 1 and "M.init, a parser" in e[0] and "(and 1 more)" in e[0])
+    e = errs(dict(report(), Tst=rec(["Mid", "Side"], {"Tst.mac": ["Tst"]}, ["macro k Tst.mac"],
+                                                     ["Tst.mac"])), [em])
+    check("env_errors: a named test's module declaring syntax itself is refused (r10's P1-1 guard), whatever it "
+          "reaches", len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
+    for label, own in [("an entry only", rec(["Mid", "Side"], entries=["token k"])),
+                       ("a syntax constant only (a local one)", rec(["Mid", "Side"], {"Tst.mac": ["Tst"]},
+                                                                    consts=["Tst.mac"]))]:
+        e = errs(dict(report(), Tst=own), [em])
+        check(f"env_errors: a named test's module declaring syntax, {label}, is refused (r13's P2)",
+              len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
+    check("env_errors: a module the mutated one does not reach the test through (Side) is outside the scope",
+          errs(report(side_reach={"s": ["M"]}), [em]) == [])
+    check("env_scope: the mutated module and the repository's modules between it and the test, the test included "
+          "(Pkg, with no source in the tree, and Side, which does not import M, are not)",
+          mc.env_scope(envt, report(), "M", "Tst") == {"M", "Mid", "Tst"})
+    with open(os.path.join(envt, "Odd-Mid.lean"), "w", encoding="utf-8") as fh:
+        fh.write("\n")
+    om = report()
+    om["«Odd-Mid»"] = rec(["M"])
+    om["Tst"] = rec(["Mid", "Side", "«Odd-Mid»"])
+    check("env_scope: a repository module with an escaped name is in the scope (r24's P3: its source is found)",
+          "«Odd-Mid»" in mc.env_scope(envt, om, "M", "Tst"))
+    sp = report()
+    sp["PkMid"] = rec(["M"])  # a package's module between M and the test: no source in the tree
+    sp["Tst"] = rec(["Mid", "Side", "PkMid"])
+    check("env_scope: a package's module between the mutated one and the test is outside the scope (r13's P2)",
+          mc.env_scope(envt, sp, "M", "Tst") == {"M", "Mid", "Tst"})
+    e = errs(report(), [dict(em, file="Side2.lean")])
+    check("env_errors: a mutated module its test does not import is refused",
+          e == ["e: Side2.lean (module Side2) is not imported by its named test's module Tst"])
+    pk = dict(report(), Pk=rec(["Init"], {"Pk.mac": ["Pk"]}))
+    pk["Mid"] = rec(["M", "Pk"])
+    e = errs(pk, [dict(em, file=".lake/packages/P/Pk.lean")])
+    check("env_errors: syntax of a mutated package module (not the repository's) reaching itself is refused",
+          len(e) == 1 and "Pk.mac, a parser, macro, elaborator or initializer of Pk, can run code of Pk" in e[0])
+    check("source_module: a package's file is its library's module", mc.source_module(".lake/packages/P/A/B.lean") == "A.B")
+    check("source_module: a repository file under a `packages` directory is the repository's module (r12's P2-4)",
+          mc.source_module("VerifiedCCSpec/packages/P/Semantics.lean") == "VerifiedCCSpec.packages.P.Semantics")
+    for label, where in [("a sibling import (not importing M)", "Side"), ("a package's module", "Pkg")]:
+        cp = report()
+        cp[where] = dict(rec(cp[where]["imports"], {f"{where}.p": [where]}, consts=[f"{where}.p"],
+                             parsers=[f"{where}.p"]))
+        e = errs(cp, [em])
+        check(f"env_errors: compiled parser code in {label} of the test's closure, reaching only its own module, is "
+              f"refused (r12's P1-1: it may read the mutated module by name)",
+              len(e) == 1 and f"{where}.p, compiled parser code of {where}, runs while Tst is parsed" in e[0])
+    # Commands added or expanded outside Lean's own modules (r18's P1-1):
+    #     ENV_SCRIPT classifies them (`commands`; the fixtures below run it).
+    for label, where, refused in [("a sibling import", "Side", True), ("a package's module", "Pkg", True),
+                                  ("Lean's own module", "Init", False)]:
+        cp = report()
+        cp[where] = dict(cp[where], commands=["macro Lean.Parser.Command.check X.m"])
+        e = errs(cp, [em])
+        check(f"env_errors: a command macro in {label} of the test's closure is "
+              f"{'refused' if refused else 'not refused'} (r18's P1-1)",
+              (len(e) == 1 and "adds or expands a command (macro Lean.Parser.Command.check X.m)" in e[0])
+              if refused else e == [])
+
+    saved_er = mc.env_report
+    try:
+        base_rep = report(mid_reach={"mac": ["Mid"]})
+        base_rep["Tst"] = rec(["Side", "Mid", "Side"])  # the header's order, a duplicate kept (r12's P1-2)
+        seen_env, msgs = [], []
+        for label, now, want in [
+                ("the same records", report(mid_reach={"mac": ["Mid"]}), None),
+                ("a module between them reaching M now", report(mid_reach={"mac": ["Mid", "M"]}), "ENVCHANGED"),
+                ("the mutated module adding syntax", dict(report(mid_reach={"mac": ["Mid"]}),
+                                                          M=rec(["Init", "Pkg"], {"n": ["M"]}, ["token z"], ["n"])),
+                 "ENVCHANGED"),
+                ("the test's own record missing (it failed)", {k: v for k, v in report(mid_reach={"mac": ["Mid"]}).items()
+                                                               if k != "Tst"}, None),
+                ("the mutated module's import becoming public (r10's P1-2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=true all=false meta=false"])),
+                 "ENVCHANGED"),
+                ("the mutated module's import becoming `all` (r23's P2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=false all=true meta=false"])),
+                 "ENVCHANGED"),
+                ("the mutated module's import becoming `meta` (r23's P2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=false all=false meta=true"])),
+                 "ENVCHANGED"),
+                ("a reached constant's value changed, no reference (r10's P1-1)",
+                 dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
+                 "ENVCHANGED")]:
+            mc.env_report = lambda base, mods, mode="test", now=now: seen_env.append((list(mods), mode)) or now
+            r = mc.env_recheck(envt, em, {"Tst": base_rep})
+            msgs.append(r and r[1])
+            check(f"env_recheck: {label}: {want or 'counts'}", (r and r[0]) == want)
+        check("env_recheck: imports the test's imports in its header's order, duplicates kept (the test failed, so "
+              "it has no .olean; r12's P1-2)", seen_env[0] == (["Side", "Mid", "Side"], "imports"))
+        check("env_recheck: the reason names the module and the fields that differ (r12's P3: a flag-only change)",
+              msgs[4] is not None and "M (import_flags)" in msgs[4] and "added, removed or altered" in msgs[4])
+
+        # Only the order of the constant lists differs (r21's P1: the
+        #     .olean's constant table is a hash map's order, which an
+        #     unrelated declaration can change): no difference.
+        two = rec(["M"], {"Mid.a": ["Mid"], "Mid.b": ["Mid"]}, consts=["Mid.a", "Mid.b"], parsers=["Mid.a", "Mid.b"])
+        owt = dict(two, syntax_constants=["Mid.b", "Mid.a"], roots=["Mid.b", "Mid.a"], parsers=["Mid.b", "Mid.a"])
+        base_o = dict(base_rep, Mid=two)
+        mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=owt)
+        check("env_recheck: syntax constants, parsers and roots in another order are the same record (r21's P1, "
+              "r25's P3)",
+              mc.env_recheck(envt, em, {"Tst": base_o}) is None)
+        mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=dict(owt, entries=["token b", "token a"]))
+        base_o["Mid"] = dict(two, entries=["token a", "token b"])
+        r = mc.env_recheck(envt, em, {"Tst": base_o})
+        check("env_recheck: entries in another order differ (their order is Lean's registration order)",
+              r is not None and r[0] == "ENVCHANGED" and "Mid (entries)" in r[1])
+
+        def env_fail(base, mods, mode="test"):
+            raise mc.EnvError("no olean")
+        mc.env_report = env_fail
+        check("env_recheck: a report that fails is ENVFAIL",
+              mc.env_recheck(envt, em, {"Tst": base_rep}) == ("ENVFAIL", "no olean"))
+    finally:
+        mc.env_report = saved_er
+
+    # env_report: the script's report is checked before it is used; it
+    # runs with a TMPDIR of its own, at most ENV_SLOTS at once.
+    saved_run = mc.run
+    import threading  # noqa: E402
+    import time as _time  # noqa: E402
+    try:
+        for label, text in [
+                ("not JSON", "{"), ("NaN", '{"modules": {"X": NaN}}'), ("a repeated member", ('{"modules": {"X": %s}, "modules": {"X": %s}}' % (json.dumps(rec([])), json.dumps(rec([]))),
+                                     "is repeated")), ("nested past the recursion limit", "[" * 200000 + "]" * 200000),
+                ("another member", ('{"modules": {"X": %s}, "x": "y"}' % json.dumps(rec([])), "one member, `modules`")),
+                ("a malformed record", '{"modules": {"X": {"imports": []}}}'),
+                ("a record whose imports are a number", json.dumps({"modules": {"X": dict(rec([]), imports=5)}})),
+                ("a record whose import flags are numbers",
+                 (json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=[1]), "Init": rec([])}}), "is malformed")),
+                ("an import with no record", json.dumps({"modules": {"X": rec(["Y"])}})),
+                ("a syntax constant with no reach (r10's P2-6)", json.dumps({"modules": {"X": rec([], consts=["X.p"])}})),
+                ("a reach naming an unknown module (r10's P2-6)",
+                 json.dumps({"modules": {"X": rec([], {"X.p": ["Typo"]}, consts=["X.p"])}})),
+                ("the asked module missing", json.dumps({"modules": {}})),
+                ("an import with no flags (r12's P3)", json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=[]),
+                                                                              "Init": rec([])}})),
+                ("an import's flags naming another module",
+                 json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Std exported=false all=false meta=false"]),
+                                         "Init": rec([])}})),
+                ("a root with no reach (r12's P3: a handler an entry names)",
+                 json.dumps({"modules": {"X": dict(rec([]), entries=["parser term X.p false 1000 [p]"], roots=["X.p"])}})),
+                ("an import's flags missing `all` and `meta` (r16's P3)",
+                 (json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Init exported=false"]),
+                                          "Init": rec([])}}), "does not give each import its flags")),
+                ("a reach hash of 4301 digits (r17's P3: Python's int limit)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    reach={"X.p": {"modules": ["X"], "hash": "9" * 4301}})}}),
+                  "is malformed")),
+                ("a repeated syntax constant (r23's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    syntax_constants=["X.p", "X.p"])}}),
+                  "repeats a name")),
+                ("a repeated parser (r25's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    parsers=["X.p", "X.p"])}}),
+                  "repeats a name")),
+                ("a reach hash that is no number (r16's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    reach={"X.p": {"modules": ["X"], "hash": "missing"}})}}),
+                  "is malformed")),
+                ("a parser that is no syntax constant", json.dumps({"modules": {"X": dict(rec([]), parsers=["X.p"])}})),
+                ("a core module with roots",
+                 json.dumps({"modules": {"X": rec(["Lean.A"]), "Lean.A": rec([], {"Lean.A.p": ["Lean.A"]})}}))]:
+            text, want = text if isinstance(text, tuple) else (text, "")
+
+            def fake(cmd, cwd, tmpdir=None, text=text):
+                with open(cmd[6], "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                return 0, ""
+            mc.run = fake
+            try:
+                mc.env_report(envt, ["X"])
+                ok = False
+            except mc.EnvError as e:
+                ok = want in str(e)
+            check(f"env_report: a report that is {label} is refused{f' ({want})' if want else ''}", ok)
+        runs = []
+
+        def fake_ok(cmd, cwd, tmpdir=None):
+            runs.append((cmd, tmpdir, os.path.dirname(cmd[6]) == tmpdir))
+            with open(cmd[6], "w", encoding="utf-8") as fh:
+                json.dump({"modules": {"X": rec([])}}, fh)
+            return 0, ""
+        mc.run = fake_ok
+        r = mc.env_report(envt, ["X", "X"])
+        check("env_report: runs `lake env lean --run` on the script, its output in a TMPDIR of its own, removed after",
+              r == {"X": rec([])} and runs[0][0][:5] == ["lake", "env", "lean", "--run", mc.ENV_SCRIPT]
+              and runs[0][0][5] == "test" and runs[0][0][7:] == ["X"] and runs[0][2] and not os.path.exists(runs[0][1]))
+        order = []
+
+        def fake_order(cmd, cwd, tmpdir=None):
+            order.append(cmd[5:6] + cmd[7:])
+            with open(cmd[6], "w", encoding="utf-8") as fh:
+                json.dump({"modules": {"X": rec([]), "A": rec([])}}, fh)
+            return 0, ""
+        mc.run = fake_order
+        mc.env_report(envt, ["X", "A", "X"], mode="imports")
+        mc.env_report(envt, ["X", "A", "X"])
+        check("env_report: a test's imports are passed in their order, duplicates kept (r12's P1-2); test modules "
+              "sorted", order == [["imports", "X", "A", "X"], ["test", "A", "X"]])
+        mc.run = lambda cmd, cwd, tmpdir=None: (1, "boom")
+        try:
+            mc.env_report(envt, ["X"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "exit 1" in str(e) and "boom" in str(e)
+        check("env_report: a script that fails is refused, with its output", ok)
+
+        def no_start(cmd, cwd, tmpdir=None):
+            raise FileNotFoundError(2, "No such file or directory", "lake")
+        mc.run = no_start
+        try:
+            mc.env_report(envt, ["X"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "could not be started" in str(e)
+        check("env_report: a script that cannot be started is an EnvError (r10's P2-7)", ok)
+        saved_mk = mc.tempfile.mkdtemp
+        mc.tempfile.mkdtemp = lambda **kw: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        try:
+            mc.env_report(envt, ["X"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "No space left" in str(e)
+        finally:
+            mc.tempfile.mkdtemp = saved_mk
+        check("env_report: no scratch directory is an EnvError (r10's P2-7)", ok)
+        per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
+               "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
+        asked = []
+
+        def per_test(cmd, cwd, tmpdir=None):
+            asked.append(cmd[7:])
+            with open(cmd[6], "w", encoding="utf-8") as fh:
+                json.dump(per[cmd[7]], fh)
+            return 0, ""
+        mc.run = per_test
+        r = mc.env_reports(envt, ["B", "A", "A"])
+        check("env_reports: one report per test module (r10's P2-3: two tests may declare the same name), kept apart",
+              sorted(asked) == [["A"], ["B"]] and sorted(r) == ["A", "B"] and sorted(r["A"]) == ["A", "I", "N"]
+              and sorted(r["B"]) == ["B", "I"])
+        per["B"]["modules"]["I"] = rec(["N"])
+        per["B"]["modules"]["N"] = rec([])
+        r = mc.env_reports(envt, ["A", "B"])
+        check("env_reports: a module reported differently for two tests is kept in each (r12's P2-3)",
+              r["A"]["I"] == rec([]) and r["B"]["I"] == rec(["N"]))
+        live, peak, lock, two = [0], [0], threading.Lock(), threading.Event()
+
+        def slow(cmd, cwd, tmpdir=None):
+            with lock:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+                if live[0] >= 2:
+                    two.set()
+            two.wait(10)  # the first holds its slot until a second runs beside it
+            _time.sleep(0.02)
+            with lock:
+                live[0] -= 1
+            return fake_ok(cmd, cwd, tmpdir)
+        mc.run = slow
+        with mc.ThreadPoolExecutor(max_workers=10) as ex:
+            futs = [ex.submit(mc.env_report, envt, ["X"]) for _ in range(10)]
+        res = []
+        for f in futs:
+            try:
+                res.append(f.result())
+            except Exception as e:  # a worker's failure fails the check
+                res.append(e)
+        check(f"env_report: at most 4 run at once, whatever -j is, and all ten report (peak {peak[0]}; r20's P3)",
+              two.is_set() and 1 < peak[0] <= 4 and all(isinstance(x, dict) for x in res))
+    finally:
+        mc.run = saved_run
+
+    # eval_errors: code evaluated while a file is built (`#eval`,
+    # `run_cmd`, ...) only where EVAL_EXEMPT lists it.
+    evt = os.path.join(work, "evt")
+    os.makedirs(evt, exist_ok=True)
+    with open(os.path.join(evt, "E.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def a := 1\n#eval a\nrun_cmd pure ()\n-- run_meta in a comment counts too\n")
+    saved_ex = mc.EVAL_EXEMPT
+    try:
+        mc.EVAL_EXEMPT = {("E.lean", 2, "#eval a"): "prints", ("E.lean", 9, "#eval b"): "gone"}
+        e = mc.eval_errors(evt, ["E.lean", ".lake/packages/P/Q.lean", "notes.md"])
+        check("eval_errors: an unlisted `run_cmd`, and `run_meta` even in a comment (raw substrings), are refused, "
+              "a listed `#eval` is not, and a listing matching no line is reported",
+              len(e) == 3 and e[0].startswith("E.lean:3 evaluates code") and e[1].startswith("E.lean:4 evaluates code")
+              and "EVAL_EXEMPT lists E.lean:9" in e[2])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    # Each word on its own, unlisted (r25's P2-4), and an unlisted `#eval`
+    #     beside a listed one.
+    with open(os.path.join(evt, "W.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def a := 1\nrun_cmd pure ()\nrun_elab pure ()\nrun_meta pure ()\n#eval a\n#eval a\n")
+    mc.EVAL_EXEMPT = {("W.lean", 5, "#eval a"): "prints"}
+    try:
+        e = mc.eval_errors(evt, ["W.lean"])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    check("eval_errors: each of run_cmd, run_elab, run_meta and an unlisted #eval is refused on its own line, the "
+          "listed #eval is not (r25's P2-4)",
+          [x.split(" ")[0] for x in e] == ["W.lean:2", "W.lean:3", "W.lean:4", "W.lean:6"])
+    with open(os.path.join(evt, "Bad.lean"), "wb") as fh:
+        fh.write(b"def x := 1 -- \xff\n")
+    mc.EVAL_EXEMPT = {}
+    try:
+        e = mc.eval_errors(evt, ["Bad.lean", "Gone.lean"])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    check("eval_errors: a file that is not UTF-8, or no longer there, is reported, not raised (r11's P2-4)",
+          len(e) == 2 and e[0].startswith("Bad.lean cannot be read") and e[1].startswith("Gone.lean cannot be read"))
+
+    # check(): a KILLED mutant is rechecked (env_recheck), and counts only
+    # if that passes; another result is not rechecked.
+    ckw = os.path.join(work, "ckw")
+    os.makedirs(os.path.join(ckw, "base", "T"), exist_ok=True)
+    with open(os.path.join(ckw, "base", "T", "F.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def f := 1\n")
+    saved_ck = (mc.run, mc.env_recheck)
+    try:
+        for label, out, recheck, want in [
+                ("KILLED, the recheck passing", "error: T/H.lean:1:5: x\n", None, "KILLED"),
+                ("KILLED, the recheck finding a change", "error: T/H.lean:1:5: x\n", ("ENVCHANGED", "T.F"), "ENVCHANGED"),
+                ("ELSEWHERE, not rechecked", "error: T/G.lean:1:5: x\n", ("ENVCHANGED", "T.F"), "ELSEWHERE")]:
+            rechecked = []
+            mc.run = lambda cmd, cwd, tmpdir=None, out=out: (1, out)
+            seen_ck = []
+
+            def fake_recheck(scratch, m, mods, r=recheck):
+                # the mutant's own copy, with its hunk applied (r25's P2-1)
+                try:
+                    with open(os.path.join(scratch, "T", "F.lean"), encoding="utf-8") as fh:
+                        text = fh.read()
+                except OSError:
+                    text = None
+                seen_ck.append((os.path.realpath(scratch) != os.path.realpath(os.path.join(ckw, "base")),
+                                text, m["id"]))
+                rechecked.append(mods)
+                return r
+            mc.env_recheck = fake_recheck
+            r = mc.check(os.path.join(ckw, "base"), ckw, dict(id="c", file="T/F.lean", hunks=[("f := 1", "f := 2")],
+                                                              test=("T/H.lean", "t")), False, False,
+                         ((1, 0), (2, 0)), {"rep": 1})
+            check(f"check: {label}: {want}", r[1] == want and rechecked == ([{"rep": 1}] if want != "ELSEWHERE" else []))
+            if want != "ELSEWHERE":
+                check(f"check: {label}: the recheck reads the mutant's copy, not the baseline (r25's P2-1)",
+                      seen_ck == [(True, "def f := 2\n", "c")])
+    finally:
+        mc.run, mc.env_recheck = saved_ck
+
+    # apply changes no byte outside its hunks (no newline translation), and
+    # refuses a file holding a CR, unchanged; hunk_errors refuses it too.
+    crf = os.path.join(work, "cr.lean")
+    raw = b'def q : String := "a\xe2\x9f\xa8"\ndef n : Nat := 0\ndef z := 1\n'
+    with open(crf, "wb") as f:
+        f.write(raw)
+    applied = mc.apply(crf, [("Nat := 0", "Nat := 1")])
+    with open(crf, "rb") as f:
+        got = f.read()
+    check("apply: the bytes outside the hunk are unchanged",
+          applied is None and got == raw.replace(b"Nat := 0", b"Nat := 1"))
+    for label, raw in [("a lone CR", b'def q : String := "a\rb"\ndef n : Nat := 0\n'),
+                       ("CRLF line ends", b"def q := 1\r\ndef n : Nat := 0\r\n")]:
+        with open(crf, "wb") as f:
+            f.write(raw)
+        applied = mc.apply(crf, [("Nat := 0", "Nat := 1")])
+        with open(crf, "rb") as f:
+            got = f.read()
+        e = mc.hunk_errors(work, [dict(id="c", file="cr.lean", hunks=[("Nat := 0", "Nat := 1")])])
+        check(f"apply, hunk_errors: a file holding {label} is refused, unchanged",
+              applied is not None and applied.startswith(crf + " holds a CR: hunks are written with LF")
+              and got == raw and len(e) == 1 and e[0].startswith("c: cr.lean holds a CR: hunks are written with LF"))
+
+    # classify: by position inside the half-open range; another file
+    # never counts.
+    m = dict(test=("T/X.lean", "t"))
+    r = ((2, 4), (3, 10))
+    for out, want, label in [
+            ("error: T/X.lean:2:4: e\n", "KILLED", "an error at the range's start"),
+            ("error: ./T/X.lean:3:9: e\n", "KILLED", "an error at the range's last column (a ./ path)"),
+            ("error: T/X.lean:3:10: e\n", "ELSEWHERE", "an error at the range's end (excluded: a command there)"),
+            ("error: T/X.lean:2:3: e\n", "ELSEWHERE", "an error before the start on its line"),
+            ("error: T/X.lean:4:0: e\n", "ELSEWHERE", "an error on a later line"),
+            ("error: T/Y.lean:2:5: e\n", "ELSEWHERE", "an error at the same place in another file"),
+            ("error: U/T/X.lean:2:5: e\n", "ELSEWHERE", "an error in another file with the same tail"),
+            ("error: T/Y.lean:2:5: e\nerror: T/X.lean:2:5: e\n", "KILLED",
+             "errors in another file and inside the range"),
+            ("warning: T/X.lean:2:5: w\n", "ELSEWHERE", "a warning inside the range")]:
+        st, _ = mc.classify(r, m, 1, out)
+        check(f"classify: {label} is {want}", st == want)
+    st, _ = mc.classify(r, m, 0, "")
+    check("classify: no error is SURVIVED", st == "SURVIVED")
+    st, _ = mc.classify(r, m, 0, "warning: T/X.lean:2:5: w\n")
+    check("classify: a warning in a build that passes is SURVIVED", st == "SURVIVED")
+
+    # --- End to end: Lean writes the ileans (`lean -R ROOT -i`) of files
+    #     holding the forms the line heuristic misread (#410, #417), and
+    #     its messages' positions fall in the right ranges. Needs the
+    #     pinned toolchain on PATH, no build (the fixtures import at most
+    #     Lean itself).
+    lenv = dict(os.environ, TMPDIR=work)  # lean leaves a file in TMPDIR per run
+    with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
+        pin = f.read().strip().rsplit(":v", 1)[-1]
+    have_lean = shutil.which("lean") is not None
+    ver = subprocess.run(["lean", "--version"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         env=lenv).stdout if have_lean else ""
+    have_lean = have_lean and f"version {pin}," in ver
+    check(f"end to end: `lean` on PATH is lean-toolchain's {pin} (these tests run it, through elan, with no "
+          f"build; without it they fail; found: {ver.strip() or 'no lean'})", have_lean)
+
+    def lean_run(args, ok=True):
+        """Run the pinned lean; if its status is not the expected one (OK:
+        success), print the command and its output once."""
+        if not have_lean:
+            return subprocess.CompletedProcess(args, 127, "", "lean not on PATH")
+        p = subprocess.run(["lean"] + args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=lenv)
+        if (p.returncode == 0) != ok:
+            print(f"lean {' '.join(args)} exited {p.returncode}:\n{p.stdout}{p.stderr}")
+        return p
+
+    # --- End to end, scripts/mutation_env.lean on built fixtures (r9's
+    #     P1-4): B registers a tactic whose elaborator reads A's markName,
+    #     C a macro that only quotes, and D, the test, imports C.
+    envl = os.path.join(work, "envlean")
+    os.makedirs(os.path.join(envl, "out"))
+    envsrc = {"A": 'def markName : String := "mark"\n',
+              "B": 'import Lean\nimport A\nopen Lean Elab Tactic\nelab "mk" : tactic => do\n'
+                   '  unless markName == "mark" do throwError "renamed"\n',
+              "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n'
+                   'syntax (name := chooseBodyK) "chooseBody" : doElem\nopen Lean Elab Do in\n'
+                   '@[doElem_elab chooseBodyK] def chooseBodyImpl : DoElab := fun _ _ => do\n'
+                   '  unless markName == "mark" do throwError "disabled"\n  throwError "unused"\n',
+              "D": "import C\ntheorem t : True := by trivial\n"}
+    eenv = dict(lenv, LEAN_PATH=os.path.join(envl, "out"))
+    built = have_lean
+    for n, text in envsrc.items():
+        with open(os.path.join(envl, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if built:
+            p = subprocess.run(["lean", "-R", envl, "-o", os.path.join(envl, "out", n + ".olean"),
+                                os.path.join(envl, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=eenv)
+            built = p.returncode == 0
+            if not built:
+                print(p.stdout + p.stderr)
+    erep = {}
+    if built:
+        p = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(envl, "r.json"), "D"], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=eenv)
+        if p.returncode == 0:
+            with open(os.path.join(envl, "r.json"), encoding="utf-8") as fh:
+                erep = json.load(fh)["modules"]
+        else:
+            print(p.stdout + p.stderr)
+    b_roots = erep.get("B", {}).get("reach", {})
+    check("mutation_env.lean: B's elaborator reaches A (the definition it reads); its parser only B",
+          any(set(v["modules"]) == {"A", "B"} for v in b_roots.values())
+          and b_roots.get("tacticMk", {}).get("modules") == ["B"])
+    check("mutation_env.lean: B's entries are its kind, its parser with its first token, and its elaborator",
+          erep.get("B", {}).get("entries", [None])[:2] == ["kind tacticMk", "parser tactic tacticMk true 1000 [mk]"]
+          and len(erep["B"]["entries"]) == 3 and erep["B"]["entries"][2].startswith("tactic tacticMk "))
+    c_reach = {k: sorted(v["modules"]) for k, v in erep.get("C", {}).get("reach", {}).items()}
+    check("mutation_env.lean: C's doElem elaborator reaches A (r10's P2-4), its quoting macro, syntax and "
+          "initializer C only; A and D add nothing",
+          len(c_reach) == 5 and c_reach.get("chooseBodyImpl") == ["A", "C"]
+          and all(v == ["C"] for k, v in c_reach.items() if k != "chooseBodyImpl")
+          and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
+          and any(e.startswith("init ") for e in erep["C"]["entries"])
+          and {k: v for k, v in erep["A"].items() if k != "import_flags"}
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], commands=[], roots=[],
+                  reach={})
+          and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
+    ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
+                                    dict(id="c", file="C.lean", hunks=[], test=("D.lean", "t"))]) if erep else None
+    check("mutation_env.lean, env_errors: a mutation of A (r9's P1-4) is refused for B's elaborator, one of C for "
+          "its own macro",
+          ea is not None and len(ea) == 2 and ea[0].startswith("a: _aux_B___elabRules_tacticMk_1, a parser, macro, "
+                                                               "elaborator or initializer of B, can run code of A")
+          and ea[1].startswith("c: ") and "of C, can run code of C" in ea[1])
+
+    # --- End to end, a real recheck (r10's P1-1 in a module between):
+    #     P's parser is chosen by a tactic reading G's `tok`, so its value
+    #     names nothing of G (the baseline refuses it all the same, as
+    #     compiled parser code: r12's P1-1); the
+    #     mutant's P (tok false) has another parser, with the same entries
+    #     (another precedence), which only the hash shows: the recheck sees
+    #     it (ENVCHANGED), while a rebuild of the unchanged G gives the
+    #     baseline's records (env_recheck, called directly, finds no
+    #     difference; setup refuses this test, so no mutant of it runs).
+    env2 = os.path.join(work, "envlean2")
+    src2 = {"P": "import Lean\nimport G\nopen Lean Parser\n@[term_parser] def pivotSuffix : TrailingParser := by\n"
+                 "  first\n  | (guard_expr G.tok =~ true; exact trailingNode `pivotSuffix 100 100 (symbol \"pivot\"))\n"
+                 "  | exact trailingNode `pivotSuffix 100 90 (symbol \"pivot\")\n",
+            "T": "import P\ntheorem t : True := trivial\n"}
+    built2 = have_lean
+    for out, tok in (("b1", "true"), ("b2", "true"), ("mut", "false")):
+        os.makedirs(os.path.join(env2, out), exist_ok=True)
+        for n, text in [("G", f"def G.tok : Bool := {tok}\n")] + list(src2.items()):
+            with open(os.path.join(env2, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            if built2:
+                p = subprocess.run(["lean", "-R", env2, "-o", os.path.join(env2, out, n + ".olean"),
+                                    os.path.join(env2, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   env=dict(lenv, LEAN_PATH=os.path.join(env2, out)))
+                built2 = p.returncode == 0
+                if not built2:
+                    print(p.stdout + p.stderr)
+    with open(os.path.join(env2, "G.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def G.tok : Bool := true\n")
+    lp = {}
+    saved_run2 = mc.run
+
+    def lean_env(cmd, cwd, tmpdir=None):  # `lake env lean --run SCRIPT OUT M...` on the fixture's build lp["dir"]
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env2, lp["dir"])))
+        return p.returncode, p.stdout + p.stderr
+    gm = dict(id="g", file="G.lean", hunks=[], test=("T.lean", "t"))
+    res2 = None
+    if built2:
+        try:
+            mc.run = lean_env
+            lp["dir"] = "b1"
+            base2 = mc.env_reports(env2, ["T"])
+            res2 = [mc.env_errors(env2, base2, [gm])]
+            for d in ("b2", "mut"):
+                lp["dir"] = d
+                res2.append(mc.env_recheck(env2, gm, base2))
+        except mc.EnvError as e:
+            print(e)
+        finally:
+            mc.run = saved_run2
+    check("end to end: a compiled parser in the test's closure is refused on the baseline (r12's P1-1); "
+          "env_recheck, called directly, finds no difference in a rebuild of the same sources, and ENVCHANGED for "
+          "the mutant's other parser (same entries, another value)",
+          res2 is not None and len(res2[0]) == 1 and "pivotSuffix, compiled parser code of P" in res2[0][0]
+          and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
+          and res2[2][1].startswith("the records of P (reach) differ"))  # only the hash: r24's P3
+    # The import flags (what an importer that is itself a `module` file
+    #     receives; a plain file sees the whole closure whatever they
+    #     say): `public import K` and `import K` in a `module`
+    #     file differ in the report (r10's P1-2: the private one hides K's
+    #     syntax from M's importers).
+    env3 = os.path.join(work, "envlean3")
+    flags3 = []
+    for out, head in (("pub", "public import K"), ("priv", "import K"), ("all", "import all K"),
+                      ("meta", "meta import K")):
+        os.makedirs(os.path.join(env3, out), exist_ok=True)
+        for n, text in (("K", "module\npublic def k : Nat := 1\n"), ("M", f"module\n{head}\n")):
+            with open(os.path.join(env3, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            if have_lean:
+                subprocess.run(["lean", "-R", env3, "-o", os.path.join(env3, out, n + ".olean"),
+                                os.path.join(env3, n + ".lean")], cwd=ROOT, capture_output=True,
+                               env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
+        if have_lean:
+            subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "imports", os.path.join(env3, out + ".json"), "M"], cwd=ROOT,
+                           capture_output=True, env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
+        try:
+            with open(os.path.join(env3, out + ".json"), encoding="utf-8") as fh:
+                flags3.append([f for f in json.load(fh)["modules"]["M"]["import_flags"] if f.startswith("K ")])
+        except (OSError, ValueError, KeyError):
+            flags3.append(None)
+    check("mutation_env.lean: an import's flags are recorded (`public import K` exported, `import K` not, "
+          "`import all K` all, `meta import K` meta: r23's P2s)",
+          flags3 == [["K exported=true all=false meta=false"], ["K exported=false all=false meta=false"],
+                     ["K exported=false all=true meta=false"], ["K exported=false all=false meta=true"]])
+    # A test module that is a `module` file is refused (r11's P1-1 and
+    #     P2-1): Lean elaborates T over what A and B export, so K, behind
+    #     A's private import, is hidden and T builds; importing T's closure
+    #     whole, as for a file that is not a module, would clash K's name
+    #     with B's.
+    env4 = os.path.join(work, "envlean4")
+    os.makedirs(os.path.join(env4, "out"))
+    built4 = have_lean
+    for n, text in (("K", "module\npublic def fixturePrivateFlag : Nat := 0\n"), ("A", "module\nimport K\n"),
+                    ("B", "module\npublic def fixturePrivateFlag : Bool := true\n"),
+                    ("T", "module\nimport A\nimport B\ntheorem t : fixturePrivateFlag = fixturePrivateFlag := rfl\n")):
+        with open(os.path.join(env4, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if built4:
+            p = subprocess.run(["lean", "-R", env4, "-o", os.path.join(env4, "out", n + ".olean"),
+                                os.path.join(env4, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env=dict(lenv, LEAN_PATH=os.path.join(env4, "out")))
+            built4 = p.returncode == 0
+            if not built4:
+                print(p.stdout + p.stderr)
+    p4 = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(env4, "r.json"), "T"], cwd=ROOT,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env4, "out"))) \
+        if built4 else None
+    check("mutation_env.lean: a test module that is a `module` file is refused, before its closure is imported "
+          "(r11's P1-1, P2-1)", p4 is not None and p4.returncode != 0 and "is a `module` file" in p4.stderr + p4.stdout
+          and "already contains" not in p4.stderr + p4.stdout and not os.path.exists(os.path.join(env4, "r.json")))
+
+    # Two test modules declaring `t` with different types (r11's P2-2):
+    #     Lake builds them apart, and env_reports reports them apart, while
+    #     one environment importing both is refused.
+    env5 = os.path.join(work, "envlean5")
+    os.makedirs(os.path.join(env5, "out"))
+    built5 = have_lean
+    for n, text in (("T1", "theorem t : True := trivial\n"), ("T2", "theorem t : (0 : Nat) = 0 := rfl\n")):
+        with open(os.path.join(env5, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if built5:
+            p = subprocess.run(["lean", "-R", env5, "-o", os.path.join(env5, "out", n + ".olean"),
+                                os.path.join(env5, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=lenv)
+            built5 = p.returncode == 0
+            if not built5:
+                print(p.stdout + p.stderr)
+
+    def lean_env5(cmd, cwd, tmpdir=None):
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env5, "out")))
+        return p.returncode, p.stdout + p.stderr
+    saved_run5, apart5, together5 = mc.run, None, None
+    if built5:
+        mc.run = lean_env5
+        try:
+            apart5 = mc.env_reports(env5, ["T1", "T2"])
+        except mc.EnvError as e:
+            apart5 = str(e)
+        try:
+            mc.env_report(env5, ["T1", "T2"])
+            together5 = "accepted"
+        except mc.EnvError as e:
+            together5 = str(e)
+        mc.run = saved_run5
+    check("env_reports: two test modules declaring `t` with different types are reported apart (r11's P2-2), "
+          "one report of both is refused", isinstance(apart5, dict) and sorted(apart5) == ["T1", "T2"]
+          and "T1" in apart5["T1"] and "T2" in apart5["T2"]
+          and together5 not in (None, "accepted"))
+
+    # Commands added or expanded by a test's closure (r18's P1-1, r19's
+    #     P2-4): a command macro whose syntax starts with `theorem ` (H6),
+    #     a `macro_rules` for Lean's built-in `#check` (H6c) and a command
+    #     elaborator (H6d) are refused; a `macro_rules` for the built-in
+    #     term `show ... from` and a scoped tactic macro in a namespace
+    #     whose name holds a space (H6b) are not.
+    env6 = os.path.join(work, "envlean6")
+    os.makedirs(os.path.join(env6, "out"))
+    m6 = "def okFlag : Bool := true\n"
+    srcs6 = [("H6", "import Lean\nopen Lean\n"
+                    "macro \"theorem \" a:ident \" paired_with \" b:ident \" provided \" p:term:max flag:term:max "
+                    ": command => do\n"
+                    "  let d1 ← `(command| theorem $a : True := $p)\n"
+                    "  let d2 ← `(command| theorem $b : $flag = true := by rfl)\n"
+                    "  return ⟨mkNullNode #[d1.raw, d2.raw]⟩\n"),
+             ("H6b", "import Lean\nmacro_rules | `(show True from $p) => `($p)\n"
+                     "namespace «grammar tools»\nscoped macro \"step_t\" : tactic => `(tactic| trivial)\n"
+                     "end «grammar tools»\n"),
+             ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
+             ("H6f", "import Lean\nopen Lean Elab Command\nelab_rules : command | `(#check $_e) => pure ()\n"),
+             ("H6g", "import Lean\nopen Lean Parser\ndef leadP : Parser := ident\n"),
+             ("H6h", "import Lean\nsyntax (name := probeCommand) \"#probe_command\" : command\n"),
+             ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\nmacro_rules | `(b\"x\") => `(ByteArray.empty)\n"
+                     "local syntax (name := fixtureZeroTerm) \"fixtureZero\" : term\n"
+                     "macro_rules | `(fixtureZero) => `(0)\ndef helperZero : Nat := fixtureZero\n"),
+             ("H6d", "import Lean\nopen Lean Elab Command\nelab \"noop_cmd\" : command => pure ()\n"),
+             ("M6", m6),
+             ("T6", "import H6\nimport M6\ntheorem named paired_with other provided True.intro okFlag\n"),
+             ("T6b", "import H6b\nimport M6\ntheorem named : True := show True from trivial\n"),
+             ("T6c", "import H6c\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6e", "import H6e\nimport M6\ntheorem named : okFlag = true := rfl\n"),
+             ("T6f", "import H6f\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6g", "import H6g\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6h", "import H6h\nimport M6\ntheorem named : True := trivial\n")]
+
+    def build6(srcs):
+        for n, text in srcs:
+            with open(os.path.join(env6, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            p = subprocess.run(["lean", "-R", env6, "-o", os.path.join(env6, "out", n + ".olean"),
+                                os.path.join(env6, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
+            if p.returncode != 0:
+                print(p.stdout + p.stderr)
+                return False
+        return True
+    built6 = have_lean and build6(srcs6)
+
+    def lean_env6(cmd, cwd, tmpdir=None):
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
+        return p.returncode, p.stdout + p.stderr
+    errs6, reps6 = None, None
+    if built6:
+        saved_run6 = mc.run
+        mc.run = lean_env6
+        try:
+            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g", "T6h"])
+            errs6 = {t: mc.env_errors(env6, reps6, [dict(id="m6", file="M6.lean", hunks=[], test=(t + ".lean", "named"))])
+                     for t in ("T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g", "T6h")}
+        except mc.EnvError as e:
+            errs6 = str(e)
+        finally:
+            mc.run = saved_run6
+    for t, what, want in [("T6", "H6, a command macro that starts with `theorem ` (r18's P1-1)", "adds or expands a command"),
+                          ("T6b", "H6b, a `macro_rules` for the built-in term `show` and a scoped tactic macro in "
+                                  "`«grammar tools»` (r19's P2-4, P3-8)", None),
+                          ("T6c", "H6c, a `macro_rules` for the built-in `#check`",
+                           "adds or expands a command (macro Lean.Parser.Command.check"),
+                          ("T6d", "H6d, a command elaborator with its own command parser", "adds or expands a command"),
+                          ("T6e", "H6e, `macro_rules` for a numeral (its node kind `num`; r21's P2), a byte string "
+                                  "and a helper's `local syntax` (r22's P2s)", None),
+                          ("T6f", "H6f, only a command elaborator, for the built-in `#check` (r23's P2)",
+                           "adds or expands a command (command_elab Lean.Parser.Command.check"),
+                          ("T6g", "H6g, a compiled leading `Parser` only (r23's P3)",
+                           "leadP, compiled parser code of H6g"),
+                          ("T6h", "H6h, a `command` parser only, no macro or elaborator (r25's P2-3)",
+                           "adds or expands a command (parser command probeCommand")]:
+        e = errs6.get(t) if isinstance(errs6, dict) else None
+        check(f"env_errors: a test whose closure holds {what} is {'refused' if want else 'not refused'}",
+              e is not None and ((len(e) == 1 and want in e[0]) if want else e == []))
+    check("env_report: the leading compiled parser is a syntax constant and a parser of H6g (r23's P3)",
+          isinstance(reps6, dict) and "leadP" in reps6["T6g"]["H6g"]["parsers"]
+          and "leadP" in reps6["T6g"]["H6g"]["syntax_constants"])
+
+    # A dynamic quotation in a named test's file (r18's P1-2, r19's P1-1
+    #     to P1-3, r20's P1-1 to P1-3): what its parser's name resolves to
+    #     can change with a declaration alone, so the file is refused.
+    qdir = os.path.join(work, "quot")
+    os.makedirs(qdir)
+    for n, text in [("Plain", "theorem t : True := trivial -- a `(x) in a comment is a static quotation\n"),
+                    ("Dyn", "open Lean\ndef q : MacroM Syntax := `(num| 1)\n"),
+                    ("Spaced", "def q := 0\n/- `( Outer.wideName | x) -/\n"),
+                    ("Cat", "open Lean\ndef q : MacroM Syntax := `(term| 1)\n"),
+                    ("Cm1", "def q := 0\n-- `(/- note -/ num| 1)\n"),
+                    ("Cm2", "def q := 0\n-- `(num /- note -/| 1)\n"),
+                    ("Cm3", "def q := 0\n-- `(num --x\n| 1)\n"),
+                    ("Esc", "def q := 0\n-- `(«foo bar»| 1)\n"),
+                    ("Nest1", "def q := 0\n-- `(/- outer /- inner -/ tail -/ num| 1)\n"),
+                    ("Nest2", "def q := 0\n-- `(num /- outer /- inner -/ tail -/| 1)\n"),
+                    ("Neg", "def q := `(a - b) -- `(x) | y\n"),
+                    ("Neg2", "def quoted := `( /- first -/ 0)\n\ndef helper : Nat → Nat :=\n  /- second -/\n"
+                             "  fun | 0 => 0 | _ => 1\n"),
+                    ("Cr", "def q := \"a\rb\"\n-- `(num| 1)\n")]:
+        with open(os.path.join(qdir, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    check("quotation_errors: a file with no dynamic quotation (a static one, `(x), aside) is not refused",
+          mc.quotation_errors(qdir, "Plain.lean") == [])
+    e = mc.quotation_errors(qdir, "Dyn.lean")
+    check("quotation_errors: a dynamic quotation is refused, naming it and its line",
+          len(e) == 1 and "holds a dynamic quotation (`(num|, line 2)" in e[0])
+    check("quotation_errors: one in a comment, with spaces and a dotted name, is refused too",
+          len(mc.quotation_errors(qdir, "Spaced.lean")) == 1)
+    check("quotation_errors: a category's quotation is refused too", len(mc.quotation_errors(qdir, "Cat.lean")) == 1)
+    for n in ("Cm1", "Cm2", "Cm3", "Esc", "Nest1", "Nest2"):
+        check(f"quotation_errors: a quotation head with a comment or an escaped name ({n}) is refused (r21's P3)",
+              len(mc.quotation_errors(qdir, n + ".lean")) == 1)
+    check("quotation_errors: static quotations and a `|` later on the line are not refused",
+          mc.quotation_errors(qdir, "Neg.lean") == [] and mc.quotation_errors(qdir, "Neg2.lean") == [])
+    check("quotation_errors: the line after a lone CR is Lean's (r21's P3)",
+          "line 2)" in "".join(mc.quotation_errors(qdir, "Cr.lean")))
+    check("quotation_errors: a file that cannot be read is refused",
+          "cannot be read" in "".join(mc.quotation_errors(qdir, "Missing.lean")))
+    check("quotation_errors: no registered named test's file holds a dynamic quotation",
+          [x for f in sorted({m["test"][0] for m in mc.MUTATIONS}) for x in mc.quotation_errors(ROOT, f)] == [])
+
+    e2e = os.path.join(work, "e2e")
+    os.makedirs(os.path.join(e2e, "T"))
+    fixture = (
+        "structure S where\n"                                   # 1  #410: fields, column-0 deriving
+        "  x : Nat\n"
+        "  y : Nat := 0\n"
+        "deriving Repr, BEq\n"
+        "structure S2 where\n"                                  # 5  #410: indented deriving, split
+        "  x : Nat\n"
+        "  deriving Repr,\n"
+        "    BEq\n"
+        "def f : Nat → Nat\n"                                   # 9  #410: indented termination_by
+        "  | 0 => 0\n"
+        "  | n + 1 => f n\n"
+        "  termination_by n => n\n"
+        "theorem t3 : True := trivial theorem t4 : True := trivial\n"  # 13 same-line commands
+        "def s5 : String := \"a\n"                              # 14 the string variant of #410 item 2
+        "\" theorem t6 : True := trivial\n"
+        "def s7 : String := s!\"{'\"'}\" /- note\n"            # 16 #411 r21: '\"' in an interpolation
+        "-/ theorem t8 : True := trivial\n"
+        "theorem t9 («--help» : Nat) : True := trivial /- note\n"  # 18 `--` in «»
+        "  -/ theorem t10 : True := trivial\n"
+        "def r11 : String := r#\"x\"# theorem t12 : True := trivial\n"  # 20 a raw string
+        "private theorem p13 : True := trivial\n"
+        "namespace N\n"
+        "theorem t14 : True := trivial\n"
+        "end N\n"
+        "theorem 𝔸 : True := trivial theorem t15 : (2 : Nat) = 2 := rfl\n"  # 25 an astral character
+        "theorem t16 : True := (True.intro)#guard true\n"  # 26 a command right after the range's end
+        "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n"  # 27 the same after astral characters
+        "@[simp]\n"                                             # 28 a leading attribute on its own line
+        "private theorem t28 : (0 : Nat) + 0 = 0 := rfl\n"
+        "theorem «line\n"                                       # 30 an escaped namespace over two lines
+        "break».t30 : True := trivial\n"
+        "theorem«t31» : True := trivial\n"                      # 32 `«` right after the keyword
+        "theorem t32«x» : Nat.succ «x» ≥ 1 := Nat.succ_le_succ (Nat.zero_le _)\n"  # 33 `«` right after
+        "theorem «t33»x : Nat.succ x ≥ 1 := Nat.succ_le_succ (Nat.zero_le _)\n")  # 34 a name right after `»`
+    with open(os.path.join(e2e, "T", "E.lean"), "w", encoding="utf-8") as f:
+        f.write(fixture)
+    il = mc.ilean_path(e2e, "T/E.lean")
+    os.makedirs(os.path.dirname(il))
+    p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "E.lean")])
+    check("end to end: lean writes the fixture's ilean", p.returncode == 0 and os.path.exists(il))
+    want = {"S": ((1, 0), (4, 18)), "S2": ((5, 0), (8, 7)), "f": ((9, 0), (12, 23)),
+            "t3": ((13, 0), (13, 28)), "t4": ((13, 29), (13, 57)), "s5": ((14, 0), (15, 1)),
+            "t6": ((15, 2), (15, 30)), "s7": ((16, 0), (16, 28)), "t8": ((17, 3), (17, 31)),
+            "t9": ((18, 0), (18, 45)), "t10": ((19, 5), (19, 34)), "r11": ((20, 0), (20, 26)),
+            "t12": ((20, 27), (20, 56)), "p13": ((21, 0), (21, 37)), "t14": ((23, 0), (23, 29)),
+            "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 62)), "t16": ((26, 0), (26, 34)),
+            "𝔸𝔹": ((27, 0), (27, 33)), "t28": ((28, 0), (29, 46)),
+            "t30": ((30, 0), (31, 28)), "t31": ((32, 0), (32, 30)), "t32": ((33, 0), (33, 69)),
+            "t33": ((34, 0), (34, 67))}
+    if p.returncode == 0:
+        got = {n: rng(e2e, n, "T/E.lean") for n in want}
+        for n in want:
+            check(f"end to end: the range of {n}", got[n] == want[n])
+    # The same layout with errors in t6, t15, both `#guard`s (where t16's
+    # and 𝔸𝔹's ranges end) and t28's attribute, on the lines where s5, 𝔸,
+    # t16 and 𝔸𝔹 end: Lean's messages (as Lake prints them) count for t6,
+    # t15 and t28 only.
+    badsrc = (fixture.replace('" theorem t6 : True := trivial', '" theorem t6 : True := (rfl : 1 = 2)')
+              .replace("theorem t15 : (2 : Nat) = 2 := rfl", "theorem t15 : (2 : Nat) = 3 := rfl")
+              .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2")
+              .replace("@[simp]\n", "@[simp, nosuchattr]\n"))
+    with open(os.path.join(e2e, "Bad.lean"), "w", encoding="utf-8") as f:
+        f.write(badsrc)
+    q = lean_run([os.path.join(e2e, "Bad.lean")], ok=False)
+    out = "".join(f"error: T/E.lean:{g.group(1)}:{g.group(2)}: x\n" for g in
+                  (re.match(r".*?Bad\.lean:(\d+):(\d+): error", ln) for ln in q.stdout.split("\n")) if g)
+    check("end to end: the erroneous copy has errors on lines 15, 25 and 28 (the attribute), and at 26:34 "
+          "and 27:33 (code points)",
+          q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out and ":27:33:" in out
+          and ":28:" in out)
+    usable = p.returncode == 0 and all(isinstance(got[n], tuple) for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹", "t28"))
+    check("end to end: the classified tests' ranges are usable", usable)
+    if usable:
+        res = {n: mc.classify(got[n], dict(test=("T/E.lean", n)), 1, out)[0]
+               for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹", "t28")}
+        check("end to end: the errors are t6's, t15's and t28's (on its attribute's line), not s5's, 𝔸's, "
+              "t16's or 𝔸𝔹's",
+              res == {"s5": "ELSEWHERE", "t6": "KILLED", "𝔸": "ELSEWHERE", "t15": "KILLED", "t16": "ELSEWHERE",
+                      "𝔸𝔹": "ELSEWHERE", "t28": "KILLED"})
+    # #410's declaration heads, in a `module` file (where a declaration
+    # not `public` is private).
+    with open(os.path.join(e2e, "T", "M.lean"), "w", encoding="utf-8") as f:
+        f.write("module\n\npublic theorem m1 : True := trivial\npublic section\ntheorem m2 : True := trivial\nend\n"
+                "public meta def m3 : Nat := 0\n/-- note -/ theorem m4 : True := trivial\n"
+                "class inductive m5 : Prop where\n  | a\nclass abbrev m6 := Inhabited Nat\n"
+                "coinductive m7 : Prop where\n  | mk : m7 → m7\n"
+                "def m8 (n : Nat) : Nat := if h : n = 0 then 0 else m8 (n - 1)\n  decreasing_by omega\n")
+    il = mc.ilean_path(e2e, "T/M.lean")
+    p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "M.lean")])
+    want = {"m1": ((3, 0), (3, 35)), "m2": ((5, 0), (5, 28)), "m3": ((7, 0), (7, 29)), "m4": ((8, 0), (8, 40)),
+            "m5": ((9, 0), (10, 5)), "m6": ((11, 0), (11, 32)), "m7": ((12, 0), (13, 16)), "m8": ((14, 0), (15, 21))}
+    for n, label in [("m1", "`public theorem`"), ("m2", "a theorem in a `public section`"),
+                     ("m3", "`public meta def`"), ("m4", "a doc comment on the theorem's line"),
+                     ("m5", "`class inductive`"), ("m6", "`class abbrev`"), ("m7", "`coinductive`"),
+                     ("m8", "an indented `decreasing_by`")]:
+        check(f"end to end (#410): the range of {label}",
+              p.returncode == 0 and rng(e2e, n, "T/M.lean") == want[n])
+
+    # #417's quotation and declared-syntax forms (importing Lean itself):
+    # a command quotation over two lines holding a `deriving` command, a
+    # declared token with a quote before a trailing comment, a raw string
+    # in an interpolation.
+    with open(os.path.join(e2e, "T", "Q.lean"), "w", encoding="utf-8") as f:
+        f.write("import Lean\nopen Lean in\ndef q1 : MacroM Syntax := `(command|\n"
+                "  deriving noncomputable instance Repr for Nat)\n"
+                "local syntax \"@q\\\"\" : term\nmacro_rules | `(@q\") => `(0)\n"
+                "def q2 : Nat := @q\" /- note\n-/ theorem q3 : True := trivial\n"
+                "def q4 : String := s!\"{r#\"}\"#}\" theorem q5 : True := trivial\n"
+                "register_option q6 : Bool := { defValue := true }\n"
+                "syntax:2 stx:2 \" <||> \" stx:1 : stx\n"  # 11 one `macro_rules` over two kinds, whose
+                "syntax:2 stx:2 \" <|||> \" stx:1 : stx\n"  #    auxiliaries' name ranges are the whole command
+                "macro_rules\n"
+                "  | `(stx| $p₁ <||> $p₂) => `(stx| orelse($p₁, $p₂))\n"
+                "  | `(stx| $p₁ <|||> $p₂) => `(stx| orelse($p₂, $p₁))\n"
+                "theorem q9 : True := trivial\n")
+    il = mc.ilean_path(e2e, "T/Q.lean")
+    p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "Q.lean")])
+    want = {"q1": ((3, 0), (4, 47)), "q2": ((7, 0), (7, 19)), "q3": ((8, 3), (8, 31)),
+            "q4": ((9, 0), (9, 31)), "q5": ((9, 32), (9, 60)),
+            "q6": ((10, 0), (10, 49)),  # sharing its range with its generated initializer
+            "q9": ((16, 0), (16, 28))}
+    for n in want:
+        check(f"end to end (#417): the range of {n}", p.returncode == 0 and rng(e2e, n, "T/Q.lean") == want[n])
+    # A declaration right after a character literal ending the previous
+    #     command, on one line (r16's P2): Lean's own range, accepted.
+    with open(os.path.join(e2e, "T", "Ch.lean"), "w", encoding="utf-8") as f:
+        f.write("def c : Char := 'a'theorem t1 : True := trivial\n")
+    ilc = mc.ilean_path(e2e, "T/Ch.lean")
+    pc = lean_run(["-R", e2e, "-i", ilc, os.path.join(e2e, "T", "Ch.lean")])
+    check("end to end: a theorem right after a character literal on its line is found (r16's P2)",
+          pc.returncode == 0 and rng(e2e, "t1", "T/Ch.lean") == ((1, 19), (1, 47)))
+    # A command macro emitting two theorems (r13's P1): Lean gives both the
+    #     invocation's range, so an error in `other` would count for
+    #     `named`; the named test is refused.
+    with open(os.path.join(e2e, "T", "Hm.lean"), "w", encoding="utf-8") as f:
+        f.write("import Lean\nopen Lean\nmacro \"checkPair \" a:ident b:ident pa:term:max flag:term:max : command => do\n"
+                "  let c1 \u2190 `(command| theorem $a : True := $pa)\n"
+                "  let c2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
+                "  return \u27e8mkNullNode #[c1.raw, c2.raw]\u27e9\n"
+                "macro \"checkPairK \" \"theorem \" a:ident b:ident pa:term:max flag:term:max : command => do\n"
+                "  let c1 \u2190 `(command| theorem $a : True := $pa)\n"
+                "  let c2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
+                "  return \u27e8mkNullNode #[c1.raw, c2.raw]\u27e9\n")
+    with open(os.path.join(e2e, "T", "Hu.lean"), "w", encoding="utf-8") as f:
+        f.write("import T.Hm\ndef okFlag : Bool := true\ncheckPair named other True.intro okFlag\n"
+                "checkPairK theorem named2 other2 True.intro okFlag\n")
+    hm_ok = lean_run(["-R", e2e, "-o", os.path.join(e2e, "T", "Hm.olean"), os.path.join(e2e, "T", "Hm.lean")]).returncode == 0
+    ilu = mc.ilean_path(e2e, "T/Hu.lean")
+    os.makedirs(os.path.dirname(ilu), exist_ok=True)
+    pu = subprocess.run(["lean", "-R", e2e, "-i", ilu, os.path.join(e2e, "T", "Hu.lean")], cwd=ROOT,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=e2e)) if hm_ok else None
+    if pu is not None and pu.returncode != 0:
+        print(pu.stdout + pu.stderr)
+    check("end to end: a theorem a command macro emits, sharing the invocation's range with another (r13's P1), is "
+          "refused as a named test", pu is not None and pu.returncode == 0
+          and "is not a declaration's head" in str(rng(e2e, "named", "T/Hu.lean"))
+          and "is not a declaration's head" in str(rng(e2e, "named2", "T/Hu.lean")))
 
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.
@@ -900,7 +1639,7 @@ try:
 
     def listed(*args):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "mutation_check.py"), "--list", *args],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()], r.returncode
     ids3, rc = listed("--shard", "2/3")
     check("--list --shard 2/3 lists the indices 1 modulo 3",
@@ -930,12 +1669,76 @@ try:
     check("run: another command keeps the caller's environment", seen[1][1] is None)
     with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as f:
         msrc = f.read()
-    import re  # noqa: E402
-    lake_calls = re.findall(r"(\w+)\(\[\"lake\"", msrc)
-    check("run: every lake command of mutation_check.py goes through run", lake_calls and set(lake_calls) == {"run"})
+    import ast  # noqa: E402
+
+    def lead(a):
+        """The list an argument starts with: itself, or the leftmost operand
+        of a concatenation (`["lake", "build"] + mods`)."""
+        while isinstance(a, ast.BinOp):
+            a = a.left
+        return a
+
+    def is_lake(a):
+        a = lead(a)
+        return (isinstance(a, ast.List) and a.elts and isinstance(a.elts[0], ast.Constant)
+                and a.elts[0].value == "lake")
+
+    def lake_calls(src):
+        """Each call in SRC with a command list starting with "lake",
+        positional (first) or as `args=`, alone or concatenated, inline or
+        through a name some assignment in SRC binds to such a list (any
+        scope: a name bound so anywhere counts): the called expression's
+        source (`run`, `subprocess.run`)."""
+        tree = ast.parse(src)
+        names = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and is_lake(n.value)
+                 for t in n.targets if isinstance(t, ast.Name)}
+
+        def cmd(a):
+            a = lead(a)
+            return is_lake(a) or (isinstance(a, ast.Name) and a.id in names)
+        return [ast.unparse(n.func) for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and ((n.args and cmd(n.args[0]))
+                                                or any(k.arg == "args" and cmd(k.value) for k in n.keywords))]
+    calls_src = lake_calls(msrc)
+    check("run: every lake command of mutation_check.py goes through run (by its syntax tree: r18's pre-existing "
+          "P2)", calls_src and set(calls_src) == {"run"})
+    check("run: a direct subprocess.run of lake is seen by the check",
+          lake_calls('subprocess.run(["lake", "build"], cwd=b)\nrun(["lake", "env"], b)\n'
+                     'subprocess.run(["lake", "build"] + mods + more, cwd=b)\n'
+                     'subprocess.run(args=["lake", "env"])\n'
+                     'cmd = ["lake", "build", "X"]\nsubprocess.run(cmd)\n')
+          == ["subprocess.run", "run", "subprocess.run", "subprocess.run", "subprocess.run"])
+    check("run: the check sees mutation_check.py's four lake calls, the concatenated ones included (r19's P2-5)",
+          len(calls_src) == 4)
+
+    def subprocess_sites(src):
+        """Each direct `subprocess.*` call in SRC: the function holding it,
+        and the first element of its command if that is a string literal."""
+        out = []
+        for f in ast.walk(ast.parse(src)):
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for n in ast.walk(f):
+                    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                            and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"):
+                        a = lead(n.args[0]) if n.args else None
+                        first = (a.elts[0].value if isinstance(a, ast.List) and a.elts
+                                 and isinstance(a.elts[0], ast.Constant) else None)
+                        out.append((f.name, first))
+        return out
+    sites = subprocess_sites(msrc)
+    check("run: every direct subprocess call of mutation_check.py is `run`'s own or a literal `git` command, so "
+          "no other one can run lake, however its command is built (r25's P2-5)",
+          sites and all(fn == "run" or first == "git" for fn, first in sites))
+    check("run: the subprocess boundary check sees a lake command built from a constant or an annotated name",
+          not all(fn == "run" or first == "git" for fn, first in subprocess_sites(
+              'LAKE = "lake"\ndef f():\n    subprocess.run([LAKE, "build"])\n'
+              'def g():\n    cmd: list[str] = ["lake", "build"]\n    subprocess.run(cmd)\n')))
 
     # --- hunk_errors: every hunk applies, in turn, exactly once.
     hdir = os.path.join(work, "hunks")
+    os.makedirs(hdir, exist_ok=True)
+    with open(os.path.join(hdir, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "h"\n[[lean_lib]]\nname = "T"\n')
     os.makedirs(os.path.join(hdir, "T"), exist_ok=True)
     with open(os.path.join(hdir, "T", "H.lean"), "w", encoding="utf-8") as f:
         f.write("def a := 1\ndef b := 2\ndef b' := 2\n")
@@ -959,6 +1762,76 @@ try:
           any(e.startswith("dup:") and "occurs 2 times" in e for e in errs))
     check("hunk_errors: hunks apply in turn, a later one to the earlier's result",
           not any(e.startswith("seq:") for e in errs) and any(e.startswith("gone:") for e in errs))
+    with open(os.path.join(hdir, "T", "O.lean"), "w", encoding="utf-8") as f:
+        f.write("def aaa := 1\n")
+    with open(os.path.join(hdir, "T", "Z.lean"), "w", encoding="utf-8") as f:
+        pass
+    over = [hm("over", ("aa", "b"), file="T/O.lean"), hm("empty", ("", 'notation "z" => 0\n'), file="T/Z.lean")]
+    oerrs = mc.hunk_errors(hdir, over)
+    check("hunk_errors: overlapping occurrences count (`aa` starts twice in `aaa`), as in apply",
+          any(e.startswith("over:") and "occurs 2 times" in e for e in oerrs)
+          and "occurs 2 times" in mc.apply(os.path.join(hdir, "T", "O.lean"), [("aa", "b")]))
+    check("hunk_errors: a hunk replacing the empty text (r9: once in an empty file) is refused, as by apply",
+          any(e.startswith("empty:") and "replaces the empty text" in e for e in oerrs)
+          and "empty text" in mc.apply(os.path.join(hdir, "T", "Z.lean"), [("", "x")])
+          and os.path.getsize(os.path.join(hdir, "T", "Z.lean")) == 0)
+    check("occurrences: counts overlapping starts", [mc.occurrences(*a) for a in [("aaa", "aa"), ("abab", "ab"), ("x", "y")]]
+          == [2, 2, 0])
+    libs = [(".", [["T"], ["Main"]]), ("tests/lean", [["DriverTests"]]), ("fixtures", [["Regression"]])]
+    for tf, want in [("fixtures/Regression/Checks.lean", "only the source directories `.` and tests/lean"),("T/Smoke-Test.lean", "not all plain identifiers"), ("T/My Test.lean", "not all plain identifiers"),
+                     ("tests/lean/Smoke.lean", "in no library of lakefile.toml"), ("U/X.lean", "in no library"),
+                     ("T/A/B.lean", None), ("tests/lean/DriverTests.lean", None), ("MainX.lean", "in no library")]:
+        e = mc.test_module_error(tf, libs)
+        check(f"test_module_error: {tf}: {want or 'a module Lake builds'}", e is None if want is None else want in (e or ""))
+    globt = os.path.join(work, "globt")
+    os.makedirs(globt, exist_ok=True)
+    with open(os.path.join(globt, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "g"\n[[lean_lib]]\nname = "T"\nglobs = ["T.Other"]\n')
+    e = mc.setup_errors(globt, [dict(id="gl", file="T/F.lean", hunks=[], test=("T/Test.lean", "t"))], built=False)
+    check("setup_errors: a library with `globs` (r10's P2-8; none of the repository's has them) is a setup error",
+          any("sets `globs`, which this check does not support" in x for x in e))
+    sharet = os.path.join(work, "sharet")
+    os.makedirs(os.path.join(sharet, ".lake", "packages", "Front", ".lake", "build", "lib", "lean", "LeanX"),
+                exist_ok=True)
+    os.makedirs(os.path.join(sharet, ".lake", "packages", "Src", "LeanX"), exist_ok=True)  # sources only: no matter
+    os.makedirs(os.path.join(sharet, "LeanX"), exist_ok=True)
+    with open(os.path.join(sharet, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "s"\n[[lean_lib]]\nname = "LeanX"\n')
+    with open(os.path.join(sharet, "LeanX", "Test.lean"), "w", encoding="utf-8") as f:
+        f.write("theorem t : True := trivial\n")
+    e = mc.setup_errors(sharet, [dict(id="sh", file="LeanX/F.lean", hunks=[], test=("LeanX/Test.lean", "t"))],
+                        built=False)
+    check("setup_errors: a named test whose module's first component is also a package's is a setup error "
+          "(r12's P2-6)", any("as the package Front's modules do" in x for x in e) and not any("Src" in x for x in e))
+    e = mc.setup_errors(sharet, [dict(id="sh", file="LeanX/F.lean", hunks=[], test=("LeanX/Test.lean", "t"))],
+                        built=True)
+    check("setup_errors: the package-prefix check runs after the build too (r16's P3: the build may make the output)",
+          any("as the package Front's modules do" in x for x in e))
+    sharet2 = os.path.join(work, "sharet2")
+    os.makedirs(os.path.join(sharet2, ".lake", "packages", "Src", "LeanX"), exist_ok=True)  # sources only
+    os.makedirs(os.path.join(sharet2, "LeanX"), exist_ok=True)
+    shutil.copy(os.path.join(sharet, "lakefile.toml"), os.path.join(sharet2, "lakefile.toml"))
+    for n in ("Test", "F"):
+        with open(os.path.join(sharet2, "LeanX", n + ".lean"), "w", encoding="utf-8") as f:
+            f.write("theorem t : True := trivial\n" if n == "Test" else "def f := 1\n")
+    e = mc.setup_errors(sharet2, [dict(id="sh", file="LeanX/F.lean", hunks=[("def f := 1", "def f := 2")],
+                                      test=("LeanX/Test.lean", "t"))], built=False)
+    check("setup_errors: a package holding only sources under the test module's first component is accepted "
+          f"(r14's P2: no build output there){'' if not e else ': ' + '; '.join(e)}", e == [])
+    pre = mc.setup_errors(ROOT, mc.MUTATIONS, built=False)
+    check(f"setup_errors: every registered mutation passes the checks before the build (r13's P2: Kraken's unbuilt "
+          f"Main.lean is no package module){'' if not pre else ': ' + '; '.join(pre[:5])}", pre == [])
+    libt = os.path.join(work, "libt")
+    os.makedirs(libt, exist_ok=True)
+    with open(os.path.join(libt, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "l"\n[[lean_lib]]\nname = "Main"\n[[lean_lib]]\nname = "Tests"\nsrcDir = "tests/lean"\n'
+                'roots = ["DriverTests", "A.B"]\n[[lean_lib]]\nname = "Lib"\nsrcDir = "./src/"\n')
+    check("lib_roots: each library's source directory (`.` by default) and roots (its name by default)",
+          mc.lib_roots(libt) == [(".", [["Main"]]), ("tests/lean", [["DriverTests"], ["A", "B"]]),
+                                 ("src", [["Lib"]])])
+    rlibs = mc.lib_roots(ROOT)
+    check("lib_roots: the repository's VerifiedCC library, and a Tests library from tests/lean holding DriverTests",
+          (".", [["VerifiedCC"]]) in rlibs and any(d == "tests/lean" and ["DriverTests"] in r for d, r in rlibs))
     check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
     check("hunk_errors: a missing file of an installed package is reported",
@@ -983,7 +1856,7 @@ try:
     #     missing file is reported, and so is every failed lookup; only a
     #     package with no checkout is skipped.
     import subprocess  # noqa: E402
-    head_before = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+    head_before = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env=mc.git_env())
     # The fixture's Git ignores the user's and the system's configuration
     # (a signing or hook setting there must not break the suite).
@@ -1001,14 +1874,16 @@ try:
                               text=True).stdout.strip()
     subprocess.run(["git", "init", "-q", prepo], check=True, env=genv)
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8", newline="") as f:
-        f.write("def pinned := 1 -- \u27e8\u27e9\r\ndef two := 2\r\n")
+        f.write("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n")
+    with open(os.path.join(prepo, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
+        f.write("def c := 1\r\n")
     with open(os.path.join(prepo, "Lost.lean"), "w", encoding="utf-8") as f:
         f.write("def lost := 1\n")
     os.makedirs(os.path.join(prepo, "Dir"))
     with open(os.path.join(prepo, "Dir", "In.lean"), "w", encoding="utf-8") as f:
         f.write("def inner := 1\n")
     os.symlink("A.lean", os.path.join(prepo, "Link.lean"))
-    g(prepo, "-c", "core.autocrlf=false", "add", "A.lean", "Lost.lean", "Dir/In.lean", "Link.lean")
+    g(prepo, "-c", "core.autocrlf=false", "add", "A.lean", "Cr.lean", "Lost.lean", "Dir/In.lean", "Link.lean")
     g(prepo, "commit", "-q", "-m", "pin")
     rev = g(prepo, "rev-parse", "HEAD")
     lost = g(prepo, "rev-parse", f"{rev}:Lost.lean")
@@ -1050,6 +1925,7 @@ try:
         return hm(i, *(hunks or [("x", "y")]), file=f)
     cases = [pm("at-pin", ".lake/packages/R/A.lean", ("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n", "")),
              pm("drifted", ".lake/packages/R/A.lean", ("def later := 1", "def later := 2")),
+             pm("crpin", ".lake/packages/R/Cr.lean", ("def c := 1", "def c := 2")),
              pm("renamed", ".lake/packages/R/Gone.lean"), pm("dirent", ".lake/packages/R/Dir"),
              pm("lost", ".lake/packages/R/Lost.lean"), pm("link", ".lake/packages/R/Link.lean"),
              pm("nocommit", ".lake/packages/W/X.lean"), pm("nogit", ".lake/packages/N/X.lean"),
@@ -1147,8 +2023,9 @@ try:
           and any(e.startswith("old-refs:") and "packed-refs" in e for e in oerrs)
           and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
-        check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
+        check("pinned_source: a hunk is checked at the pin (UTF-8 read as the tree is), not at HEAD",
               not err("at-pin") and err("drifted"))
+        check("pinned_source: a file holding a CR at the pin is refused, as in the tree", err("crpin", "holds a CR"))
         check("pinned_source: a file the pin does not have, or has as a directory, is reported",
               err("renamed", "no file") and err("dirent", "no file"))
         check("pinned_source: a lost object, an absent commit and a non-checkout are reported with the reason",
@@ -1307,10 +2184,43 @@ try:
                   any(e.startswith("locked:") and "cannot be reached" in e for e in lerrs) and lsk == {})
     finally:
         os.chmod(os.path.join(locked, ".lake", "packages"), 0o755)
-    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 env=mc.git_env())
     check("pinned_source: the fixtures leave the repository's HEAD as it was",
           head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
+
+    # drop_test_metadata unlinks each named test module's ilean, ilean
+    # hash and trace in a copy (read-only ones too, as cache hardlinks
+    # would be) and refuses the source checkout.
+    META = (".ilean", ".ilean.hash", ".trace")
+
+    def metadata(base, *tfiles):
+        return [mc.ilean_path(base, t)[:-len(".ilean")] + ext for t in tfiles for ext in META]
+    dm = os.path.join(work, "dm")
+    for path in metadata(dm, "T/H.lean", "T/G.lean"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.chmod(path, 0o444)
+    mc.drop_test_metadata(dm, [dict(test=("T/H.lean", "t")), dict(test=("T/G.lean", "v"))])
+    check("drop_test_metadata: unlinks every named module's ilean, ilean hash and trace, read-only ones too",
+          not any(os.path.exists(p) for p in metadata(dm, "T/H.lean", "T/G.lean")))
+    fake_root = os.path.join(work, "checkout")  # stands in for the source checkout, with sentinels
+    il = mc.ilean_path(fake_root, "T/H.lean")
+    os.makedirs(os.path.dirname(il))
+    for ext in (".ilean", ".trace"):
+        with open(il[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+            f.write("{}")
+    saved_root, mc.ROOT = mc.ROOT, fake_root
+    try:
+        mc.drop_test_metadata(os.path.join(fake_root, "T", ".."), [dict(test=("T/H.lean", "t"))])
+        refused = False
+    except mc.CopyError:
+        refused = True
+    finally:
+        mc.ROOT = saved_root
+    check("drop_test_metadata: refuses the source checkout, leaving its files",
+          refused and os.path.exists(il) and os.path.exists(il[:-len(".ilean")] + ".trace"))
 
     # --- The driver: a package's hunks are checked after the baseline
     #     build (a stub, which checks the package out at its pin, here
@@ -1320,36 +2230,203 @@ try:
     os.makedirs(os.path.join(dtree, "T"))
     os.makedirs(os.path.join(dtree, ".lake", "packages", "D"))
     with open(os.path.join(dtree, "T", "H.lean"), "w", encoding="utf-8") as f:
-        f.write("theorem t : True := trivial\n")
+        f.write("theorem t : True := trivial\ntheorem u : True := trivial\n")
+    with open(os.path.join(dtree, "T", "G.lean"), "w", encoding="utf-8") as f:
+        f.write("\ntheorem t : True := trivial\n")  # T.H's `t` again, on another line
+    with open(os.path.join(dtree, "T", "F.lean"), "w", encoding="utf-8") as f:
+        f.write("def f := 1\n")
     with open(os.path.join(dtree, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
         f.write("def before := 1\n")
+    with open(os.path.join(dtree, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "d"\n[[lean_lib]]\nname = "T"\n')
     calls = []
     saved = (mc.make_copy, mc.run, mc.check, mc.MUTATIONS)
 
-    def fake_run(cmd, cwd):
+    builds, stub = [], dict(rc=0, ilean=True, reach={})
+    for path in metadata(dtree, "T/H.lean", "T/G.lean"):  # an earlier build's, which the baseline must not read
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+
+    def fake_run(cmd, cwd, tmpdir=None):
         calls.append(cmd[:2])
+        if cmd[:2] == ["lake", "env"]:  # env_report: T.H and T.G import T.F, which imports the package's X
+            r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
+            with open(cmd[6], "w", encoding="utf-8") as f:
+                json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false all=false meta=false" for x in i],
+                                               entries=[],
+                                               syntax_constants=[], parsers=[], commands=[],
+                                               roots=list(stub["reach"].get(m, {})),
+                                               reach={k: {"modules": v, "hash": "0"}
+                                                      for k, v in stub["reach"].get(m, {}).items()})
+                                       for m, i in r.items()}}, f)
+            return 0, ""
         if cmd[:2] == ["lake", "build"]:
+            builds.append((cmd, [os.path.relpath(p, cwd) for p in metadata(cwd, "T/H.lean", "T/G.lean")
+                                 if os.path.exists(p)]))
+            if stub["rc"] or not stub["ilean"]:
+                return stub["rc"], "stub"
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
                 f.write("def pinned := 1\n")
+            for mod, decls in [("T.H", {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [1, 0, 1, 27, 1, 8, 1, 9]}),
+                               ("T.G", {"t": [1, 0, 1, 27, 1, 8, 1, 9]})]:
+                if mod in cmd:  # what building the module writes
+                    il = mc.ilean_path(cwd, mod.replace(".", "/") + ".lean")
+                    os.makedirs(os.path.dirname(il), exist_ok=True)
+                    with open(il, "w", encoding="utf-8") as f:
+                        json.dump({"version": 6, "directImports": [], "module": mod, "references": [], "decls": decls}, f)
         return 0, ""
     try:
         mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
         mc.run = fake_run
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         calls.clear()
-        mc.MUTATIONS = [dict(id="r", file="T/H.lean", hunks=[("theorem gone", "")], test=("T/H.lean", "t"), what="")]
-        rc = mc.main(["r"])
-        check("main: a stale repository hunk stops the run before the baseline build (status 2)",
-              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
+        mc.MUTATIONS = [dict(id="r", file="T/F.lean", hunks=[("def gone", "")], test=("T/H.lean", "t"), what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["r"])
+        check("main: a stale repository hunk stops the run before the baseline build (status 2), naming it",
+              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls
+              and "setup error: r: hunk occurs 0 times in T/F.lean" in err.getvalue())
         calls.clear()
-        mc.MUTATIONS = [dict(id="g", file="T/H.lean", hunks=[("trivial", "trivial")], test=("T/Gone.lean", "t"),
+        dropped = []
+        saved_drop = mc.drop_test_metadata
+        mc.drop_test_metadata = lambda *a: dropped.append(1)
+        mc.MUTATIONS = [dict(id="sf", file="T/H.lean", hunks=[("theorem u", "theorem u")], test=("T/H.lean", "t"),
                              what="")]
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["sf"])
+        finally:
+            mc.drop_test_metadata = saved_drop
+        check("main: a mutation of its named test's own file stops the run before metadata removal and the "
+              "baseline build (status 2), naming it",
+              rc == 2 and ["lake", "build"] not in calls and dropped == []
+              and "setup error: sf changes its named test's own file T/H.lean" in err.getvalue())
+        calls.clear()
+        stub["ilean"] = False
+        mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["g"])
+        check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
+              "before any mutant (status 2), saying which",
+              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls
+              and "setup error: T/H.lean: " in err.getvalue() and "H.ilean cannot be read" in err.getvalue())
+        calls.clear()
+        saved_drop = mc.drop_test_metadata
+
+        def bad_drop(base, muts):
+            raise PermissionError(13, "Permission denied", "x.ilean")
+        mc.drop_test_metadata = bad_drop
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["g"])
+        finally:
+            mc.drop_test_metadata = saved_drop
+        check("main: an earlier ilean that cannot be removed stops the run before the baseline build (status 2), "
+              "saying why",
+              rc == 2 and ["lake", "build"] not in calls
+              and "cannot remove a named test's earlier ilean or trace" in err.getvalue()
+              and "Permission denied" in err.getvalue() and "x.ilean" in err.getvalue())
+        stub.update(rc=1, ilean=True)
+        calls.clear()
+        ranges_called = []
+        saved_tr = mc.test_ranges
+        mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
         try:
             rc = mc.main(["g"])
-        except OSError:
-            rc = None
-        check("main: a missing named-test file stops the run before the baseline build (status 2)",
-              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
+        finally:
+            mc.test_ranges = saved_tr
+        check("main: a failed baseline build stops the run (status 1), before the ranges and any mutant",
+              rc == 1 and ranges_called == [] and ["mutant"] not in calls)
+        stub["rc"] = 0
+        calls.clear()
+        builds.clear()
+        ranges_called.clear()
+        os.makedirs(os.path.join(dtree, "tests", "lean", "T"), exist_ok=True)
+        shutil.copy(os.path.join(dtree, "T", "H.lean"), os.path.join(dtree, "tests", "lean", "T", "H.lean"))
+        err = io.StringIO()
+        calls.clear()
+        mc.MUTATIONS = [dict(id="both", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["both"])
+        check("main: a named test file whose module has another source (under tests/lean/) stops the run before "
+              "the baseline build (status 2), naming both",
+              rc == 2 and ["lake", "build"] not in calls
+              and "T/H.lean and tests/lean/T/H.lean are both sources of the module T.H" in err.getvalue())
+        shutil.rmtree(os.path.join(dtree, "tests"))
+        for tpath in ("T/Gone.lean", "T.H.lean", "T/H.txt"):  # missing; another module's alias; no .lean
+            if tpath != "T/Gone.lean":  # these exist: only their names are wrong
+                with open(os.path.join(dtree, tpath), "w", encoding="utf-8") as f:
+                    f.write("theorem t : True := trivial\n")
+            calls.clear()
+            builds.clear()
+            ranges_called.clear()
+            mc.MUTATIONS = [dict(id="gone", file="T/F.lean", hunks=[("def f", "def f")], test=(tpath, "t"),
+                                 what="")]
+            err = io.StringIO()
+            mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
+            try:
+                with contextlib.redirect_stderr(err):
+                    rc = mc.main(["gone"])
+            finally:
+                mc.test_ranges = saved_tr
+            check(f"main: a named test file {tpath} that is no existing `.lean` source of its module stops the run "
+                  f"before the baseline build (status 2), naming it",
+                  rc == 2 and builds == [] and ["mutant"] not in calls and ranges_called == []
+                  and f"the named test file {tpath} is not an existing `.lean` source" in err.getvalue())
+        calls.clear()
+        err = io.StringIO()
+        mc.MUTATIONS = [dict(id="alias", file="T/./H.lean", hunks=[("theorem u", "theorem u")],
+                             test=("T/H.lean", "t"), what="")]
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["alias"])
+        check("setup_errors: a named test's path not in normal form is a setup error, naming it",
+              any("the path T/./H.lean is not in normal form" in e for e in mc.setup_errors(
+                  dtree, [dict(id="a2", file="T/F.lean", hunks=[], test=("T/./H.lean", "t"))], built=False)))
+        for bad_path in ("../dtree/T/H.lean", "T//H.lean", "T/H.lean/", "/T/H.lean"):
+            check(f"setup_errors: the mutation path {bad_path} is a setup error",
+                  any(f"the path {bad_path} is not in normal form" in e for e in mc.setup_errors(
+                      dtree, [dict(id="a3", file=bad_path, hunks=[], test=("T/H.lean", "t"))], built=False)))
+        check("main: a mutation path not in normal form stops the run before the baseline build (status 2), "
+              "naming it",
+              rc == 2 and ["lake", "build"] not in calls and "the path T/./H.lean is not in normal form" in err.getvalue())
+        calls.clear()
+        mc.MUTATIONS = [dict(id="n", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "gone"),
+                             what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["n"])
+        check("main: a named test missing from its file stops the run after the baseline build (status 2), "
+              "naming it",
+              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls
+              and "setup error: no recorded range for gone in T/H.lean's ilean" in err.getvalue())
+        calls.clear()
+        builds.clear()
+        seen = []
+        seen_reps = []
+
+        def fake_check(*a):
+            seen.append((a[2]["id"], a[5]))
+            t = mc.module_of(a[2]["test"][0])
+            # the baseline's reports reach the worker, its test's among them (r25's P2-2)
+            seen_reps.append(isinstance(a[6], dict) and t in a[6] and t in a[6][t])
+            return a[2], "KILLED", "", 0
+        mc.check = fake_check
+        mc.MUTATIONS = [dict(id="k1", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what=""),
+                        dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what=""),
+                        dict(id="k3", file="T/F.lean", hunks=[("def f", "def f")], test=("T/G.lean", "t"), what="")]
+        rc = mc.main(["k1", "k2", "k3"])
+        check("main: the baseline builds every test module, each one's earlier ilean, ilean hash and trace "
+              "removed first, and each mutant gets its own test's range (by file and name: two files' `t`)",
+              rc == 0 and builds == [(["lake", "build", "T.G", "T.H"], [])]
+              and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27))), ("k3", ((2, 0), (2, 27)))])
+        check("main: each worker gets the baseline's reports, with its own test's (r25's P2-2)",
+              len(seen_reps) == 3 and all(seen_reps))
+        mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()
             mc.MUTATIONS = [dict(id="d", file=".lake/packages/D/X.lean", hunks=[(hunk, "")], test=("T/H.lean", "t"),
@@ -1359,6 +2436,33 @@ try:
                   f"{'runs' if want == 0 else 'stops the run after the build, before any mutant (status 2)'}",
                   rc == want and ["lake", "build"] in calls
                   and (["mutant"] in calls) == (want == 0))
+        # A parser in T.F whose code reaches the package's mutated X: refused
+        # after the baseline build (env_report), before any mutant.
+        calls.clear()
+        stub["reach"] = {"T.F": {"T.F.markTac": ["T.F", "X"]}}
+        mc.MUTATIONS = [dict(id="d", file=".lake/packages/D/X.lean", hunks=[("def pinned := 1", "")],
+                             test=("T/H.lean", "t"), what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["d"])
+        check("main: a parser between the mutated module and the test that reaches it stops the run after the "
+              "baseline build (status 2), before any mutant, naming both",
+              rc == 2 and calls.index(["lake", "build"]) < calls.index(["lake", "env"]) and ["mutant"] not in calls
+              and "setup error: d: T.F.markTac, a parser, macro, elaborator or initializer of T.F, can run code of X"
+              in err.getvalue())
+        stub["reach"] = {}
+        calls.clear()
+        os.makedirs(os.path.join(dtree, "U"), exist_ok=True)
+        with open(os.path.join(dtree, "U", "H.lean"), "w", encoding="utf-8") as f:
+            f.write("theorem t : True := trivial\n")
+        mc.MUTATIONS = [dict(id="u", file="T/F.lean", hunks=[("def f", "def f")], test=("U/H.lean", "t"), what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["u"])
+        check("main: a named test file in no library of lakefile.toml stops the run before the baseline build "
+              "(status 2), naming it",
+              rc == 2 and ["lake", "build"] not in calls
+              and "the named test file U/H.lean is in no library of lakefile.toml" in err.getvalue())
     finally:
         mc.make_copy, mc.run, mc.check, mc.MUTATIONS = saved
 
@@ -1387,20 +2491,56 @@ try:
           f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'}"
           f"{'; no Git checkout, so the files as they are, not the scratch copy' if rcopied is None else ''})",
           drift == [] and not unpinned)
-    # Every mutation's named test is a declaration of the tree as it is
-    # (a test deleted or renamed, with its mutation left naming it, would
-    # stop the run at setup; found by #532, round 7).
-    # Every mutation names a test in this repository, a package-target
-    # mutation's too, so all are checked: the file must be readable and the
-    # declaration present. A file whose spans the parser refuses (#411) is
-    # reported by the run itself, not here.
-    own = [m for m in mc.MUTATIONS if not mc.in_package(m["test"][0])]
-    missing = [e for e in mc.test_span_errors(ROOT, own)
-               if e.startswith("no declaration ") or "cannot be read" in e]
-    for e in missing:
-        check("test_span_errors: a named test is missing: " + e, False)
-    check(f"test_span_errors: every mutation's named test file and declaration exist ({len(own)} mutations)",
-          missing == [])
+
+    # --- No root-package `.lean` file evaluates code while it is built,
+    #     but EVAL_EXEMPT's (env_errors's static reach cannot see it).
+    evbad = mc.eval_errors(ROOT, rcopied if rcopied is not None else
+                           [os.path.relpath(os.path.join(d, f), ROOT) for d, _, fs in os.walk(ROOT)
+                            if not os.path.relpath(d, ROOT).split(os.sep)[0] in (".lake", ".git") for f in fs])
+    check(f"eval_errors: no line of a `.lean` file holds {', '.join(mc.EVAL_WORDS)} (raw substrings; `run_tac` is "
+          f"not checked, #507) but the {len(mc.EVAL_EXEMPT)} listed in EVAL_EXEMPT", evbad == [])
+    for e in evbad:
+        check("eval_errors: " + e, False)
+
+    # --- Every registered mutation passes env_errors on the built tree:
+    #     no parser, macro, elaborator or initializer between its module
+    #     and its test reaches its module. Needs the build (tests/run.sh
+    #     runs after `lake build`); with Lake's artifact cache the modules'
+    #     .olean files are restored into .lake/build first (Lake's own
+    #     hard links), since `lean --run` finds modules there.
+    tmods = sorted({mc.module_of(m["test"][0]) for m in mc.MUTATIONS})
+    import time  # noqa: E402
+    t_env = time.time()
+    try:
+        rb = subprocess.run(["lake", "build", *tmods], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            env=dict(os.environ, LAKE_RESTORE_ARTIFACTS="true", TMPDIR=work))
+        rb_rc, rb_out = rb.returncode, rb.stdout + rb.stderr
+    except OSError as e:  # r11's P2-6
+        rb_rc, rb_out = None, f"`lake` could not be started: {e}"
+    check(f"env_errors: the {len(tmods)} test modules are built, their .olean files in .lake/build"
+          f"{'' if rb_rc == 0 else ': ' + rb_out[-2000:]}", rb_rc == 0)
+    envrep = {}
+    if rb_rc != 0:  # r12's P3: the modules on disk may be an older build's
+        envbad = ["not checked: the test modules could not be built"]
+    else:
+        try:
+            reps = mc.env_reports(ROOT, tmods)
+            envbad = mc.env_errors(ROOT, reps, mc.MUTATIONS)
+            envrep = {m: r for rep in reps.values() for m, r in rep.items()}
+        except mc.EnvError as e:
+            envbad = [str(e)]
+    nroots = sum(len(r["reach"]) for m, r in envrep.items() if mc.root_module(ROOT, m))
+    check(f"env_errors: no registered mutation's module is reached by parser, macro, elaborator or initializer "
+          f"code between it and its test ({len(mc.MUTATIONS)} mutations, {len(envrep)} modules, {nroots} such "
+          f"constants in the repository's; {time.time() - t_env:.0f}s)", envbad == [])
+    for e in envbad[:50]:
+        check("env_errors: " + e, False)
+    # Every registered named test has one range in the restored build (r23's
+    #     P3: a stale name is otherwise found only by a mutation run).
+    rbad = ["not checked: the test modules could not be built"] if rb_rc != 0 else mc.test_ranges(ROOT, mc.MUTATIONS)[1]
+    check(f"test_ranges: every registered named test has one range in the build", rbad == [])
+    for e in rbad[:50]:
+        check("test_ranges: " + e, False)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
