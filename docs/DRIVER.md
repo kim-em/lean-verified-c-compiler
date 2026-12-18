@@ -307,8 +307,31 @@ refuses these options and `-MD`/`-MMD`, a plan included). When the dependency fi
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
-planning, `.` and empty components dropped (`./out.o` is `out.o`, but
-`sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+planning, `.` and empty components dropped (`./out.o` is `out.o`;
+`Driver.normPath`), and with `-c` again as files when the dependency
+file is published (after its unit's object, or the last sharing unit's,
+is written): a dependency path that is another name of an object of the
+invocation (`sub/../out.o`, a symbolic link to it; a `-c` object, or a
+link's object kept by `-save-temps`) is not copied there, so the object
+is kept, as GCC keeps its own unit's (#572; GCC's preprocessor of a later
+unit does replace an earlier unit's object, `-c -MD -MF a.o a.c b.c`, a
+departure). When compiling, assembling or linking (not `-E`, `-M` or
+`-MM`, whose host preprocessor writes each unit's in turn), several units
+with one dependency file (a link of several inputs with `-o`, each
+unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
+stem) get one file with every unit's rule, in the order of the inputs
+(`Driver.shareDepFiles`; assembly with preprocessing among them, whose
+rule is gcc's, and compiled C, whose rule is written in GCC's format from
+the files the frontend read): a deliberate departure from GCC, which
+writes each unit's rule there in turn, so that only the last survives,
+and a change to a header only an earlier unit read rebuilds nothing when
+the dependency file is the build's only record of it. A dependency file
+forwarded to the preprocessor of assembly (`-Wp,-MF,F`, `-Xpreprocessor`,
+which take precedence over a direct `-MF`) stays gcc's; with `-MD` or
+`-MMD` given directly, gcc ignores `DEPENDENCIES_OUTPUT` and
+`SUNPRO_DEPENDENCIES`, and so do the shared files. An assembler
+dependency file (`-Wa,--MD=F`) at the same path as a shared one is
+replaced by it. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -1864,7 +1887,7 @@ then runs it (`execute`), or prints it for `-###`.
 | Step | Carried out by |
 |---|---|
 | compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
-| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
+| publish a dependency file | the driver, for compiled C, and for every unit when several share the file (`shareDepFiles`, assembly with preprocessing among them, each writing a scratch file); shown by `-###` as `"lean-cc" "-copy" SCRATCH... FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
@@ -1924,7 +1947,11 @@ compiler detection, and each is tested:
 - `tests/driver/flags.sh`, run by `tests/run.sh`: lean-cc against the host
   gcc, family by family. Wherever lean-cc hands a step to the host, both are
   run with the same arguments (gcc with `-M` and `-MD` for `-MM` and
-  `-MMD`, as lean-cc reads them) in the same directory, and the exit status,
+  `-MMD`, as lean-cc reads them; and where units share a dependency file,
+  lean-cc's compared with gcc's rule for each unit alone, with gcc's own
+  last-unit file as a control where gcc's link succeeds, and the outputs'
+  kinds compared where a dependency path names an object) in the same
+  directory, and the exit status,
   standard output and every file left behind must be identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
