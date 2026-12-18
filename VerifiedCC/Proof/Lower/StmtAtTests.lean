@@ -7,18 +7,29 @@ import VerifiedCC.Proof.Lower.StmtAt
 /-!
 # Tests of the statement simulation at the flag
 
-Regressions for the assembly's first PR, the statement step lemmas with
-the floats slice (`fl = true`):
+Regressions for the assembly's first two PRs, the statement step lemmas,
+the calls, the returns and the environment with the floats slice
+(`fl = true`):
 
 - the statement simulation at `true` (`stmtAt_reach`) is about the
   expression match at `true` (`exprMatchAt true`), the relations at
   `true` (`MSAt`, `InvAt true`, `ReachAt true`) and the setting at `true`
-  (`SettingAt true`). Its only hypotheses are the code's first statement
-  (`ExprCodeOKH true`), the calls' readiness (`ExprCallH true`) and the
-  step of a ready call (`CallHAt true`); the same theorem is the
-  statement simulation at `false` (`exprMatch`, `MS`, `Inv`, `Reach`);
+  (`SettingAt true`). Its only hypothesis is the code's first statement
+  (`ExprCodeOKH true`); the same theorem is the statement simulation at
+  `false` (`exprMatch`, `MS`, `Inv`, `Reach`). So are the steps of every
+  matched state (`msAt_reach`): at an expression, a return or the
+  environment;
 - the facts of the expression match at `true` (`exprFactsAt`) take only
-  the same two facts: their start and step are the flag's;
+  the same fact: their start, step and calls (`exprMatch_call`) are the
+  flag's;
+- the step of a ready call (`call_reach`), the returns' (`ret_step`) and
+  the environment's (`wait_step`) hold at `true` from the setting;
+- a call's floating argument and result at `true`: a `double` argument
+  becomes the same ABI value in C and in the target (`toAbiList_c`,
+  `toAbiList_lc` at `true`); a prototype `double (double)` passes
+  `funTypeOk` at `true` only, lowers at `true` only, and its result is
+  related at `true` (`retTyR_of_sig`); a `double` argument is its own
+  value at a `double` parameter's entry (`EntryId`);
 - an initialiser's step at `true` (`initStore_init`) takes a floating
   subobject: a `double`'s type lowers at `true` only (`styOf?`), its
   subobject is one an initialiser matches (`initTy`), and it is not a
@@ -34,31 +45,67 @@ the floats slice (`fl = true`):
 namespace VerifiedCC.Proof.Lower.StmtAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
-open VerifiedCC VerifiedCC.Sem
+open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
-example (hcode : ExprCodeOKH true) (hcall : ExprCallH true)
-    (hready : ∀ {ps us} [Profiles ps], SettingAt true ps us → ∀ {E}, CallHAt true (exprMatchAt true us) ps us E)
+example (hcode : ExprCodeOKH true)
     {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hcall hready hS hms hinv h
+  stmtAt_reach hcode hS hms hinv h
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
-example (hcode : ExprCodeOKH false) (hcall : ExprCallH false)
-    (hready : ∀ {ps us} [Profiles ps], SettingAt false ps us → ∀ {E}, CallHAt false (exprMatchAt false us) ps us E)
+example (hcode : ExprCodeOKH false)
     {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : Inv ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hcall hready hS hms hinv h
+  stmtAt_reach hcode hS hms hinv h
 
-example (hcode : ExprCodeOKH true) (hcall : ExprCallH true) :
+example (hcode : ExprCodeOKH true) :
     ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
-  ⟨exprFactsAt hcode hcall, fun _ _ => rfl⟩
+  ⟨exprFactsAt hcode, fun _ _ => rfl⟩
+
+/-- **The steps of every matched state at `true`**, from the code's
+first statement alone. -/
+example (hcode : ExprCodeOKH true) {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i t s₁ l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true ps s₁) (h : Lc.Step us E log t l t') :
+    ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
+  msAt_reach hcode hS hms hinv h
+
+/-! ### Calls, returns and the environment at `true` -/
+
+/-- The step of a ready call at `true`, from the setting alone. -/
+example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : CallHAt true EM ps us E := by
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h
+  exact call_reach hS hms hinv hR h
+
+/-- The calls' readiness at `true`, from the setting alone. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
+      (.expr e c k a stk m))
+    (hinv : InvAt true ps (.expr e c k a stk m)) :
+    CallReadyAt true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+      HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log)
+        (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
+  exprMatch_call hS hms hinv
+
+/-- A return's step at `true`. -/
+example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hres : ResumesInt EM) {E log i v k a stk m K a'
+      stk' m' l t'}
+    (hms : MSAt EM ps us true i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt true ps (.ret v k a stk m))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us true E log (.ret v k a stk m) l t' :=
+  ret_step hS.units hS.rets hres hms hinv h
+
+/-- The environment's step at `true`. -/
+example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hres : ResumesExt EM) {E log i stk m stk' m'
+      l t'}
+    (hms : MSAt EM ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true ps (.wait stk m))
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us true E log (.wait stk m) l t' :=
+  wait_step hS.units hS.lower hS.defs hres hms hinv h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : ZeroHAt true ps us E :=
@@ -120,5 +167,38 @@ example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
     ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
   refine ⟨⟨by decide, ?_, by decide⟩, fun h => absurd h.1 (by decide)⟩
   intro q h; cases h
+
+/-! ### A call's floating argument and result -/
+
+/-- **A `double` argument becomes the same ABI value in C and in the
+target** at `true`, both ways. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} {as : List C.AbiVal} :
+    (C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as → Cfg.ToAbiList m [(.flt .f64, v)] m' as) ∧
+      (Cfg.ToAbiList m [(.flt .f64, v)] m' as → C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as) := by
+  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
+  exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
+
+/-- The prototype `double (double)`. -/
+def dblFn : FunType := .mk dblQ [dblQ] false true
+
+/-- **`double (double)` is a well-formed function type at `true` only**,
+and lowers at `true` only, to a binary64 parameter and result. -/
+example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
+    sigOf? Target.x86_64_linux dblFn true = some ⟨[.flt .f64], some (.flt .f64)⟩ ∧
+    sigOf? Target.x86_64_linux dblFn false = none := by decide
+
+/-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
+`double` result to the signature's binary64. -/
+example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
+  retTyR_of_sig (sig := ⟨[.flt .f64], some (.flt .f64)⟩) (by decide) (by decide)
+
+/-- **A `double` argument is its own value at a `double` parameter's
+entry** (`EntryId`: C converts no floating argument at entry). -/
+example (p : Param) (hi : p.incoming = dblQ) (hv : p.var.type = dblQ) (x : C.Val) :
+    EntryId Target.x86_64_linux p x := by
+  unfold EntryId; rw [hi, hv]; cases x <;> rfl
 
 end VerifiedCC.Proof.Lower.StmtAtTests

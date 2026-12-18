@@ -16,10 +16,15 @@ import VerifiedCC.Proof.Lower.IntKinds
   `Typed.func`;
 * `entryIds_call`: the arguments of a call C can make are their own
   values at the callee's entry (`EntryId`): they agree with the
-  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`);
+  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`); C
+  converts no argument of a floating parameter at entry;
 * `toAbiList_lc`, `toAbiList_c`: the arguments of an external call
   become the same ABI values in both;
 * `retTyR_of_sig`: the call's C result type lowers to its signature's.
+
+Each holds at the flag `fl` of the floats slice: the typing at `fl`
+(`Typed.argList`, `Typed.funTypeOk`, `Typed.func` at `fl`), the ABI
+types at `fl` (`AbiTyRAt fl`, `RetTyRAt fl`) and `sigOf?` at `fl`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -43,22 +48,30 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList fty.params = true ∧ Typed.funTypeOk fty = true := by
+theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt fl ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    ∃ Y, Typed.argList Y cargs.toList fty.params fl = true ∧ Typed.funTypeOk fty fl = true := by
   obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨actY P a, ?_⟩
-  rcases hs with h | h | h
-  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
-    exact ⟨h.1.2, h.1.1.1.1.2⟩
-  · simp [Typed.lvalue] at h
-  · simp [Typed.callee] at h
+  cases fl with
+  | false =>
+    rcases hs with h | h | h
+    · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
+      exact ⟨h.1.2, h.1.1.1.1.2⟩
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+  | true =>
+    rcases hs with h | h | h
+    · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
+      exact ⟨h.1.2, h.1.1.1.1.2⟩
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
-    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body = true := by
+theorem typed_funDefIn {fl : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat}
+    {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -123,13 +136,13 @@ theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} {L : C.Linked}
-    {u₁ u₂ : Nat} {ccs : Array Composite} :
+theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+    {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
-      Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
+      Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux ccs slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome) →
+      (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
       (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →
       (∀ p ∈ params, Typed.qIsBool p.var.type = false) →
       Pw (EntryId Target.x86_64_linux) params vs
@@ -150,8 +163,15 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
             refine .cons ?_ (entryIds_call hab' hf' hp' hargs' (fun q hq => hps q (List.mem_cons_of_mem _ hq))
               (fun q hq => hsl q (List.mem_cons_of_mem _ hq)) (fun q hq => hnb q (List.mem_cons_of_mem _ hq)))
             unfold EntryId
+            rcases hps p (List.mem_cons_self ..) with hτ | hτ
+            rotate_left
+            · -- A floating parameter: C converts no floating argument at entry.
+              obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hτ
+              rw [(Progress.flt?_inv hfk).1]
+              unfold C.entryVal
+              split <;> first | rfl | simp_all
             rw [hp.2.1]
-            obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p (List.mem_cons_self ..))
+            obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hτ
             have hct := slice_ctype ((hsl p (List.mem_cons_self ..)).trans hτ)
             rcases ctype_slice hct with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
@@ -159,6 +179,13 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
               | int z =>
                 apply entryVal_intK hK
                 rw [hpi] at hc
+                rcases abiTyRAt_cases hab₁ with hab₁ | ⟨fk, f, rfl, rfl, -⟩
+                rotate_left
+                · -- A floating argument is not passed to an integer parameter.
+                  rcases hc with ⟨R, -, -, hc⟩ | ⟨-, ⟨_, _, _, hk, -⟩ | ⟨hx, -⟩⟩
+                  · simp [C.tyCompatIn] at hc
+                  · rcases hk with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
+                  · simp [C.charOrVoidPtr] at hx
                 rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
                 · -- `c` is the parameter's integer type.
                   obtain ⟨R, -, -, hc⟩ := hc
@@ -187,23 +214,23 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
               | _ => rfl
             · rw [hpi]; rfl
 
-theorem toAbiList_lc {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_lc {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb te m (cs.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
     cases h with
-    | cons h1 h2 => exact .cons (toAbi_lc ht h1) (toAbiList_lc hts h2)
+    | cons h1 h2 => exact .cons (toAbiAt_lc ht h1) (toAbiList_lc hts h2)
 
-theorem toAbiList_c {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       C.ToAbiList T tb te m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
     cases h with
-    | cons h1 h2 => exact .cons (toAbi_c ht h1) (toAbiList_c hts h2)
+    | cons h1 h2 => exact .cons (toAbiAt_c ht h1) (toAbiList_c hts h2)
 
 /-- A slice type crosses the ABI boundary at its lowered type. -/
 theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
@@ -218,16 +245,67 @@ theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q
   rw [hf] at this
   simp [Slice.CType.slice?] at this
 
-/-- The call's C result type lowers to its signature's. -/
-theorem retTyR_of_sig {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty = true)
-    (hsig : sigOf? Target.x86_64_linux fty = some sig) : RetTyR Target.x86_64_linux fty.ret sig.ret := by
-  obtain ⟨sig', h, hret⟩ := sigOf?_ok hft
-  rw [hsig] at h; cases h
-  have hr : (Slice.QualType.slice? fty.ret).isSome ∨ Slice.isVoidTy fty.ret = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft; exact hft.2
-  rcases hr with hr | hr
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
-    exact .inr ⟨_, hret τ hτ, abiTyR_slice hτ⟩
-  · exact .inl ⟨void_of_isVoidTy hr, sigOf?_voidTy hsig (void_of_isVoidTy hr)⟩
+/-- The call's C result type lowers to its signature's, at the flag `fl`
+(a floating one at `true`). -/
+theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl = true)
+    (hsig : sigOf? Target.x86_64_linux fty fl = some sig) : RetTyRAt fl Target.x86_64_linux fty.ret sig.ret := by
+  by_cases hv : fty.ret.ty = .void
+  · exact .inl ⟨hv, sigOf?_voidTy hsig hv⟩
+  have hr : (Slice.QualType.slice? fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
+      Slice.isVoidTy fty.ret = true := by
+    cases fl with
+    | false =>
+      simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
+      rcases hft.2 with h | h
+      · exact .inl h
+      · exact .inr (.inr h)
+    | true =>
+      simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
+      rcases hft.2 with (h | h) | h
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
+  have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
+    unfold sigOf? at hsig
+    cases hm : fty.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
+    | none => rw [hm] at hsig; cases hsig
+    | some ps =>
+      rw [hm] at hsig
+      simp only [Option.bind_eq_bind, Option.bind_some] at hsig
+      cases hs : styOf? Target.x86_64_linux fty.ret.ty fl with
+      | none => rw [hs] at hsig; cases hsig
+      | some t => rw [hs] at hsig; cases hsig; rfl
+  cases ht : styOf? Target.x86_64_linux fty.ret.ty fl with
+  | none =>
+    rcases hr with hr | hr | hr
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
+      have := (abiTyR_slice hτ).1
+      cases fl with
+      | false => rw [ht] at this; cases this
+      | true =>
+        rw [styOf?_true (fun k hk => by rw [hk] at this; simp [styOf?] at this)] at ht
+        rw [ht] at this; cases this
+    · obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hr
+      obtain ⟨hq, hk, -⟩ := Progress.flt?_inv hfk
+      cases fl with
+      | false =>
+        exfalso
+        simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
+        rcases hft.2 with h | h
+        · exact absurd (Progress.slice_notFlt h) (by rw [hq]; simp [C.isFltTy])
+        · exact hv (void_of_isVoidTy h)
+      | true =>
+        rw [hq] at ht
+        rcases hk with rfl | rfl <;> simp [styOf?] at ht <;> cases ht
+    · exact absurd (void_of_isVoidTy hr) hv
+  | some t =>
+    rw [ht] at hret
+    refine .inr ⟨t, hret, ht, fun q hq f hf => ?_, noAbiTy_of_styOfAt ht⟩
+    rcases hr with hr | hr | hr
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
+      exact (abiTyR_slice hτ).2.1 q hq f hf
+    · obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hr
+      rw [(Progress.flt?_inv hfk).1] at hq; cases hq
+    · exact hv (void_of_isVoidTy hr)
 
 end VerifiedCC.Proof.Lower

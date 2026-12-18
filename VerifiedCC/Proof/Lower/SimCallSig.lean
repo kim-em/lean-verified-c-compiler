@@ -18,9 +18,11 @@ to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 so the agreement goes through the arguments (`call_sig`): with the typing
 facts of `Typed`, the call's parameter types are those of its
 arguments (`Typed.argList`), which agree with the definition's received
-parameter types (`ArgsOK`), which slice as its declared ones (`Slice.check`, `DefSlice`),
+parameter types (`ArgsOK`), which slice as its declared ones (`Slice.check`, `SF.defIncomingAt`),
 whose slice types are those of its function type (`Typed.func`); the
-result types are compatible, hence of the same lowered type.
+result types are compatible, hence of the same lowered type. It holds at
+the flag `fl` of the floats slice (`sigOf?` and the typing at `fl`), from
+the compatible types' signatures at `fl` (`Common.sigOf?_compatIn`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -179,26 +181,24 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
 /-- **The lowered signatures agree.** A call through the function type
 `fty` with the typing facts of `Typed` (`argList`, `funTypeOk`) to a
 definition with those of `Typed.func`, whose received parameter types
-slice as the declared ones (`DefSlice.params`), with C's conditions for the call
+slice as the declared ones (`SF.defIncomingAt`), with C's conditions for the call
 (compatible types, `ArgsOK`): the lowered definition's signature is the
 call's. -/
-theorem call_sig {Y : Typed.Ctx} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig {fl : Bool} {Y : Typed.Ctx} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {cargs : List Ast.Expr} {fty : FunType} {sig : Sig} {exc : Bool} {vs : List C.Val} {L : C.Linked} {u₁ u₂ : Nat}
-    (htf : Typed.func Target.x86_64_linux P d body = true) (hf : Lower.func Target.x86_64_linux P d body = .ok fn)
+    (htf : Typed.func Target.x86_64_linux P d body fl = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
     (_hpi : ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type)
-    (_hal : Typed.argList Y cargs fty.params = true) (hft : Typed.funTypeOk fty = true)
-    (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (_hal : Typed.argList Y cargs fty.params fl = true) (hft : Typed.funTypeOk fty fl = true)
+    (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (_hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) exc false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
     (_hexc : exc = false) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf
-  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
-  have hdp : d.type.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1.2
-  have hfp : fty.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
+  have proto : ∀ {f : FunType}, Typed.funTypeOk f fl = true → f.prototyped = true := fun h => by
+    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
+  have hdp : d.type.prototyped = true := proto (Progress.func_funType htf)
+  have hfp : fty.prototyped = true := proto hft
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
   exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp hfs hsig

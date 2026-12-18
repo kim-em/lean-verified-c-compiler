@@ -162,6 +162,41 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
   · rw [← Array.foldl_toList] at hls
     exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
 
+/-- `check_function` at the flag `fl` of the floats slice. -/
+theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f fl).rejections.isEmpty = true := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
+  rw [← Array.foldl_toList] at hfs
+  have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
+    (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
+  exact h₁.1
+
+/-- At either flag, the received type of a parameter of a definition
+`checkFunction` accepts slices as its declared type. -/
+theorem checkFunction_incoming {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction f fl).rejections.isEmpty = true) :
+    ∀ p ∈ b.params.toList, QualType.slice? p.incoming = QualType.slice? p.var.type := by
+  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
+  obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
+  rw [← Array.foldl_toList] at hps
+  intro p hp
+  have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
+  simp only [rej_append, isEmpty_append] at this
+  have h2 := this.1.2
+  cases fl with
+  | false =>
+    simp only at h2
+    split at h2
+    · rename_i hc; exact beq_iff_eq.1 hc
+    · simp [reject_ne] at h2
+  | true =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact beq_iff_eq.1 hc.1
+    · simp [reject_ne] at h2
+
 /-- An object type of the slice has a positive size: its elements' size
 times their number. -/
 theorem object_size {q : QualType} {t : Ty} {n : Nat} (h : QualType.object? q = some (t, n)) :

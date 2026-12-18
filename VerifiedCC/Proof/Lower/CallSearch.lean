@@ -186,7 +186,7 @@ theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
     · simp [Typed.callee] at h
   | true =>
     rcases h with h | h | h
-    · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, if_false, ite_false, Typed.node', Bool.and_eq_true] at h
+    · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.1.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
