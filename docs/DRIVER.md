@@ -395,12 +395,15 @@ code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
 GNU ld without `--export-dynamic` in a dynamically linked executable
 (where it makes every hidden definition local; a static, freestanding
-link keeps them global, `--export-dynamic` or not), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
+link keeps them global, `--export-dynamic` or not), without an export
+selection or localisation rule naming one (`--export-dynamic-symbol`,
+`--dynamic-list`, a version script's `local:` make it local too), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
 or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
 makes every one local); the
 check refuses a localised one for now, by name
-(docs/design/LINKING.md, *Symbol visibility*). Measured with GNU ld
-2.41: a non-PIE executable without `--export-dynamic` keeps every hidden
+(docs/design/LINKING.md, *Symbol visibility*). The requirement is the
+definition's `GLOBAL HIDDEN` in `.symtab`; the cases measured with GNU
+ld 2.41 are examples: a non-PIE executable without `--export-dynamic` keeps every hidden
 definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that an
 `R_X86_64_PLT32` relocation (a call's or a tail call's branch) refers to and keeps `GLOBAL HIDDEN` one that is
 unreferenced or referred to only by address (RIP-relative or in data);

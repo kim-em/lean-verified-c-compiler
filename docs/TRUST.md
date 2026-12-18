@@ -1620,7 +1620,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   every definition of ours in `.dynsym`. The ELF reader's visibility
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
-  in `.symtab` (lld always; GNU ld under `--export-dynamic` in a dynamically linked
+  in `.symtab` (lld always; GNU ld under an export selection or a
+  localisation rule naming it, as `--export-dynamic-symbol`,
+  `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
   executable (a static link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
   tail call's branch; measured with the executables of tests/visibility) is refused for now
@@ -1638,14 +1640,20 @@ written, `Driver.VisAttr`, below). What is trusted:
   unit's first: a unit gives at most one visibility explicitly, so no
   symbol has two. It is an allowlist of positions: it admits a GNU
   attribute at file scope outside every parenthesis, not after a `*`,
-  not on a tag and not in a `typedef`, and a C23 one at file scope at
-  the start of a declaration, and refuses every other (where GCC takes
-  the attribute as a type's and ignores it, while the frontend could
-  give it to the entity, and some where GCC honours it; nested in
-  another attribute; a GNU and a C23 specifier side by side). It counts
-  only entries of an attribute list (in C23, of the `gnu` namespace).
-  So the elaborated unit's visibility is GCC's for every unit compiled.
-  A restriction (two declarators with different visibilities, and the
+  not on a tag and not in a `typedef` (and, for a future C23 dialect:
+  lean-cc refuses `-std=c2x` today, a C23 one at file scope at the
+  start of a declaration), and refuses every other (where GCC takes the
+  attribute as a type's and ignores it, while the frontend could give
+  it to the entity, and some where GCC honours it; nested in another
+  attribute; a GNU and a C23 specifier side by side). It counts only
+  entries of an attribute list (in C23, of the `gnu` namespace). It
+  also refuses an explicit hidden in a unit with an assembler label,
+  since GCC 11 emits an asm-named declaration's undefined symbol default
+  whatever its attribute, where the backend hides it. What the checks
+  establish: no symbol has two explicit values, none comes from a
+  position where GCC ignores the attribute, and no asm-named
+  declaration is hidden; the PR's gcc differentials (tests/visibility)
+  test that the emitted symbols then agree with GCC 11's. A restriction (two declarators with different visibilities, and the
   positions outside the allowlist, are refused; docs/COMPLETENESS.md
   lists them with GCC's meaning); Lean's generated C passes, with
   `LEAN_EXPORT`'s default only. The check is the driver's, not the

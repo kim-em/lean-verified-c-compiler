@@ -100,15 +100,23 @@ compiles; no internal error occurs across the test suite.
 have more than one value, as `int a __attribute__((visibility("hidden"))),
 b __attribute__((visibility("default")));`; also any value other than
 default or hidden, an argument that is not string literals, and a
-visibility attribute in a position where GCC takes it as a type's and
-ignores it, while the frontend gives it to the entity: inside a
-parenthesis of the code (`int (__attribute__((visibility("hidden")))
-x);`, a parameter, a cast), after a `*`, and a C23 attribute anywhere
-but the start of a declaration (`int [[gnu::visibility("hidden")]] x;`).
-GCC accepts the first (it keeps each symbol's first visibility and
-refuses only two on one symbol). The pinned frontend keeps a symbol's
-last visibility, and the AST does not say which declaration gave it, so
-with one explicit visibility per unit the two agree. The refusal message
+visibility attribute outside the admitted positions (the next entry):
+in a type position, where GCC ignores it while the frontend can give it
+to the entity (inside a parenthesis of the code, `int
+(__attribute__((visibility("hidden"))) x);`, a parameter, a cast; after
+a `*`; C23 `int [[gnu::visibility("hidden")]] x;`), and in some positions
+GCC honours (C23 `int x [[gnu::visibility("hidden")]];`, refused under
+ruling 10). Also refused: an explicit hidden in a unit with an
+assembler label (`EXT int v __asm__("real") __attribute__((visibility("hidden")));`,
+`EXT` the storage-class keyword for external linkage): GCC 11 emits
+the asm-named undefined symbol `real` default, the backend would hide
+it; workaround: drop the label, or the attribute. GCC accepts the first
+(it keeps each symbol's first visibility and refuses only two on one
+symbol). The pinned frontend keeps a symbol's last visibility, and the
+AST does not say which declaration gave it, so with one explicit
+visibility per unit the two agree on each symbol's value (what GCC
+emits for it is then the next entry's and the assembler-label rule's
+concern). The refusal message
 says how to compile such a unit: one value throughout. For definitions,
 `LEAN_EXPORT`'s default with `-fvisibility=hidden` for the rest. The
 flag does not replace a hidden declaration of a symbol defined in
@@ -135,6 +143,7 @@ alike. GCC 11's meaning, measured:
 | `int (__attribute__((visibility("hidden"))) x);` (parenthesised declarator) | ignored, warning; `x` default | the attribute at the declaration's start |
 | `int *__attribute__((visibility("hidden"))) p;` (after a `*`) | ignored, warning; `p` default | the attribute at the declaration's start |
 | `struct __attribute__((visibility("hidden"))) S {...} s;`, `struct S {...} __attribute__((visibility("hidden"))) s;` (on a tag) | ignored on types, warning | the attribute at the declaration's start, or after the declarator |
+| after a tag and a qualifier, `struct S {...} const __attribute__((visibility("hidden"))) s = {1};`, `struct S const __attribute__((visibility("hidden"))) s;` | honoured: `s` hidden | the attribute at the declaration's start, or after the declarator |
 | `typedef int T __attribute__((visibility("hidden")));` | ignored, warning | the attribute on the declarations of objects and functions |
 | a parameter's, a cast's, one in `sizeof` or `typeof` | ignored, warning | remove it |
 | nested in another attribute, `aligned(sizeof(int __attribute__((visibility("hidden")))))` | ignored, warning | remove it |
@@ -142,7 +151,7 @@ alike. GCC 11's meaning, measured:
 | C23 after a declarator's name, `int x [[gnu::visibility("hidden")]];` | honoured: `x` hidden | the C23 attribute at the declaration's start |
 | C23 in the type position, `int [[gnu::visibility("hidden")]] x;` | ignored, warning; `x` default | the C23 attribute at the declaration's start |
 | a GNU and a C23 specifier side by side, either order | `__attribute__((aligned(4))) [[gnu::visibility("hidden")]] int x;` is an error; the other order honoured | one syntax per declaration |
-| a pragma the parser keeps (`GCC diagnostic`) inside a specifier | honoured | the pragma outside the attribute |
+| a pragma the parser keeps (`GCC diagnostic`) inside a specifier, `__attribute__((_Pragma("GCC diagnostic push") visibility("hidden")))` | an error (`expected ')' before '#pragma'`); a lifted one (`clang diagnostic`) is looked through, as GCC does | the pragma outside the attribute |
 
 `#pragma GCC visibility` is refused by the frontend, so it is no
 workaround here. The C23 rows apply once lean-cc admits C23: today it

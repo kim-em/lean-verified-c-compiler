@@ -37,7 +37,9 @@ gcc -O0 -fvisibility=hidden "$src/api.c" "$src/lib.c" "$src/foreign.c" -o "$out/
 # check refuses for now (hiddenLocalized), so the positive links below
 # ask for -no-pie, and the default kind is tested for its kind.
 if LC_ALL=C readelf -hW "$out/gcc-ref" > "$out/ref.h"; then
-  if has -E 'Type:[[:space:]]+DYN' < "$out/ref.h"; then pie_default=1; else pie_default=0; fi
+  grep -qE 'Type:[[:space:]]+DYN' "$out/ref.h"; rc=$?
+  if [ "$rc" = 0 ]; then pie_default=1; elif [ "$rc" = 1 ]; then pie_default=0
+  else fail "grep of the gcc reference's header failed ($rc)"; pie_default=0; fi
 else fail "readelf of the gcc reference"; pie_default=0; fi
 
 # --- The differential: the binding and visibility of every global
@@ -101,8 +103,10 @@ if "$cc" -fvisibility=hidden -c "$src/discard.c" -o "$out/discard.o" && globals 
 else fail "discard.c: compile"; fi
 # gcc's reference: no symbol for x or y at all, and none hidden undefined.
 if gcc -fvisibility=hidden -c "$src/discard.c" -o "$out/gcc-discard.o" && globals "$out/gcc-discard.o" > "$out/gcc-discard.g"; then
-  if grep -q -e "^x " -e "^y " -e "HIDDEN UND" "$out/gcc-discard.g"; then fail "discard.c: gcc gave $(tr '\n' ' ' < "$out/gcc-discard.g")"
-  else pass "discard.c: gcc emits no symbol for x or y (lean-cc's are default undefined, so neither is hidden)"; fi
+  grep -q -e "^x " -e "^y " -e "HIDDEN UND" "$out/gcc-discard.g"; rc=$?
+  if [ "$rc" = 0 ]; then fail "discard.c: gcc gave $(tr '\n' ' ' < "$out/gcc-discard.g")"
+  elif [ "$rc" = 1 ]; then pass "discard.c: gcc emits no symbol for x or y (lean-cc's are default undefined, so neither is hidden)"
+  else fail "discard.c: grep of gcc's symbols failed ($rc)"; fi
 else fail "discard.c: gcc compile"; fi
 if "$cc" -no-pie "$src/discard.c" -o "$out/discard2" 2>"$out/discard2.err"; then
   fail "discard.c: the lean-cc link must refuse a hidden declaration used and defined nowhere"
@@ -388,6 +392,17 @@ if "$cc" -c "$out/p-arg.c" -o "$out/p-arg.o" 2>"$out/p-arg.err" && globals "$out
     && pass "p-arg.c: a lifted pragma in the argument is looked through, x hidden as under gcc" \
     || fail "p-arg.c: lean-cc $(tr '\n' ' ' < "$out/p-arg.g"), gcc $(tr '\n' ' ' < "$out/gcc-p-arg.g")"
 else fail "p-arg.c: $(head -2 "$out/p-arg.err")"; fi
+# An asm-named hidden declaration (round 6): GCC 11 emits its undefined
+# symbol default, the backend would hide it; a unit with an explicit
+# hidden and an assembler label is refused (Driver.VisAttr.asmLabels).
+printf '%s\n' 'extern int api_value __asm__("real_value") __attribute__((visibility("hidden")));' 'int read_value(void) { return api_value; }' > "$out/asm-hid.c"
+if gcc -c "$out/asm-hid.c" -o "$out/gcc-asm-hid.o" && globals "$out/gcc-asm-hid.o" > "$out/gcc-asm-hid.g"; then
+  has -x "real_value GLOBAL DEFAULT UND" < "$out/gcc-asm-hid.g" && pass "asm-hid.c: gcc emits the asm-named hidden declaration default" \
+    || fail "asm-hid.c: gcc gave $(tr '\n' ' ' < "$out/gcc-asm-hid.g")"
+else fail "asm-hid.c: gcc"; fi
+if "$cc" -c "$out/asm-hid.c" -o "$out/asm-hid.o" 2>"$out/asm-hid.err"; then fail "asm-hid.c must be refused"
+else has "this visibility attribute is outside the verified subset" < "$out/asm-hid.err" \
+  && pass "asm-hid.c: a hidden attribute in a unit with an assembler label is refused (Driver.VisAttr)" || fail "asm-hid.c: $(head -2 "$out/asm-hid.err")"; fi
 # C23: lean-cc implements C99 and C17 only (#473), so no C23 attribute
 # reaches compilation: -std=c2x is refused before the unit is read.
 # (Driver.VisAttr still reads [[gnu::visibility]] under a C23 dialect,

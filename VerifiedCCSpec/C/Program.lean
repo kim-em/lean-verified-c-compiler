@@ -520,7 +520,9 @@ structure Linked.WF (L : Linked) : Prop where
   /-- No symbol attributes but a visibility, the default or hidden
   (`SymbolAttrs.visOnly`: no weak, alias, section, used, protected or
   internal), and no inline-only function definitions (C11 6.7.4p7). A
-  visibility does not change the C semantics of an executable
+  visibility decides link admission (here and `visDef`: a hidden
+  declaration referred to needs a definition in a C unit), but does not
+  change the C semantics of an admitted executable
   (docs/C-SEMANTICS.md, *Visibility and interposition*): no definition
   in it can be interposed, and the environment may reach every external
   definition by name (`ExportReach`), a hidden one too, which

@@ -8796,11 +8796,18 @@ too), so they have no semantics.
 `internal`) on the entries of the link's symbols (`Linked.syms`) and
 inline-only definitions: units with them have their semantics through
 symbol resolution (*Linkage attributes and inline definitions*), whose
-result has none but on inert entries. An attribute on a declaration of
-no symbol of the link (an unused external declaration, which 6.9p5
-lets go undefined) is inert: `Linked.WF` does not read it, and a plain
-link (`Linked.plain`) resolves to itself and keeps it; the driver
-refuses `protected` and `internal` wherever they are written
+result's primary entries (`globals`, `functions`) have none but on
+inert entries (`ownAttrs` and the shared-name entries are kept). Two
+things are distinct here. `Linked.WF` does not read an attribute on a
+declaration of no symbol of the link (`Linked.syms`: an unused external
+declaration, which 6.9p5 lets go undefined). Resolution keeps the units
+as they are (`Linked.plain`) only when every attributed entry is inert
+(`Linked.inertObj`, `inertFun`: outside `Linked.syms` and named by no
+typed initialiser) and no alias: a declaration outside `Linked.syms`
+that a typed initialiser names (`_Bool b = &t;`,
+tests/visibility/typed-only.c, C17 6.3.1.2p1) makes the link not plain,
+and resolution's `ResolveOK.visDef` can refuse it. The driver refuses
+`protected` and `internal` wherever they are written
 (`Driver.VisAttr`). It admits a `visibility` of
 `default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
 Lean's `LEAN_EXPORT`). Visibility decides whether a link is admitted,

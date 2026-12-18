@@ -158,10 +158,12 @@ and by the driver wherever one is written (`Driver.VisAttr`, which also
 refuses a second distinct explicit visibility in a unit (the same
 value written twice passes), a restriction: the
 frontend keeps a symbol's last and GCC its first, and with one per unit
-they agree; and, as an allowlist of positions, one anywhere but a
+they agree on the value; an explicit hidden in a unit with an assembler
+label, since GCC 11 emits an asm-named declaration's undefined symbol
+default whatever its attribute; and, as an allowlist of positions, one anywhere but a
 file-scope GNU attribute outside every parenthesis, not after a `*`, not
 on a tag and not in a `typedef`, or a file-scope C23 attribute at the
-start of a declaration: so every position where GCC takes it as a
+start of a declaration (C23 waits: lean-cc refuses `-std=c2x`): so every position where GCC takes it as a
 type's and ignores it, which the frontend could give to the entity, is
 refused, with some GCC honours, docs/COMPLETENESS.md).
 
@@ -195,7 +197,11 @@ without it, it makes local one that an `R_X86_64_PLT32` relocation
 refers to (a call's, or a tail call's `jmp`, which GCC's code uses too;
 the branch then binds directly to the definition), and keeps global one
 that is unreferenced or referred to only by address (RIP-relative or in
-data). The bundled `lld` always makes it `LOCAL HIDDEN`. The check
+data). The bundled `lld` always makes it `LOCAL HIDDEN`. These are
+examples, not the whole rule: an export selection or a localisation
+rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
+version script's `local:`) makes it `LOCAL DEFAULT` in a non-PIE too;
+what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`. The check
 refuses a localised one by name for now (`hiddenLocalized`), since it
 reads our definitions from the image's global symbols, and checks an
 image whose hidden definitions stay global, PIE or not; accepting them

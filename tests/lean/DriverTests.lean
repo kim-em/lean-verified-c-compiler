@@ -1753,7 +1753,13 @@ private def visConflictSrcs : List String := [
   "struct __attribute__((visibility(\"hidden\"))) S { int m; };\nstruct T { int m; } __attribute__((visibility(\"hidden\")));\ntypedef int U __attribute__((visibility(\"hidden\")));\n__attribute__((visibility(\"hidden\"))) typedef int V;",
   "int f(void) { static int y __attribute__((visibility(\"hidden\"))); return y; }\nstruct S __attribute__((visibility(\"hidden\"))) *p;",
   -- After a function body, a tag's declaration and an initialiser: admitted.
-  "int f(void) { return 1; }\n__attribute__((visibility(\"hidden\"))) int g(void);\nstruct S { int m; };\nstruct S s __attribute__((visibility(\"hidden\")));\nint a[1] = {0}, b __attribute__((visibility(\"hidden\")));"]
+  "int f(void) { return 1; }\n__attribute__((visibility(\"hidden\"))) int g(void);\nstruct S { int m; };\nstruct S s __attribute__((visibility(\"hidden\")));\nint a[1] = {0}, b __attribute__((visibility(\"hidden\")));",
+  -- Round 6: an explicit hidden in a unit with an assembler label, on
+  -- that declaration or another, is refused; default, or an asm statement, passes.
+  "int v __asm__(\"real\") __attribute__((visibility(\"hidden\")));\nint r(void) { return v; }",
+  "__attribute__((visibility(\"hidden\"))) int v;\nint w __asm__(\"other\");",
+  "int v __asm__(\"real\") __attribute__((visibility(\"default\")));\nint f(void) { __asm__(\"nop\"); return 0; }",
+  "__attribute__((visibility(\"hidden\"))) int g(void);\nint f(void) { __asm__(\"nop\"); return 0; }"]
 
 /-- C23 sources (`[[...]]` opens an attribute only under C23). -/
 private def visC23Srcs : List String := [
@@ -1794,7 +1800,7 @@ function body, a tag's declaration, an initialiser, `__extension__` and
 a pragma at a declaration's start. -/
 theorem visibility_attr_guard : True := by
   run_tac (expectEq (visConflictSrcs.map visAttrLines)
-    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], [], [4], [1], [], [1], [1, 2, 3, 4], [1, 2], []])
+    [[1], [2], [3], [1], [], [2], [2], [2], [2, 1], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], [], [4], [1], [], [1], [1, 2, 3, 4], [1, 2], [], [1], [1], [], []])
   run_tac (expectEq (visC23Srcs.map fun src =>
       (VisAttr.visAttrsIn { std := .c23, gnu := false } "test.c" src).map (·.line))
     [[2], [1, 2, 3], [], [], [1, 2], [1, 2, 3], [4], [], [1, 2, 3]])

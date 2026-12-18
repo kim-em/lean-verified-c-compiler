@@ -43,7 +43,10 @@ plain unit with an inert attributed declaration keeps the attribute):
 That is a statement about resolution. The semantics through resolution
 (`openLTSA`, `closedLTSA`) runs the erasure when `ResolveOK` holds; its
 start states have premises of their own beyond resolution (`closedInitA`
-also asks for no inline-only `main`, a definition of `main`, and an
+also asks `Linked.noInlineMain`, whose full condition is more than no
+inline-only `main`: no `inline` or `_Noreturn` on `main`, nor an
+external assembler symbol `main` under another C name; a definition of
+`main`; and an
 environment that does not override it; `openInit` asks for
 `Linked.WF`, whose `visDef` reads the visibility), which this file does
 not relate to the erasure's, and a link with no resolution has no start

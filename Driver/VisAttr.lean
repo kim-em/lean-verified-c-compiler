@@ -20,7 +20,8 @@ name another visibility than the one GCC gives a symbol, and a
 it, or sit on a declaration the intake does not look at.
 
 Until the frontend keeps the visibilities it merges, the driver checks
-the unit's tokens in one pass: the tokens the parser reads (the
+the unit's tokens in a forward scan (with local rescans to match
+brackets): the tokens the parser reads (the
 preprocessed unit as the frontend lexes it, with the pragmas the parser
 lifts out of the grammar taken out, `Syntax.liftPragmas`), without
 attributing an attribute to a declarator: that would mean repeating the
@@ -51,12 +52,19 @@ an allowlist; it refuses:
 * a value other than `default` or `hidden` (the visibilities the slice
   admits, decision 4 of #245), wherever it is written, on a declaration
   the intake does not look at too;
+* an explicit `hidden` in a unit with an assembler label (`asmLabels`,
+  `int x __asm__("y");`, anywhere in the unit): GCC 11 gives an
+  asm-named declaration's undefined symbol the default visibility,
+  hidden attribute or not, while the backend hides it; refused as a
+  whole, since the label and the attribute may be on different
+  declarations of one symbol;
 * a second value: **a unit gives at most one visibility explicitly**,
   which may be written any number of times. Then no symbol has two, so
-  the frontend's last and GCC's first agree, whatever the declarators,
-  redeclarations and assembler names.
+  the frontend's last and GCC's first agree on which value a symbol
+  has, whatever the declarators and redeclarations (what GCC then emits
+  for an asm-named declaration is the rule above).
 
-The first and the last are restrictions, not semantic rules
+The first, the assembler-label rule and the last are restrictions, not semantic rules
 (docs/COMPLETENESS.md, *Current behaviour*, with GCC's meaning of each
 refused shape; rulings 9 and 10 of PR #469): `int a
 __attribute__((visibility("hidden"))), b
@@ -313,6 +321,31 @@ def visAttrsOf (c23 : Bool) (toks : Array Token) : Array (SrcPos × Option Strin
       i := i + 1
   return out
 
+/-- The assembler labels of the unit: an `__asm__` (`asm`, `__asm`) right
+after a declarator (after an identifier, a `)` or a `]`, attribute
+specifiers looked through), as `int x __asm__("y");`. Conservatively, an
+`asm` statement after a `)` (`if (c) __asm__("nop");`) counts too. -/
+def asmLabels (c23 : Bool) (toks : Array Token) : Array SrcPos := Id.run do
+  let mut out := #[]
+  let mut last : Option TokKind := none
+  let mut i := 0
+  while i < toks.size do
+    let k := toks[i]!.kind
+    if k == .kw .attribute && kindAt toks (i + 1) == some (.punct .lparen) then
+      i := closeOf toks (i + 1) + 1
+    else if c23 && k == .punct .lbracket && kindAt toks (i + 1) == some (.punct .lbracket) then
+      i := closeOf toks i + 1
+    else
+      if k == .kw .asm then
+        match last with
+        | some (.ident _) | some (.punct .rparen) | some (.punct .rbracket) => out := out.push toks[i]!.pos
+        | _ => pure ()
+      match k with
+      | .pragma _ => pure ()
+      | _ => last := some k
+      i := i + 1
+  return out
+
 /-- The positions of the visibility attributes refused (the module
 doc): one in a position the check does not admit, a malformed one, one
 of another value than `default` or `hidden`, and one of another value
@@ -320,15 +353,24 @@ than the unit's first. -/
 def visAttrs (c23 : Bool) (toks : Array Token) : List SrcPos := Id.run do
   let mut bad : Array SrcPos := #[]
   let mut first : Option String := none
+  let mut hidden : Option SrcPos := none
   for (p, v?, ok) in visAttrsOf c23 toks do
     if !ok then bad := bad.push p else
     match v? with
     | none => bad := bad.push p
     | some v =>
       if v != "default" && v != "hidden" then bad := bad.push p
-      else match first with
+      else
+        if v == "hidden" && hidden.isNone then hidden := some p
+        match first with
         | none => first := some v
         | some w => if v != w then bad := bad.push p
+  -- An explicit hidden visibility in a unit with an assembler label:
+  -- GCC 11 emits an asm-named undefined symbol default although its
+  -- declaration is hidden, while the backend hides it (round 6 of PR
+  -- #469); refused, at the hidden attribute.
+  if let some p := hidden then
+    if !(asmLabels c23 toks).isEmpty then bad := bad.push p
   return bad.toList
 
 /-- `visAttrs` of the tokens of the preprocessed `text` of `file` (as the

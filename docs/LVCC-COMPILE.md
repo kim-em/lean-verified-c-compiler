@@ -246,7 +246,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    outside the positions `Driver.VisAttr` admits: in a parenthesis,
    after a `*`, on a tag or a typedef, in a block, nested in another
    attribute, a C23 one not at a declaration's start, a GNU and a C23
-   specifier adjacent; the merged AST keeps only the last visibility of
+   specifier adjacent, a specifier holding a pragma the parser keeps,
+   and an explicit hidden in a unit with an assembler label; the full
+   list is docs/COMPLETENESS.md's; the merged AST keeps only the last visibility of
    each symbol, and does not say where an attribute was written, so a
    record cannot show which spelling the source used: a parenthesised
    `int (__attribute__((visibility("hidden"))) x);` and a leading one

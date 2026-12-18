@@ -223,7 +223,10 @@ inductive Problem where
   consider exporting: under `--export-dynamic`, every hidden definition;
   in a position-independent executable, one an `R_X86_64_PLT32`
   relocation refers to (a call's or a tail call's branch); lld does so
-  always (measured with the executables of tests/visibility). Not supported yet: the
+  always (measured with the executables of tests/visibility). These are
+  examples: an export selection or a localisation rule naming the symbol
+  (`--export-dynamic-symbol`, `--dynamic-list`, a version script's
+  `local:`) makes it local too. Not supported yet: the
   check reads our definitions from the image's global symbols (issue
   #245's second part). Whatever the link kind, an image whose hidden
   definitions stay global is checked. -/
@@ -338,7 +341,7 @@ instance : ToString Problem where
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link, to one of our units' definitions)"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
+      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -534,17 +537,21 @@ Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
 is `LinkCheck.symErrors`'s, not this check's. A hidden definition
-must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so in a static
-executable, and in a dynamically linked non-PIE one without
-`--export-dynamic`, and in a PIE when no
-`R_X86_64_PLT32` relocation refers to it; otherwise it, and lld, make it
-local, which `hiddenLocalized` refuses); a hidden one is never in
+must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so, in the links measured, in a
+static executable, in a dynamically linked non-PIE one without
+`--export-dynamic` and without an export selection or localisation rule
+naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
+refers to it; otherwise it, and lld, make it local, which
+`hiddenLocalized` refuses); a hidden one is never in
 `.dynsym`, which `dynamicProblemsWith` checks of every definition in our
 pieces (`dynExport`). So the link model's rule that hidden symbols are
 not preemptible (nothing of ours is, in the executables checked: the
 model's `pre` is constant false) holds of the image, and a hidden
-reference binds within the static link. Nothing the theorems state
-reads visibility (docs/design/LINKING.md, *Symbol visibility*). -/
+reference binds within the static link. The target link model has no
+ELF visibility; the source's attributes reach the theorems only through
+intake (`Slice.checkAttrs`) and link admission (`C.Linked.WF`'s
+`visOnly` and `visDef`), and `srcOf` does not read `hiddenDefault`
+(docs/design/LINKING.md, *Symbol visibility*). -/
 def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component) : List Problem :=
   -- In hash maps: a list scan per name would make the check quadratic in
   -- the number of our definitions.
