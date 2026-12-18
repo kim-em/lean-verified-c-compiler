@@ -144,8 +144,10 @@ invocation: no `retOut` in it closes the entry. -/
 def InCall (t : List Event) : Prop := invDepth 0 t ≠ none
 
 /-- The number of frames of a state's stack: at an environment turn of
-positive depth, the frame at that depth is a pending external call or
-`asm` block (`Sem.InfExec.Progress`); at depth 0 there is none. A state
+positive depth whose stack is a waiting one (`CallerStack`, as at an
+entry, and the semantics keeps it so), the frame at that depth is a
+pending external call or `asm` block (`Sem.InfExec.Progress`); at depth
+0 there is none. A state
 with pending events (`.emit`) has the depth of the state after them; a
 terminal state has depth 0. -/
 def State.depth : State → Nat
@@ -200,7 +202,7 @@ structure CallSpec where
 the operations (`Mem.EnvOps`; the `callIn` steps judge the target after
 them, #487, so a read can make a callback a target, if it does so in every outcome)
 it is a target at `fa` (`CallInTarget`: at least one live, shared block
-of its kind is at `fa`), and the only definition `CallInTarget` makes
+at `fa` names it, and it is not variadic), and the only definition `CallInTarget` makes
 eligible there. Operations with no outcome start no function; for them
 only the definition clause constrains. It is a premise of
 `CImplementsFrom`, not a step's check: `CallInTarget` selects the

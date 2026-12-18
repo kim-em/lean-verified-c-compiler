@@ -6391,7 +6391,7 @@ outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
 obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
-`VerifiedCC/C/SemTestsCallSpec.lean` (or, for the five `cs-minv-`
+`VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
 mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
@@ -6449,17 +6449,18 @@ invariant and a user-invariant test of `KeepsInv.yield`
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
 `died_not_minv` and `cons_not_minv`; `cs-minv-bounded-live` and
 `cs-minv-cons-nocon` a dead block at `next` and the recorded comparisons,
-by `dbnd_not_minv` and `con_not_minv`):
+by `dbnd_not_minv` and `con_not_minv`, `cs-minv-bounded-next` a block above
+`next`, by `gap_not_minv`):
 `bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which depends on no
 proof that uses `MInv`: it imports the definitions and the shared
 fixtures of `VerifiedCC.C.SemTests`) takes a memory with a live block at its `next` that meets
 the other clauses. `pk_not_admits` does not kill `cs-admits-all-outcomes`
 other than by breaking its proof: with no operations, its one outcome
 makes the added premise hold, so the statement stays true; the read of
-`fuc_not_admits` reveals `p` at 64 in only some outcomes. The 51
+`fuc_not_admits` reveals `p` at 64 in only some outcomes. The 53
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 51 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 51/51 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 53 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 53/53 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6471,7 +6472,7 @@ its own fixture and mutant in #519.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
-| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and the progress premise of total say nothing (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and total (through its InCall antecedent; InfExec.Progress itself is intact) say nothing, and KeepsInv.yield neither (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
@@ -6481,6 +6482,7 @@ its own fixture and mutant in #519.
 | `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `q_stuck_rejected` | not measured |
 | `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
 | `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |
+| `cs-halt-exit-only` | C/CallSpec | CallInTotal.halt: only a process end by exit need meet ends, not an abort | C/SemTestsCallSpec `x_abort_rejected` | not measured |
 | `cs-trap-drop` | C/CallSpec | CallInTotal.trap: a trap need not meet trap | C/SemTestsCallSpec `t_trap_rejected` | not measured |
 | `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
@@ -6519,5 +6521,6 @@ its own fixture and mutant in #519.
 | `cs-minv-died` | C/MInv | MInv: a live block may have a recorded death, so two live shared bytes may share an address | C/SemTestsMInv `died_not_minv` | not measured |
 | `cs-minv-consistent` | C/MInv | MInv: no consistent placement is needed, so two live blocks may be recorded at one address | C/SemTestsMInv `cons_not_minv` | not measured |
 | `cs-minv-bounded-live` | C/MInv | MInv: only live blocks need be below next, so a dead block at next, whose identifier the next allocation would reuse, is allowed | C/SemTestsMInv `dbnd_not_minv` | not measured |
+| `cs-minv-bounded-next` | C/MInv | MInv: only the slot next need be empty, so a block above next, whose identifier a later allocation would reuse, is allowed | C/SemTestsMInv `gap_not_minv` | not measured |
 | `cs-minv-cons-nocon` | C/MInv | MInv: the placement need not agree with the recorded comparisons | C/SemTestsMInv `con_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |

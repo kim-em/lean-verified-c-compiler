@@ -314,7 +314,11 @@ environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an
 unrevealed static without touching its block) or a proof that every
 environment transition between entries preserves or re-establishes
-`Inv`, it derives the call-safety premise and the image guarantee.
+`Inv`, and that it holds in every `EnvOps` outcome of each entry's
+operations, before decoding and binding (a whole `Step` preserving it
+is not enough: an allocation can take `next` from 1 to 2 and the binding
+from 2 to 3, so `next ≠ 2` holds at both ends but not after the
+operations), it derives the call-safety premise and the image guarantee.
 A function whose safety depends on a private divisor set by an earlier
 call keeps its proof at the image. With only #36's snapshot part, there
 is no separate top-level environment turn: with no pending call,

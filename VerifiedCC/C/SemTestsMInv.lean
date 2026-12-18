@@ -65,6 +65,38 @@ theorem dbnd_not_minv : ¬ MInv dbndMem := fun hw => by
   have h := hw.bounded 0 (Nat.le_refl _)
   simp [dbndMem, mem1] at h
 
+/-- A memory whose `next` is 0, slot 0 empty, and a live block at 1: the
+second allocation would reuse block 1's identifier. -/
+def gapMem : Mem :=
+  { mem1 (blk0 1 1 (.object true) .unit (some 64) true) with
+    blocks := fun b => if b = 1 then some (blk0 1 1 (.object true) .unit (some 64) true) else none, next := 0 }
+
+/-- `gapMem`'s live block has not died. -/
+theorem gap_died : ∀ b blk, gapMem.blocks b = some blk → blk.alive = true → blk.died = none := by
+  intro b blk hb _
+  by_cases h1 : b = 1
+  · subst h1; simp [gapMem] at hb; subst hb; rfl
+  · simp [gapMem, h1] at hb
+
+/-- `gapMem` has a consistent placement: block 1 at 64. -/
+theorem gap_consistent : ∃ pl, Mem.Consistent gapMem pl := by
+  refine ⟨fun _ => 64, fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [gapMem, mem1] at hc⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [gapMem] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]
+    · simp [gapMem, h1] at hb
+  · by_cases h1 : b = 1
+    · subst h1
+      have : b' = 1 := Classical.byContradiction fun h => by simp [gapMem, h] at hb'
+      exact absurd this.symm hne
+    · simp [gapMem, h1] at hb
+
+/-- **`MInv.bounded` rejects a block above `next`**, not only at it:
+`gapMem` meets `died` (`gap_died`) and `consistent` (`gap_consistent`),
+and its slot `next` is empty. -/
+theorem gap_not_minv : ¬ MInv gapMem := fun hw => by
+  have h := hw.bounded 1 (Nat.zero_le _)
+  simp [gapMem] at h
+
 /-- Two live shared bytes recorded at 128: block 0, whose recorded death
 is at time 1 although it is live, and block 1, born at 1. -/
 def diedA : Block := { blk0 1 1 (.object true) .unit (some 128) true with died := some 1 }

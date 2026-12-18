@@ -2117,8 +2117,10 @@ theorem pk_k_binds : ∃ a' m₃ bs, BindParams LPK (Act.start 0 kF kBody) pkMem
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
 /-- **`CallAdmits` constrains every target**: at 64 in `pkMem` a call in
-with the argument 7 may start `k`, whose parameter binds (`pk_k_binds`),
-or `p`, whose parameter does not (`pk_p_no_bind`); the condition fails.
+with the argument 7 has two candidates: `k`, whose parameter binds
+(`pk_k_binds`), so it can start, and `p`, whose parameter does not
+(`pk_p_no_bind`), so it fails at entry (`Step.callInUB`); the condition
+fails.
 With one target that binds sufficing it would hold. -/
 theorem pk_not_admits : ¬ CallAdmits LPK EnvSpec.any pkMem 64 [.mk 32 7] [] := fun h => pk_p_no_bind
   (h 0 pF pBody pkMem pkMem [.int 7] ⟨1, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
@@ -2325,5 +2327,41 @@ no placement, the block would be the units' fallback
 `Step.asmS0PlaceUB` instead). -/
 theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
   hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
+
+theorem x_runs_abort :
+    Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo [], .abort []]
+      (.halted, [hCall, .asm xInfo [], .abort []]) := by
+  have h1 : (openLTS LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  have h2 : (openLTS LX EnvSpec.any).step
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"),
+        [hCall, .asm xInfo []]) := by
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
+    · have : asmMemory xInfo = false := by decide
+      exact this ▸ .none
+  have h3 : (openLTS LX EnvSpec.any).step
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"), [hCall, .asm xInfo []])
+      (some (.abort [])) (.halted, [hCall, .asm xInfo [], .abort []]) :=
+    ⟨Step.abort ⟨trivial, by simp [asmRespOK]⟩ .nil, rfl⟩
+  simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
+
+/-- A specification that allows every outcome of `x` but its abort
+during the block: an `exit` meets `ends`. -/
+def noAbortSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ t := t ≠ [.asm xInfo [], .abort []]
+  trap _ _ := True
+
+/-- **An abort the specification rules out is rejected** too
+(`CallInTotal.halt` covers every process end, C17 7.22.4.1 as well as
+7.22.4.4): during `x`'s block, the environment aborts. With only `exit`
+checked, `noAbortSpec` would be met. -/
+theorem x_abort_rejected : ¬ CallInTotal LX EnvSpec.any noAbortSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
+  hT.halt [.asm xInfo [], .abort []] _ x_runs_abort (by simp [InCall, invDepth]) rfl rfl
 
 end VerifiedCC.C.SemTestsCallSpec
