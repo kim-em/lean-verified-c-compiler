@@ -4536,7 +4536,7 @@ check("classify: a string literal's label is strings; another symbol the slice d
 # '(re_t) re_compiled', after the decay) is a pointer conversion, so
 # void-ptr ("and other pointer conversions"; the message lean-cc gives).
 check("classify: an identity pointer cast is void-ptr",
-      gen.classify("slice.conv", "a cast of 'pointer to struct regex_t' to its own type (an identity pointer cast) "
+      gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
                    "is outside the slice", rules) == "void-ptr")
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
