@@ -655,8 +655,15 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   at every type the operand is computed through (`Slice.memcpyChainOk`),
   so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
   char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  converted pointer held in a variable or returned by a call is
-  docs/C-SEMANTICS.md's *Not yet kept out* case (#440); a full expression with the copy and a `++`,
+  converted pointer loaded from a variable or returned by a call whose
+  visible pointee type holds no pointer (a character view, or `unsigned
+  long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
+  7.24.1p3) hides its conversion, as both checks follow a pointer value
+  only as far as a load or a call result, and still apply to what they
+  see; it is docs/C-SEMANTICS.md's *Not yet
+  kept out* case, whose remaining gap is a later relational comparison
+  of distinct unresolved ambiguous pointers that share a candidate under
+  which it is defined (#440); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
