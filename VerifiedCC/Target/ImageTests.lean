@@ -1972,6 +1972,11 @@ def soExecNobits : Elf.Section :=
 def soDataNobits : Elf.Section :=
   { sec0 with index := 8, name := ".bss", type := 8, flags := 3, addr := 0x7000, size := 0x10 }
 
+/-- A writable section at `0x7800` with file contents that is not
+allocated. -/
+def soDataNoAlloc : Elf.Section :=
+  { sec0 with index := 11, name := ".noalloc.data", type := 1, flags := 1, addr := 0x7800, size := 0x10 }
+
 /-- A writable section over `[0x402ff0, 0x403010)`, across our data
 piece at `0x403000`. -/
 def soAcrossData : Elf.Section :=
@@ -2094,6 +2099,8 @@ theorem shared_init_fini : True := by
         (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x7000), (tsz, 8)] [(0x7000, 0x401010)] (more := [soDataNobits])))
         (soInitMsg nm "the table at 0x7000 of 8 bytes is not inside one allocated section with file contents")
+      expectEq (soInitWhy (soInitF [(t, 0x7800), (tsz, 8)] [(0x7800, 0x401010)] (more := [soDataNoAlloc])))
+        (soInitMsg nm "the table at 0x7800 of 8 bytes is not inside one allocated section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3001, 0x401010)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401020)])) (soInitMsg s!"{nm} entry 0" "its target 0x401020 is in no allocated executable section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 12)] [(0x3000, 0x401010)])) (soInitMsg nm "its size 12 is not a multiple of 8")

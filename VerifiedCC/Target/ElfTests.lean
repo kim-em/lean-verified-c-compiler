@@ -2312,6 +2312,13 @@ theorem shared_relocs : True := by
   -- Relocation and dynamic sections by their tags and type, not their
   -- names: a COPY in a renamed `.rela.dyn`, a defined slot in a renamed
   -- `DT_JMPREL` table, a repeated tag in a renamed `.dynamic`.
+  -- `DT_RELACOUNT` in a shared object: over the relative relocation it
+  -- passes; over a symbolic record, or past the table, it is refused.
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 1)]))) none
+  run_tac (expectEq (dynErr (sharedF (dynRel := glob6) (tags := sharedTags ++ [(0x6ffffff9, 1)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 2)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
   -- A COPY of a strong definition, its table before `DT_JMPREL`'s.
   run_tac do
     let g := sharedF (dynRel := copy5)

@@ -1430,6 +1430,19 @@ if [ -e "$so/plain.so" ]; then
   if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err"; then
     acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
   else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
+  # DT_RELACOUNT raised by one, over the first DT_RELA record that is not
+  # relative (the CRT's GLOB_DAT): glibc would apply it as relative.
+  if relocs plain && rc=$(dyntagval plain RELACOUNT) \
+    && premise "plain.so: the DT_RELA record after the counted ones is not relative" \
+      awk -v n="$rc" '/relocation section/ { s++; next } s == 1 && $1 ~ /^[0-9a-f]+$/ && NF >= 3 { k++; if (k == n + 1) t = $3 }
+        END { exit !(t != "" && t != "R_X86_64_RELATIVE") }' "$so/plain.rel"; then
+    if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/relacount.so" dyntag 0x6ffffff9 $((rc + 1)) 2>"$so/corrupt-err"; then
+      reject "shared object: DT_RELACOUNT over a GLOB_DAT" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
+        "$cc" --check-image="$so/relacount.so" --loader-only
+      reject "shared object: DT_RELACOUNT over a GLOB_DAT (full check)" \
+        "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" checkso relacount lib
+    else fail "shared object: fixture relacount: $(head -3 "$so/corrupt-err")"; fi
+  fi
   # DT_INIT_ARRAYSZ made a DT_DEBUG: the table without its size tag is
   # the full check's refusal, not the reader's or the loader's view's.
   if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initnosz.so" retag 27 21 2>"$so/corrupt-err"; then

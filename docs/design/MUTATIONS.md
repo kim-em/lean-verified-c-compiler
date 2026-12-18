@@ -4470,6 +4470,11 @@ six tags repeated (`tagN`, refused in both modes). The writable lookup
 and version tables, the `R_X86_64_COPY` and an unrelocated entry are
 covered by the Lean tests alone.
 
+After the first 40, a sweep of single-edit narrowings of each of these
+guards (first-only, last-only, one-type-only, one-section-only, a
+dropped conjunct) added the 60 rows from `sb-copy-weak` on, all killed
+by their named tests.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sb-copy` | Target/Elf | dynRelocErrors: an R_X86_64_COPY passes in a shared object | Target/ElfTests `shared_relocs` | |
@@ -4512,6 +4517,66 @@ covered by the Lean tests alone.
 | `sb-meta-empty-pages` | Target/ImageCheck | sharedLoadProblems: an aligned empty writable load counts as writable pages | Target/ImageTests `shared_meta` | |
 | `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
 | `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-weak` | Target/Elf | dynRelocErrors: only a COPY of a weak symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-name` | Target/Elf | dynRelocErrors: only a COPY in .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-first` | Target/Elf | dynRelocErrors: only a COPY first in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-bss` | Target/Elf | dynRelocErrors: only a COPY into file-backed storage is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-slot-first-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first slot | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-func` | Target/Elf | dynRelocErrors: the defined-name slot rule only for an STT_FUNC slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-strong` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-weak slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-object` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-object slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-default` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a default-visibility slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-defn-global` | Target/Elf | dynRelocErrors: only global definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-func` | Target/Elf | dynRelocErrors: only function definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-default` | Target/Elf | dynRelocErrors: only default-visibility definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-nonzero` | Target/Elf | dynRelocErrors: only nonzero-valued definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notabs` | Target/Elf | dynRelocErrors: an SHN_ABS definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notcommon` | Target/Elf | dynRelocErrors: an STT_COMMON definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-last` | Target/Elf | dynRelocErrors: a name's last .dynsym entry decides | Target/ElfTests `shared_relocs` | |
+| `sb-once-two` | Target/Elf | dynamicErrors: a callback tag is refused only when it occurs exactly twice | Target/ElfTests `shared_relocs` | |
+| `sb-once-nonzero` | Target/Elf | dynamicErrors: only nonzero entries of a repeated tag count | Target/ElfTests `shared_relocs` | |
+| `sb-once-sizes` | Target/Elf | dynamicErrors: the two size tags may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-fini` | Target/Elf | dynamicErrors: DT_FINI may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-jmprel` | Target/Elf | dynamicErrors: the callback tags are checked only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-relacount-shared` | Target/Elf | relaCountOk: any DT_RELACOUNT passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-bias-first` | Target/Elf | BiasOk: only the first load's end bounds the bias | Target/ImageTests `shared_bias_ok` | |
+| `sb-prot-first` | Target/ImageCheck | sharedLoadProblems: the first PT_GNU_RELRO range protects | Target/ImageTests `shared_slots` | |
+| `sb-prot-empty` | Target/ImageCheck | sharedLoadProblems: an empty protected range protects everything | Target/ImageTests `shared_slots` | |
+| `sb-slots-name` | Target/ImageCheck | sharedLoadProblems: only .rela.plt's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-lastsec` | Target/ImageCheck | sharedLoadProblems: only the last relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-last` | Target/ImageCheck | sharedLoadProblems: only the last slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-load-early` | Target/ImageCheck | sharedLoadProblems: nothing is checked with no PT_GNU_RELRO and no slot | Target/ImageTests `shared_slots` | |
+| `sb-meta-name` | Target/ImageCheck | sharedLoadProblems: the tables by their conventional names | Target/ImageTests `shared_meta` | |
+| `sb-meta-alloc` | Target/ImageCheck | sharedLoadProblems: unallocated table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-size` | Target/ImageCheck | sharedLoadProblems: empty table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-file` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC by its file size | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-init` | Target/ImageCheck | sharedLoadProblems: only the initialiser table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-first` | Target/ImageCheck | sharedLoadProblems: only the first present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-last` | Target/ImageCheck | sharedLoadProblems: only the last writable load counts | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-first` | Target/ImageCheck | sharedLoadProblems: only the first writable load counts | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-segments` | Target/ImageCheck | sharedLoadProblems: every writable program header counts as a load | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-file` | Target/ImageCheck | sharedLoadProblems: a writable load's file extent, not its memory extent | Target/ImageTests `shared_meta` | |
+| `sb-meta-start` | Target/ImageCheck | sharedLoadProblems: only a range's first byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-first` | Target/ImageCheck | initFiniProblems: only the first piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-last` | Target/ImageCheck | initFiniProblems: only the last piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-text` | Target/ImageCheck | initFiniProblems: only text pieces of ours count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-pf` | Target/ImageCheck | initFiniProblems: code by an executable load, not an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-nobits` | Target/ImageCheck | initFiniProblems: an executable section without file contents is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-first` | Target/ImageCheck | initFiniProblems: only the first executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-nobits` | Target/ImageCheck | initFiniProblems: a table may lie in a section without file contents | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-alloc` | Target/ImageCheck | initFiniProblems: a table may lie in an unallocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-start` | Target/ImageCheck | initFiniProblems: only a table's first byte is tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-first` | Target/ImageCheck | initFiniProblems: only a table's first entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-last` | Target/ImageCheck | initFiniProblems: only a table's last entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc-any` | Target/ImageCheck | initFiniProblems: the first of several relative relocations at an entry decides | Target/ImageTests `shared_init_fini` | |
+| `sb-init-negative` | Target/ImageCheck | initFiniProblems: a negative target is not refused | Target/ImageTests `shared_init_fini` | |
+| `sb-init-orphan-zero` | Target/ImageCheck | initFiniProblems: a size tag of 0 without its table passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-addr-zero` | Target/ImageCheck | initFiniProblems: a table at address 0 is no table | Target/ImageTests `shared_init_fini` | |
+| `sb-init-init` | Target/ImageCheck | initFiniProblems: DT_INIT is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-initarray` | Target/ImageCheck | initFiniProblems: DT_INIT_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-tags` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with a direct tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-relocs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with dynamic relocations | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 
