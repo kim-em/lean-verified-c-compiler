@@ -216,7 +216,7 @@ theorem funBack_loadAgg {m m' : Mem} {n al p b off bs} (h : m.LoadAgg n al p b o
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
   cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
 
-theorem funBack_conv {T : Target} {m m' : Mem} {k s d v v'} (h : Conv T m k s d v m' v') : FunBack m m' := by
+theorem funBack_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : FunBack m m' := by
   cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl
 
 -- Varargs.
@@ -350,7 +350,7 @@ theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h
   | load _ _ hl _ hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
-theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T r m evs r' m') :
+theorem funBack_volRMW {T : Target} {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T P r m evs r' m') :
     FunBack m m' := by
   cases h with
   | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
@@ -368,8 +368,8 @@ theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes 
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons, recordEvs_scopes evs, recordEv_scopes]
 /-- Atomics: an atomic read-modify-write's new value makes no new non-object block. -/
-theorem funBack_atomicRMWNew {T : Target} {A : CType} {op} {m m' : Mem} {x y z}
-    (h : AtomicRMWNew T A op m x y m' z) : FunBack m m' := by
+theorem funBack_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A : CType} {op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T P A op m x y m' z) : FunBack m m' := by
   cases h with
   | arith h₁ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
   | nand h₁ _ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
