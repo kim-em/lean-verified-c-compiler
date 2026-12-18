@@ -3712,8 +3712,6 @@ add.
 | `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
 | `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
 | `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
-| `fabi-agree-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/ClassifyAgree `xmmReg_read` | not measured |
-| `fabi-retval-xmm1` | Target/X64/Open | retVal: an SSE result read from %xmm1 | Target/ClassifyAgree `retVal_agree` | not measured |
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
 | `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
@@ -6373,3 +6371,91 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## The switch to machine events (decision 50, PR C2c)
+
+`Target/X64/Open.lean` labels its steps with machine events
+(`Abi.X64Event`): a call out, a call in and the returns carry the
+machine data, an instruction of ours its data accesses (`memLabel`,
+`.mem`), and which C events they are is `Abi.EvMatch`'s (PR B, C1, C2a).
+The interface lists the foreign functions by name (`Iface.extNames`),
+with no signatures and no entries, and `declsFit` (c) asks of each used
+foreign function a label in a foreign `.text` piece, a function symbol
+and an address, and (e) an address for every label our code mentions.
+
+Retired, with the signature-driven events (`abiOf`, `argVals`, `sseOf`,
+`retVal`, `xmmArgs`, `AbiSig.fitsRegs`, `abiSlot`, `entriesOf`,
+`mainEntry`, `Boundary.arity` and `entryArity`), whose ABI reading is now
+`Abi.ArgsAt` and `Abi.RetAt`'s (the `m50-*` mutants, Target/AbiTests):
+`open-arg-width`, `open-extcall-width`, `open-ret-width`,
+`open-local-label`, `open-boot-int`, `open-ext-proto`, `extof-arity`,
+`entries-external-local`, `so-entry-iface`, and every `fabi-*` mutant on
+`Target/X64/Open.lean` (`fabi-sse-from-gpr`, `fabi-shared-count`,
+`fabi-sse-class`, `fabi-sse-high`, `fabi-xmm-order`, `fabi-ret-rax`,
+`fabi-fits-total`, `fabi-fits-sse`, `fabi-fits-width`,
+`fabi-extcall-fits`, `fabi-callin-fits`, `fabi-slot-float`,
+`fabi-slot-width`, `fabi-slot-ldouble`, `fabi-xmm-alias`,
+`fabi-extcall-total`, `fabi-callin-total`, `fabi-extof-variadic`,
+`fabi-entries-variadic`, `fabi-entries-fit`, `fabi-entries-declared`,
+`fabi-callin-ret-int`, `fabi-sse-ok-width`, `fabi-arity-total`,
+`fabi-entryarity-total`, `fabi-entries-total`). `fabi-agree-xmm-order` and
+`fabi-retval-xmm1` went with the signature-driven events in C2c (their
+tests were in `Target/ClassifyAgree.lean`, deleted with
+`Target/OpenIface.lean` by ABI-MATCH section 11); their rows above are
+removed. Retired with the volatile table (`Image.vol`, `Ordinary`,
+`FaultOk`, `Step.vol`, `VolMatch`, `loadLE`), now that every access is
+in its step's event and `Abi.AccsMatch` decides which are volatile
+events and which are forbidden (the `m50-accs-*`, `c2a-xchg-*`,
+`c2a-forbidden-*` and `c2a-lift-*` mutants): `m4vb-ordinary-table`,
+`m4vb-faultok-tagged`, `m4vb-vol-entry`, `m4vb-vol-match`,
+`m4vb-volmatch-kind`, `m4vb-volmatch-width`, `m4vb-vol-single`,
+`m4vb-vol-value`, `m4vb-loadle-order` and `m4vb-image-vol`;
+`m4vb-touches-edge` and `m4vb-touches-empty` with `Open.Touches`
+(`m50-touches-hi`, `m50-touches-lo` and `m50-touches-range` mutate
+`Abi.Touches`); `snap-open-label` with the return's snapshot in the
+event (`Abi.AbiMatch`'s `retOut` case asks `mem = byte d.dmem`).
+
+Retargeted to the C2c text, with the intent kept: `open-retout-anywhere`, `open-retout-df`, `open-retout-saved`, `open-intercept-ra`, `open-idle-any`, `open-boot-name`, `open-boot-addr`, `open-mainret`, `open-exit-returns`, `open-ext-defined`, `extof-unused`, `open-envstep-any`, `open-envstep-pops`, `open-callin-addr`, `open-ra-ext`, `open-ra-envcode`, `decls-extern`, `decls-ext`, `ifaceof-objaligns`, `r6-exit-frame-rsp`, `r6-extcall-no-slot`, `r7-cc-iface-ext`, `m4-trap-open-step`, `m4vb-ordinary-touch`, `m4vb-fault-touch`, `img-arity-zero`, `img-arity-ignored` and `so-entry-def`.
+`fabi-slot-ldbl64` (on `C/Float.lean`, unchanged) is now killed by
+`abiFmt_ldouble_ldbl64`, as `abiSlot` is gone. The four
+new mutants of `declsFit` (c) and (e) (`c2c-decls-func`,
+`c2c-decls-label`, `c2c-decls-none`, `c2c-decls-mention`), the 28
+retargeted ones and `fabi-slot-ldbl64` were run once in one batch
+(`scripts/mutation_check.py -j 4`, without the artifact cache), each
+killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c2c-decls-func` | Target/X64/Open | declsFit (c): a used foreign function's label may be an object symbol's | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-label` | Target/X64/Open | declsFit (c): a used foreign function's address may lie in a foreign piece that does not define its label | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-mention` | Target/X64/Open | declsFit (e): a label our code mentions need have no address | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-none` | Target/X64/Open | declsFit (c): a used foreign function with no address fits | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `open-retout-anywhere` | Target/X64/Open | Step.retOut: the unit returns to the environment at any address, not at the return address of the call in | Target/OpenTests `retOut_only_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity) | Target/OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut (target): the saved registers need not be restored (the premise sv.Holds s.data.regs becomes True, same arity) | Target/OpenTests `retOut_needs_saved` | not measured |
+| `open-intercept-ra` | Target/X64/Open | InnerRet: the return address of the innermost call in is not intercepted, so the unit may execute there | Target/OpenTests `ra_intercepted` | not measured |
+| `open-idle-any` | Target/X64/Open | Step.envIdle: the environment steps silently also when no external call is pending | Target/OpenTests `idle_needs_pending` | not measured |
+| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not at main's address | Target/OpenTests `boot_calls_main` | not measured |
+| `open-boot-addr` | Target/X64/Open | CStep.boot: the startup code may call in anywhere, not at the label main | Target/OpenTests `boot_calls_main` | not measured |
+| `open-mainret` | Target/X64/Open | CStep.mainRet: the exit status is taken from rdi, not from main's result in eax | Target/OpenTests `mainRet_exits` | not measured |
+| `open-exit-returns` | Target/X64/Open | CStep.step: a call of exit may return | Target/OpenTests `exit_never_returns` | not measured |
+| `open-ext-defined` | Target/X64/Open | extNamesOf: a function another unit defines is foreign | Target/OpenTests `iface_two_units` | not measured |
+| `extof-unused` | Target/X64/Open | extNamesOf: an unused declaration is a foreign function of the interface | Target/OpenTests `iface_two_units` | not measured |
+| `open-envstep-any` | Target/X64/Open | Step.envStep: the environment makes operations and keeps control also with no external call pending | Target/OpenTests `envStep_needs_pending` | not measured |
+| `open-envstep-pops` | Target/X64/Open | Step.envStep: the environment's operations end the pending call | Target/OpenTests `envStep_stays_pending` | not measured |
+| `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the address of our code called | Target/OpenTests `callIn_ours` | not measured |
+| `open-ra-ext` | Target/X64/Open | ForeignRet: the environment's return address may be a foreign function's address, where a call out also fires | Target/OpenTests `callIn_ra_not_ext` | not measured |
+| `open-ra-envcode` | Target/X64/Open | ForeignRet: the environment's return addresses lie only in the image's foreign code, not in a shared library outside the image (the real return of main in a dynamic link is no behaviour) | Target/OpenTests `fixture_libc_ret` | not measured |
+| `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
+| `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack) | Target/OpenTests `exit_bound` | not measured |
+| `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: the return slot need not be in the stack (a call out with rsp just below top is refused) | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
+| `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
+| `m4vb-ordinary-touch` | Target/X64/Open | Step.exec: an instruction's data accesses are not in its event (a volatile access is silent) | Target/OpenVolTests `exec_lists_accesses` | not measured |
+| `m4vb-fault-touch` | Target/X64/Open | Step.guard: the accesses before a stack fault are not in its event | Target/OpenVolTests `fault_lists_accesses` | not measured |
+| `img-arity-zero` | Target/ImageCheck | arityProblems: a declaration of no arguments is refused even when the prototype has none (the proof arityProblems_nil rejects the weakening direction) | Target/ImageTests `arity_checked` | not measured |
+| `img-arity-ignored` | Target/ImageCheck | ifaceProblems: the declared arities are not compared with the prototypes | Target/ImageTests `arity_checked` | not measured |
+| `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | not measured |
+| `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 long double has an ABI format (an SSE slot) | Target/OpenFloatTests `abiFmt_ldouble_ldbl64` | not measured |
