@@ -10020,9 +10020,10 @@ are about the open semantics `openLTS` in an environment `E`.
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
   have no step: `retOut` converts the result (`ToAbiRet`, which exposes
-  a pointer result's block), frees the callee's scopes, then shares the
-  live blocks the environment and the result reach, transitively
-  (`ExposeClosure`), and sharing a block needs a placement for it; where
+  the block a pointer result points to, if any: a null pointer has
+  none), frees the callee's scopes, then shares the live blocks the
+  environment and the result reach, transitively, that are still
+  private (`ExposeClosure`), and sharing a block needs a placement for it; where
   it holds of the memory the closure starts from, nothing is left to
   share for a result that is no pointer (the call itself may break it
   before, by exposing a private block). The
@@ -10053,7 +10054,10 @@ specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { wh
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
 the precondition; `hg_not_h_at_64` puts
-another function's block at the address `SymAddr` is asked about.
+another function's block at the address `SymAddr` is asked about;
+`p_admits` admits a call to `void p(int n)` that binds `n`, and
+`p_admits_used` needs the admission condition, at a memory where `n`'s
+object has no placement, so the call is undefined at entry.
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
 takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.

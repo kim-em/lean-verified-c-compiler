@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Lean
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsEnumAbi
+import VerifiedCC.C.SemTestsVarargs
 import VerifiedCCSpec.C.CallSpec
 
 /-!
@@ -40,8 +41,11 @@ holds either way).
   there), `hh_not_symAddr` (two definitions), and `no_h_vacuous` (it is
   a premise of `CImplementsFrom`);
 * the admission condition is conditional: `h_admits_any`,
-  `admits_no_target`, and skips an uncovered definition:
-  `admits_uncovered`;
+  `admits_no_target`, skips an uncovered definition:
+  `admits_uncovered`, holds of a call that binds a parameter:
+  `p_admits`, and is a premise of `CImplementsFrom`: `p_admits_used`
+  (a call undefined at entry, which only the failed admission
+  condition excuses);
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -54,10 +58,11 @@ holds either way).
 
 Callbacks, executions with environment turns, specifications that
 observe the prior trace, the memory after a return and the invocation's
-trace, and undefined behaviour at entry or in a nested callback are
-tested with the callback fixtures, which build on the proofs that the
-semantics keeps the baseline invariant. This module does not import
-those proofs; their uses are in `SemTestsCallSpecInv`.
+trace, and undefined behaviour in a nested callback are tested with
+the callback fixtures (a follow-up PR stacked on this one), which build
+on the proofs that the semantics keeps the baseline invariant. This
+module does not import those proofs; their uses are in
+`SemTestsCallSpecInv`.
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpec
@@ -376,7 +381,8 @@ theorem stepWaitCallIn {E log stk m fa args ops s'} (h : Step LH E log (.wait st
 
 abbrev S := openLTS LH EnvSpec.any
 
-/-- The states of `h`'s activation, with their distance to the return. -/
+/-- The states of `h`'s activation, with the number of silent steps left
+before its `retOut`. -/
 inductive Run (stk : List Frame) (m : Mem) : State → Nat → Prop
   | s3 : Run stk m (.stmt hBody.body (.endBlock [] .stop) hAct stk m) 3
   | s2 : Run stk m (.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m) 2
@@ -879,6 +885,127 @@ theorem admits_uncovered : CallAdmits LUc EnvSpec.any ucMem 64 [.mk 32 7] [] := 
   intro u d body m₁ m₂ vs ht hcov _ _
   obtain ⟨rfl, rfl, rfl⟩ := ucMem_target ht
   exact absurd hcov (by decide +kernel)
+
+/-! ### A parameter
+
+`void p(int n) { return; }`: a covered definition with a parameter. A
+call in with the argument 7 binds `n` where its object can be placed
+(`p_admits`), and is undefined at entry where it cannot
+(`Step.callInUB`), which `CallAdmits` rules out (`p_admits_used`). -/
+
+def pN : Param := ⟨{ name := "n", type := intTy, align := 4, loc := default }, intTy, false, none⟩
+
+def pBody : FunctionBody := { params := #[pN], locals := #[], knr := false, body := .ret none }
+
+def pF : FunctionDecl :=
+  { fd "p" .external .external (some pBody) with type := .mk (.mk .void {} none) [intTy] false true }
+
+def LP : Linked := { LH with units := [{ unitH with functions := #[pF] }] }
+
+def pSym : Sym := ⟨none, "p"⟩
+
+theorem p_def : LP.funDefIn 0 "p" = some (pF, pBody) := rfl
+
+/-- The only decoding of the argument 7 as `p`'s parameter. -/
+theorem p_decode {m m₂ vs} (h : OfAbiList LP.target (LP.comps 0) (LP.enums 0) m
+    (pBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 32 7] m₂ vs) : m₂ = m ∧ vs = [.int 7] := by
+  cases h with
+  | cons h hs =>
+    cases hs
+    generalize hx : AbiVal.mk 32 7 = x at h
+    cases h with
+    | int _ _ hn =>
+      cases hn
+      cases hx
+      exact ⟨rfl, rfl⟩
+
+/-- **`CallAdmits` holds of a call that binds a parameter**: in `fnMem
+"p"`, `n`'s object can be placed at 128, so the call in at 64 with the
+argument 7 binds it. -/
+theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
+  intro u d body m₁ m₂ vs ht _ hops ha
+  obtain ⟨rfl, rfl, rfl⟩ := fn_target p_def ht
+  cases hops
+  obtain ⟨rfl, rfl⟩ := p_decode ha
+  have hc : Mem.Consistent ((fnMem "p").alloc 4 4 [] (localKind intTy)).1 (fun b => if b = 0 then 64 else 128) := by
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Mem.addrBound]
+      · by_cases h1 : b = 1
+        · subst h1; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [Mem.addrBound]
+        · simp [Mem.alloc, Mem.update, fnMem, mem1, h0, h1] at hb
+    · by_cases h0 : b = 0
+      · subst h0
+        have h1 : b' = 1 := by
+          by_cases h1 : b' = 1
+          · exact h1
+          · simp [Mem.alloc, Mem.update, fnMem, mem1, Ne.symm hne, h1] at hb'
+        subst h1
+        simp [Mem.alloc, Mem.update, fnMem, mem1] at hb hb'; subst hb hb'; simp [blk0]
+      · have h1 : b = 1 := by
+          by_cases h1 : b = 1
+          · exact h1
+          · simp [Mem.alloc, Mem.update, fnMem, mem1, h0, h1] at hb
+        subst h1
+        have h0' : b' = 0 := by
+          by_cases h0' : b' = 0
+          · exact h0'
+          · simp [Mem.alloc, Mem.update, fnMem, mem1, Ne.symm hne, h0'] at hb'
+        subst h0'
+        simp [Mem.alloc, Mem.update, fnMem, mem1] at hb hb'; subst hb hb'; simp [blk0]
+  exact ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨_, hc⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+
+/-- `p`'s block at 64 and the unplaced block 1. -/
+def pUMem : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some unplacedBlk else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem pUMem_target {fa u d body} (ht : CallInTarget LP pUMem fa u d body) : fa = 64 := by
+  obtain ⟨b, blk, f, hb, -, hs, ha, -⟩ := ht
+  by_cases h0 : b = 0
+  · subst h0; simp [pUMem] at hb; rw [← hb] at ha; cases ha; rfl
+  · by_cases h1 : b = 1
+    · subst h1; simp [pUMem] at hb; rw [← hb] at hs; cases hs
+    · simp [pUMem, h0, h1] at hb
+
+/-- A specification only a call in to `p` at `pUMem` with the argument 7
+and no operations is subject to, and that no outcome of it meets. -/
+def pUSpec : CallSpec where
+  pre e := e.ops = [] ∧ e.args = [.mk 32 7]
+  post _ _ _ _ := False
+  ends _ _ := False
+  trap _ _ := False
+
+/-- **The admission condition is a premise of `CImplementsFrom`**: at
+`pUMem`, the only memory the invariant allows, `n`'s object cannot be
+placed, so the call in at 64 with the argument 7 is undefined at entry
+(`Step.callInUB`), and no outcome meets `pUSpec`; `CallAdmits` fails
+there, which makes the statement hold. -/
+theorem p_admits_used : CImplementsFrom LP EnvSpec.any (· = pUMem) pSym pUSpec := by
+  intro stk m log fa args ops _ hinv hsym _ hpre hadm
+  obtain ⟨rfl, rfl⟩ := hpre
+  have hm : m = pUMem := hinv m .nil
+  subst hm
+  obtain ⟨u, d, body, -, ht, -⟩ := hsym
+  have hfa := pUMem_target ht
+  subst hfa
+  have ht' : CallInTarget LP pUMem 64 0 pF pBody := ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩
+  obtain ⟨a', m₃, bs, hb⟩ := hadm 0 pF pBody pUMem pUMem [.int 7] ht' (by decide +kernel) .nil
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)
+  exfalso
+  cases hb with
+  | cons _ _ hpl _ _ =>
+    obtain ⟨pl, hc, -⟩ := hpl
+    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
+    simp only [unplacedBlk, blk0] at this
+    omega
+  | consFlt _ _ hpl _ _ _ =>
+    obtain ⟨pl, hc, -⟩ := hpl
+    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
+    simp only [unplacedBlk, blk0] at this
+    omega
 
 /-! ### `_Noreturn int h() { return 7; }` -/
 

@@ -18,8 +18,10 @@ controls (docs/design/IMAGE-CHECK.md, section 3):
   terminal state, it takes finitely many steps;
 * each pending operation (an external call, an `asm` block) makes
   finitely many callbacks into the units and takes finitely many turns in
-  all, so it returns, or ends the process, provided every callback
-  returns.
+  all: no infinite execution gives it infinitely many turns. It
+  constrains infinite executions only; how a finite one ends (a return,
+  a process end, a violation of the contract, `envWrong`) is the
+  specification's business (`C.CallInTotal`).
 
 Time in callbacks into the units is not the environment's: a callback
 that computes for ever in the units leaves its pending operation no
