@@ -312,6 +312,13 @@ def classifyF (a body : String) : Verdict :=
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
   | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
   -- Changes the meaning of programs.
+  -- GCC emits the unused inline functions of the system headers, static
+  -- inline ones included, which the intake prunes, where
+  -- `Driver.prunedEmittedRef` counts only those an emitted definition
+  -- reaches (issue #245, rounds 12 and 13 of PR #469). (-fkeep-static-functions
+  -- keeps the static functions that are not inline, which the check
+  -- counts as emitted at every level already: accepted.)
+  | "keep-inline-functions" => rej "it makes GCC emit unused inline functions, static inline ones included, which lean-cc's intake leaves out (Slice.prune): their calls could change a hidden symbol's linked binding (issue #245, docs/COMPLETENESS.md)"
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
   | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
@@ -445,5 +452,11 @@ def classify (a : String) : Verdict :=
       || a == "--pedantic-errors" then .accept id
   else if a.startsWith "--param=" then .accept fun c => { c with tuning := c.tuning.push a }
   else .other
+
+/-- `-fvisibility=hidden` is in effect: the verified backend gives the
+external definitions without a `visibility` attribute hidden visibility
+(`Compile.Opts.hiddenDefault`; `protected` and `internal` it refuses,
+`Build.verifiedUnhonoured`). -/
+def Codegen.hidden (c : Codegen) : Bool := c.visibility == .hidden
 
 end Driver

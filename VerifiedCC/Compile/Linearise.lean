@@ -228,6 +228,7 @@ def lineariseFunc (f : Lc.Func) : Cfg.Func :=
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=
-  { target := u.target, syms := u.syms, globals := u.globals, decls := u.decls, funcs := u.funcs.map lineariseFunc }
+  { target := u.target, syms := u.syms, globals := u.globals, decls := u.decls, funcs := u.funcs.map lineariseFunc,
+    visAttrs := u.visAttrs }
 
 end VerifiedCC.Compile

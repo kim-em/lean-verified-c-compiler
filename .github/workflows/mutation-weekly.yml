@@ -8,11 +8,13 @@ name: Mutation checks (weekly)
 # The mutations are split into SHARDS shards (`--shard I/N`: the mutations
 # whose index in the list is I-1 modulo N), one job each. Sizing: about
 # 40 s per mutant per core and -j 4 on ubuntu-latest's four cores, so
-# about 10 s per mutant per job; with about 710 mutations, 8 shards hold
-# about 90 each, about 15 minutes, after a `lake build` of about 15
-# minutes with a warm cache. That leaves room in the 60-minute timeout for
-# a colder cache, slower mutants and growth of the list. Change the shard
-# list and SHARDS together.
+# about 10 s per mutant per job; with about 3,000 mutations, 8 shards hold
+# about 375 each, about 62 minutes of mutant builds (about 68 with each
+# KILLED mutant's environment recheck, about 4 s), after a `lake build` of
+# about 15 minutes with a warm cache and the harness's own baseline build.
+# That exceeds the 60-minute timeout (8 shards
+# were sized for about 710 mutations; #476). Change the shard list and SHARDS
+# together.
 on:
   schedule:
     - cron: "41 4 * * 0"

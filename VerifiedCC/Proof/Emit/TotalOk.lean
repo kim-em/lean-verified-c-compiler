@@ -176,7 +176,7 @@ def sectionNames (p : Program x86_64) : List String :=
 def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
   VerifiedAsm.Names.validName s.name = true ∧ s.name ∉ VerifiedAsm.Check.reservedNames ∧
     VerifiedAsm.Names.isLocalLabel s.name = false ∧ s.name ∉ sectionNames p ∧
-    s.visibility = .default ∧ s.type ≠ .tlsObject ∧
+    (s.visibility = .default ∨ (s.visibility = .hidden ∧ s.binding = .global)) ∧ s.type ≠ .tlsObject ∧
     match s.definition with
     | none => s.binding ≠ .local
     | some (.common ..) => False
@@ -658,9 +658,10 @@ theorem wordShape_addr (l : String) (x : Int64) :
 theorem wordShape_addr_sub (l : String) (x : Int64) :
     X86Asm.X86.wordShape 8 (.sub (.label l) (.int64 x)) = some (.abs l (-x.toInt)) := rfl
 
-theorem mem_names_undef {A : List Symbol} {R : List String} {n : String} (hn : n ∈ R) :
+theorem mem_names_undef {A : List Symbol} {R : List String} {v : String → VerifiedAsm.Visibility} {n : String}
+    (hn : n ∈ R) :
     n ∈ (A ++ (R.eraseDups.filter (· ∉ A.map (·.name))).map
-      (fun n => ({ name := n, binding := .global } : Symbol))).map (·.name) := by
+      (fun n => ({ name := n, binding := .global, visibility := v n } : Symbol))).map (·.name) := by
   by_cases h : n ∈ A.map (·.name)
   · simp only [List.map_append, List.mem_append]; exact .inl h
   · simp only [List.map_append, List.mem_append, List.map_map]

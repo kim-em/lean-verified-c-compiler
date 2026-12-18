@@ -8,6 +8,7 @@ import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Slice
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
+import VerifiedCC.C.SemTestsTlsTactics
 
 /-!
 # Thread-local storage in the C semantics
@@ -245,7 +246,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -300,7 +301,7 @@ theorem LB_wf_but_noRef
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -364,33 +365,6 @@ theorem tls_nested_ref_unlinkable : ¬ LArr.WF ∧ ¬ LStr.WF ∧ ¬ LUni.WF := 
 def NoRefOf (L : Linked) : Prop :=
   ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
     ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
-
-set_option hygiene false in
-/-- Every condition of `Linked.WF` but `tlsNoRef` (the hypothesis `h`),
-for a one-symbol program `b` with `hs`, `ho`, `hod`, `hf`, `hfd`. -/
-macro "agg_wf_tac" : tactic => `(tactic| (
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_⟩
-  · intro P hP; simp only [LAgg, LArr, LStr, LUni, List.mem_singleton] at hP; subst hP; rfl
-  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
-  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
-    implies_true, List.length_nil, List.length_singleton]
-  all_goals first
-    | decide | trivial | rfl
-    | exact Linked.compatTy_none (by decide)
-    | exact ⟨rfl, Linked.compatTy_none (by decide)⟩
-    | exact fun n n' h h' => by injection h.symm.trans h'
-    | (intro h; exact absurd h (by decide))
-    | (intro i hi sym off hm; simp only [bAgg, gv, Option.some.injEq] at hi; subst hi; simp at hm)
-    | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
-    | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
-        simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
-        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩
-    | exact ⟨trivial, ⟨fun a b => a == 1 && b == 1, fun a b h => by
-        simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
-        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩))
 
 /-- **Only `tlsNoRef` refuses them**: each is correctly sized and laid
 out, and every other condition of `Linked.WF` holds. -/
@@ -524,7 +498,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl

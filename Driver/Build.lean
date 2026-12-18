@@ -1462,19 +1462,22 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
 backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
-frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
-information and no `.ident`, and gives no library
+frame pointer (frames are addressed from `%rsp`), places every definition
+in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
+under a `visibility("hidden")` attribute or, without a `visibility`
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
+contains no debug information and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). It always emits CFI, from which the
+non-allocated note with its source path, `UnitRecord.noteAsm`, which
+records the effective code model and visibility the unit was compiled
+under). It always emits CFI, from which the
 assembler writes asynchronous unwind tables (`.eh_frame`, precise at
 every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
 it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
 `-fexceptions` (unwinding through its frames), for every function within
 the CFI limits (a function past them gets none). It honours every setting
-except: debug information, a visibility other than `default`, keeping the
-frame pointer and `-fno-plt`.
+except: debug information, the visibilities `protected` and `internal`,
+keeping the frame pointer and `-fno-plt`.
 Three settings are exceptions to "refused unless carried out", accepted
 though nothing is done for them: per-function and per-object sections
 (`-ffunction-sections`, `-fdata-sections`), object-layout requests for
@@ -1487,7 +1490,7 @@ tables are emitted all the same, as unwinders expect of most code. -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
-    | .default => #[] | .hidden => #["-fvisibility=hidden"]
+    | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
