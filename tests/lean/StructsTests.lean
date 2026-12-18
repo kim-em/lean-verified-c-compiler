@@ -718,7 +718,7 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.expr"]
 #guard ids? "unsigned char saved; struct S { int *p; } s; int f(int i) { void *d = &saved; __builtin_memcpy(d, &(&s.p)[i], 1); return 0; }" ==
   some ["slice.expr"]
-#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i], 1); return 0; }" ==
+#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i & 1], 1); return 0; }" ==
   some []
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &*(unsigned char *)&p, 1); return 0; }" ==
   some ["slice.pun"]

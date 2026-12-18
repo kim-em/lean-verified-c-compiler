@@ -51,7 +51,9 @@ int main(void) {
   /* Intact pointers read through union members, compared relationally
      (6.5.8p5: elements of one array). The ambiguous-pointer comparison
      the guard was for needs a fixed adjacent placement, and is pinned in
-     VerifiedCC/C/SemTestsPtrBytes.lean. */
+     VerifiedCC/C/SemTestsPtrBytes.lean (the operands and Mem.SameObj)
+     and VerifiedCC/C/SemTestsPtrBytesRed.lean (boundary_rel and
+     boundary_rel_reads, the comparison's step). */
   int arr[2] = {0, 0};
   union P lo = {0}, hi = {0};
   lo.p = &arr[0];
