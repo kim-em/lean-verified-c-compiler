@@ -1384,7 +1384,7 @@ concurrency PRs land.
   the allocator's silent writes after a `free` included. The source
   sees no such store, so it has no verdict to give. The unmapping call
   also drains the unmapping thread's whole store buffer, not only its
-  stores to the page (CONCURRENCY.md 5.2).
+  stores to the page (CONCURRENCY.md 5.2). **A cross-thread hand-off follows the handing thread's earlier stores**: foreign code on thread B obtains an address that thread A's pending `extCall` exposes only from A, never by computing it, through memory (a later store of A's, which x86-TSO makes visible only after A's earlier ones, SDM 11.2.2) or the kernel (whose transfer is a later store on A's processor or follows a context switch, which drains it, CONCURRENCY.md 5.4). The target model enforces this as 5.2's hand-off guard; an execution where it fails is outside the refinement (CONCURRENCY.md 4.1's aggregate prefill relies on it).
 - **A mapped page has the image's permissions while it stays mapped**, on every byte a modelled access reaches (a page's other bytes, alignment padding or `.eh_frame` past a `.rodata` hull, may differ), one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
   (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
   a page a foreign component maps later and exposes to compiled code
