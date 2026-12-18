@@ -1276,7 +1276,8 @@ character read of a pointer object's own byte, while it still holds the
 pointer's fragment, after its pointee's lifetime ends, or of a copy of
 it `__builtin_memcpy` made then, while the copy still holds the
 fragment, once the fragment's pointer, normalised, is into a dead
-block), on the same fix. The driver test
+block, and a wider typed read of such a copy whose representation
+admits a value), on the same fix. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

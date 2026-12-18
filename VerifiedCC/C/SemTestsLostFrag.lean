@@ -84,9 +84,10 @@ accepts `0x34` and rejects `0x35`) and of the wider, `_Bool` and floating loads.
 `own_copy_dead`, `wide_dead`, `bool_dead` and `float_dead` should also cover a pointee
 that had no address when it died (`localBlk0` here has one); the
 boundary replacement should derive the shared block through `Mem.Share`
-rather than build it, and the destination replacements should copy
-before the scope exit (`freeAll`) rather than install the fragment
-after it.
+rather than build it, and the replacements of `wide_dead`, `bool_dead`
+and `float_dead` should copy before the scope exit (`freeAll`) rather
+than install the fragment after it (`own_copy_dead` keeps its
+post-death copy).
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -591,7 +592,8 @@ C17 `u` holds the copied byte and three zero bytes, a value of
 bits (6.2.6.1p4, 6.2.6.2p1, 7.24.2.1p2). Here, once `local` is
 dead, the load of `u` decodes a dead fragment among integer bytes
 (`Decode.indet`) and gives a `mixed` value. In the fixture, block 1 is
-`u`, in place of `saved`. -/
+`u`, in place of `saved`, with the fragment installed after the scope
+exit: this pins the load, and `lost_frag_copy` the copy. -/
 
 /-- `u` after the copy: `p`'s fragment 0, then three zero bytes. -/
 def uBlk : Block := objN 4 4 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
@@ -686,7 +688,8 @@ theorem wide_dead :
 byte 7 of the pointer is 0 on the pinned little-endian target (the top
 byte of `local`'s address, below 2^56), the representation of 0
 (6.2.5p2, 6.2.6.2p5), so C17 returns 0 (6.2.6.1p4, 7.24.2.1p2). Here, once `local` is dead, the load of `flag` gives
-`undef`. In the fixture, block 1 is `flag`, holding `p`'s fragment 7. -/
+`undef`. In the fixture, block 1 is `flag`, holding `p`'s fragment 7,
+installed after the scope exit: this pins the load, not the copy. -/
 
 /-- `flag` after the copy: `p`'s fragment 7. -/
 def flagBlk : Block := objN 1 1 fun _ => .frag (.blk 2 0) 7
@@ -757,7 +760,8 @@ on the pinned binary32 target the copied low byte leaves zero or a
 subnormal, a value of `float` C17 keeps (6.2.6.1p4, 7.24.2.1p2). Here,
 once `local` is dead, the load of `f` gives a `mixed` value (`Decode.flt`
 needs every byte's integer value). The compiler's default intake refuses
-floating objects and loads today (`slice.type`); this pins the semantics. -/
+floating objects and loads today (`slice.type`); this pins the
+semantics' load, on `wideDead`'s installed fragment, not the copy. -/
 
 /-- `float`. -/
 def fltQT : QualType := .mk (.float .float) {} none
