@@ -48,7 +48,7 @@ semantics*):
   allocation the area rules out, which the semantics accepts without
   it);
 * contracts do not see the definitions calls bound (lane A7):
-  `env_view_ignores_extDefs` (`Mem.envView`), `ext_pre_blind`
+  `env_view_ignores_extDefs` (`Mem.sharedView`), `ext_pre_blind`
   (`CallStep.external`), `main_ret_pre_blind` (`CStep.mainRet`).
 -/
 
@@ -211,7 +211,7 @@ theorem main_ret_pre_ub :
     CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
   .mainRetUB (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
-    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit])
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/
 theorem main_ret_pre_checked (s' : CState) :
@@ -219,7 +219,7 @@ theorem main_ret_pre_checked (s' : CState) :
   intro h
   cases h with
   | step hs => cases hs
-  | mainRet _ hpre => simp [noZeroExit] at hpre
+  | mainRet _ hpre => simp [noZeroExit, Mem.argView] at hpre
 
 /-! ### Nothing after a conflict: `(i++, f()) + (i++, f())` once both increments are made -/
 
@@ -456,7 +456,7 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 forbids computing for ever. -/
 def putcharMustSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
+      { allowed := fun _ _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- A silent step of the environment during an external call at the
@@ -735,44 +735,32 @@ theorem env_alloc_area_violation :
 `Mem.extDefs` is the semantics' bookkeeping of the definitions of the
 external functions (`ExtDefAgrees`); the compiled IRs do not keep it. A
 contract that reads it would tell C and `Lc` apart, so the contracts see
-the memory without it (`Mem.envView`). -/
-
-/-- A precondition that would distinguish the bookkeeping: it holds only
-once a call has bound a definition of `f`. -/
-def boundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" ≠ none } }
-
-/-- A precondition that holds only while no call has bound one. -/
-def unboundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" = none } }
+memory through the shared view (`Mem.sharedView`, #237), which has no
+`extDefs`, and their arguments through `Mem.argView`, which reads none. -/
 
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
 theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
     (d : String → Option (Nat × FunType × Bool)) :
-    c.pre std log vs (Mem.envView { m with extDefs := d }) ↔ c.pre std log vs m.envView := Iff.rfl
+    c.pre std log (vs.map ({ m with extDefs := d } : Mem).argView) ({ m with extDefs := d } : Mem).sharedView ↔
+      c.pre std log (vs.map m.argView) m.sharedView := by
+  rw [Mem.argView_extDefs, Mem.sharedView_extDefs]
 
-/-- ... and has none: `boundSpec`'s precondition never holds, so no call
-to the environment is made, whatever the memory, also one in which an
-earlier call bound `f` (`CallStep.external`). -/
-theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
-    (abis : List AbiVal) (s' : State) :
-    ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
-  intro h
-  cases h with
-  | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+/-- ... in particular the binding an external call makes
+(`CallStep.external`, `Mem.bindExt`) is invisible to every later
+contract, as to the call's own precondition. -/
+theorem ext_pre_blind (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) :
+    (m.bindExt sym h t knr).sharedView = m.sharedView ∧ (m.bindExt sym h t knr).argView = m.argView :=
+  ⟨Mem.sharedView_extDefs m _, Mem.argView_extDefs m _⟩
 
 /-- The memory after a call bound `int f(void)`. -/
 def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 
-/-- Returning 0 from `main` after a call bound `f` calls `exit` under
-`unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/
-theorem main_ret_pre_blind :
-    ∃ s', CStep L2 unboundSpec (.run (.ret (.int 0) .stop actA [] boundMem) log)
-      (some (.extCall "exit" [.mk 32 0])) s' :=
-  ⟨_, .mainRet (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
-    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
-    (by simp [unboundSpec, Mem.envView])⟩
+/-- Returning 0 from `main` after a call bound `f` calls `exit`, whose
+precondition decides as in the memory with no binding
+(`CStep.mainRet`): every contract's verdict is the same. -/
+theorem main_ret_pre_blind (c : Contract) (std : Std) (v : Val) :
+    c.pre std log [boundMem.argView v] boundMem.sharedView ↔ c.pre std log [Mem.empty.argView v] Mem.empty.sharedView := by
+  rw [boundMem, Mem.bindExt, Mem.argView_extDefs, Mem.sharedView_extDefs]
 
 end VerifiedCC.C.SemTestsR4

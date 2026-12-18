@@ -272,6 +272,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
+  | callPreUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)

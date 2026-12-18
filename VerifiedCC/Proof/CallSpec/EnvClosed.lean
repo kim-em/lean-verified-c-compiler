@@ -299,8 +299,9 @@ def Good : State → Prop
 `Admissible`: under an `asm` block without `asmMemory`,
 `asmRespOK` refuses one. The converse is not claimed: the contract may
 refuse a particular callback at an `Admissible` stack. -/
-theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {stk : List Frame} {f : Nat}
-    {args : List AbiVal} {ops : List EnvOp} (hs : CallerStack stk) (h : ContractOK L E log stk (.callIn f args ops)) :
+theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {V : SharedView} {stk : List Frame}
+    {f : Nat} {args : List AbiVal} {ops : List EnvOp} (hs : CallerStack stk)
+    (h : ContractOK L E log V stk (.callIn f args ops)) :
     Admissible stk := by
   match stk, hs, h with
   | [], _, _ => trivial
@@ -524,7 +525,9 @@ entry premises: this supplies `KeepsInv`, since the baseline invariant
 is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
-      SymAddr L E m ops sym fa → ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ →
+      SymAddr L E m ops sym fa →
+      (∀ m₁, m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
+      spec.pre ⟨log, args, ops, m.envView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops) :
     CImplements L E sym spec :=
   fun stk m log fa args ops hs hw hi ha hc hp hd =>

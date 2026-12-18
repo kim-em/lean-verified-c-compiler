@@ -1443,19 +1443,25 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 | `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
 | `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
 
-### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
+### Milestone 3, lane A7: contracts do not see `Mem.extDefs`; milestone 14, the shared view (#237)
 
-The precondition of a contract is given the memory with the definitions
-the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
-`CStep.mainRet`, `CStep.mainRetUB`): the bookkeeping is
-the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
-contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
-`c-r4-mainret-ub` follow the new argument.
+The precondition of a contract was first given the memory with the
+definitions the execution's calls bound erased (`Mem.envView`). Since
+#237, every external and top-level contract is given the shared view
+(`Mem.sharedView`), which has no `extDefs` field, so a contract cannot
+read the bookkeeping and no mutation can make it do so. The A7 mutation of
+`CStep.mainRet` is removed, and the one of `CallStep.external` now checks
+that the precondition sees the memory after the call has shared its
+arguments' blocks (docs/C-SEMANTICS.md, *External contracts*, *The shared
+view*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
+`c-r4-mainret-ub` follow the new arguments.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `c-a7-pre-view-call` | C/Step | CallStep.external: the precondition sees the definitions earlier calls bound | C/SemTestsR4 `ext_pre_blind` | not measured |
-| `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
+| `c-237-pre-after-share` | C/Step | CallStep.external: the precondition sees the memory before the call shares its arguments' blocks | C/SemTestsEnvMem `pre_sees_shared_buffer` | not measured |
+| `c-237-callin-postop` | C/Step | EnvViolation: a call in's contract sees the memory before the event's operations | C/SemTestsEnvMem `toplevel_freed_envBad` | not measured |
+| `c-237-view-private` | C/Env | Mem.shBlock?: the view has every live block with an address, private ones too | C/SemTestsEnvMem `view_hides_private` | not measured |
+| `c-237-view-mask` | C/Env | Mem.sharedView: a byte with no integer value reads as 0 instead of being masked | C/SemTestsEnvMem `view_masks_undef` | not measured |
 
 ### Milestone 3, the linked file
 

@@ -907,7 +907,7 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
 /-! ### The environment's operations during a call, and the trace -/
 
 /-- An environment whose contracts allow no response. -/
-def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ => False } }
 
 /-- During an external call, the environment makes operations and keeps
 control, the call still pending, whatever the call's contract allows:
@@ -922,7 +922,7 @@ theorem lc_envStep_unchecked (m : Mem) (a : Act) :
 
 /-- An environment whose contracts allow a response only as the first
 event of the execution. -/
-def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ => log = [] } }
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _ => log = [] } }
 
 /-- `Lc` accepts the same return of an external call on either trace
 (it checks no library clause): after an earlier event, which

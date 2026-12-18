@@ -186,7 +186,7 @@ def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
   | _ => False
 
 /-- The same, for the units' arguments (`Contract.pre`). -/
-def ChkSpec.FiresV (k : ChkSpec) (vs : List Val) : Prop :=
+def ChkSpec.FiresV (k : ChkSpec) (vs : List ArgView) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, vs[i]? = some (.int os) ∧ vs[j]? = some (.int n) ∧ os < n
   | some (i, .zeroFirst) => vs[i]? = some (.int 0)
@@ -269,10 +269,10 @@ trace. Each clause reads the unchecked function's at the caller's
 edition (`std`). -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
-  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) m
-  allowed std log args hist ev :=
+  pre std log vs V := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) V
+  allowed std log args hist V ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
+      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) V ev ∨
         (k.MayFire args ∧ ChkLate ev))
   diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 

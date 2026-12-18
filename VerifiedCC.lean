@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsCallSpec
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCb
@@ -133,6 +134,7 @@ import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
+import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.IntKindFacts
@@ -141,6 +143,7 @@ import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.IR.Cfg.SemTests
+import VerifiedCC.IR.Cfg.SemTestsEnvMem
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Compile.LineariseTests
 import VerifiedCC.Compile.SsaTests

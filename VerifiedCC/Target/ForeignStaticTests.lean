@@ -65,7 +65,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun _ log _ _ ev =>
+        allowed := fun _ log _ _ _ ev =>
           ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
@@ -172,7 +172,7 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] Mem.empty.sharedView (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- The history counts only calls of `get` with no arguments: not a
@@ -187,7 +187,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] []
+      [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] [] Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -197,7 +197,7 @@ theorem announce_after_callback (sn : Snapshot) :
 /-- ... and the second is not. -/
 theorem second_get_unannounced (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17 [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
-      [] [] (.extRet getRet []) := by
+      [] [] Mem.empty.sharedView (.extRet getRet []) := by
   simp only [getSpec, ite_true]
   split
   · rename_i h; exact Bool.noConfusion (Nat.ble_eq_true_of_le h : false = true)
