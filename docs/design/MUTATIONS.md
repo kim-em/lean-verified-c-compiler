@@ -5944,15 +5944,21 @@ was run once and killed by its named test.
 
 ## Issue #440: a pointer's bytes rewritten through a character view
 
-`C/SemTestsPtrBytes.lean` pins what the memory model does with
-`unsigned char *v = (unsigned char *)&p`: `v[7] = v[7]` exposes `x` and
-keeps `*p` defined, `v[7] = 0` with no read does not (the DR260 / TS 6010
-baseline), and two decodes of a pointer's integer bytes are distinct
-ambiguities that `Mem.SameObj` does not relate.
+`C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =
+0; int *p = &x; unsigned char *v = (unsigned char *)&p`, where `x` is
+revealed but not yet exposed and no other object is a candidate of its
+address: `v[7] = v[7]` exposes `x` and keeps `*p` defined in every
+execution; `v[7] = 0` with no read reloads `p` with empty provenance (the
+DR 260 / TS 6010 baseline); and at the boundary of two adjacent exposed
+objects, two consecutive loads of `p` are distinct ambiguities that
+`Mem.SameObj` does not relate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `c440-char-read-exposes` | C/Mem | Decode.int: a character read of a pointer's fragment reveals its object without exposing it, so v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
-| `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read keeps *p | C/SemTestsPtrBytes `charwrite_no_access` | not measured |
+| `c440-char-read-exposes` | C/Mem | Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
+| `c440-expose-skip` | C/Mem | ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object | C/SemTestsPtrBytes `expose_frag7` | not measured |
+| `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
+| `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
+| `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
 | `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
-| `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so two decodes share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
+| `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
