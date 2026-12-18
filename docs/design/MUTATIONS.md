@@ -2479,13 +2479,14 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 
-Two changes to the empty copy's picks have no mutation. Normalising the
-source in the memory before the destination's pick rather than after it
-(only normalising there: picking there too drops the destination's pick,
-`mz-src-in-m`) is equivalent: a destination pick is valid for the source too (`ZeroDst`
-implies `ZeroArg`), and `Mem.commit` keeps an existing choice, so either
-order records the same choices and has the same steps
-(`memcpy_zero_same_amb` checks the result). And `InstrStep.copyZero`
+Two changes to the empty copy's picks have no mutation. Giving the
+source's pick, still run in `m₁` after the destination's, the pointer
+`m.norm s` rather than `m₁.norm s` is equivalent: a destination pick is
+valid for the source too (`ZeroDst` implies `ZeroArg`), and `Mem.commit`
+keeps an existing choice, so both record the same choices and have the
+same steps (`memcpy_zero_same_amb` checks the result). Running the
+source's pick itself in `m` drops the destination's pick, and is
+`mz-src-in-m`. And `InstrStep.copyZero`
 (`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks
 as `Red.memcpyZero` is what the lowering proof
 (`Proof/Lower/ExprMemcpy.lean`) uses in both directions, and

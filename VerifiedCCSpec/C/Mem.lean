@@ -645,10 +645,12 @@ inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop
   | amb {b₁ b₂ i n al blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → n ≤ blk.size →
       Aligned m (.blk b₂ 0) al → Resolve m (.amb b₁ b₂ i) n al b₂ 0
 
-/-- A valid pointer argument of a library function that accesses no byte
-through it (C17 7.24.1p2: a pointer into, or just past, a live object;
-`__builtin_memcpy` of 0 bytes, `Red.memcpyZero`), and an object `b` it
-may point into or just past. Unlike `Resolve`, an unresolved ambiguous
+/-- A valid pointer argument of `__builtin_memcpy` of 0 bytes
+(`Red.memcpyZero`), which accesses no byte through it, and an object `b`
+it may point into or just past: a pointer into a live object, or one just
+past it. C17 7.24.1p2 requires a valid pointer even for 0 characters but
+does not say whether a pointer just past an object is one (6.5.6p8 lets
+it be formed, not dereferenced); accepting it is the model's reading. Unlike `Resolve`, an unresolved ambiguous
 pointer may be taken as either of its blocks, just past the lower one
 (`ambLo`) or at the start of the upper one (`ambHi`): `ZeroArg` itself
 picks nothing; `ZeroPick` records a pick when only one candidate is

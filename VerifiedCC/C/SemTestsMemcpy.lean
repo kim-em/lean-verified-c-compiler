@@ -23,7 +23,9 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   `memcpy_zero_beyond_ub` (a pointer further on is undefined),
   `memcpy_zero_null_ub` (a null pointer is undefined also for 0 bytes,
   7.24.1p2), `memcpy_zero_null_src_ub` (the same for the source),
-  `memcpy_zero_addr_ub` (any address with no provenance, either operand),
+  `memcpy_zero_src_beyond_ub` (a source beyond just past its object),
+  `memcpy_zero_addr_ub` (any address with no provenance, either operand,
+  any memory),
   `memcpy_zero_keeps_amb` (an ambiguous pointer valid under both
   candidates keeps both, so a later `p - 1` is defined),
   `memcpy_zero_amb_lo_ok` (one just past a writable object and at the
@@ -40,7 +42,10 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   needs no writability), `memcpy_zero_commit_then_free` and
   `memcpy_zero_lo_then_free` (a pick outlives the picked block),
   `memcpy_zero_pick_result` (value and footprint of a step that records a
-  pick) and `memcpy_zero_pick_conflict_ub`;
+  pick), `memcpy_zero_pick_conflict_ub` and
+  `memcpy_zero_pick_src_count_conflict_ub`, `memcpy_zero_dead_candidates`
+  (an unpicked pointer with a dead candidate), `memcpy_zero_pick_step`
+  (the pick reaches the next state);
 * ambiguous pointers: `chain_casts` (the integer-to-pointer casts that
   give two ambiguous pointers along three adjacent objects) and
   `memcpy_commits_amb` (a copy picks the upper block of each);
@@ -189,6 +194,26 @@ theorem memcpy_zero_beyond_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 17) (.blk 0 0
         simp at hb; subst hb
         simp [obj16] at hs
 
+/-- The same for the source: copying 0 bytes from just past an object is
+defined, from a pointer further on undefined (7.24.1p2). -/
+theorem memcpy_zero_src_beyond_ub :
+    (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 16) 0) mcMem r m') ∧
+      ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 17) 0) mcMem r m' := by
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (zd rfl rfl rfl (by decide) rfl) (zs rfl rfl rfl (by decide))⟩,
+    fun ⟨r, m', h⟩ => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    cases hd
+    cases hs with
+    | blk hs =>
+      cases hs with
+      | blk hb _ _ hs =>
+        simp only [mcMem] at hb
+        simp at hb; subst hb
+        simp [obj16] at hs
+
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
 theorem memcpy_zero_null_ub :
@@ -212,10 +237,13 @@ theorem memcpy_zero_null_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr 0
 /-- **An address with no provenance is no valid argument** (C17
 6.3.2.3p5, 7.24.1p2; TS 6010: a cast with no exposed object there gives
 `.addr a`, `Mem.IntToPtr.none`), for every `a`, as the destination or
-as the source, the other operand valid. -/
-theorem memcpy_zero_addr_ub (a : Nat) :
-    (¬ ∃ r m', Red ctxA (mcR (.addr a) (.blk 0 0) 0) mcMem r m') ∧
-      ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr a) 0) mcMem r m' := by
+as the source, whatever the other operand, in every memory: even one
+whose exposed object now lies at `a`, as for a pointer cast before the
+object was exposed (`Mem.norm` gives `.addr a` back; no rule recovers
+provenance from the address). -/
+theorem memcpy_zero_addr_ub (m : Mem) (a : Nat) (q : Ptr) (fd fs fn : Footprint) :
+    (¬ ∃ r m', Red ctxA (mcR (.addr a) q 0 fd fs mcN fn) m r m') ∧
+      ¬ ∃ r m', Red ctxA (mcR q (.addr a) 0 fd fs mcN fn) m r m' := by
   refine ⟨fun ⟨r, m', h⟩ => ?_, fun ⟨r, m', h⟩ => ?_⟩
   · cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -583,6 +611,19 @@ theorem memcpy_zero_pick_conflict_ub :
     exact hnc 0 1 _ _ (by decide) rfl rfl
       ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
+/-- The same for the source and the count: `memcpy(p, s + i, i++)`, the
+source reading `i` and the count writing it, has no step either (C17
+6.5p2), with `p` the ambiguity of `memcpy_zero_amb_hi_commits`. -/
+theorem memcpy_zero_pick_src_count_conflict_ub :
+    ¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0 [] [rdD] mcN [wrD]) mcHi r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero hnc =>
+    exact hnc 2 1 _ _ (by decide) rfl rfl
+      ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+
 /-- **A recorded lower pick outlives its block too, and an unrecorded
 pointer falls back as a destination**: with block 2 read-only, the
 lower choice recorded (`memcpy_zero_amb_lo_ok`) and block 1 then freed,
@@ -619,6 +660,65 @@ theorem memcpy_zero_lo_then_free :
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | memcpy _ hn => simp at hn
     | memcpyZero _ _ hd hs => rw [hD] at hd; cases hd; cases hs; rfl
+
+/-- **Unpicked, with the lower block dead or both dead**: with block 1
+freed and block 2 writable, `p` normalises to `&b2[0]`, a valid
+destination, and every step leaves the memory (choices included) as it
+is; with both freed, `p` is one past the dead block 1, invalid as the
+destination and as the source (C17 6.2.4p2, 7.24.1p2). -/
+theorem memcpy_zero_dead_candidates :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem.free 1 blk2) r m') ∧
+      (∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem.free 1 blk2) r m' → m' = mcMem.free 1 blk2) ∧
+      (¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) ((mcMem.free 1 blk2).free 2 blk2) r m') ∧
+      ¬ ∃ r m', Red ctxA (mcR (.blk 0 0) (.amb 1 2 0) 0) ((mcMem.free 1 blk2).free 2 blk2) r m' := by
+  have hL : (mcMem.free 1 blk2).norm (.amb 1 2 0) = .blk 2 0 := by
+    simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, mcMem, blk2, obj16]
+  have hB : ((mcMem.free 1 blk2).free 2 blk2).norm (.amb 1 2 0) = .blk 1 16 := by
+    simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, Mem.blockSize, mcMem, blk2, obj16]
+  have dead : ∀ q b, ¬ Mem.ZeroArg ((mcMem.free 1 blk2).free 2 blk2) (.blk 1 q) b := fun q b h => by
+    cases h with
+    | blk hb ha => simp [Mem.free, Mem.update, mcMem] at hb; subst hb; simp at ha
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hL]; exact zd (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide) rfl)
+    (zs (by simp [Mem.free, Mem.update, mcMem]; rfl) rfl rfl (by decide))⟩,
+    fun r m' h => ?_, fun ⟨r, m', h⟩ => ?_, fun ⟨r, m', h⟩ => ?_⟩
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ hn => simp at hn
+    | memcpyZero _ _ hd hs => rw [hL] at hd; cases hd; cases hs; rfl
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ hn => simp at hn
+    | memcpyZero _ _ hd => rw [hB] at hd; cases hd with | blk h => exact dead _ _ h.1
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ hn => simp at hn
+    | memcpyZero _ _ hd hs => cases hd; rw [hB] at hs; cases hs with | blk h => exact dead _ _ h
+
+/-- **The recorded pick reaches the next state** (`Step.exprStep`, which
+carries the redex's memory): the empty copy of
+`memcpy_zero_amb_hi_commits` as a whole expression steps to its value
+in the memory with the upper choice recorded, so a later use of `p` in
+that state is `&b2[0]` (`p - 1` has no step there,
+`memcpy_zero_amb_hi_commits`). -/
+theorem memcpy_zero_pick_step (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step L2 E log (.expr (mcR (.amb 1 2 0) (.blk 0 0) 0) c k actA stk mcHi) none
+      (.expr (.val (.ptr (.amb 1 2 0)) []) c k actA stk (mcHi.commit (.amb 1 2 0) true)) ∧
+      (mcHi.commit (.amb 1 2 0) true).norm (.amb 1 2 0) = .blk 2 0 := by
+  refine ⟨.exprStep ?_ (by unfold PlugRed; split; exact .here; exact .here)
+    (.memcpyZero noConflict_nil3 rfl (by rw [mcHi_norm]; exact .hi (mcHi_lo_bad mcHi rfl _) mcHi_hi_ok)
+      (zs (m := mcHi.commit (.amb 1 2 0) true) (blk := obj16 srcBytes) (off := 0) rfl rfl rfl (by decide))),
+    by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem]⟩
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, -⟩
+  cases hp with
+  | here =>
+    have hki := List.mem_of_getElem? (unseqKids_getElem? hi)
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hki
+    rcases hki with rfl | rfl | rfl <;> simp [RExpr.touched] at hx
+  | kid hk hp' =>
+    have hk' := List.mem_of_getElem? hk
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hk'
+    rcases hk' with rfl | rfl | rfl <;> cases hp'
 
 /-! ### Ambiguous pointers -/
 

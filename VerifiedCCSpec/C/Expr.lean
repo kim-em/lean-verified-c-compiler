@@ -1311,8 +1311,9 @@ format has no rule). -/
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall)
         (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
   /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
-  be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
-  pointer just past an object is not; `Mem.ZeroArg`), and the operands
+  be valid (C17 7.24.1p2: a null or dangling pointer is undefined; a
+  pointer just past an object is not, by the model's reading,
+  `Mem.ZeroArg`), and the operands
   are settled as for `memcpy`, but no byte is accessed. Validity is
   judged on the pointer as memory interprets it (`Mem.norm`): an
   ambiguous pointer with no recorded choice is valid if either of its
