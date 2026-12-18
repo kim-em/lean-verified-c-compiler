@@ -586,7 +586,7 @@ def ExprNode.what : ExprNode → String
   | .assign _ _ => "an assignment"
   | .compoundAssign .. => "a compound assignment" | .ptrCompoundAssign .. => "a compound assignment"
   | .intPtrAddAssign .. => "a compound assignment of a pointer to an integer"
-  | .incDec .. => "'++' or '--'" | .ptrIncDec .. => "'++' or '--'" | .call _ _ _ => "a call"
+  | .incDec .. => "'++' or '--'" | .ptrIncDec .. => "'++' or '--'" | .call _ _ _ _ => "a call"
   | .builtin .. => "a builtin" | .vaArg _ => "va_arg" | .compoundLit _ _ => "a compound literal"
   | .stmtExpr _ _ _ => "a statement expression"
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
@@ -768,7 +768,7 @@ def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
-  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
+  | .call g args _ _ => Expr.anyNode f g || Expr.anyArgs f args
   | .builtin _ args _ _ => Expr.anyArgs f args
   | .compoundLit _ steps => Expr.anySteps f steps
   | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
@@ -1343,7 +1343,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
-  | .call fn args fty, fl => checkCallee loc fn fty fl ++ checkArgs args fl
+  | .call fn args fty _, fl => checkCallee loc fn fty fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
@@ -1601,7 +1601,7 @@ def ExprNode.namesLocal (x : String) : ExprNode → Bool
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
       Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
-  | .call f args _ => Expr.namesLocal x f || Expr.argsNameLocal x args
+  | .call f args _ _ => Expr.namesLocal x f || Expr.argsNameLocal x args
   | .builtin _ args _ _ => Expr.argsNameLocal x args
   | .compoundLit _ _ | .stmtExpr _ _ _ => true
 
@@ -2560,7 +2560,7 @@ def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ =>
       compExpr cs a ++ compExpr cs b
   | .cond c a b => compExpr cs c ++ compExpr cs a ++ compExpr cs b
-  | .call fn args _ => compExpr cs fn ++ compArgs cs args
+  | .call fn args _ _ => compExpr cs fn ++ compArgs cs args
   | .builtin _ args _ _ => compArgs cs args
   -- Rejected by `checkExpr`.
   | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
@@ -3279,7 +3279,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
-  | .call f args _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
@@ -3426,7 +3426,7 @@ def ExprNode.addrLocals : ExprNode → List String
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
     Expr.addrLocals c ++ Expr.addrLocals t ++ Expr.addrLocals e
-  | .call f args _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
+  | .call f args _ _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
   | .builtin _ args _ _ => Expr.argsAddrLocals args
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => []
@@ -3491,7 +3491,7 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
         "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the member within a structure or union holding a pointer: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
     d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
   | .builtin _ args _ _ => d72Args cs args
-  | .call f args _ => d72Expr cs f ++ d72Args cs args
+  | .call f args _ _ => d72Expr cs f ++ d72Args cs args
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs e
@@ -3812,7 +3812,7 @@ def nodeStrs : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprStrs a ++ exprStrs b ++ exprStrs c
-  | .call f args _ => exprStrs f ++ exprArrStrs args
+  | .call f args _ _ => exprStrs f ++ exprArrStrs args
   | .builtin _ args _ _ => exprArrStrs args
   | .compoundLit _ steps => stepArrStrs steps
   | .stmtExpr _ body v => stmtArrStrs body ++ optStrs v

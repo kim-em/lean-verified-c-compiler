@@ -651,7 +651,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   -- The size of a variable length array in a type name, sequenced
   -- before the expression that uses the type (`Red.vlaBoundL`).
   | .vlaBoundExpr _ size _ => some [size]
-  | .call f args _ => some (f :: args.toList)
+  | .call f args _ _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
   -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
@@ -690,7 +690,7 @@ early read is given up when its right operand has one
 (`Red.compoundDrop`), and made only when it has none
 (`Red.compoundRead`). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty ty kids x e', Plug r (.op (.call f args fty) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -2553,10 +2553,13 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
-  -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
-  -- which has no step on a domain error, outside the semantics (stuck);
-  -- on an indeterminate operand it is undefined (`RedUB.sqrtOperand`).
-  | .builtin .fabs .., _ => True
+  -- builtins2: `__builtin_fabs` on `double` (`Red.fltBuiltin`). Not
+  -- `__builtin_sqrt`, which has no step on a domain error, outside the
+  -- semantics (stuck); on an indeterminate operand it is undefined
+  -- (`RedUB.sqrtOperand`). Not `fabsf` or `fabsl` either, the same node
+  -- at `float` or `long double` (lean-c-frontend#230), which have no rule:
+  -- stuck, not undefined.
+  | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
   -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
