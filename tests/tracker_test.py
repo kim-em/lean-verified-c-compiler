@@ -2758,9 +2758,12 @@ try:
                                  "    time.sleep(1)\n"],
                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True)
+    # It is a safety net, never a verdict: one not armed within 60 s is
+    # killed and the run goes on without it (a warning), and one not
+    # reaped within 60 s of its kill at the end is left (a warning).
     if not select.select([hang_wd_.stdout], [], [], 60)[0] or hang_wd_.stdout.readline() != "armed\n":
         hang_wd_.kill()
-        raise SystemExit("tracker_test: the run-wide watchdog did not arm")
+        print("tracker_test: warning: the run-wide watchdog did not arm; going on without it", file=sys.stderr)
     hang_wd_.stdout.close()
     # A generation step that times out is killed with everything it
     # started: a background child must not outlive it.
@@ -2903,9 +2906,12 @@ try:
         # TICK.ready marks the first tick written (the handshake waits for
         # it, not for TICK, which exists from before its first byte).
         # The member ignores SIGTERM, SIGHUP and SIGINT: only a SIGKILL
-        # of the group ends it.
-        f.write(f'( (trap "" TERM HUP INT; exec sleep 300) & echo $! >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid" )\n'
-                f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
+        # of the group ends it. It publishes its pid itself, once its traps
+        # are set, and the ticking (so TICK.ready) starts only after that.
+        f.write(f'( (trap "" TERM HUP INT; echo $BASHPID >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid"; '
+                f'exec sleep 300) & )\n'
+                f'end=$((SECONDS + 300)); while [ ! -e "{tick_}.pid" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.01; done\n'
+                f'while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
                 f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
                 f'touch "{tick_}.ended"\n')
     gen_programs(tickgen_)
@@ -2939,6 +2945,7 @@ try:
         t0_ = time.monotonic()
         while not os.path.exists(tick_ + ".ready") and time.monotonic() - t0_ < 300:
             time.sleep(0.1)
+        ready_ = os.path.exists(tick_ + ".ready")
         tp_.send_signal(sig_)
         wd_ = watchdog_()
         try:
@@ -2961,7 +2968,7 @@ try:
             except OSError:
                 return True
         check(f"collect: {sig_.name} during a generation step ends the collection, promptly, and kills the step's process group",
-              trc_ == 128 + sig_ and not os.path.exists(tick_ + ".ended") and tsz_ > 0
+              ready_ and trc_ == 128 + sig_ and not os.path.exists(tick_ + ".ended") and tsz_ > 0
               and os.path.getsize(tick_) == tsz_ and tm_ is not None and gone_(tm_[0]))
         # The same signal sent to the collection as a step's launch returns,
         # before the wait has begun, is held (blocked from the launch on),
@@ -2982,13 +2989,14 @@ try:
                 t1_ = time.monotonic()
                 while not os.path.exists(tick_ + ".ready") and time.monotonic() - t1_ < 300:
                     time.sleep(0.05)
+                ready2_.append(os.path.exists(tick_ + ".ready"))
                 os.kill(os.getpid(), sig_)
                 wds_.append(watchdog_())
             return p_
         collect.subprocess.Popen = popen_then_term_
         # Taken in the wait (its frame), not at the mask's restore once the
         # step had ended by itself.
-        term_frames_, held_at_launch_ = [], []
+        term_frames_, held_at_launch_, ready2_ = [], [], []
         def term_(signum_, frame_):
             term_frames_.append(frame_.f_code.co_name)
             collect._terminate(signum_, frame_)
@@ -3012,13 +3020,13 @@ try:
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
-              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and held_at_launch_ == [True]
+              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and held_at_launch_ == [True] and ready2_ == [True]
               and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
     hang_wd_.kill()
     try:
         hang_wd_.wait(timeout=60)
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"tracker_test: the run-wide watchdog (pid {hang_wd_.pid}) was not reaped")
+        print(f"tracker_test: warning: the run-wide watchdog (pid {hang_wd_.pid}) was not reaped", file=sys.stderr)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: collect.main sets it to SIG_DFL for the
     # whole collection, which goes on, and it is ignored again after.
