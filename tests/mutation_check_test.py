@@ -1028,6 +1028,26 @@ try:
     check("pinned_source: the fixtures leave the repository's HEAD as it was",
           head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
 
+    # drop_test_metadata unlinks a named test's ilean and trace in a copy
+    # (a read-only file too, as a cache hardlink would be) and refuses the
+    # source checkout.
+    dm = os.path.join(work, "dm")
+    il = mc.ilean_path(dm, "T/H.lean")
+    os.makedirs(os.path.dirname(il))
+    for ext in (".ilean", ".trace"):
+        with open(il[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.chmod(il[:-len(".ilean")] + ext, 0o444)
+    mc.drop_test_metadata(dm, [dict(test=("T/H.lean", "t"))])
+    check("drop_test_metadata: unlinks the module's ilean and trace, read-only ones too",
+          not os.path.exists(il) and not os.path.exists(il[:-len(".ilean")] + ".trace"))
+    try:
+        mc.drop_test_metadata(mc.ROOT, [dict(test=("T/H.lean", "t"))])
+        refused = False
+    except mc.CopyError:
+        refused = True
+    check("drop_test_metadata: refuses the source checkout", refused)
+
     # --- The driver: a package's hunks are checked after the baseline
     #     build (a stub, which checks the package out at its pin, here
     #     rewriting the target), and a stale one stops the run (status 2)

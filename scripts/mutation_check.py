@@ -6289,7 +6289,17 @@ def decl_range(base, tfile, name):
 def drop_test_metadata(base, muts):
     """Remove, in the private baseline copy BASE, the ilean and trace of
     every named test's module, so that the baseline build rebuilds them
-    and their ranges are the current text's, never an earlier build's."""
+    and their ranges are the current text's, never an earlier build's.
+
+    Safe under the shared artifact cache: the files are only unlinked,
+    never opened for writing or truncated (in a working tree they may be
+    read-only hardlinks into ~/.cache/lake; in BASE they are make_copy's
+    private copies, files of their own); the rebuild runs, like every
+    lake command here, with LAKE_ARTIFACT_CACHE=false (run_env), so its
+    outputs stay in BASE; and BASE is never the source checkout, whose
+    `.lake` is left alone."""
+    if os.path.realpath(base) == os.path.realpath(ROOT):
+        raise CopyError("drop_test_metadata: refusing to touch the source checkout's .lake")
     for tfile in sorted({m["test"][0] for m in muts}):
         stem = ilean_path(base, tfile)[:-len(".ilean")]
         for ext in (".ilean", ".ilean.hash", ".trace"):
