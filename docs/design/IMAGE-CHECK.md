@@ -201,13 +201,17 @@ switchover delivers it (`docs/design/ABI-MATCH.md`, section 3,
 environment*), and they stay trusted. A call in at an address that is
 not a callable definition's (the middle of a function, say) is
 modelled there: it is a matched violation (`EnvViolation`), so entry
-coverage counts it as an `envBad`. A transfer from compiled code is
+coverage counts it as an `envBad`. A call out of compiled code is
 modelled too (`callOut` in that model, `docs/design/ABI-MATCH.md`), so
-compiled code reaching a foreign address with no matching source
-external is ruled out by the proof, not assumed. What stays unmodelled,
-and so outside the guarantee, is control flow inside opaque foreign
-code: a foreign jump other than to an entry or the innermost return
-address, and a `longjmp` past a compiled activation.
+an unmatched `callOut` on a covered prefix is ruled out by the proof,
+not assumed. A return to the innermost return address is the separate
+`retOut` rule, not a `callOut`. A foreign transfer into compiled code is
+modelled only as a `callIn` that satisfies the retained guards
+(`ForeignRet` among them). Any other transfer is outside the model and
+so outside the guarantee. Examples are a foreign sibling call (`jmp
+leaf` to a compiled entry, keeping a compiled caller's return address,
+as GCC emits at `-O2`), a foreign jump to any other compiled address,
+and a `longjmp` past a compiled activation.
 
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
