@@ -6,3 +6,4 @@ import TrackerTheorems.Fib.Program
 import TrackerTheorems.Fib.Spec
 import TrackerTheorems.Image
 import TrackerTheorems.Run
+import TrackerTheorems.Place
