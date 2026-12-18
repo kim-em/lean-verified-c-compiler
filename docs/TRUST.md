@@ -130,13 +130,22 @@ C source, one trusts:
   lookup in the directory from its bundled headers in memory, never from
   the disk, under any spelling of the directory: its own, a symbolic
   link, `./` or `..` (`Env.frontendPath?`, `Env.onDiskIO`; the intake's
-  host is `intakeCppHost`, tested by `intake_host_disk_guard`). So what
-  it reads does not depend on the directory. The external one searches the directory as a
-  system directory and checks it again before and after each run of the
-  host compiler (`Headers.validate`, `ExternalCpp.run`). What is trusted,
-  for the external preprocessor, is that nothing changes the directory
-  between those checks and the host compiler's reads, at a compile and at
-  the linked-image check's replay alike;
+  host is `intakeCppHost`, tested by `intake_host_disk_guard`). So the
+  bytes it reads from the directory are the bundled ones, whatever the
+  directory holds. Which cache is selected (`XDG_CACHE_HOME`) can still
+  change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
+  describes: a path that names one cache is outside the guard of another.
+  The external one searches the directory as a system directory and checks
+  it before the host compiler runs and, when the run returns a captured
+  result, again before that result is used (`Headers.validate`,
+  `ExternalCpp.run`; an I/O error of the run is `cpp.failed` at once).
+  What is trusted, for the external preprocessor only, is that nothing
+  changes the directory between those checks and the host compiler's
+  reads. `lean-cc` never selects the external preprocessor
+  (`frontendOptions` keeps the frontend's default, the built-in one), at
+  a compile and at the linked-image check's replay
+  (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
+  built-in guard apply;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
