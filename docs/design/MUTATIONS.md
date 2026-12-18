@@ -6346,7 +6346,7 @@ environment-progress premise in `Sem/Progress.lean`): the invocation's
 extent (`invDepth`, `InCall`), the depth and turns of a state
 (`State.depth`, `State.IsWait`), the fields of `CallInTotal`,
 `KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
-`SymAddr` and each of its three clauses, `CallAdmits` and its
+`MInv`, `SymAddr` and each of its three clauses, `CallAdmits` and its
 `DefCovered` premise, the precondition, the invariant after the call's
 operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
@@ -6368,7 +6368,9 @@ premises' use in `CImplementsFrom` is tested apart from the predicates:
 `h_cimpl_breaks_priv`, `cs-cimpl-callerstack-drop`
 by `h_seven` (whose proof needs the stack's top frame to be no internal
 one), `cs-cimpl-admits-drop` by `p_admits_used` (`void p(int n)`, whose
-argument decodes in a memory where `n`'s object has no placement, so
+argument decodes in a well-formed memory, `MInv`, where a recorded
+comparison puts the next block at 65, so `n`'s object, of alignment 4,
+has no placement, so
 the call in is undefined at entry, `Step.callInUB`, and only the failed
 admission condition makes the statement hold). `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered

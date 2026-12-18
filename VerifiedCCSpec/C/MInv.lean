@@ -8,9 +8,11 @@ import VerifiedCCSpec.C.Mem
 # The memory invariant of the C semantics
 
 `MInv`: every block is below `next`, live blocks have not died, and some
-placement is consistent. Every operation of the C semantics keeps it
-(`VerifiedCC/Proof/CStep/Mem.lean`), so every memory reachable from
-startup has it. It is stated here because the function specifications
+placement is consistent. The operations of the C semantics keep it
+from states that meet the semantics' state invariants (a return frees
+its scopes' blocks only when they are live and distinct, `freeAll_pres`
+and `LiveDistinct`; `VerifiedCC/Proof/CStep/Mem.lean`), so every memory
+reachable from startup has it. It is stated here because the function specifications
 assume it of an entry memory (`CImplementsFrom`).
 -/
 
