@@ -6152,7 +6152,7 @@ on that path it is equivalent.
 | `vis-visonly-protected` | C/Program | SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it | DriverTests `visibility_links` | not measured |
 | `vis-wf-def` | C/Program | C.Linked.WF.visDef: a used hidden declaration needs no definition (the field's conclusion is True) | C/SemTestsLinkAttrs `hidden_use_not_wf` | not measured |
 | `vis-slice-protected` | Slice | Slice.checkAttrs: protected visibility is in the slice | IntakeTests `visibility_attrs` | not measured |
-| `vis-elf-bits` | Elf | Symbol.vis: a symbol's visibility is the low bit of st_other, not the low two | ElfTests `elf_sym_vis` | not measured |
+| `vis-elf-bits` | Elf | Symbol.vis: a symbol's visibility is the low bit of st_other, not the low two | ImageTests `visibility_checked` (ElfTests, which imports ImageTests, `elf_sym_vis` too) | not measured |
 | `vis-elf-offset` | Elf | parseSymbols: st_other (and so the visibility) is read from st_info | ElfTests `elf_sym_vis` | not measured |
 | `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
 | `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |

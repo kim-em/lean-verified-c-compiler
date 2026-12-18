@@ -17559,7 +17559,8 @@ MUTATIONS += [
          what="Symbol.vis: a symbol's visibility is the low bit of st_other, not the low two",
          file=ELF,
          hunks=[("def vis (s : Symbol) : Nat := s.other % 4", "def vis (s : Symbol) : Nat := s.other % 2")],
-         test=(ELFTESTS, "elf_sym_vis")),
+         # ElfTests imports ImageTests, whose visibility test reads Symbol.vis first.
+         test=(IMGTESTS, "visibility_checked")),
     dict(id="vis-elf-offset",
          what="parseSymbols: st_other (and so the visibility) is read from st_info",
          file=ELF,
