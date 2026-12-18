@@ -1232,8 +1232,8 @@ theorem placement_attrs_opaque_args : True := by
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
 def firstPass (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
-  let (tu, _, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
-  (LeanCFrontend.Elab.elaborate fo sys tu).2
+  let (tu, pds, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  pds ++ (LeanCFrontend.Elab.elaborate fo sys tu).2
 
 /-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
 2 incomplete (an error the first pass did not report). -/
@@ -1270,6 +1270,17 @@ def realSysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint flags[sizeo
 as a system header. -/
 def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
 
+/-- `sizeof` of a function type in a real system header. -/
+def sysFnSizeSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint fsz = sizeof(void(void));\n# 2 \"m.c\" 2\nint main(void) { return fsz - 1; }\n"
+
+/-- A nonempty static initialiser of a flexible array member in a real
+system header. -/
+def sysFlexSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nstruct S { int n; int a[]; };\nstruct S s = {1, {2}};\n# 2 \"m.c\" 2\nint main(void) { return s.n - 1; }\n"
+
+/-- `sizeof (void)` and an overflow, both in a real system header: the
+second pass finds both, and reports the overflow. -/
+def sysVoidOvfSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint x = 2147483647 + 1;\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
 /-- `sizeof (void)` and an overflow in user code. -/
 def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
 
@@ -1281,8 +1292,13 @@ pass allows, in a system header, GNU extensions that ISO C makes
 constraint violations (`gnuOk`), which the second pass, with no system
 headers, refuses. Two of them: `sizeof (void)` (C17 6.5.3.4p1;
 `expr.sizeof-incomplete`) and a `void` function's `return g();` with a
-`void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`). In a
-user header (`sysVoidSrc`) the first pass refuses `sizeof (void)` too. -/
+`void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`),
+`sizeof` of a function type (`expr.sizeof-function`) and a nonempty static
+initialiser of a flexible array member (`init.flexible-member`). The first
+pass parses and elaborates each with no error. An overflow the second pass
+also finds is reported first (`sysVoidOvfSrc`: `.overflow`, not
+`.incomplete`). In a user header (`sysVoidSrc`) the first pass refuses
+`sizeof (void)` too. -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
@@ -1295,6 +1311,15 @@ theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidRetSrc).any (·.severity == .error)) false
   run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPass strictC17 sysVoidRetSrc) with
     | .incomplete d => d.id == "stmt.return-value" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFnSizeSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFnSizeSrc (firstPass strictC17 sysFnSizeSrc) with
+    | .incomplete d => d.id == "expr.sizeof-function" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFlexSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFlexSrc (firstPass strictC17 sysFlexSrc) with
+    | .incomplete d => d.id == "init.flexible-member" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidOvfSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidOvfSrc (firstPass strictC17 sysVoidOvfSrc) with
+    | .overflow d => d.id == "const.overflow" | _ => false) true
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded

@@ -378,8 +378,9 @@ fails, `cpp.probe`). The built-in preprocessor then answers a lookup in
 the directory from its bundled headers in memory, never from the disk,
 under any spelling of the directory (`Env.frontendPath?`, `Env.onDiskIO`,
 `intakeCppHost`). The external one also checks the
-directory again before and after the host compiler runs
-(`Headers.validate`). What remains trusted is in docs/TRUST.md. The location can still change the include search:
+directory again before the host compiler runs and, when the run returns
+a captured result, again before that result is used (`Headers.validate`;
+an I/O error of the run is `cpp.failed` at once). What remains trusted is in docs/TRUST.md. The location can still change the include search:
 an `-I` naming the compile's cache directory is dropped there as a
 duplicate of a system directory, and kept with another cache, so such a
 unit's replay may find other headers, and is refused as stale if the

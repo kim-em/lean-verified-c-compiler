@@ -827,8 +827,7 @@ the `fabs` node at `float` and `__builtin_copysign` a node of its own
 (lean-c-frontend#230), neither of which `Red.fltBuiltin` steps
 (`NodeInSlice` asks `fabs` for `double`); direct calls of
 `__builtin_sqrtf`, `__builtin_fmin` and `__builtin_fmax` with no visible
-declaration are refused (`unsupported.builtin`; with a prototype they
-are ordinary calls). -/
+declaration are refused (`unsupported.builtin`). -/
 theorem frontend_float_builtins : True := by
   run_tac do
     let e ← firstExpr "double f(float x) { return __builtin_fabs(x); }"

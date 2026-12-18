@@ -848,9 +848,10 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack`, the embedder's other than a declared
-`__builtin_alloca`, which has rules of its own, `Red.allocaUnfold` and
-`Step.alloca`, and `__builtin_copysign`, the
+(`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
+embedder's other than a `__builtin_alloca` that the embedder declares
+exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
+`Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
 roundings to an integral value and Clang's elementwise minimum and maximum,
 lean-c-frontend#230, #195; the elementwise ones are nodes only with the
 frontend's `Options.elementwiseBuiltins`, which the driver does not set,
@@ -926,7 +927,8 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
 `__builtin_va_arg_pack_len`, and the embedder's builtins other than a
-declared `__builtin_alloca` (`Red.allocaUnfold`, `Step.alloca`)
+`__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
+`Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
@@ -11723,10 +11725,7 @@ the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
-`return e;` with a `void` `e` as a raw node (`[slice.return-void]`, a
-defensive check: from source the frontend lowers the GNU form to
-`e; return;` and diagnoses the strict form, a constraint violation in a
-`void` function, C17 6.8.6.4p1, `stmt.return-value`), a `__builtin_memcpy` size that converts an integer constant
+a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
 enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
@@ -11752,6 +11751,13 @@ without a layout in the semantics or of size 0, or two register outputs
 whose objects overlap (*Inline assembly*: stuck, not undefined), and
 `asm goto` (refused by the frontend);
 constructs outside the slice.
+
+The slice also refuses `return e;` with a `void` `e` as a raw node
+(`[slice.return-void]`). This one is not in the list above: the
+judgement refuses it too (`StmtWT.retSome` asks a non-`void` return
+type), so the check is defensive. From source the frontend lowers the GNU
+form to `e; return;` and diagnoses the strict form, a constraint
+violation in a `void` function (C17 6.8.6.4p1, `stmt.return-value`).
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are

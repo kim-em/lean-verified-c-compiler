@@ -391,7 +391,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 the form in a system header is refused by the driver's overflow pass instead (driver.refusal, under driver); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal quoting init.flexible-member, under driver, when the unit has no earlier overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"

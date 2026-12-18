@@ -450,11 +450,13 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   form (`struct S s = {1, {2}};` in a function), and
   `init.flexible-member`, for the static form outside a context where
   GNU extensions are allowed (an `__extension__` declaration reaches the
-  slice), go to `frontend`. Under `-std=c17`, the static form in a system
-  header passes the first elaboration and is refused by the driver's
+  slice), go to `frontend`. Under `-std=c17`, a nonempty static form in
+  a system header, outside an `__extension__` declaration (which keeps
+  its region in the second elaboration and reaches the slice), passes the
+  first elaboration. With no earlier overflow in the unit, the driver's
   overflow pass, which elaborates again with no system headers
-  (`Driver/Overflow.lean`), before the intake: it is a `driver.refusal`
-  quoting `[init.flexible-member]`, under `driver`.
+  (`Driver/Overflow.lean`), refuses it before the intake: it is a
+  `driver.refusal` quoting `[init.flexible-member]`, under `driver`.
 - `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
   `__extension__` region, a system header), the frontend elaborates
   returning a `void` expression to `e; return;` (lean-c-frontend#231).
