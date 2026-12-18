@@ -12,11 +12,13 @@ with the invariant `Mem.EnvClosed`: every block the environment can
 reach is shared with it. This file proves that the semantics keeps it,
 so that it costs a user nothing:
 
-* `startupEstablishes_envClosed`: every startup memory satisfies it.
+* `startupEstablishes_envClosed`: every startup memory whose static
+  initialisers are defined satisfies it (`StartupEstablishes`).
 * `good_star`: it holds at every reachable waiting state where a
   callback is admissible (`Admissible`: nothing pending, an external
-  call pending, or an `asm` block that may touch memory, `asmMemory`: a
-  `"memory"` clobber, or a non-empty basic `asm`), from a state
+  call pending, or an `asm` block that may access memory beyond its
+  operands, `asmMemory = true`: a `"memory"` clobber, or a non-empty
+  basic `asm`), from a state
   satisfying `Good`. A step that makes a new waiting memory where a
   callback is admissible makes it by an
   `ExposeClosure` (an external call, a return to the environment, an
@@ -138,8 +140,10 @@ theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.amb
   simp only [Mem.norm, hci]
   cases h1 : m.aliveB b₁ <;> cases h2 : m.aliveB b₂ <;> simp [Mem.PtrBlock] <;> grind
 
-/-- When only the liveness of block `x` changes, the blocks other than
-`x` that a pointer designates, live after, it designated before. -/
+/-- When the pointer choices (`ambChoice`) are the same and no block
+but `x` changes its liveness (`x` may change in any way, its size and
+placement included), the blocks other than `x` that a pointer
+designates, live after, it designated before. -/
 theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.ambChoice = m.ambChoice)
     (ha : ∀ b, b ≠ x → m'.aliveB b = m.aliveB b) (hx : b₀ ≠ x) (hal : m'.aliveB b₀ = true)
     (h : Mem.PtrBlock (m'.norm p) b₀) : Mem.PtrBlock (m.norm p) b₀ := by
@@ -159,9 +163,10 @@ theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.ambChoi
       · exact .inr ⟨rfl, .inl (by rw [← ha _ hx]; exact hal)⟩
   | _ => simpa [Mem.norm] using h
 
-/-- Reachability in `m'` of a block other than `x`, when only block `x`
-changed and no live block at `x` holds a whole pointer, is reachability
-in `m`. -/
+/-- Reachability in `m'` of a block other than `x`, when the pointer
+choices (`ambChoice`) are the same, no block but `x` changed, and a live
+block at `x` holds no whole pointer in any eight-byte window, is
+reachability in `m`. -/
 theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.ambChoice = m.ambChoice)
     (hB : ∀ b, b ≠ x → m'.blocks b = m.blocks b)
     (hX : ∀ blk i, m'.blocks x = some blk → blk.alive = true → Mem.wholePtr (Mem.getBytes blk i 8) = none)
@@ -221,8 +226,10 @@ theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h :
   | output _ ih => exact ih
   | input _ ih => exact ih
 
-/-- The operations of an `asm` block that may touch memory (`mem`:
-`asmMemory` at the steps) keep `EnvClosed`. -/
+/-- The operations of an `asm` block that may access memory beyond its
+operands (`mem = true`: `asmMemory` at the steps) keep `EnvClosed`. (A
+block without it may still read through a memory operand, and expose a
+private pointee without sharing it.) -/
 theorem envClosed_asmOps {A : Nat → Prop} {mem : Bool} {rs : List AsmRegion} {m m' : Mem} {ops : List EnvOp}
     (hm : mem = true) (h : Mem.AsmOps A mem rs m ops m') : m.EnvClosed → m'.EnvClosed := by
   induction h with
@@ -485,7 +492,10 @@ theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {
   · have := star_noWait_silent h₅ rfl (noWait_of_good hg₂ fun stk₂ m₂ e => hw ⟨stk₂, m₂, e⟩)
     rw [hc] at this; exact this.elim
 
-/-- **Every call keeps `EnvClosed`**, whatever the function. -/
+/-- **Every call re-establishes `EnvClosed`** where `KeepsInv` observes
+it (its yields and its own return), whatever the function. A running
+function may break it in between (converting a private block's address
+to an integer exposes the block, which is shared at a later boundary). -/
 theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal)
     (ops : List EnvOp) : KeepsInv L E Mem.EnvClosed stk m log fa args ops :=
   ⟨fun t ev c stk' m' h _ hy hc => by

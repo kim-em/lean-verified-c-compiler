@@ -1170,9 +1170,9 @@ an empty basic `asm`, a return, or a turn of a pending operation
 `yields_admissible`.) -/
 theorem yields_cases :
     Yields (.extCall "g" []) ∧ Yields (.asm memInfo []) ∧ Yields (.asm nopInfo []) ∧ ¬ Yields (.asm xInfo []) ∧
-      ¬ Yields (.retOut none) ∧ ¬ Yields (.envStep []) ∧ ¬ Yields (.asmStep []) :=
+      ¬ Yields (.retOut none) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
   ⟨trivial, (by decide +kernel : asmMemory memInfo = true), (by decide : asmMemory nopInfo = true),
-    by simp only [Yields]; decide, id, id, id⟩
+    by simp only [Yields]; decide, id, fun _ => id, fun _ => id⟩
 
 def yBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .asm nopInfo #[] #[] }
 
@@ -1207,8 +1207,10 @@ theorem expose_y : Mem.ExposeClosure [] yMem yShared := by
     · rfl
     · exact absurd rfl h1
 
-/-- An environment whose contract for `y`'s block permits no response:
-no end of the block (`asmRet`), so `y` never returns, and no callback. -/
+/-- An environment whose contract for `y`'s block refuses every event
+`AsmContract.allowed` checks: the block's end (`asmRet`), so `y` never
+returns, and every callback (a trap, `AsmContract.trap`, stays
+permitted). -/
 def Eno : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
 
 /-- The steps of a call of `y` at 64 to its `asm` block, which shares
@@ -1234,7 +1236,7 @@ theorem y_runs :
 /-- **A broken invariant at a yield is rejected** (`KeepsInv.yield`): `y`
 is called from `yMem`, where block 1 is private (`PrivOne`), and its
 `asm` block shares it before passing control to the environment, so the
-call does not keep `PrivOne` there. `Eno` permits the block no end, so
+call does not keep `PrivOne` there. `Eno` refuses the block's end, so
 the call never returns, and `KeepsInv.yield` is what fails. -/
 theorem y_breaks_priv : ¬ KeepsInv LY Eno PrivOne [] yMem [] 64 [] [] := by
   intro hK

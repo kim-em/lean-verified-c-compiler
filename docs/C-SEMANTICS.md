@@ -10032,8 +10032,10 @@ are about the open semantics `openLTS` in an environment `E`.
   makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
   call, a return to the environment, an `asm` block with `asmMemory`)
   or by the environment's operations at a waiting state, which keep it;
-  the idle steps keep the memory (`good_star`). So every function keeps
-  it (`keepsInv_envClosed`), and `CImplements` asks only `CallInTotal`
+  the idle steps keep the memory (`good_star`). So every call
+  re-establishes it at the yields and the return `KeepsInv` observes
+  (`keepsInv_envClosed`; a running function may break it in between),
+  and `CImplements` asks only `CallInTotal`
   (`cImplements_of_total`). An `asm` block without `asmMemory`
   shares nothing, so it waits in a memory that need not satisfy it, and
   no callback is admissible there.
