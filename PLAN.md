@@ -190,8 +190,8 @@ repository:
     cases derived from third-party programs.
 - **CI.** Set it up in milestone 1, before other work:
   - `.github/workflows/ci.yml` runs on pushes to `main` and on manual
-    dispatch, not on PR branches; PRs are gated locally before merge. It
-    runs on `ubuntu-latest` (x86-64).
+    dispatch of any ref. Pushing a PR branch does not trigger it; PRs are
+    gated locally before merge. It runs on `ubuntu-latest` (x86-64).
     (2026-12-18: corrected per ledger 81.) It installs elan from `lean-toolchain`,
     caches `~/.elan` and `.lake` keyed on the toolchain and
     `lake-manifest.json`, runs `lake build` and the whole test suite, and
