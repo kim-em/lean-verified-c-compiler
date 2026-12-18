@@ -40,8 +40,9 @@ the volatile accesses (`Abi.AccsMatch`).
   The pending frame (`Ctl.ext`) records the callee-saved registers, the
   return address the call pushed and the call's destination.
 * **Returns from the environment** (`extRet`): to the return address of
-  the innermost pending call out, with the callee-saved registers and
-  `rsp` as at the call and the direction flag clear, after the
+  the innermost pending call out, with the callee-saved registers as at
+  the call, `rsp` the caller's before its `call` (`sv.rsp + 8`, psABI
+  §3.2.2) and the direction flag clear, after the
   environment's operations. The event carries the machine data at the
   return. Every `%xmm` register is caller-saved (psABI §3.2.1), so they,
   and every register outside `X64.Saved`, may hold anything.
@@ -53,7 +54,9 @@ the volatile accesses (`Abi.AccsMatch`).
   (`bound`). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); a call in elsewhere is the environment's violation
-  there. A callback from inside an external call (`qsort` calling our
+  there (`C.EnvViolation`) when the operations it bundles are permitted
+  or themselves a violation; one with an operation that is neither (a
+  read that disagrees with memory) has no source step. A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
