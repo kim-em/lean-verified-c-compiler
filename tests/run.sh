@@ -2873,6 +2873,10 @@ PY
 # A single-quoted sh word of $1.
 sh_word() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 lake_area() { # LK: the scratch directory, made by the caller
+  # No job control while it runs (the area's options are restored when
+  # it returns): with it, an asynchronous command leads its own process
+  # group, so setsid would fork and $! name the short-lived parent.
+  local -; set +m
   local lk=$1 r f fxo
   mkdir -p "$lk/pkg/c" "$lk/bin" "$lk/tmp" && echo "$lake_tc" > "$lk/pkg/lean-toolchain" \
     || { fail "lake: cannot make the scratch package in $lk"; return; }
@@ -2887,20 +2891,13 @@ lake_area() { # LK: the scratch directory, made by the caller
   # outlives its TERM by 30 seconds; when it returns, whatever of the
   # session is left (a descendant stuck after the watchdog's signal) is
   # killed too.
+  # A signal between the launch and the assignment of lake_pid finds
+  # lake_launching set and takes the command's pid from $! (lake_stop).
   lake_bg() {
+    lake_launching=1
     setsid env -u LD_LIBRARY_PATH TMPDIR="$lk/tmp" timeout -k 30 900 "$@" &
-    lake_pid=$!; wait "$lake_pid"; local rc=$?
+    lake_pid=$!; lake_launching=; wait "$lake_pid"; local rc=$?
     kill -KILL -- -"$lake_pid" 2>/dev/null; lake_pid=; return "$rc"; }
-  # lake_stop: TERM to the running command's session, or to the command
-  # itself while it has not yet made one (before setsid), up to 30
-  # seconds for it to end, then KILL to both.
-  lake_stop() {
-    [ -n "$lake_pid" ] || return 0
-    kill -TERM -- -"$lake_pid" 2>/dev/null || kill -TERM "$lake_pid" 2>/dev/null
-    local i=0
-    while { kill -0 -- -"$lake_pid" || kill -0 "$lake_pid"; } 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-    kill -KILL -- -"$lake_pid" 2>/dev/null; kill -KILL "$lake_pid" 2>/dev/null
-    wait "$lake_pid" 2>/dev/null; lake_pid=; }
   # Throwaway builds: outputs stay in the scratch package, not Lake's
   # shared artifact cache. What would make Lake use another compiler,
   # linker or Lean than the pinned toolchain's is cleared: a global
@@ -2920,8 +2917,8 @@ lake_area() { # LK: the scratch directory, made by the caller
   # elan's home, resolved once (a relative ELAN_HOME would name another
   # directory from the package's), for every elan command of the area.
   local lean_prefix cflags githash want_sum got_sum rel
-  ELAN_HOME=$(realpath -m -- "${ELAN_HOME:-$HOME/.elan}") || { fail "lake: cannot resolve elan's home"; return; }
-  export ELAN_HOME
+  local -x ELAN_HOME="${ELAN_HOME:-$HOME/.elan}"
+  ELAN_HOME=$(realpath -m -- "$ELAN_HOME") || { fail "lake: cannot resolve elan's home"; return; }
   lean_prefix="$ELAN_HOME/toolchains/$(printf '%s' "$lake_tc" | sed 's|/|--|; s|:|---|')"
   lake_bg elan toolchain install "$lake_tc" > "$lk/err" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: elan cannot install $lake_tc (exit $r): $(tail -1 "$lk/err")"; return; fi
@@ -3126,7 +3123,17 @@ else
   # interrupt or a termination included, unless VCC_KEEP_LAKE asks to keep
   # it: the trap stops a running Lake command and waits for it, removes
   # the directory, then dies of the same signal.
-  lake_pid=
+  lake_pid= lake_launching=
+  # lake_stop (defined before the traps): TERM to the running command's session, or to the command
+  # itself while it has not yet made one (before setsid), up to 30
+  # seconds for it to end, then KILL to both.
+  lake_stop() {
+    [ -n "$lake_pid" ] || { [ -n "$lake_launching" ] && lake_pid=$!; } || return 0
+    kill -TERM -- -"$lake_pid" 2>/dev/null || kill -TERM "$lake_pid" 2>/dev/null
+    local i=0
+    while { kill -0 -- -"$lake_pid" || kill -0 "$lake_pid"; } 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    kill -KILL -- -"$lake_pid" 2>/dev/null; kill -KILL "$lake_pid" 2>/dev/null
+    wait "$lake_pid" 2>/dev/null; lake_pid=; }
   lake_clean() { [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lake_dir"; }
   lake_sig() {
     lake_stop

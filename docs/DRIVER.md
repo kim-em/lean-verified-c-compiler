@@ -878,7 +878,10 @@ can be reused for the same file in another: the path the object records
 (`__FILE__`, and the source path in its unit record,
 `.note.vcc.unit`) is then the first checkout's. A lakefile that needs
 the object's recorded path to be its own adds the path to the
-dependency key (an `extraDepTrace` of the path's text), which holds
+dependency key (an `extraDepTrace` of the path's text, and of its
+resolved path, since `lean-cc` records the canonical path and derives
+the unit tag from it: a symbolic link retargeted to a byte-identical
+file keeps both the text and the spelled path), which holds
 whatever the cache setting. Turning the cache off instead is weaker:
 a package's own `enableArtifactCache := true` takes precedence over
 `LAKE_ARTIFACT_CACHE=false`, and an object already restored into the
