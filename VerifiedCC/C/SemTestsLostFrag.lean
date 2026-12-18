@@ -251,7 +251,7 @@ theorem lost_frag_before :
 def qTouch : Touch := ⟨false, 3, 0, 8, false, false, false, .plain⟩
 
 /-- That read, settled by the call (`Red.memcpy`'s result footprint). -/
-def qSettled : Footprint := Footprint.settleCall [qTouch]
+def qSettled : Footprint := [⟨false, 3, 0, 8, true, true, false, .plain⟩]
 
 theorem noConflict_q : NoConflict [[], [qTouch], []] := by
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
