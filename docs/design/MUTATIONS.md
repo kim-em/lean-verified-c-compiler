@@ -6127,3 +6127,19 @@ each.
 | `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table is not read, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends | ElfTests `relro_padding_kept` | not measured |
+
+## Issue #244: `.text` and `.rodata` share a rank
+
+`SecKind.rank` gives `.text` and `.rodata` one rank (ledger 86), so lld's
+layout, read-only data below the code, links; writable data still
+follows, and `.bss` after `.data`. That an image's code range holds no
+read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
+`check_code_mapped_ro`) has no mutant: weakening it breaks the proof of
+`LinkCheck.check_code_unmapped` first.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
+| `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
+| `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
+

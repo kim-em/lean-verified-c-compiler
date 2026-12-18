@@ -1056,4 +1056,43 @@ if FAKE_OBJDUMP_SED='s/x/x/' check "$out/a.out" --objdump="$src/fake-objdump.sh"
   pass "objdump through the wrapper unchanged: passes"
 else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 
+# lld (issue #244): lean-cc's objects linked by LLVM's lld, which places
+# `.rodata` below `.text` (the two share `SecKind.rank`) and pads the
+# RELRO region with `.relro_padding` (`Elf.File.relroPadding`), each
+# image checked from its records and run. lld is the one on PATH or the
+# Lean toolchain's (Lake links with it); skipped without it. The Lake
+# profile: the toolchain's clang with its sysroot, PIE and
+# --gc-sections as Lake links, and -z now (docs/LVCC-COMPILE.md).
+lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
+lld=$(command -v ld.lld || true)
+[ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
+if [ -z "$lld" ]; then
+  echo "SKIP link-image: lld: no ld.lld on PATH or in the Lean toolchain"
+else
+  ld2="$out/lld"; mkdir -p "$ld2"
+  for u in lld-a lld-b; do
+    "$cc" -c -fno-pie "$src/$u.c" -o "$ld2/$u.np.o" && "$cc" -c -fPIE "$src/$u.c" -o "$ld2/$u.pie.o" \
+      || fail "lld: lean-cc -c $u.c"
+  done
+  np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
+  lldrun() {
+    local name=$1; shift
+    if ! "$@" -o "$ld2/$name" > "$ld2/$name.log" 2>&1; then fail "lld: $name: the link failed: $(head -3 "$ld2/$name.log")"; return; fi
+    if ! readelf -S -W "$ld2/$name" | grep -q '\.relro_padding'; then fail "lld: $name: no .relro_padding (the fixture no longer tests it)"; return; fi
+    if "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 && [ ! -s "$ld2/$name.chk" ] \
+       && [ "$("$ld2/$name")" = 4 ]; then pass "lld: $name: checked from its records, runs"
+    else fail "lld: $name: $(head -3 "$ld2/$name.chk")"; fi
+  }
+  if command -v clang > /dev/null; then
+    lldrun lld-np clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now "${np[@]}"
+    lldrun lld-pie clang -fuse-ld=lld --ld-path="$lld" -pie -Wl,-z,now "${pie[@]}"
+    lldrun lld-np-er clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
+  else echo "SKIP link-image: lld: no clang on PATH for the host-library links"; fi
+  if [ -n "$lp" ] && [ -x "$lp/bin/clang" ]; then
+    lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld -L"$lp/lib" -L"$lp/lib/glibc")
+    lldrun lake-pie "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" -lc -lc_nonshared
+    lldrun lake-np "${lk[@]}" -no-pie -Wl,-z,now -Wl,--gc-sections "${np[@]}" -lc -lc_nonshared
+  else echo "SKIP link-image: lld: no Lean toolchain clang for the Lake profile"; fi
+fi
+
 [ "$nfail" -eq 0 ]

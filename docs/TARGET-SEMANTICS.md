@@ -706,8 +706,9 @@ that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
-pieces do not overlap and come in section order (`.text`, `.rodata`,
-`.data`, `.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
+pieces do not overlap and come in section order (`SecKind.rank`:
+`.text` and `.rodata`, of one rank, in either order, then `.data`,
+`.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
 `2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
 not bounded here: that every read-only range `(lo, hi)` has `hi ≤ 2^47`
 and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the

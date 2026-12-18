@@ -78,10 +78,11 @@ inductive SecKind where
   | text | rodata | data | bss
   deriving DecidableEq, Repr, Inhabited
 
-/-- The place of each output section in the address space: `.text`, then
-`.rodata`, `.data`, `.bss`. -/
+/-- The place of each output section in the address space: `.text` and
+`.rodata`, of one rank, in either order (lld places `.rodata` before
+`.text`, GNU ld after it; issue #244), then `.data`, then `.bss`. -/
 def SecKind.rank : SecKind → Nat
-  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
+  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2
 
 /-- A laid-out directive: Kraken's directive with its size. -/
 abbrev SDir := Kraken.Sized Directive
@@ -233,7 +234,7 @@ inductive LinkError where
   qualifies them per unit). -/
   | duplicateLabel (name : Label)
   /-- The piece at `base` overlaps the previous one, or is out of section
-  order (`.text`, `.rodata`, `.data`, `.bss`). -/
+  order (`SecKind.rank`: `.text` and `.rodata`, then `.data`, `.bss`). -/
   | layout (base : Nat)
   /-- A piece does not end in the canonical lower half (at most
   `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/
@@ -569,7 +570,8 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): the pieces are in address order and do not overlap, the output
-sections come in the order `.text`, `.rodata`, `.data`, `.bss`, each
+sections come in the order of `SecKind.rank` (`.text` and `.rodata`, of
+one rank, then `.data`, `.bss`), each
 piece ends in the canonical lower half (at most `2 ^ 47`), no label is defined
 twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no

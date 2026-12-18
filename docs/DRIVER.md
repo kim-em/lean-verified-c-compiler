@@ -890,8 +890,13 @@ extern_lib libfx pkg := do
 Lake then links the archive into the package's executables itself
 (the toolchain's `clang` with `lld`); `lean-cc` does not take part in
 that link, so the linked-image check does not run on it. `lean-cc
---check-image=FILE` checks a supported GNU `ld` link (*Checking separate
-links*); checking Lake's `lld`-linked image is #244's.
+--check-image=FILE` checks the image from its records afterwards
+(*Checking separate links*), GNU `ld`'s or `lld`'s, Lake's included,
+given eager binding: add `moreLinkArgs := #["-Wl,-z,now"]` to the
+executable (lazy binding is refused). `tests/link-image.sh` checks
+`lld` links of lean-cc's objects, non-PIE and PIE, and Lake's profile
+(the toolchain's `clang` with its sysroot, `-pie`, `--gc-sections`,
+`-z now`).
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and

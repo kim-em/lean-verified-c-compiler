@@ -17670,5 +17670,24 @@ MUTATIONS += [
          test=(ELFTESTS, "relro_padding_kept")),
 ]
 
+# --- .text and .rodata share SecKind.rank (issue #244, ledger 86) ---
+MUTATIONS += [
+    dict(id="link-rank-rodata-split",
+         what="SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3')],
+         test=(LINKTESTS, "rodata_before_text")),
+    dict(id="link-rank-data-ro",
+         what="SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 0 | .data => 0 | .bss => 2')],
+         test=(LINKTESTS, "data_before_rodata")),
+    dict(id="link-rank-bss-data",
+         what="SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links",
+         file=LINK,
+         hunks=[('  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2', '  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 1')],
+         test=(LINKTESTS, "bss_before_data")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

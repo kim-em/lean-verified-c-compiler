@@ -392,8 +392,13 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake PIE link guarantee yet.** The image check refuses Lake's
-  default link: lazy binding and lld's layout (#290).
+- **Lake's link needs `-z now`.** The image check refuses lazy
+  binding, which Lake's default link (the toolchain's `clang` with
+  `lld`, a PIE, `--gc-sections`) uses: give the executable
+  `moreLinkArgs := #["-Wl,-z,now"]`. With it, `lean-cc
+  --check-image=FILE` checks Lake's image from its records (lld's
+  layout: `SecKind.rank`, `Elf.File.relroPadding`; tests/link-image.sh,
+  the Lake profile).
 
 ### What a consumer trusts at `lvcc-compile`
 

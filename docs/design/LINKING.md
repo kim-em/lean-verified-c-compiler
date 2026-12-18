@@ -79,8 +79,13 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 ## Sections and permissions
 
-`SecKind` is `.text`, `.rodata`, `.data`, `.bss`, in that address order
-(`Linked.wfErrors` checks it; ld's default non-PIC layout). Permissions:
+`SecKind` is `.text`, `.rodata`, `.data`, `.bss`. Their address order
+is `SecKind.rank`'s (`Linked.wfErrors` checks it): `.text` and `.rodata`
+share a rank, in either order (GNU ld places `.rodata` after `.text`,
+lld before it; issue #244, ledger 86), then `.data`, then `.bss`. In an
+image, code and read-only data still may not interleave: no
+non-executable section lies inside the model's code range
+(`LinkCheck.codeUnmappedOk`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|

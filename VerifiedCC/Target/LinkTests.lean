@@ -57,6 +57,11 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
   defined by two units, an instruction outside `.text`, a `.data` piece
   below `.text`, and an environment return label outside the foreign code
   are link errors;
+* `rodata_before_text`, `text_after_rodata`, `data_before_rodata`,
+  `bss_before_data`, `check_code_mapped_ro` (issue #244): `.text` and
+  `.rodata` share a rank, in either order; writable data still follows
+  them and `.bss` follows `.data`; an image whose code range holds
+  read-only data is refused;
 * `rodata_write_refused`: in the fixture's process image a read of
   `.rodata` is permitted and a write refused (`Image.perms`);
 * `roStack_not_loaded`: an image whose read-only data is its stack is not
@@ -218,6 +223,16 @@ theorem check_code_mapped :
       rodataS, dataS, bssS] } = [.outside ".data.x", .codeMapped, .piece 0x401010] := by
   decide +kernel
 
+/-- A read-only section inside the code range, as an interleaving of
+code and read-only data would put it (which the model's layout allows
+since `.text` and `.rodata` share a rank): the code range is mapped as
+data, refused. -/
+theorem check_code_mapped_ro :
+    check fixtureL { image with sections := [{ textS with size := 0x10 },
+      { name := ".rodata.x", addr := 0x401010, size := 0x10, bytes := ⟨Array.replicate 16 0⟩ },
+      rodataS, dataS, bssS] } = [.outside ".rodata.x", .codeMapped, .piece 0x401010] := by
+  decide +kernel
+
 /-! ### Relocation range -/
 
 /-- `call far` with `far` `2 ^ 32` bytes above the call: its `R_X86_64_PC32`
@@ -328,6 +343,34 @@ theorem instr_in_data : errors (link [{ unitA with pieces := unitA.pieces ++
 theorem data_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
     [{ foreign := false, kind := .data, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
     [.layout 0x401000] := by
+  decide +kernel
+
+/-- `.text` and `.rodata` share a rank (`SecKind.rank`; issue #244,
+ledger 86): a `.rodata` piece below the code, as lld places it, links,
+and so does a `.text` piece after `.rodata`; that an image's code and
+read-only data do not interleave is the image check's
+(`check_code_mapped_ro`). -/
+theorem rodata_before_text : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
+    [] := by
+  decide +kernel
+
+theorem text_after_rodata : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .text, base := 0x402100, dirs := [⟨.instr retI, 1⟩] }] }, libc] envRetL) =
+    [] := by
+  decide +kernel
+
+/-- Writable data still comes after all read-only data, and `.bss` after
+`.data`: a `.data` piece below `.rodata`, and a `.bss` piece below
+`.data`, are out of section order. -/
+theorem data_before_rodata : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .data, base := 0x401800, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL) =
+    [.layout 0x402000] := by
+  decide +kernel
+
+theorem bss_before_data : errors (link [{ unitA with pieces := unitA.pieces ++
+    [{ foreign := false, kind := .bss, base := 0x402800, dirs := [blank 8] }] }, libc] envRetL) =
+    [.layout 0x403000] := by
   decide +kernel
 
 theorem env_not_foreign : errors (link [unitA, libc] "main") = [.envRet "main"] := by
