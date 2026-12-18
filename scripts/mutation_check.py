@@ -16875,7 +16875,7 @@ MUTATIONS += [
          hunks=[('  else if writesAt all x = 1 then', '  else if True then')],
          test=(ABI_TESTS, "lift_twice")),
     dict(id="c2a-lift-after",
-         what="liftAccesses: a write's bytes are taken from the memory before the step",
+         what="liftAccesses: a byte written once is taken from the memory before the step, for the write and for a later read of it",
          file=EVENT,
          hunks=[("  else if writesAt all x = 1 then m'.bind fun m'' => X64.byte m'' x", "  else if writesAt all x = 1 then X64.byte m x")],
          test=(ABI_TESTS, "lift_read_write")),

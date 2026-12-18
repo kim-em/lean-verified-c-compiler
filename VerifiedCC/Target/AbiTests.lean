@@ -561,8 +561,9 @@ theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2
 
 /-- An entry the environment's contract allows: `rsp = 0x1008`, `rsp + 8`
 a multiple of 16, and the return slot `[0x1008, 0x1010)`, below `top =
-0x1010`, holding `0x401000`, a canonical address (below `2 ^ 47`) of the
-environment's code. -/
+0x1010`, holding `0x401000`, a candidate foreign return address
+(canonical, below `2 ^ 47`; that it is the environment's code depends on
+the image, which these tests of the relation alone do not fix). -/
 def entryMem : DataMem :=
   fill (fun a => if a = 0x1009 then 0x10 else if a = 0x100A then 0x40 else 0) stk 0x1008 8
 
@@ -927,7 +928,8 @@ theorem not_argsInAt_unread_float_half :
   · cases h
 
 /-- An `unread` `__int128` with only `%r9` left goes on the stack whole,
-in a slot outside the window, and the next `long` is still in `%r9` ... -/
+in a slot `[0x1008, 0x1018)` that crosses `top = 0x1010` (unreadable
+though its first half fits), and the next `long` is still in `%r9` ... -/
 theorem argsInAt_unread_int128 :
     ArgsInAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .unread false 128, .mk 64 9]
       { regs := { rsp := 0x1000, r9 := 9 }, dmem := stk } 0x1010 := by

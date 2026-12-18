@@ -43,9 +43,11 @@ when this access was made, when they are determined (`liftAccesses`).
 Each byte is decided on its own, and the access's bytes are `none` if
 any of its bytes is: a byte a write stores is determined only when the
 step ends in a successor state and writes that byte exactly once (every
-write to a byte written twice is `none`); a byte a read sees is the
-memory's before the step if no earlier access of the step wrote it, and
-otherwise determined only as that write's byte is. The width is kept apart from the bytes, so that whether
+write to a byte written twice is `none`); a byte a read sees is looked
+up in the memory before the step if no earlier access of the step wrote
+it, and otherwise determined only as that write's byte is; a failed
+lookup in the memory selected (an unmapped byte) leaves it
+undetermined. The width is kept apart from the bytes, so that whether
 the access touches a range (`Abi.Touches`) never depends on them. -/
 inductive Access where
   | read (addr width : Nat) (bytes : Option (List (BitVec 8)))

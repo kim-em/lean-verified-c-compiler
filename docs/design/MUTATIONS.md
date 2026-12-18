@@ -5890,7 +5890,7 @@ separate run then.
 | `c2a-evmatch-tag` | Target/X64/Abi | EvMatch: an instruction's accesses are matched as if it were never an xchg | Target/AbiTests `evMatch_xchg` | not measured |
 | `c2a-lift-before` | Target/X64/Event | liftAccesses: a read sees the memory before the step even after a write of the step | Target/AbiTests `lift_write_read` | not measured |
 | `c2a-lift-once` | Target/X64/Event | liftAccesses: a byte written twice is taken from the memory after the step | Target/AbiTests `lift_twice` | not measured |
-| `c2a-lift-after` | Target/X64/Event | liftAccesses: a write's bytes are taken from the memory before the step | Target/AbiTests `lift_read_write` | not measured |
+| `c2a-lift-after` | Target/X64/Event | liftAccesses: a byte written once is taken from the memory before the step, for the write and for a later read of it | Target/AbiTests `lift_read_write` | not measured |
 | `c2a-lift-prefix` | Target/X64/Event | liftAccesses: the accesses before an access are not counted | Target/AbiTests `lift_write_read` | not measured |
 | `c2a-lift-width` | Target/X64/Event | liftAccess: an access is one byte narrower than its span | Target/AbiTests `lift_read_write` | not measured |
 
