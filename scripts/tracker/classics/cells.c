@@ -5,10 +5,9 @@
  * union of a number and a pointer to another cell, summed along a chain
  * (software tracker, docs/TRACKER.md).
  *
- * The d72-ptr-bytes demo: its only construct outside lean-cc's intake is
- * member accesses to a union that holds a pointer (slice.ptr-bytes: a
- * pointer could be read from bytes that are not a pointer's), so it needs
- * no other unblocker. It prints with putchar.
+ * It was the d72-ptr-bytes demo (member accesses to a union that holds a
+ * pointer, slice.ptr-bytes) until #440 PR 3 lifted that refusal; lean-cc
+ * now compiles it. It prints with putchar.
  */
 #include <stdio.h>
 

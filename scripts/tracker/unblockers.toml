@@ -241,16 +241,6 @@ prs = []
 issues = [54]
 
 [[unblocker]]
-id = "d72-ptr-bytes"
-title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
-order = 33
-plan = "the-source-semantics"
-milestone = ""
-prs = []
-issues = [440]
-note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 PR 2 (#494) defines the relational comparisons of separately decoded ambiguous pointers that were the gap behind it, and #440 PR 3 lifts the guard. #457 supplied the earlier pointer-byte tests and docs"
-
-[[unblocker]]
 id = "d72-unions"
 title = "Decision-72 refusals: union members (slice.union-addr, slice.union-unseq)"
 order = 34
@@ -385,8 +375,9 @@ order = 91
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [565]
 frontend_issues = [229]
+note = "since lean-c-frontend 92db4912 (#283) they elaborate where GNU extensions are enabled (not under -std=c17: parse.gnu-extension), and where they survive elaboration (not as the operand of an ordinary sizeof) and its walk reaches them the intake refuses a label's address (slice.label-address: the node, an object whose initialiser takes one, and a label address in a flattened initialiser) and a computed goto (slice.computed-goto) until lvcc's semantics has them (#565); the frontend's unsupported.label-address still refuses a label in a statement expression and other operations on one in a static initialiser, and unsupported.computed-goto a computed goto in a function with a variably modified declaration or type name"
 
 [[unblocker]]
 id = "flexible-init"
@@ -577,10 +568,6 @@ unblocker = "enums-abi"
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
-
-[[rule]]
-code = "slice.ptr-bytes"
-unblocker = "d72-ptr-bytes"
 
 [[rule]]
 code = "slice.union-addr"
@@ -1145,6 +1132,14 @@ unblocker = "computed-goto"
 
 [[rule]]
 code = "unsupported.label-address"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "slice.label-address"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "slice.computed-goto"
 unblocker = "computed-goto"
 
 [[rule]]

@@ -5927,8 +5927,9 @@ on them.
 
 The intake refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *The
 decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
-`slice.ptr-bytes`, `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
-`Slice.check`. Each mutant was run once (`scripts/mutation_check.py -j
+`slice.builtin-rmw` and `slice.call-order`, and the pass's place in
+`Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
+went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 4`, without the artifact cache) and killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -5951,22 +5952,7 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression past the cap (64 accesses or 64 nested writes, counted before merging) passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
-| `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
-| `m72-ptr-bytes-range` | Frontend/Slice | Slice.Expr.inPtrHolder: a member of a structure or union holding a pointer is not seen, so a copy past it is admitted | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-deref` | Frontend/Slice | Slice.Expr.inPtrHolder: a dereference of a pointer computed from a pointer holder's member is not followed | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-derefaddr` | Frontend/Slice | Slice.copyWithin: the offset inside &*p is not measured on (the bound is the dereferenced lvalue's own) | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-offset` | Frontend/Slice | Slice.copyWithin: pointer arithmetic by a constant does not move the offset | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-chain` | Frontend/Slice | Slice.memcpyPtrOk: only the pointee under the conversion to `void *` is checked, so a cast such as `(char *)&q` hides a pointer | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
-| `m72-ptr-bytes-range-src` | Frontend/Slice | Slice.d72Node: a `__builtin_memcpy`'s source is not checked for a copy past a member | tests/lean/StructsTests `d72_ptr_bytes_node` | not measured |
-| `m72-ptr-bytes-range-cond` | Frontend/Slice | Slice.copyWithin: one arm of a conditional staying within suffices | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
-| `m72-ptr-bytes-range-sub` | Frontend/Slice | Slice.copyWithin: a known subtraction moves the offset forward | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-conv` | Frontend/Slice | Slice.Expr.intLit?: an index under a conversion that changes its value keeps the literal's value | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-memcpy-mult` | Frontend/Slice | Slice.memcpyPtrOk: the length need not be a multiple of the type's size | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
-| `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
-| `m72-ptr-bytes-deep` | Frontend/Slice | Slice.compHoldsPtr: only the composite's own members are looked at, not those it holds by value | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
-| `m72-ptr-bytes-array` | Frontend/Slice | Slice.CType.ptrElem: an array of pointers counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
 ## `void *` in the intake (milestone 4, decision 46)
@@ -7018,6 +7004,21 @@ GCC's static flexible-member initialiser (#214).
 | `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign loses its slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
 | `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
 | `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element loses its slice.init refusal (its type keeps slice.type) | tests/lean/IntakeTests `flex_init_rejected` | not measured |
+
+## The lean-c-frontend 92db4912 bump (GNU labels as values)
+
+The intake's refusals of lean-c-frontend#283's labels as values: the
+node, the statement, the owner and the flattened item; and `prune`
+keeping the function whose label a kept object takes.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-label-addr` | Frontend/Slice | Slice.ExprNode.forbidden?: the address of a label loses its early slice.label-address refusal (checkNode's remains) | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-computed-goto` | Frontend/Slice | Slice.checkStmt: a computed goto loses its slice.computed-goto refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-label-owner` | Frontend/Slice | Slice.checkGlobal: an object that records the function whose label its initialiser takes loses its slice.label-address refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-label-data` | Frontend/Slice | Slice.checkGlobal: a label address in a flattened initialiser loses its slice.label-address refusal (DataItem.inSlice keeps slice.init) | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-prune-label-owner` | Frontend/Slice | Slice.prune: an object's labelOwner does not keep the function, so a folded label address (a _Bool) loses it | tests/lean/IntakeTests `prune_keeps_label_owner` | not measured |
+| `s1-prune-label-shared` | Frontend/Slice | Slice.prune: a labelOwner naming a shared-name inline body (sharedFunctions) does not keep its symbol | tests/lean/IntakeTests `prune_keeps_label_owner` | not measured |
 
 ## Issue #244: `.text` and `.rodata` share a rank
 
