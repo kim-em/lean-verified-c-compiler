@@ -469,9 +469,9 @@ pointer from an integer or from bytes can still fail; see `Mem.Aligned`
 For a memory with no bounded placement (issue #309), see `Mem.Aligned`
 and `Mem.Placement`, and compare `SemTestsPlacement.forced_aligned` (a
 bounded memory) with `unbounded_misaligned` (no bounded placement).
-C17 6.3.2.3p7 and 6.5.3.2p4 make a misaligned conversion or access
-undefined but leave where an object is placed unspecified, so neither
-asks for a particular quantification (decision 72).
+C17 6.3.2.3p7 and 6.5.3.2p4 leave where an object is placed
+unspecified, so neither asks for a particular quantification (decision
+72).
 
 ### Accesses (`Mem.Load`, `Mem.Store`, `Mem.Resolve`)
 
@@ -4878,12 +4878,9 @@ A call node whose operands are all evaluated is either:
   (`ExposeClosure`), and the event `extCall f args` hands control to the
   environment.
 
-Otherwise the call is undefined (`Step.callUB`): calling through a
-pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), through an
-incompatible type or with arguments that do not agree (6.5.2.2p6, p9),
-with an indeterminate argument or a dangling pointer (restriction),
-violating the callee's contract precondition (the library's clause); see
-`CallStep` and `Step.callUB` (and *Restrictions*, 1).
+For when a call is undefined, see `CallStep`, `Step.callUB` and
+`VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
+a contract's precondition; *Restrictions*, 1).
 
 For returns, see `retInternal`, `retOut` (as the spike's
 `retTop`/`retOut`), `retOutUB`, `retOutShareUB` and `retNoreturnUB`
