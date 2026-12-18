@@ -1830,10 +1830,14 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
+# A gcc run that preprocesses the source (-E, with mm.c by any path) or
+# writes a dependency file (-MD).
+mmpp=$(awk '{ e = 0; m = 0; d = 0; for (i = 1; i <= NF; i++) { if ($i == "-E") e = 1; if ($i ~ /(^|\/)mm\.c$/) m = 1; if ($i == "-MD") d = 1 }
+             if ((e && m) || d) { print; exit } }' "$sl/cnt/log")
 [ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && ! grep -qE -- '(^| )-E( .*)? mm\.c( |$)' "$sl/cnt/log" && ! grep -qF -- " -MD " "$sl/cnt/log" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+  && [ -z "$mmpp" ] && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
-  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
+  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times, preprocessed by: ${mmpp:-none}: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.
@@ -2923,6 +2927,7 @@ mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
 { printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n'
   printf '#if !defined __GCC_IEC_559 || !defined __GCC_IEC_559_COMPLEX\n#error missing __GCC_IEC_559\n#endif\n'
+  printf '#if defined __STDC_IEC_559_COMPLEX__\n#error __STDC_IEC_559_COMPLEX__\n#endif\n'
   printf '#if __GCC_IEC_559 != 0 || __GCC_IEC_559_COMPLEX != 0\n#error __GCC_IEC_559\n#endif\n'
   for x in __STDC_NO_VLA__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__; do
     printf '#if !defined %s || %s != 1\n#error %s is not 1\n#endif\n' "$x" "$x" "$x"; done

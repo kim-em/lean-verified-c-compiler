@@ -234,8 +234,10 @@ is written from the files that lean-c-frontend's built-in preprocessor
 read when it preprocessed the unit that is compiled (`Intake.reads`, a
 file counted once its read gave its bytes; `Driver/DepFile.lean`), so it
 names exactly the headers (and `#embed` and `__has_embed` resources) the
-compiled unit read, each once, in the order of its first read (issue
-#540); a header only asked about (`__has_include`) or in a skipped group
+compiled unit read, in the order of its first read, each name as
+written once (one written like the main file's name is left out; two
+spellings of one file, `d/h.h` and `x/../d/h.h`, are two names, as they
+are for Make) (issue #540); a header only asked about (`__has_include`) or in a skipped group
 is not one. A host `gcc -E` pass would choose its own: it predefines
 `__OPTIMIZE__` under `-O1` and above, GCC 11's version macros where the
 frontend presents GNU C 4.2.1, and answers `__has_attribute` otherwise,
@@ -245,7 +247,9 @@ and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
 (`LeanCFrontend.Headers`, in `cfrontend/include-…` under
 `$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
 `<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
-is read, and listed by `-MD`; `-MMD` leaves both out as system headers). The rule is GCC 11's: the targets, in GCC's order
+is read, and listed by `-MD`; `-MMD` leaves both out when they are
+reached only as system headers, and lists one also reached as a user
+header, `#include "/usr/include/stdc-predef.h"` say). The rule is GCC 11's: the targets, in GCC's order
 (the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
 quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
 writes `x q p`), or, when the user gives neither, the default target,
@@ -261,20 +265,27 @@ driver orders them) a system header is left out, as GCC leaves out a
 header found in a system directory or included from such a header, but
 only when every sign says so (`DepFile.mmdOmitted`): each line marker
 that enters it marks it as a system header, entered from one or with flag
-`3`, and each `#include` that found it, the ones the multiple-include
+`3` (a line marker without flag `3` in a header that was a system one only
+by inheritance makes it a user one from there on, as GCC's does, and the
+headers found beside it user lookups), and each `#include` that found it, the ones the multiple-include
 optimisation then skipped among them, found it in a system directory (or
 beside a system header, in a directory where no user header was
 entered). A header included both as a system header and as a user header
-is listed, and so is an `#embed` or `__has_embed` resource. Where those
+is listed, compared by identity (its real path), and so is an `#embed`
+or `__has_embed` resource and every user file an `-include` could resolve
+to. Where those
 signs fall short of GCC's rule, a header is listed that GCC would leave
 out (never one left out that the unit read: listing more is never stale).
 `-MD` names the frontend's own copies of those headers in its cache
 directory, as gcc's rule names gcc's own `<stddef.h>`; if that directory
 is removed, Make stops for the missing prerequisite unless the rule was
 written with `-MP` (then the object is rebuilt, and the compilation
-writes the headers again). Where gcc and the frontend read the same files
-and gcc finds each in one way, the two rules are byte for byte the same
-(`tests/driver/flags.sh`); gcc lists a header once for each way it is
+writes the headers again). Where gcc and the frontend name the same
+prerequisites in the same order, after `-MMD`'s filtering (which, where
+its signs fall short, keeps one gcc leaves out: a header found beside a
+system header in a directory where a user header was entered too, say),
+the two rules are byte for byte the same (`tests/driver/flags.sh`, its
+gcc controls `-ffreestanding`, so with no implicit `<stdc-predef.h>`); gcc lists a header once for each way it is
 found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
 once.
 `-MG` with `-MD` or `-MMD` is refused, as GCC's preprocessor refuses it.
@@ -287,9 +298,9 @@ first: if it fails (a header only its own branches include is missing,
 say), the invocation fails, even where the frontend alone would have
 compiled the unit. The dependency file is written
 privately and copied to its place only after the compilation and the
-assembly succeeded, a guarantee of the driver's: GCC too leaves none
-after a failure to compile C, but writes it before it assembles, so it
-leaves one after a failed assembly. When compiling C, a dependency-output
+assembly succeeded, a guarantee of the driver's: GCC 11's preprocessor
+writes the rule as it finishes preprocessing, so GCC can leave one after a
+failed compilation or assembly. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the

@@ -168,7 +168,8 @@ def hostCpp : CppCommand := fun o i extra =>
 compilation writes from the files lean-c-frontend's preprocessor read
 (`Driver/DepFile.lean`). -/
 structure DepSpec where
-  /-- The private file it is written to (published by a later `copy`). -/
+  /-- The private file it is written to (published by a later `copy`
+  when the plan has one: none when `-c`'s object has the same name). -/
   file : String
   /-- The targets, each with whether it is quoted for Make (`-MQ`, and the
   default target, used only when the user gives no `-MT` or `-MQ`) or
@@ -306,7 +307,8 @@ def depTargetDefault (o : Options) (i : Input) : Array String :=
 
 /-- Dependency options for an assembly input whose dependency file the
 host gcc writes where the driver names it (`-S` of `.S`, or an assembly
-input assembled to a temporary object), chosen as GCC chooses them
+input assembled to a temporary object) and for C preprocessed with
+`-E -MD` or `-E -MMD` (`planPreprocess`), chosen as GCC chooses them
 (`depFileDefault`, `depTargetDefault`; compiled C's are `depSpec`'s). A user's `-MF`, `-MT` or `-MQ`, given directly or
 through `-Wp,`/`-Xpreprocessor`, is kept. -/
 def depDefaults (o : Options) (i : Input) : Array String :=
@@ -383,7 +385,8 @@ def forwardedDepOutput (o : Options) : Option String :=
 
 /-- The preprocessor-output options that reach the host side pass of
 compiled C under `-save-temps` or `-H` (`compileSteps`): not `-dM` and the
-other dumps, which would replace the `.i` it writes, and which GCC keeps
+other dumps, which would change the `.i` it writes (`-dM` would replace
+it; `-dD`, `-dN`, `-dI` and `-dU` add to it), and which GCC keeps
 out of the `-E` pass that writes its saved `.i` (it gives them to the
 compiler proper, where `-dM` asks for an RTL dump). -/
 def cppOutForCompile (o : Options) : Array String :=
@@ -519,8 +522,8 @@ host's predefined macros and headers are not the frontend's, so its `.i`
 and listing can differ from what is compiled, and if it fails the
 invocation fails. The dependency file is written privately and copied to
 its place only after the compilation and the assembly succeeded, the
-driver's own guarantee (GCC leaves none after a failed compilation of C,
-but one after a failed assembly); with `-c`, GCC's object replaces a
+driver's own guarantee (GCC's preprocessor writes it as preprocessing
+ends, so GCC can leave one after a failed compilation or assembly); with `-c`, GCC's object replaces a
 dependency file of the same name, so none is copied then. -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
     (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do

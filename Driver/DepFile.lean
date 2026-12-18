@@ -18,15 +18,20 @@ could name headers the unit did not read and miss ones it did (issue
 
 The rule is written as GCC 11's preprocessor writes it, as observed with
 the host gcc (`tests/driver/flags.sh` compares the two byte for byte
-where both read the same files, each once):
+where both name the same prerequisites in the same order, after
+`-MMD`'s filtering; the gcc controls there are `-ffreestanding`, which
+reads no implicit `<stdc-predef.h>`):
 
 * the targets first (`orderTargets`): the `-MT` targets as given and the
   `-MQ` targets quoted for Make (`munge`), in GCC's order, or, when the
   user gives neither, the default target, quoted; each without its
   leading `./` (`stripDot`);
-* then `:` and the dependencies: the main file, then each file read, once,
-  in the order of its first read, each quoted and without its leading
-  `./`. (GCC lists a header once per way it was found: `<h.h>` and
+* then `:` and the dependencies: the main file, then each file read, in
+  the order of its first read, each quoted and without its leading `./`,
+  each written name once (`deps`; a name equal to the main file's, as
+  written, is not repeated). Names are compared as written, not as files:
+  `d/h.h` and `x/../d/h.h` are two prerequisites, as they are two for
+  Make. (GCC lists a header once per way it was found: `<h.h>` and
   `"inc/h.h"` of one file give it twice; the read set gives it once);
 * a name starts a new line, after ` \`, when the column the line has
   reached plus the name's length in bytes would pass 72 (`appendName`; the
@@ -39,7 +44,10 @@ With `-MMD`, a header GCC would treat as a system header is left out
 system header directories and those included from such a header, directly
 or not. A header is left out only when every sign says so: every line
 marker of the built-in preprocessor that enters it has flag `3` or enters
-it from a header so entered (`markerEntries`), and every `#include`,
+it from a header that is a system one at that point (`markerScan`: a
+line marker without flag `3` in a header that was a system one only by
+inheritance makes it a user one, and the headers found beside it user
+lookups), and every `#include`,
 `#include_next` or `#import` that found it found it in a system directory
 of the search list, or beside an includer in a directory where only such
 headers were entered (`lookupSystem`); and the same holds of every
@@ -47,9 +55,10 @@ spelling of the file, compared by identity (its real path, as the
 multiple-include optimisation compares files). An include that the
 optimisation skips leaves no marker but is a lookup, so a header included
 both as a system header and as a user header, by any spelling, is listed;
-an `-include` file found as a user file (in the working directory, or in
-a user directory of the search list, the frontend's `findPreinclude`) is
-listed, entered or skipped. A file read as an `#embed` or `__has_embed`
+every user file an `-include` could resolve to (in the working directory,
+or in a user directory of the search list, the frontend's
+`findPreinclude`) keeps its file listed, entered or skipped, whichever the
+frontend found (it reports no lookup for an `-include`). A file read as an `#embed` or `__has_embed`
 resource is always listed, as is a file read but never entered. Where the signs fall short of GCC's rule (a header
 found through the search list after `#pragma GCC system_header` in a user
 header, or found beside a system header in a directory where a user
@@ -175,39 +184,6 @@ def parseMarker (line : String) : Option (String × List String) :=
     | _ => none
   | _ => none
 
-/-- The entries of the built-in preprocessor's output `text` (line
-markers with flag `1`), in order, each with whether it is a system entry:
-the marker has flag `3`, or the file it is entered from was itself so
-entered (GCC: a header included from a system header is one, directly or
-not). A marker with flag `2` returns to the includer. -/
-def markerEntries (text : String) : Array (String × Bool) := Id.run do
-  let mut stack : Array Bool := #[false]
-  let mut out : Array (String × Bool) := #[]
-  for line in text.splitOn "\n" do
-    if !line.startsWith "# " then continue
-    let some (name, flags) := parseMarker line | continue
-    if flags.contains "1" then
-      let s := flags.contains "3" || stack.back?.getD false
-      stack := stack.push s
-      out := out.push (name, s)
-    else if flags.contains "2" then
-      if stack.size > 1 then stack := stack.pop
-  return out
-
-/-- An include the built-in preprocessor looked up and found
-(`InternalCpp.FileQuery.find` of `#include`, `#include_next` or `#import`):
-the name, whether it was quoted, the includer's directory it was first
-looked for in (with its final `/`; none for an angled name and for
-`#include_next`), the entry of the search list the search started at, and
-the path found. -/
-structure Lookup where
-  name : String
-  quoted : Bool
-  dir : Option String
-  start : Nat
-  found : String
-  deriving Repr, BEq, Hashable, Inhabited
-
 /-- `dir/name`, as the built-in preprocessor spells it
 (`InternalCpp.joinPath`). -/
 def joinPath (dir name : String) : String :=
@@ -220,6 +196,65 @@ def dirOf (path : String) : String :=
   match path.splitOn "/" with
   | [] | [_] => ""
   | cs => "/".intercalate cs.dropLast ++ "/"
+
+/-- The entries of the built-in preprocessor's output `text` (line
+markers with flag `1`), in order, each with whether it is a system entry,
+and the directories of the files whose system status a line marker
+cleared. An entry is a system one if its marker has flag `3` (the
+frontend's own status: the directory it was found in, or the includer's
+current status for one found beside it), or if the file it is entered
+from is a system one at that point (GCC 11: the greater of the includer's
+status and the directory's, `_cpp_stack_file`). A marker with flag `2`
+returns to the includer, with that file's current status (flag `3` sets
+it: `#pragma GCC system_header`). Any other marker is a `#line` or a line
+marker in the current file, or a jump in its lines: with flag `3` the file
+is a system one from there on; without it a file that was a system one
+only by inheritance becomes a user one, since GCC clears the status for a
+line marker without flag `3`, and the output does not tell a line marker
+from a `#line` or a jump (a conservative choice: more dependencies, never
+fewer). The directory of such a file is returned, so that a header found
+beside it counts as a user lookup. -/
+def markerScan (text : String) : Array (String × Bool) × Std.HashSet String := Id.run do
+  -- Each open file: its path, the frontend's status, the effective one.
+  let mut stack : Array (String × Bool × Bool) := #[("", false, false)]
+  let mut out : Array (String × Bool) := #[]
+  let mut cleared : Std.HashSet String := {}
+  for line in text.splitOn "\n" do
+    if !line.startsWith "# " then continue
+    let some (name, flags) := parseMarker line | continue
+    let f := flags.contains "3"
+    let (path, fs, eff) := stack.back?.getD ("", false, false)
+    if flags.contains "1" then
+      let s := f || eff
+      stack := stack.push (name, f, s)
+      out := out.push (name, s)
+    else if flags.contains "2" then
+      if stack.size > 1 then stack := stack.pop
+      let (path, fs, eff) := stack.back?.getD ("", false, false)
+      if f && !fs then stack := stack.set! (stack.size - 1) (path, true, true)
+    else if f then stack := stack.set! (stack.size - 1) (path, true, true)
+    else if eff then
+      stack := stack.set! (stack.size - 1) (path, false, false)
+      cleared := cleared.insert (dirOf path)
+  return (out, cleared)
+
+/-- The entries of `markerScan`. -/
+def markerEntries (text : String) : Array (String × Bool) := (markerScan text).1
+
+/-- An include the built-in preprocessor looked up and found
+(`InternalCpp.FileQuery.find` of `#include`, `#include_next` or `#import`):
+the name, whether it was quoted, the includer's directory it was first
+looked for in (with its final `/`; none for an angled name and for
+`#include_next`, but for a quoted `#include_next` in the main file, which
+the frontend treats as an `#include`), the entry of the search list the search started at, and
+the path found. -/
+structure Lookup where
+  name : String
+  quoted : Bool
+  dir : Option String
+  start : Nat
+  found : String
+  deriving Repr, BEq, Hashable, Inhabited
 
 /-- Whether a lookup found its file as a system header: the search list
 `dirs` (each directory with whether it is a system one), and `sysDirs`,
@@ -248,10 +283,11 @@ real path, as the preprocessor's multiple-include optimisation and
 listed file of the same identity, whatever its spelling. -/
 def mmdOmitted (main text : String) (lookups : Array Lookup) (listed : Std.HashSet String)
     (dirs : Array (String × Bool)) (ident : String → String := id) : Std.HashSet String := Id.run do
-  let entries := markerEntries text
+  let (entries, cleared) := markerScan text
   -- The includer directories with a user entry (the main file's among
-  -- them), and those with only system ones.
-  let mut userDirs : Std.HashSet String := ({} : Std.HashSet String).insert (dirOf main)
+  -- them, and those of files a line marker made user ones), and those
+  -- with only system ones.
+  let mut userDirs : Std.HashSet String := cleared.insert (dirOf main)
   for (p, s) in entries do
     if !s then userDirs := userDirs.insert (dirOf p)
   let mut sysDirs : Std.HashSet String := {}

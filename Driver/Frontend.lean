@@ -779,23 +779,24 @@ structure Intake where
 
 /-- The files `-MMD` leaves out (`DepFile.mmdOmitted`) of the unit `main`
 the built-in preprocessor wrote `text` for, with its include lookups, the
-resources it read and its search list `dirs`: the `-include` files
-(`preIncludes`) found as user files, as the frontend's `findPreinclude`
-looks for them (in the working directory first, then along the search
-list), are listed too (a skipped one reports no lookup), and each file's
-identity is its real path (one that does not resolve stands for itself). -/
+resources it read and its search list `dirs`: every user file an
+`-include` file (`preIncludes`) could resolve to, where the frontend's
+`findPreinclude` looks (the working directory, then the user directories
+of the search list), is listed too, whichever one the frontend took (it
+reports no lookup for one, and a file it could not read is skipped), and
+each file's identity is its real path (one that does not resolve stands
+for itself). -/
 def mmdOmittedIO (main text : String) (lookups : Array DepFile.Lookup) (resources : Std.HashSet String)
     (dirs : Array (String × Bool)) (preIncludes : Array String) : IO (Std.HashSet String) := do
   let isFile (p : String) : IO Bool := do
     try return (← System.FilePath.pathExists p) && !(← System.FilePath.isDir p) catch _ => return false
   let mut listed := resources
   for f in preIncludes do
-    if ← isFile f then listed := listed.insert f; continue
+    if ← isFile f then listed := listed.insert f
+    if f.startsWith "/" then continue
     for (d, sys) in dirs do
       let p := DepFile.joinPath d f
-      if ← isFile p then
-        if !sys then listed := listed.insert p
-        break
+      if !sys && (← isFile p) then listed := listed.insert p
   let names := (DepFile.markerEntries text).map (·.1) ++ lookups.map (·.found) ++ listed.toArray
   let mut ids : Std.HashMap String String := {}
   for n in names do

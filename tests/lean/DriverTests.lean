@@ -3770,6 +3770,21 @@ open Driver.DepFile in
   let o := mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs ident
   !o.contains "/s/g.h" && !o.contains "/s/h.h" && o.contains "/s/k.h" && o.size == 1 &&
     (mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs).contains "/s/g.h"
+-- A line marker without flag 3 in a system header (`# 22 "generated.h"`)
+-- makes it a user one: the header it then includes beside it, unflagged,
+-- is a user entry, and its directory a user one for lookups beside its
+-- headers; c.h, found through the search list's system directory, is
+-- still left out.
+open Driver.DepFile in
+#guard let dirs := #[("sys", true)]
+  let text := "# 1 \"x.c\"\n# 1 \"sys/a.h\" 1 3\n# 22 \"generated.h\"\n# 1 \"sys/b.h\" 1\n" ++
+    "# 23 \"generated.h\" 2\n# 2 \"x.c\" 2\n# 1 \"sys/c.h\" 1 3\n# 2 \"x.c\" 2\n"
+  let ls : Array Lookup := #[⟨"a.h", false, none, 0, "sys/a.h"⟩, ⟨"b.h", true, some "sys/", 0, "sys/b.h"⟩,
+    ⟨"c.h", false, none, 0, "sys/c.h"⟩]
+  let o := mmdOmitted "x.c" text ls {} dirs
+  (markerScan text).1 == #[("sys/a.h", true), ("sys/b.h", false), ("sys/c.h", true)] &&
+    (markerScan text).2.toList == ["sys/"] &&
+    !o.contains "sys/b.h" && o.contains "sys/a.h" && o.contains "sys/c.h" && o.size == 2
 -- One prerequisite (and one -MP rule) for h.h and ./h.h; none for the main
 -- file read again as ./x.c.
 open Driver.DepFile in

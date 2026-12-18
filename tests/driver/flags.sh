@@ -433,8 +433,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 # C from standard input with -MD: the plan (-###) names standard input
 # in one step only, the compilation's, which writes the dependency file
 # from what its preprocessing read (issue #540; no host pass). Run, C
-# from standard input is refused, and no dependency file is left, as gcc
-# leaves none after a failure.
+# from standard input is refused before anything is written, so no
+# dependency file is left.
 (cd "$work" && "$cc" -### -x c -MD -c - -o si.o 2>"$out/si-dry.err") \
   && [ "$(grep -c '"-"' "$out/si-dry.err")" -eq 1 ] && grep -q '"-cc1" "-" .*"-MD"' "$out/si-dry.err" && ! grep -q '"-E"' "$out/si-dry.err" \
   && pass "-x c -MD -c -: the plan names standard input once, in the compile step, which writes the dependencies" \
@@ -596,6 +596,18 @@ if (cd "$work" && "$cc" -O2 -save-temps -H -MD -c sel.c -o sel.o 2>"$out/sel.err
    && [ "$(cat "$work/sel.d")" = "sel.o: sel.c sel.h no.h" ]; then
   pass "-O2 -save-temps -H -MD: the .i and -H are the host pass's (yes.h), the object and the rule the frontend's (no.h)"
 else fail "-O2 -save-temps -H -MD: $(head -1 "$out/sel.err"); rule: $(tr -d '\\\n' < "$work/sel.d" 2>/dev/null)"; fi
+# Without the host-only yes.h, -O2 -MD alone compiles (the frontend picks
+# no.h), and -H's side pass fails first: the invocation fails with the host
+# preprocessor's diagnostic, and the earlier dependency file is kept.
+rm -f "$work/yes.h" "$work/sel.o"; printf 'seed\n' > "$work/sel.d"
+if (cd "$work" && "$cc" -O2 -MD -c sel.c -o sel.o 2>"$out/sel.err") && [ "$(cat "$work/sel.d")" = "sel.o: sel.c sel.h no.h" ]; then
+  pass "-O2 -MD of a unit whose host-only branch includes a missing header: compiled from no.h"
+else fail "-O2 -MD without yes.h: $(head -1 "$out/sel.err")"; fi
+rm -f "$work/sel.o"; printf 'seed\n' > "$work/sel.d"
+if (cd "$work" && "$cc" -O2 -H -MD -c sel.c -o sel.o 2>"$out/sel.err"); then fail "-O2 -H -MD without yes.h: accepted"
+elif has -F 'yes.h: No such file or directory' < "$out/sel.err" && [ "$(cat "$work/sel.d")" = seed ] && [ ! -e "$work/sel.o" ]; then
+  pass "-O2 -H -MD: the host side pass's failure (yes.h missing) fails the invocation, the earlier .d kept"
+else fail "-O2 -H -MD without yes.h: $(head -1 "$out/sel.err"); .d: $(head -1 "$work/sel.d")"; fi
 # A header the frontend supplies itself (<stddef.h>, LeanCFrontend.Headers)
 # is its own copy, which -MD names (with the host's, which it includes
 # next) and -MMD leaves out, as a system header.
@@ -648,6 +660,30 @@ for u in "ma.c" "-include sg.h -include sinc/sg.h mi.c"; do
     pass "-c -MMD $u: a guarded header included as a user header after a system one, by another spelling or -include, is listed"
   else fail "-c -MMD $u: $(head -1 "$out/mu.err") $(tr -d '\\\n' < "$work/l.d" 2>/dev/null)"; fi
 done
+# A line marker without flag 3 in a system header makes it a user one
+# (GCC clears the status), so the header it then includes beside it is
+# listed by -MMD, as gcc lists it.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys"
+printf '# 22 "generated.h"\n#include "b.h"\n' > "$work/sys/a.h"; printf 'int lb;\n' > "$work/sys/b.h"
+printf '#include <a.h>\nint lm;\n' > "$work/lm.c"
+(cd "$work" && C_INCLUDE_PATH=sys gcc "${base[@]}" -ffreestanding -c -MMD -MF glm.d -MQ lm.o lm.c -o glm.o) && cp "$work/glm.d" "$out/gdep"
+if (cd "$work" && C_INCLUDE_PATH=sys "$cc" -c -MMD lm.c -o lm.o 2>"$out/lm.err") && grep -q 'sys/b\.h' "$work/lm.d" && cmp -s "$out/gdep" "$work/lm.d"; then
+  pass "-c -MMD: a header included after a line marker cleared its includer's system status is listed, as gcc's"
+else fail "-c -MMD after a line marker in a system header: $(head -1 "$out/lm.err") $(tr -d '\\\n' < "$work/lm.d" 2>/dev/null) (gcc: $(tr -d '\\\n' < "$out/gdep"))"; fi
+# An -include the frontend resolves past an unreadable file in the working
+# directory (its failed read, by __has_embed, cached) to a user alias of a
+# system header already entered (and guarded): -MMD lists the header.
+if [ "$(id -u)" != 0 ]; then
+  rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys" "$work/user"
+  printf '#ifndef KEY_H\n#define KEY_H\nint key;\n#endif\n' > "$work/sys/key.h"; ln -s ../sys/key.h "$work/user/shadow.h"
+  printf '#include <key.h>\n#if __has_embed("shadow.h")\n#endif\n' > "$work/prep.h"
+  printf 'nope\n' > "$work/shadow.h"; chmod 000 "$work/shadow.h"; printf 'int ki;\n' > "$work/ki.c"
+  if (cd "$work" && C_INCLUDE_PATH=sys "$cc" -c -MMD -I user -include prep.h -include shadow.h ki.c -o ki.o 2>"$out/ki.err") \
+     && grep -q 'sys/key\.h' "$work/ki.d"; then
+    pass "-c -MMD -include past an unreadable file to a user alias of an entered system header: the header is listed"
+  else fail "-c -MMD -include past an unreadable file: $(head -1 "$out/ki.err") $(tr -d '\\\n' < "$work/ki.d" 2>/dev/null)"; fi
+  chmod 644 "$work/shadow.h"
+fi
 # One prerequisite and one -MP rule for "h.h" and "./h.h" (no guard), and
 # none for an include of the main file itself, as the rule names them.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'int hh;\n' > "$work/hh.h"
@@ -663,19 +699,27 @@ printf '#include "sb.h"\n' > "$work/sys2/sa.h"; printf 'int sb;\n' > "$work/sys2
 if (cd "$work" && C_INCLUDE_PATH=sys2 "$cc" -c -MMD ms.c -o ms.o 2>"$out/ms.err") && cmp -s "$out/gdep" "$work/ms.d"; then
   pass "-c -MMD: a system header's quoted include beside it is left out, as gcc's"
 else fail "-c -MMD of a system header's quoted include: $(head -1 "$out/ms.err") $(tr -d '\\\n' < "$work/ms.d" 2>/dev/null)"; fi
-# The refusals (-MD -MG, an empty -MQ) come before any step runs: with
-# -save-temps no .i is written, and a freestanding link with -fno-pie runs
-# no gcc at all (not even the startup's assembly).
+# The refusals (-MD -MG, an empty -MQ) come before any step runs, each
+# with its own diagnostic: no gcc runs (the logging gcc first shown to log
+# a control compilation), not the PIE probe of -c -save-temps (so no .i is
+# written) nor the startup's assembly of a freestanding -fno-pie link.
+rm -rf "$out/glog"; mkdir -p "$out/glog"
+GLOG_LOG="$out/glog/log" GLOG_GCC=$(type -P gcc); case $GLOG_GCC in /*) ;; *) GLOG_GCC="$PWD/$GLOG_GCC" ;; esac; export GLOG_LOG GLOG_GCC
+printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && PATH="$out/glog:$PATH" "$cc" -c -MD -save-temps t.c -o t.o 2>"$out/pf.err") && [ -s "$out/glog/log" ] && [ -e "$work/t.i" ]; then
+  pass "-c -MD -save-temps (control): the logging gcc runs, and t.i is written"
+else fail "-c -MD -save-temps (control): $(head -1 "$out/pf.err"); gcc log: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
 for f in "-MG" "-MQ ''"; do
-  rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
-  GLOG_LOG="$out/glog/log" GLOG_GCC=$(type -P gcc); export GLOG_LOG GLOG_GCC
-  printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
-  if (cd "$work" && eval "\"\$cc\" -c -MD -save-temps $f t.c -o t.o" 2>"$out/pf.err"); then fail "-c -MD -save-temps $f: accepted"
-  elif [ -s "$out/pf.err" ] && [ ! -e "$work/t.i" ] && [ ! -e "$work/t.o" ] && [ ! -e "$work/t.d" ]; then
-    pass "-c -MD -save-temps $f: refused before the side pass writes t.i"
-  else fail "-c -MD -save-temps $f: $(head -1 "$out/pf.err"); $(ls "$work" | tr '\n' ' ')"; fi
+  case $f in -MG) msg="'-MG': -MG may only be used with -M or -MM" ;; *) msg="an empty dependency target is not supported with -MQ" ;; esac
+  rm -rf "$work"; cp -a "$tmpl" "$work"; rm -f "$out/glog/log"
+  if (cd "$work" && eval "PATH=\"\$out/glog:\$PATH\" \"\$cc\" -c -MD -save-temps $f t.c -o t.o" 2>"$out/pf.err"); then fail "-c -MD -save-temps $f: accepted"
+  elif has -F -- "$msg" < "$out/pf.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/t.i" ] && [ ! -e "$work/t.o" ] && [ ! -e "$work/t.d" ]; then
+    pass "-c -MD -save-temps $f: refused before any gcc runs (no PIE probe, no t.i)"
+  else fail "-c -MD -save-temps $f: $(head -1 "$out/pf.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null); $(ls "$work" | tr '\n' ' ')"; fi
+  rm -f "$out/glog/log"
   if (cd "$work" && eval "PATH=\"\$out/glog:\$PATH\" \"\$cc\" -nostdlib -fno-pie -MD $f a.c -o app" 2>"$out/pf.err"); then fail "-nostdlib -fno-pie -MD $f: accepted"
-  elif [ -s "$out/pf.err" ] && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
+  elif has -F -- "$msg" < "$out/pf.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
     pass "-nostdlib -fno-pie -MD $f a.c: refused before any gcc runs"
   else fail "-nostdlib -fno-pie -MD $f: $(head -1 "$out/pf.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
 done
