@@ -614,7 +614,7 @@ theorem abiMatch_callIn_ops :
 theorem abiMatch_extRet_ops : AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} [.output 1 0x41]) := ⟨rfl, trivial⟩
 
 /-- The operations are compared in order: a write then a read of a byte
-is not the read then the write (which need different starting values). -/
+is not the read then the write. -/
 theorem not_abiMatch_callIn_ops_order :
     ¬ AbiMatch X (.callIn 0x2000 [] [.write 0x5000 1, .read 0x5000 1])
       (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.read 0x5000 1, .write 0x5000 1]) := by
@@ -819,6 +819,31 @@ theorem not_argsInAt_unread_float_half :
     decide
   · cases h
 
+/-- An `unread` `__int128` with only `%r9` left goes on the stack whole,
+in a slot outside the window, and the next `long` is still in `%r9` ... -/
+theorem argsInAt_unread_int128 :
+    ArgsInAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .unread false 128, .mk 64 9]
+      { regs := { rsp := 0x1000, r9 := 9 }, dmem := stk } 0x1010 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 6, hv, ha =>
+    cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | 5, hv, ha =>
+    cases hv; cases ha
+    exact .inl ⟨rfl, fun ⟨h, _⟩ => by dsimp only [InWindow] at h; revert h; decide⟩
+  | _ + 7, hv, _ => simp at hv
+
+/-- ... where it is checked. -/
+theorem not_argsInAt_unread_int128_r9 :
+    ¬ ArgsInAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .unread false 128, .mk 64 9]
+      { regs := { rsp := 0x1000, r9 := 8 }, dmem := stk } 0x1010 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  rcases h 6 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, -, h⟩
+  · cases h
+  · revert h; decide
+
 /-- The arguments after an `unread` one are still checked: seven
 INTEGER arguments, the seventh `unread`, then a `double` in `%xmm0`. -/
 def afterU (x : BitVec 64) : List AbiVal := eight.take 6 ++ [.unread false 64, .sse 64 x]
@@ -983,6 +1008,22 @@ theorem accsMatch_unmatched_other : AccsMatch X false [.read 0x3004 1 (some [0])
   refine .skip ?_ .nil
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+/-- ... including the byte just below it: an access ending at the range's
+start touches nothing ... -/
+theorem accsMatch_unmatched_below : AccsMatch X false [.read 0x2fff 1 (some [0])] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr, Access.width] at h1 h2
+
+/-- ... so it does not end its block with `forbidden`. -/
+theorem not_accsMatch_forbidden_below : ¬ AccsMatch X false [.read 0x2fff 1 (some [0])] [.forbidden] := by
+  intro h
+  cases h with
+  | skip _ h => cases h
+  | forbidden ht =>
+    obtain ⟨r, hr, -, -, h1, h2⟩ := ht
+    simp [X] at hr; subst hr; simp [Access.addr, Access.width] at h1 h2
 
 /-- A block of two volatile events is one instruction's read and write,
 in order. -/
@@ -1514,5 +1555,20 @@ theorem lift_read_part :
       [.write 0x1000 1 none, .write 0x1000 1 none, .read 0x1000 2 none] := by
   simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rd2, wr, DataAccess.span,
     List.range_succ, byte_stk_1001]
+
+/-- A two-byte access whose second byte is unmapped: a read of
+`[0x102F, 0x1031)` with nothing written, where the memory maps
+`0x102F` but not `0x1030` ... -/
+def rdEnd : DataAccess := .read ⟨⟨0x102F, by decide⟩, ⟨0x1031, by decide⟩⟩
+def wrEnd : DataAccess := .write ⟨⟨0x102F, by decide⟩, ⟨0x1031, by decide⟩⟩
+
+theorem lift_read_unmapped : liftAccesses stk (some stk) [rdEnd] = [.read 0x102F 2 none] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rdEnd, DataAccess.span,
+    List.range_succ, byte_stk]
+
+/-- ... and a write of it, with the same hole in the memory after. -/
+theorem lift_write_unmapped : liftAccesses stk (some stk) [wrEnd] = [.write 0x102F 2 none] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, wrEnd, DataAccess.span,
+    List.range_succ, byte_stk]
 
 end VerifiedCC.Target.AbiTests

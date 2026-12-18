@@ -522,8 +522,11 @@ Notes:
   `forbidden` or carries an `unread` value in an `extCall`'s arguments, a
   `retOut`'s result, a volatile access or an `asm` input (a C value,
   `Val`, has no `unread` at all, so none is stored); an `unread`
-  argument that the callee reads fails `OfAbiList`, so it is
-  `EnvViolation.callIn`; TRUST.md's *Calls in* list has the line.
+  argument fails `OfAbiList`, which converts every incoming argument
+  before the callee's body starts (C17 6.9.1p10), whether or not the
+  body reads it, so it is `EnvViolation.callIn`, unless a read among
+  the bundled operations disagrees with memory before any violation,
+  which makes the response impossible; TRUST.md's *Calls in* list has the line.
   `extCall`s of uncovered types are outside the domain, through the
   compiler, not the C semantics. The C semantics can emit an `extCall`
   with a fixed aggregate argument or result. `noAbiTy` only checks
@@ -545,11 +548,12 @@ Notes:
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
   violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
-  fails). That holds unless the operations bundled with the call are
-  impossible (a read reporting the wrong value of a live shared byte:
-  no C response matches) or one before it is the environment's
-  violation (`EnvBadOps`), as for every call in (`AbiMatch`'s call-in
-  case). The environment cannot have obtained such an address from our
+  fails). The bundled operations are checked first, in order, as for
+  every call in (`AbiMatch`'s call-in case): a read reporting the wrong
+  value of a live shared byte before any operation that is the
+  environment's violation makes the response impossible (no C response
+  matches); an operation that is the violation (`EnvBadOps`) before such
+  a read leaves the call the violation, matched by the same event. The environment cannot have obtained such an address from our
   units by name (C17 6.2.2p3: an identifier with internal linkage names
   nothing outside its unit). A static function whose block is shared (its
   address escaped to the environment, a comparator passed to `qsort`)

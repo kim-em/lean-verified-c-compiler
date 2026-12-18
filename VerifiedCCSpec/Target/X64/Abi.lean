@@ -25,7 +25,8 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
 * a call into our code is `callIn fa vs ops` at the address `fa`, with
   the arguments where the psABI puts them (an argument in a stack slot
   the environment could not pass is `AbiVal.unread`) and the same
-  operations, or, for a definition the domain does not cover,
+  operations, or, for a definition the C semantics may call in to
+  (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
 * a return is `extRet v ops` or `retOut v` with the result in the
   registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`);
@@ -83,8 +84,10 @@ structure Ctx where
 2, 4, 8 or 16 bytes (its signedness does not change its class), or an SSE
 value of 4 or 8 bytes; none for an aggregate. An argument the
 environment did not pass (`AbiVal.unread`) has the type of its class and
-width, so that a call in's arguments are classified with the callee's
-layout whatever the environment passed (`ArgsInAt`). -/
+width, so that a call in's arguments are classified with the layout of
+the event's own shapes whatever the environment passed (`ArgsInAt`).
+The callee's definition is not consulted here: that the shapes are the
+callee's parameters' is the C semantics' (`C.CallInShape`). -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
   | .mk w _ | .unread false w =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))
@@ -193,7 +196,8 @@ def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
 with `d` the machine data at the callee's first instruction and `top`
 the end of the free stack: classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
-the list has the callee's layout), each passed argument is in a
+the list has the layout of its own shapes, which the C semantics makes
+the callee's parameters', `C.CallInShape`), each passed argument is in a
 readable slot (`Readable`) holding its bytes, and each `unread` one is
 in a slot that is not readable. The two are complementary, so given the
 machine event at most one argument list of a given shape matches. -/
@@ -234,7 +238,8 @@ equal. The closed model's return from `main` is the C call `exit(status)`.
 
 A call in with an argument the environment did not pass
 (`AbiVal.unread`) has it in a stack slot that is not readable
-(`ArgsInAt`). A call in to a definition the domain does not cover is
+(`ArgsInAt`). A call in to a definition the C semantics may call in to
+(`C.CallInTarget`) that the domain does not cover is
 `C.Event.callInUncovered`, at the same address with the same operations:
 the C semantics reads no arguments there. Whether the source has the
 event is the C semantics' (`C.EnvViolation`): it is the environment's
@@ -265,8 +270,9 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   bytes (as many as the value's width, its little-endian bytes,
   `valBytes`, which must be determined), or performs none and touches no
   volatile range of `X` (`skip`);
-* an `xchg`'s read and then write of one span is one volatile write, of
-  the bytes written (`xchg`): a volatile atomic store, which GCC 11 on
+* an `xchg`'s read and then write of one span match one volatile write
+  jointly, of the bytes written (`xchg`; without the tag the read may
+  still be skipped when it touches no volatile range): a volatile atomic store, which GCC 11 on
   x86-64 lowers to `xchg` for an inline store (a 4-byte `_Atomic int`,
   say) with a constant sequentially consistent order or an order known
   only at run time, and to a plain `mov` with a constant relaxed or
