@@ -534,30 +534,86 @@ try:
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
-        def group_live_(pg):
-            """Whether process group PG has a member that is not a zombie.
+        def proc_stat_(path):
+            """(pid, state, pgrp) from the /proc stat record PATH, or None
+            if its task is gone. Read as bytes: comm is any bytes but NUL
+            and '/', and may hold ") "."""
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+            except (FileNotFoundError, ProcessLookupError):
+                return None
+            fields = data[data.rindex(b")") + 2:].split()
+            return int(data.split(b" ", 1)[0]), fields[0], int(fields[2])
+
+        def group_live_(pg, proc="/proc"):
+            """Whether process group PG has a task that is not a zombie.
             A killed member whose parent dies is reparented to PID 1 (or a
             subreaper), and a PID 1 that never reaps (a container job's
             `tail -f /dev/null` on the hosted runner) leaves it a zombie
-            for good, which killpg(PG, 0) still finds. Fails closed (live)
-            without /proc."""
+            for good, which killpg(PG, 0) still finds. Every thread is
+            read, not only each process's leader. Fails closed (live)
+            whenever the scan cannot be trusted: no procfs at PROC, a
+            procfs of another PID namespace (its self is not our pid), or
+            a directory or record that cannot be read."""
             try:
                 os.killpg(pg, 0)
             except ProcessLookupError:
                 return False
-            if not os.path.exists("/proc/self/stat"):
-                return True
-            for stat in glob.glob("/proc/[0-9]*/stat"):
-                try:
-                    with open(stat) as f:
-                        data = f.read()
-                except (FileNotFoundError, ProcessLookupError):
-                    continue
-                # pid (comm) state ppid pgrp ...; comm may hold ") ".
-                fields = data[data.rindex(")") + 2:].split()
-                if int(fields[2]) == pg and fields[0] not in ("Z", "X"):
+            try:
+                me = proc_stat_(os.path.join(proc, "self", "stat"))
+                if me is None or me[0] != os.getpid():
                     return True
+                pids = [d for d in os.listdir(proc) if d.isdigit()]
+                for pid in pids:
+                    try:
+                        tids = os.listdir(os.path.join(proc, pid, "task"))
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    for tid in tids:
+                        st = proc_stat_(os.path.join(proc, pid, "task", tid, "stat"))
+                        if st is not None and st[2] == pg and st[1] not in (b"Z", b"X"):
+                            return True
+            except (OSError, ValueError, IndexError):
+                return True
             return False
+
+        # The classifier on groups made to order. A leader that has exited
+        # is kept unreaped (waitid WNOWAIT), so the group still exists for
+        # killpg(PG, 0): alone it is a zombie-only group, not live; with a
+        # sleep it left behind, live. Without procfs both are live; once
+        # reaped the group is gone (ESRCH), not live.
+        def made_group_(script):
+            pr = subprocess.Popen(["sh", "-c", script], start_new_session=True)
+            os.waitid(os.P_PID, pr.pid, os.WEXITED | os.WNOWAIT)
+            return pr
+
+        def group_exists_(pg):
+            try:
+                os.killpg(pg, 0)
+                return True
+            except ProcessLookupError:
+                return False
+
+        def classifier_cases_():
+            no_proc = os.path.join(work, "no-proc")
+            zo = made_group_("exit 0")
+            try:
+                cases = [group_exists_(zo.pid) and not group_live_(zo.pid),
+                         group_live_(zo.pid, no_proc)]
+            finally:
+                zo.wait()
+            cases.append(not group_exists_(zo.pid) and not group_live_(zo.pid))
+            lz = made_group_("sleep 77 & exit 0")
+            try:
+                cases += [group_live_(lz.pid), group_live_(lz.pid, no_proc)]
+            finally:
+                os.killpg(lz.pid, signal.SIGKILL)
+                lz.wait()
+            return cases
+        check("demos: the group check: a zombie-only group is gone, a live member beside a zombie leader "
+              "is not, an empty group is gone, and without procfs it fails closed",
+              classifier_cases_() == [True] * 5)
 
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
