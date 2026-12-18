@@ -14,8 +14,9 @@ The target semantics of `Target/X64/Machine.lean` runs one `Image`: one Kraken
 code. This file lifts it to a *linked program*: one or more of our compiled
 units and foreign components (GCC output, the C library, the startup
 files), placed by the static linker into the output sections `.text`,
-`.rodata`, `.data` and `.bss` of one non-PIC executable. See
-docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
+`.rodata`, `.data` and `.bss` of one executable or, since PIC PR 5, one
+shared object (the link's `Profile`). See docs/design/LINKING.md and
+docs/TARGET-SEMANTICS.md, *Linked programs*.
 
 * A **piece** is one placed input section: its kind, its load address and
   its laid-out directives. Our units' pieces are their Kraken directives,

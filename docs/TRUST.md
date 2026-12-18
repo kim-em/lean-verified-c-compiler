@@ -2494,7 +2494,8 @@ here.
     not, docs/COMPLETENESS.md). What the slot holds when protection
     starts is the loader's binding only if nothing wrote it after the
     loader filled it and before protection. Two conditions of
-    docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
+    docs/design/CODE-MODELS.md, section 10 (premises of the library
+    statement, *Premises of the library statement* below) cover
     that: no call into our units before relocation ends and the
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
     the last relocation write), and the checked
@@ -2615,10 +2616,13 @@ here.
     loaded dependency's included; a constructor already running, one
     that called `dlopen`, is the environment's), and no call into our
     units happens before then (an IFUNC resolver run during relocation,
-    say). The memory there then is the checked image's at the load's
-    bias with `ld.so`'s relocations applied (`Elf.dataByteAt` of the
-    bias relocations, `PieTransfer.AtBias.init`), not the file's bytes:
-    a relocated pointer word holds the bias plus its addend;
+    say). Our pieces then hold the checked view at the load's bias, not
+    the file's bytes: instructions `Elf.codeByteAt`, data `Elf.dataByteAt`
+    of the bias relocations (a relocated pointer word holds the bias plus
+    its addend; `PieTransfer.AtBias.init`). Foreign ranges are not in that
+    equality: the filled import slots hold the loader's bindings and the
+    loader metadata its own contents, under the binding and preservation
+    premises of *Relocations, protection and initialisers* and below;
   - one loaded instance, from that start until a `dlclose` unloads it
     (a later load is a fresh start), and one caller stack: every call
     into our units, those from initialisers and finalisers included,

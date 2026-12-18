@@ -400,8 +400,21 @@ label: the link `env_not_foreign` rejects is accepted. -/
 theorem lib_env_not_checked : errors (link [unitA, libc] "main" .lib) = [] := by
   decide +kernel
 
-/-- A shared object's link keeps every other check, with a return label
-the executable check would refuse too. -/
+/-- The C library without the startup code's return label: a shared
+object's foreign code need not have one. -/
+def libcNoEnv : Component :=
+  { libc with
+    defs := [{ name := "helper", size := 8, arity := some 1 }]
+    pieces := [opaquePiece .text 0x401010 16 [("helper", 0)]] }
+
+/-- A shared object links with no foreign return label at all, where an
+executable's link is refused. -/
+theorem lib_no_env_label : errors (link [unitA, libcNoEnv] "main" .lib) = [] ∧
+    errors (link [unitA, libcNoEnv] envRetL) = [.envRet envRetL] := by
+  decide +kernel
+
+/-- A shared object's link keeps the undefined-reference check, with a
+return label the executable check would refuse too. -/
 theorem lib_undefined_ref : errors (link [unitA, libcNoHelper] "main" .lib) = [.undefinedRef 0 "helper"] := by
   decide +kernel
 
@@ -815,7 +828,7 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
 
-/-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
+/-! ### A shared object's load (PIC PR 5) -/
 
 /-- The fixture linked as a shared object, with `"main"`, a function of
 ours, passed as the return label (PIC PR 5, round 1): the link takes a
@@ -861,7 +874,9 @@ theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
   have h := fixture_loaded
   exact ⟨h.wf, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
 
+/-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 
+/-- The fixture with an empty data piece of ours at address 0. -/
 def atZeroL : Linked := { fixtureL with pieces := ⟨false, .data, 0, []⟩ :: fixtureL.pieces }
 
 /-- **A piece at address 0 is not loaded** (`LinkLoaded.pieces`; the

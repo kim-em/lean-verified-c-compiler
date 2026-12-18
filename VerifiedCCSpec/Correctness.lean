@@ -98,9 +98,9 @@ each call in's own return address, for either profile. For a shared
 object the initial state is the one after `ld.so` has relocated it and
 applied its `PT_GNU_RELRO` protection, before it dispatches any
 initialiser of this load; the facts
-about the real load that this relies on (no call in before then, the
-memory then the checked image's at the bias with its relocations
-applied, one load, one caller stack, imports resolving outside our
+about the real load that this relies on (no call in before then, our
+pieces then holding the checked image's bytes at the bias with its
+relocations applied, one load, one caller stack, imports resolving outside our
 pieces, no tail-jump re-entry) are premises of the trusted base, not
 hypotheses of the theorems (docs/TRUST.md, *Shared objects*). This
 generalises the start only: the caller-owned stack buffers of section

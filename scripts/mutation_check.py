@@ -896,14 +896,14 @@ MUTATIONS += [
          test=(LINKTESTS, "env_not_foreign")),
     dict(id="link-lib-exports",
          what="toImageAs: a shared object's image exports the link's functions, so the "
-              "milestone-2 call-in protocol applies to it",
+              "legacy return-address obligation (Boundary.envAddr) is imposed on a library with exports",
          file=LINK,
          hunks=[("exported := fun f => prof = .exe ∧ f ∈ L.exported", "exported := fun f => f ∈ L.exported")],
          test=(LINKTESTS, "lib_exports_none")),
     dict(id="link-exe-exports",
          what="toImageAs: an executable's image exports nothing",
          file=LINK,
-         hunks=[("exported := fun f => prof = .exe ∧ f ∈ L.exported", "exported := fun f => prof = .lib ∧ f ∈ L.exported")],
+         hunks=[("exported := fun f => prof = .exe ∧ f ∈ L.exported", "exported := fun _ => False")],
          test=(LINKTESTS, "exe_exports")),
     dict(id="link-no-gap",
          what="layoutFrom: the gap between two pieces is dropped, so every later piece is laid "

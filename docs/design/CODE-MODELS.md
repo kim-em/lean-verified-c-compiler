@@ -932,7 +932,10 @@ names another, and that PR may refine, merge or replace them.
   `frame_dummy`), before `dlopen` returns. These are environment code,
   as the startup code is for an executable. A foreign constructor may
   call one of our exports. The library's initial state is therefore the
-  state after relocation, before any initialiser runs, and every call
+  state after relocation and `PT_GNU_RELRO` protection, before `ld.so`
+  dispatches any initialiser of this load (a newly loaded dependency's
+  included; a constructor already running that called `dlopen` is the
+  environment's), and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
   A positive fixture, planned for PR 6b with the checked `-shared`
@@ -1033,8 +1036,8 @@ names another, and that PR may refine, merge or replace them.
   run before the modelled start, against relocations not yet complete.
   The guarantee therefore assumes that the environment makes no call
   into our units until `ld.so` has relocated the library and applied its
-  `PT_GNU_RELRO` protection: a premise for D4's future statement (PR 5),
-  which docs/TRUST.md, *Shared objects*, *Relocations, protection and
+  `PT_GNU_RELRO` protection: a premise of D4's statement (PR 5), which
+  docs/TRUST.md, *Shared objects*, *Relocations, protection and
   initialisers*, records with the preservation of the checked state
   during relocation (which an IFUNC resolver could break without calling
   us). The initialiser rule above covers only the phase after that. Early environment code must also leave the checked
@@ -1542,9 +1545,11 @@ exception or keeps the old interception rule alive.
   (`Link.freshLabel`, `Link.link_lib_envRet`), so the load's boundary
   asks nothing of the one given, and the image exports no function
   (`Link.Linked.toImageAs`), so the milestone-2 call-in protocol does
-  not apply. The bias, the
-  stack, the entries, `ImageStart` and the footprint are as for an
-  executable. The proofs prove both profiles, and for `exe` the
+  not apply. The statements take the same placement parameter (`bases`)
+  for both, while each file kind keeps its own bias rule (a shared
+  object's bias a multiple of the page, a PIE's of `loadAlign`,
+  `Elf.File.biasAlign`). The stack, the entries, `ImageStart` and the
+  footprint are as for an executable. The proofs prove both profiles, and for `exe` the
   statements are unchanged. The start's trusted premises are in
   docs/TRUST.md, *Shared objects*. The simulation work after the start
   is #645.
