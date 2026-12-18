@@ -154,7 +154,7 @@ private def has (xs : Array String) (w : List String) : Bool :=
 -- no host preprocessing pass runs for it. The file is copied to the name
 -- gcc chooses once the compilation has succeeded.
 private def copies (args : List String) : Option (Array (String × String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .copy #[s] d _ => some (s, d) | _ => none
 #guard depSpecs ["-c", "-MD", "x.c"] == some #[{ file := "/T/0-x.d", targets := #[("x.o", true)], phony := false }]
 #guard hostArgs "preprocess" ["-c", "-MD", "x.c"] == some #[]
 #guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
@@ -478,8 +478,41 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
-#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ d => some d | _ => none) ==
+#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ d _ => some d | _ => none) ==
   some ["../d/o.o"]
+-- ... and, when it is run, as a file (#572): a copy to another name of
+-- -c's object (sub/../out.o, a symbolic link) is skipped, as GCC's object
+-- replaces the dependency file it wrote there. Not for -S, where GCC's
+-- dependency file replaces the assembly, nor for -MF -.
+#guard (steps ["-c", "-MD", "-MF", "sub/../out.o", "x.c", "-o", "out.o"]).map (·.toList.filterMap fun
+    | .copy s d k => some (s, d, k) | _ => none) == some [(#["/T/0-x.d"], "sub/../out.o", some "out.o")]
+#guard (steps ["-S", "-MD", "-MF", "sub/../out.s", "x.c", "-o", "out.s"]).map (·.toList.filterMap fun
+    | .copy _ _ k => some k | _ => none) == some [none]
+#guard (steps ["-c", "-MD", "-MF", "-", "x.c", "-o", "out.o"]).map (·.toList.filterMap fun
+    | .copy _ _ k => some k | _ => none) == some [none]
+-- Units with one dependency file (a link of several inputs with -o, one
+-- -MF for several): each writes its own, and one copy after the last
+-- publishes them all, in order (GCC keeps only the last unit's rule).
+#guard (steps ["-MD", "a.c", "b.c", "-o", "app"]).map (·.toList.filterMap fun
+    | .copy s d k => some (s, d, k) | _ => none) == some [(#["/T/0-a.d", "/T/1-b.d"], "app.d", none)]
+#guard (steps ["-c", "-MD", "-MF", "all.d", "a.c", "b.c"]).map (·.toList.filterMap fun
+    | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d", "/T/1-b.d"], "all.d")]
+#guard (steps ["-MD", "a.c", "s.S", "-o", "app"]).map (·.toList.filterMap fun
+    | .copy s d _ => some (s, d) | .host "assemble" _ a _ => (a.toList.dropWhile (· != "-MF")).drop 1 |>.head?.map (#[·], "MF")
+    | _ => none) == some [(#["/T/dep-0.d"], "MF"), (#["/T/0-a.d", "/T/dep-0.d"], "app.d")]
+-- Assembly gcc does not preprocess (.s) writes no dependency file.
+#guard (steps ["-MD", "a.c", "f.s", "-o", "app"]).map (·.toList.filterMap fun
+    | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d"], "app.d")]
+-- The copy comes after the last unit's steps, before the link.
+#guard (steps ["-MD", "a.c", "b.c", "-o", "app"]).map (·.toList.map fun
+    | .compile .. => "compile" | .host s .. => s | .copy .. => "copy") ==
+  some ["compile", "assemble", "compile", "assemble", "copy", "link"]
+-- Distinct files stay apart: without -o, a-a.d and a-b.d; -MF - is
+-- standard output, which takes each in turn.
+#guard (steps ["-MD", "a.c", "b.c"]).map (·.toList.filterMap fun
+    | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d"], "a-a.d"), (#["/T/1-b.d"], "a-b.d")]
+#guard (steps ["-c", "-MD", "-MF", "-", "a.c", "b.c"]).map (·.toList.filterMap fun
+    | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d"], "-"), (#["/T/1-b.d"], "-")]
 -- -save-temps names for a single input with the output's stem, as GCC 11's.
 #guard compiles ["-save-temps", "main.c", "-o", "sub/main"] == some #[("main.c", "sub/main.s")]
 #guard ppOuts ["-save-temps", "main.c", "-o", "sub/main"] == some #["sub/main.i"]

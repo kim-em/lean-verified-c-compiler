@@ -307,8 +307,17 @@ refuses these options and `-MD`/`-MMD`, a plan included). When the dependency fi
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
-planning, `.` and empty components dropped (`./out.o` is `out.o`, but
-`sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+planning, `.` and empty components dropped (`./out.o` is `out.o`;
+`Driver.normPath`), and with `-c` again as files when the dependency
+file is published, after the object is written: a dependency path that is
+another name of the object (`sub/../out.o`, a symbolic link to it) is not
+copied there, so the object is kept, as GCC keeps it (#572). Several
+units with one dependency file (a link of several inputs with `-o`, each
+unit's `OUT.d`, or one `-MF` for several inputs) get one file with every
+unit's rule, in the order of the inputs, each as GCC writes it for that
+unit (`Driver.shareDepFiles`): a deliberate departure from GCC, which
+writes each unit's rule there in turn, so that only the last survives and
+a change to a header only an earlier unit read rebuilds nothing. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -1751,7 +1760,7 @@ then runs it (`execute`), or prints it for `-###`.
 | Step | Carried out by |
 |---|---|
 | compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
-| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
+| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE`, with a scratch file for each unit when several units share the file (`shareDepFiles`, assembly with preprocessing among them) |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
