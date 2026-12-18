@@ -6512,8 +6512,8 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
                 bad.append(f"{m['id']}: no file {m['file']}")
             continue
         if "\r" in s:  # as `apply` refuses it
-            bad.append(f"{m['id']}: {m['file']} holds a CR, which a mutation's file may not (hunks are matched "
-                       f"line by line, with LF)")
+            bad.append(f"{m['id']}: {m['file']} holds a CR: hunks are written with LF and would not match a "
+                       f"CRLF, so a mutation's file may not")
             continue
         for old, new in m["hunks"]:
             n = s.count(old)
@@ -6701,7 +6701,7 @@ def apply(path, hunks):
     with open(path, encoding="utf-8", newline="") as f:
         s = f.read()
     if "\r" in s:
-        return "the file holds a CR"
+        return f"{path} holds a CR: hunks are written with LF and would not match a CRLF, so a mutation's file may not"
     for old, new in hunks:
         n = s.count(old)
         if n != 1:

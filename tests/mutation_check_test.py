@@ -359,7 +359,8 @@ try:
             got = f.read()
         e = mc.hunk_errors(work, [dict(id="c", file="cr.lean", hunks=[("Nat := 0", "Nat := 1")])])
         check(f"apply, hunk_errors: a file holding {label} is refused, unchanged",
-              applied == "the file holds a CR" and got == raw and len(e) == 1 and "holds a CR" in e[0])
+              applied is not None and applied.startswith(crf + " holds a CR: hunks are written with LF")
+              and got == raw and len(e) == 1 and e[0].startswith("c: cr.lean holds a CR: hunks are written with LF"))
 
     # classify: by position inside the half-open range; another file
     # never counts.
