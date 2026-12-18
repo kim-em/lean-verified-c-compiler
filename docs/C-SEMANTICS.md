@@ -108,7 +108,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `92db4912` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -4046,6 +4046,15 @@ integers.
   A scalar's initialiser is one store of a value computed first, so it
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
+
+GNU labels as values (lean-c-frontend#283: `ExprNode.labelAddr`, `&&L`;
+`Stmt.computedGoto`, `goto *e`; `DataItem.labelAddr` and
+`GlobalVar.labelOwner` in a static initialiser) have no rule: `kidsOf`
+does not unfold `labelAddr` and it is not in `NodeInSlice`, no rule steps
+`computedGoto`, and `initItemBytes` gives a label address no bytes. The
+intake refuses all four (`slice.label-address`, `slice.computed-goto`;
+tests/intake/reject/label-address.c, computed-goto.c,
+label-address-static.c), until #565.
 
 ## Variable length arrays and `alloca` (`Vla.lean`, `Step.lean`, milestone 9)
 
