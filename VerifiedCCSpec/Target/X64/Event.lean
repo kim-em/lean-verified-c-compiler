@@ -71,8 +71,12 @@ def Access.bytes : Access → Option (List (BitVec 8))
 
 /-! ## The accesses of one step
 
-Kraken's step lists the spans of the data accesses it makes
-(`Target.OutA`), not their bytes. The bytes are reconstructed from the
+Kraken's step lists the spans its permissions granted
+(`Target.OutA`), not their bytes. In a loaded image these are the
+accesses it makes: a load that wraps could have its high span granted
+and its low span refused, recorded before the load occurs, but the
+canonical mapping of a loaded image excludes it
+(docs/TARGET-SEMANTICS.md). The bytes are reconstructed from the
 memories before and after the step. A read of a byte no earlier access
 of the step wrote sees the memory before the step. A byte the step
 writes exactly once holds, after the step, the value that write
@@ -120,7 +124,7 @@ def liftFrom (m : DataMem) (m' : Option DataMem) (all : List DataAccess) : List 
   | before, a :: rest => liftAccess m m' all before a :: liftFrom m m' all (before ++ [a]) rest
 
 /-- **The data accesses of one step**, in order, with their bytes when
-determined: `accs` are the accesses Kraken's step made (`OutA`), `m`
+determined: `accs` are the spans Kraken's step was granted (`OutA`), `m`
 the memory before the step, and `m'` the memory after it, `none` if the
 step has no successor state (it faulted, or Kraken does not implement
 its instruction). -/

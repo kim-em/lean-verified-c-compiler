@@ -522,9 +522,10 @@ Notes:
   `forbidden` or carries an `unread` value in an `extCall`'s arguments, a
   `retOut`'s result, a volatile access or an `asm` input (a C value,
   `Val`, has no `unread` at all, so none is stored); an `unread`
-  argument fails `OfAbiList`, which converts every incoming argument
-  before the callee's body starts (C17 6.9.1p10), whether or not the
-  body reads it, so it is `EnvViolation.callIn`, unless a read among
+  argument fails `OfAbiList`, which decodes every incoming argument
+  before the callee's body starts, whether or not the body reads it
+  (the parameter's conversion from its incoming type, a K&R `float`
+  from a `double`, then binds it, C17 6.9.1p10), so it is `EnvViolation.callIn`, unless a read among
   the bundled operations disagrees with memory before any violation,
   which makes the response impossible; TRUST.md's *Calls in* list has the line.
   `extCall`s of uncovered types are outside the domain, through the
@@ -548,12 +549,16 @@ Notes:
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
   violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
-  fails). The bundled operations are checked first, in order, as for
-  every call in (`AbiMatch`'s call-in case): a read reporting the wrong
-  value of a live shared byte before any operation that is the
-  environment's violation makes the response impossible (no C response
-  matches); an operation that is the violation (`EnvBadOps`) before such
-  a read leaves the call the violation, matched by the same event. The environment cannot have obtained such an address from our
+  fails). `AbiMatch` only compares the operation lists; whether the
+  source has the event is `C.EnvViolation`'s, which checks the
+  operations in order (`C.Mem.EnvOps`, `C.Mem.EnvBadOps`), as for every call in
+  of an admissible shape (`CallInShape`, which a call in to no target
+  always meets; a wrong-shaped response to a covered target is
+  impossible whatever its operations): a read reporting the wrong value
+  of a live shared byte before any operation that is the environment's
+  violation makes the response impossible (no C response matches); an
+  operation that is the violation (`EnvBadOps`) before such a read
+  leaves the call the violation, matched by the same event. The environment cannot have obtained such an address from our
   units by name (C17 6.2.2p3: an identifier with internal linkage names
   nothing outside its unit). A static function whose block is shared (its
   address escaped to the environment, a comparator passed to `qsort`)

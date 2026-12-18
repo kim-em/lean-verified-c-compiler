@@ -35,8 +35,10 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   performs, in order, each of the same kind, address and bytes (an
   `xchg`'s read and write of one span may be one volatile write); an
   access that performs none touches no range of `Ctx.volRanges` (the
-  volatile objects with static storage duration the units define, or
-  declare and use), or ends its block with `C.Event.forbidden`, which no
+  ranges `Open.volRangesOf` selects: each object of static storage
+  duration the units define, or declare and use, that is volatile or
+  an array of volatile elements, whole; a structure's volatile member
+  is not looked at, and the slice has none), or ends its block with `C.Event.forbidden`, which no
   C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
   matched part of a trace, every access to an address in a range of
   `volRanges` performs a source volatile access at that address, in
@@ -86,8 +88,12 @@ value of 4 or 8 bytes; none for an aggregate. An argument the
 environment did not pass (`AbiVal.unread`) has the type of its class and
 width, so that a call in's arguments are classified with the layout of
 the event's own shapes whatever the environment passed (`ArgsInAt`).
-The callee's definition is not consulted here: that the shapes are the
-callee's parameters' is the C semantics' (`C.CallInShape`). -/
+The callee's definition is not consulted here. For a call in to a
+covered definition the C semantics may call in to (`C.CallInTarget`,
+`C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
+incoming ones (`Param.incoming`: a K&R `float` parameter receives a
+`double`); a call in to no target admits any shape, and is matched by
+the canonical `callIn fa [] ops`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
   | .mk w _ | .unread false w =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))
@@ -182,11 +188,13 @@ def ArgsAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
     ∀ (i : Nat) v a, vs[i]? = some v → (classify ⟨none, tys, false⟩).args[i]? = some a →
       InWindow d top a ∧ argBytes d a = some (valBytes v)
 
-/-- A stack slot the environment may pass an argument in, at a call in:
-it lies wholly in the free stack, ending at or below `top` (a slot
-extending past `top` would reach into our suspended caller's frame),
-and its bytes are mapped. A
-register argument is always readable. -/
+/-- A stack argument the environment may pass, at a call in: its value
+bytes, the type's size from the slot's start (not the slot's padding to
+eight bytes), lie in the free stack, ending at or below `top` (the end
+of the free stack: the end of the pending call's return slot, past
+which is our suspended caller's frame, or the top of the stack when no
+call is pending, `Open.bound`), and are mapped. A register argument is
+always readable. -/
 def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
   match i.loc with
   | .regs _ => True
@@ -196,8 +204,8 @@ def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
 with `d` the machine data at the callee's first instruction and `top`
 the end of the free stack: classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
-the list has the layout of its own shapes, which the C semantics makes
-the callee's parameters', `C.CallInShape`), each passed argument is in a
+the list has the layout of its own shapes, which `C.CallInShape` makes
+a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a
 readable slot (`Readable`) holding its bytes, and each `unread` one is
 in a slot that is not readable. The two are complementary, so given the
 machine event at most one argument list of a given shape matches. -/
@@ -241,11 +249,13 @@ A call in with an argument the environment did not pass
 (`ArgsInAt`). A call in to a definition the C semantics may call in to
 (`C.CallInTarget`) that the domain does not cover is
 `C.Event.callInUncovered`, at the same address with the same operations:
-the C semantics reads no arguments there. Whether the source has the
-event is the C semantics' (`C.EnvViolation`): it is the environment's
+the C semantics reads no arguments there. This relation only compares
+the operation lists: whether the source has the event is the C
+semantics' (`C.EnvViolation`, with the operations checked by
+`C.Mem.EnvOps` and `C.Mem.EnvBadOps`). There it is the environment's
 violation, unless a read among its operations disagrees with memory
-before any violation, which makes the response impossible, as for every
-response. This relation only compares the operation lists. -/
+before any operation that is a violation, which makes the response
+impossible, as for every response of an admissible shape. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0

@@ -401,18 +401,18 @@ theorem retAt_double : RetAt (some (.sse 64 0x4000000000000000)) (md 0 0 1 0x100
 /-- An `unread` result of a supported width is classified, but no
 result registers hold it: they always hold bytes, and it has none (both
 returns check `RetAt`). Neither an INTEGER one ... -/
-theorem not_retAt_unread_int : ¬ RetAt (some (.unread false 64)) { regs := { rax := 0 } } := by
+theorem not_retAt_unread_int (x : UInt64) : ¬ RetAt (some (.unread false 64)) { regs := { rax := x } } := by
   rintro ⟨ty, hty, h⟩
   cases hty
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
-  revert h; decide
+  simp [piecesBytes, regVal, valBytes, leBytes] at h
 
 /-- ... nor an SSE one. -/
-theorem not_retAt_unread_sse : ¬ RetAt (some (.unread true 64)) (md 0 0 0 0x1000 0) := by
+theorem not_retAt_unread_sse (x : BitVec 64) : ¬ RetAt (some (.unread true 64)) (md 0 0 0 0x1000 x) := by
   rintro ⟨ty, hty, h⟩
   cases hty
   rw [show retLocOf (some (.scalar .double)) = .regs [⟨.xmm 0, 0, 8⟩] from by decide] at h
-  revert h; decide
+  simp [piecesBytes, regVal, valBytes, leBytes] at h
 
 /-- A `float` result is the low 32 bits of `%xmm0`. -/
 theorem retAt_float : RetAt (some (.sse 32 0x3F800000)) (md 0 0 1 0x1000 0xDEADBEEF3F800000) := by
@@ -434,11 +434,16 @@ theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
 
 /-- An argument the environment did not pass (`AbiVal.unread`) is no
 argument of a call out: it has no bytes, so no register holds it. -/
-theorem not_argsAt_unread : ¬ ArgsAt [.unread false 64] (md 0 0 0 0x1000) 0x1008 := by
+theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
   rintro ⟨tys, htys, -, h⟩
   cases htys
-  have := (h 0 _ _ rfl rfl).2
-  revert this; decide
+  obtain ⟨a, ha⟩ : ∃ a, (X86Asm.Call.classify ⟨none, [.scalar (.int .b8 false)], false⟩).args[0]? = some a := ⟨_, rfl⟩
+  have hl : a.loc = .regs [⟨.gpr .rdi, 0, 8⟩] := by
+    have : ((X86Asm.Call.classify ⟨none, [.scalar (.int .b8 false)], false⟩).args[0]?).map (·.loc) =
+        some (.regs [⟨.gpr .rdi, 0, 8⟩]) := by decide
+    rw [ha] at this; simpa using this
+  have := (h 0 _ a rfl ha).2
+  simp [argBytes, hl, piecesBytes, regVal, md, valBytes, leBytes] at this
 
 /-! ## Calls out -/
 
@@ -545,6 +550,16 @@ theorem not_abiMatch_callOut_al :
 
 /-- A call in at `fa` with its argument in `%rdi`. -/
 theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+/-- ... and at an entry the environment's contract allows: `rsp + 8` a
+multiple of 16, the return address mapped below `top`. -/
+theorem abiMatch_callIn_aligned :
+    AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 callMd 0x1010 []) := by
   refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
   intro i v a hv ha
   match i, hv, ha with
@@ -891,12 +906,30 @@ theorem not_argsInAt_unread_sse : ¬ ArgsInAt (eight.take 6 ++ [.unread true 64]
 theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU []) (.callIn 0x2000 stkMd 0x100C []) :=
   ⟨rfl, rfl, argsInAt_unread_top⟩
 
+/-- ... and at an aligned entry, the return address mapped at `0x1008`
+and the free stack ending at `0x1010`, where the seventh slot starts. -/
+theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU []) (.callIn 0x2000 callMd 0x1010 []) := by
+  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact .inl ⟨rfl, fun ⟨h, _⟩ => by dsimp only [InWindow] at h; revert h; decide⟩
+  | _ + 7, hv, _ => simp [sevenU, eight] at hv
+
 /-! ## Calls in to a definition the domain does not cover -/
 
 /-- A call in to an uncovered definition matches the machine's call in at
 its address with the same operations, whatever its registers hold. -/
 theorem abiMatch_callInUncovered :
     AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 1 2 3 0x1003) 0 [.output 1 0x41]) :=
+  ⟨rfl, rfl⟩
+
+/-- ... including at an aligned entry. -/
+theorem abiMatch_callInUncovered_aligned :
+    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 callMd 0x1010 [.output 1 0x41]) :=
   ⟨rfl, rfl⟩
 
 theorem not_abiMatch_callInUncovered_addr :
@@ -1340,6 +1373,10 @@ with `forbidden` ... -/
 theorem accsMatch_forbidden : AccsMatch X false [.read 0x3002 1 none] [.forbidden] :=
   .forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
+/-- ... as does one that starts below it and reaches into it. -/
+theorem evMatch_forbidden_straddle : EvMatch X (.mem false [.read 0x2fff 2 (some [0, 0])]) [.forbidden] :=
+  .mem (.forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩)
+
 /-- ... after the matched accesses before it ... -/
 theorem accsMatch_forbidden_after :
     AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0]), .read 0x3000 4 none] [.vol true 0x3000 (.mk 32 1), .forbidden] :=
@@ -1466,7 +1503,8 @@ theorem not_accsMatch_xchg_unread :
     | vol _ hu => cases hu
   | xchg _ _ hu => cases hu
 
-/-- An `xchg` is not a volatile read. -/
+/-- An `xchg` whose write touches the volatile range is not a volatile
+read (outside `volRanges` its write could be skipped). -/
 theorem not_accsMatch_xchg_read :
     ¬ AccsMatch X true [.read 0x3000 4 (some [1, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
       [.vol false 0x3000 (.mk 32 1)] := by
@@ -1555,6 +1593,24 @@ theorem lift_read_part :
       [.write 0x1000 1 none, .write 0x1000 1 none, .read 0x1000 2 none] := by
   simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rd2, wr, DataAccess.span,
     List.range_succ, byte_stk_1001]
+
+/-- Undetermined bytes stay local: after writes of `[0x1000, 0x1002)`
+and `[0x1001, 0x1002)`, a read of `0x1000` sees the byte stored once and
+a read of `0x1001`, written twice, is not determined. -/
+def wr2 : DataAccess := .write ⟨⟨0x1000, by decide⟩, ⟨0x1002, by decide⟩⟩
+def rd1 : DataAccess := .read ⟨⟨0x1001, by decide⟩, ⟨0x1002, by decide⟩⟩
+
+theorem lift_local :
+    liftAccesses stk (some stkW2) [wr2, wr1, rd, rd1] =
+      [.write 0x1000 2 none, .write 0x1001 1 none, .read 0x1000 1 (some [0xAA]), .read 0x1001 1 none] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, wr2, wr1, rd, rd1, DataAccess.span,
+    List.range_succ, byte_stkW2_1000]
+
+/-- A step that faults after a write of `0x1000`: a read of another byte
+still sees the memory before the step. -/
+theorem lift_fault_other :
+    liftAccesses stk none [wr, rd1] = [.write 0x1000 1 none, .read 0x1001 1 (some [2])] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, wr, rd1, DataAccess.span, byte_stk_1001]
 
 /-- A two-byte access whose second byte is unmapped: a read of
 `[0x102F, 0x1031)` with nothing written, where the memory maps
