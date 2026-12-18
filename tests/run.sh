@@ -4106,6 +4106,48 @@ mkdir -p "$out/sc-dir"; wc_rc=0; rm -f "$out/al.args"
 ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
 if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
+# The nightly long job runs in ci.yml's container, set up by the same step
+# (issue #573, docs/TOOLCHAIN.md): the two jobs' images, run defaults and
+# setup steps must not drift apart. Each is read as the lines of its block
+# (the image line, the defaults block, the named step up to the next step).
+cat > "$out/same-setup.py" <<'PY'
+import sys
+def block(lines, i):
+    ind = len(lines[i]) - len(lines[i].lstrip())
+    j = i + 1
+    while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > ind):
+        j += 1
+    while not lines[j - 1].strip():
+        j -= 1
+    return lines[i:j]
+def parts(path, job):
+    lines = open(path).read().split("\n")
+    s = lines.index("  %s:" % job)
+    e = next((k for k in range(s + 1, len(lines)) if lines[k].startswith("  ") and not lines[k].startswith("   ") and lines[k].strip()), len(lines))
+    got = {}
+    for k in range(s, e):
+        t = lines[k].strip()
+        if t == "container:" or t == "defaults:" or t == "- name: Install the toolchain and tools, and the user ci":
+            got[t] = block(lines, k)
+    return got
+a, b = parts(sys.argv[1], sys.argv[2]), parts(sys.argv[3], sys.argv[4])
+keys = ["container:", "defaults:", "- name: Install the toolchain and tools, and the user ci"]
+bad = [k for k in keys if k not in a or k not in b or a[k] != b[k]]
+print(", ".join(bad))
+sys.exit(1 if bad else 0)
+PY
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$root/.github/workflows/nightly.yml" long 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job has ci.yml's container, run defaults and setup step"
+else fail "workflows: the nightly long job and ci.yml differ (exit $wf_rc): $wf_out"; fi
+# The check sees a change in each part: another compiler in the setup
+# step, another digest, and another run shell.
+for edit in 's/ gcc-11 libc6-dev / gcc libc6-dev /' 's/@sha256:b/@sha256:c/' 's/shell: bash \/usr\/local\/bin\/as-ci/shell: bash/'; do
+  sed "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$out/nightly-edited.yml" long > /dev/null 2>&1 || wf_rc=$?
+  if [ "$wf_rc" -eq 1 ] && ! cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"
+  then pass "workflows: a nightly long job edited by '$edit' is told apart from ci.yml's"
+  else fail "workflows: a nightly long job edited by '$edit': exit $wf_rc"; fi
+done
 fi # workflows
 
 if area lake; then

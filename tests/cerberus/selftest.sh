@@ -256,7 +256,10 @@ expect "two records with execution 0, 2: runner error" 2 $rc 'execution indices 
 # Malformed output: an Error record with an empty or blank diagnostic is a
 # runner error (exit 2), and the other probes are still run.
 fake emptymsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\"}}"; exit 1'
-fake blankmsg 'echo "{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\\n \"}}"; exit 1'
+# The blank msg is the JSON escape \n and a space. The fakes run under
+# /bin/sh, and dash's echo (Ubuntu's sh) turns a \n into a newline, which
+# would split the record: printf '%s\n' writes it as it is.
+fake blankmsg "printf '%s\\n' '{\"status\":\"Error\",\"details\":{\"kind\":\"CORE\",\"msg\":\"\\n \"}}'; exit 1"
 for f in emptymsg blankmsg; do
   python3 -I "$root/scripts/cerberus_witness.py" --cerberus "$t/$f" --version fake --bound 5 \
     --expected "$st/EXPECTED" --lean-file /nonexistent --lean-root /nonexistent --lean-check off \
@@ -281,8 +284,14 @@ elif [ -n "$left" ]; then fail "stalling host cc after an Error record: cc left 
 else expect "stalling host cc after an Error record: killed at the bound, runner error" 2 $rc \
   'host cc -fsyntax-only still running at the 2s bound'; fi
 # A deeply nested JSON record (json raises RecursionError, not ValueError).
-fake deepjson 'python3 -c "print(\"[\" * 100000 + \"]\" * 100000)"'
-helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"; rc=$?
+# From Python 3.14 the recursion check is on the C stack's size, so the
+# depth json reaches grows with the stack limit (100000 levels parse
+# under 16 MB, and 10^6 under an unlimited stack): the witness runs here
+# under an 8 MB soft limit (the usual default, which a runner may raise;
+# a hard limit below it leaves the stack smaller still) and the record is
+# 10^6 levels deep, so that json fails on every Python.
+fake deepjson 'python3 -c "print(\"[\" * 1000000 + \"]\" * 1000000)"'
+(ulimit -S -s 8192 2>/dev/null; helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"); rc=$?
 expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'
 # An EXPECTED file that is not UTF-8: a setup error (2), not a traceback.
 printf '\xff\xfe\n' > "$t/BADEXP"

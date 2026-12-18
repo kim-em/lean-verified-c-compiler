@@ -23,24 +23,91 @@ permissions:
 
 jobs:
   long:
+    # The pinned host toolchain is GCC 11 (docs/TOOLCHAIN.md, decision 43),
+    # and the suite compares lean-cc with gcc, as, ld and the C library:
+    # this job runs in ci.yml's build-and-test container (the official
+    # ubuntu:24.04 image, pinned by digest, with its archive's gcc-11 as
+    # gcc, cc and cpp), set up the same way, so that a failure here is
+    # lean-cc's and not the runner image's. On the runner's own image
+    # (ubuntu-latest, 26.04: GCC 15, binutils 2.45) the suite failed on
+    # toolchain drift: GCC 15 accepts a function declared in a for clause 1
+    # under -std=c17 and does not map __FILE__ in an #include under
+    # -fmacro-prefix-map, and binutils 2.45's as reads -s as an ambiguous
+    # abbreviation (issue #573).
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+    # As in ci.yml: the steps run as the unprivileged user ci, not as the
+    # container's root, since the tests check refusals of unreadable files
+    # and unsafe directories, which root would bypass.
+    defaults:
+      run:
+        shell: bash /usr/local/bin/as-ci {0}
     steps:
+      # As root: ci.yml's step of the same name, line for line (see the
+      # comments there; tests/run.sh's workflows area checks that the two
+      # steps and the two images are the same). The versions are logged,
+      # so that drift is visible.
+      - name: Install the toolchain and tools, and the user ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
+          # GCC 11 under the plain names every test and lean-cc itself use
+          # (/usr/local/bin comes first on PATH); the image has no other gcc.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          ln -s /usr/bin/gcc-11 /usr/local/bin/cc
+          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
+          # The user that runs the steps owns the workspace and HOME
+          # (/github/home, where elan goes).
+          # A supplementary group, so that the delivery tests can check that
+          # a published output takes the group of a setgid directory that
+          # is not the user's primary group.
+          groupadd citest
+          useradd -u 1001 -M -d "$HOME" -s /bin/bash -G citest ci
+          cat > /usr/local/bin/as-ci <<'AS_CI'
+          #!/bin/bash
+          exec runuser -m -u ci -- bash --noprofile --norc -eo pipefail "$1"
+          AS_CI
+          chmod 0755 /usr/local/bin/as-ci
+          gcc --version
+          as --version
+          ldd --version
+          clang --version
+          python3 --version
+          # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
+          # clang): the harness drops a sanitizer it cannot build with, so
+          # check here that clang's ASan/UBSan links and runs.
+          printf 'int main(void) { return 0; }\n' > /tmp/san.c
+          clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
+          /tmp/san-asan
       - uses: actions/checkout@v4
+      # Checkout ran as root.
+      - name: Hand the workspace and HOME to ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: chown -R ci:ci "$GITHUB_WORKSPACE" "$HOME"
       - name: Install elan
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
           bash elan-init.sh -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: lake build
-      # The build tools and the pinned real projects of
-      # tests/build-systems/run.sh (tests/MANIFEST, kind tool), which
-      # tests/run.sh builds with CC=lean-cc when their cache is present.
-      - name: Install Autoconf, Automake, CMake and Meson
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build
+      # The pinned real projects of tests/build-systems/run.sh
+      # (tests/MANIFEST, kind tool), which tests/run.sh builds with
+      # CC=lean-cc when their cache is present; the build tools come from
+      # the image's archive (the first step).
       - name: Fetch the pinned build-system projects
         run: bench/fetch.sh expat zlib inih
-      # The toy projects and the pinned projects must both run.
-      - run: BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
+      # The toy projects and the pinned projects must both run. No
+      # MemorySanitizer, as in ci.yml (its Test suite step): clang 18's
+      # MSan fails at start-up in some runs under the container's seccomp
+      # profile.
+      - name: Test suite
+        env:
+          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
+        run: BUILD_SYSTEMS_REQUIRE=toy,real tests/run.sh
       - run: scripts/audit.sh && scripts/audit-selftest.sh && scripts/check-axioms.sh && scripts/statement-deps.sh
       # Benchmark smoke run: fetch every pinned input (checksums verified)
       # and check every workload's output with gcc. Timings from shared
@@ -59,6 +126,10 @@ jobs:
             !.cache/bench/results
             !.cache/bench/.tmp.*
           key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
+      # The restore ran as root.
+      - name: Hand the restored downloads to ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: chown -R ci:ci "$GITHUB_WORKSPACE"
       - name: Benchmark inputs and output checks
         run: |
           bench/fetch.sh

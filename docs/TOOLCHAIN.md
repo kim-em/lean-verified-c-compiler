@@ -138,6 +138,11 @@ The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
 binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
 summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
-kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
-still run on `ubuntu-latest` itself; its `pinned` job runs on the
+kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
+`long`, which runs the full suite, runs in the same container, set up as
+`ci.yml`'s job is (on `ubuntu-latest` itself it failed on the same drift:
+`as -s`, and GCC 15 accepting a function declared in a `for` clause 1 under
+`-std=c17` and not mapping `__FILE__` in an `#include` under
+`-fmacro-prefix-map`; issue #573). `cerberus`, `kernel` and `difftest`
+still run on `ubuntu-latest` itself, and its `pinned` job runs on the
 self-hosted benchmark machine (`docs/BENCHMARKS.md`).
