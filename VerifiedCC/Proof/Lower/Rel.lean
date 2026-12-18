@@ -211,8 +211,11 @@ def Rel (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State ×
 `l`, from a C state `s`: a C step with the same label, to undefined
 behaviour, to a contract violation of the environment, or to a state
 that matches `t'` and has the invariants. -/
-def Matched (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
-  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MS EM ps us i' t' s' ∧ Inv ps s')
+def MatchedAt (fl : Bool) (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
+  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MSAt EM ps us fl i' t' s' ∧ InvAt fl ps s')
+
+/-- `MatchedAt` without the floats slice. -/
+abbrev Matched := MatchedAt EM ps us false
 
 end
 

@@ -1086,10 +1086,8 @@ since been put at the flag in 3b-2h1 (`MidMAt`, `exprMatchAt`), the
 seams' statements in 3b-2h2 (`MidEnterAt`, `MidStepAt`), and the seams
 proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
 rest of the assembly, listed below (its part A, the statement
-simulation at the flag, has landed): the calls' match
-(`exprMatch_call`) and the call step's simulation (`call_reach`), the
-returns' and the environment's
-steps (`ret_step`, `wait_step`), the startup memory's object sizes (`objPos_init`), the
+simulation at the flag, and its part B, the calls, the returns and the
+environment at the flag, have landed): the startup memory's object sizes (`objPos_init`), the
 target's progress (`exprMatch_codeOK`,
 `rel_progress`), the construction of `SettingAt` from a successful
 lowering at the flag and the linked source's premises (its
@@ -1172,7 +1170,7 @@ type is its lowered type (`sigOf?_ret_of`). The names without `At` are
 the `false` instances, so the statement simulation is unchanged.
 
 The stages of floats PR 3b-2 after 3b-2g, and where each assumption is
-discharged. 3b-2h1 to 3b-2h4 and the assembly's part A have landed;
+discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A and B have landed;
 the rest of the assembly and the pin flip are open:
 - floats PR 3b-2h1: the relations at the flag, above;
 - floats PR 3b-2h2: the relations and statements of the step at the
@@ -1223,11 +1221,12 @@ the rest of the assembly and the pin flip are open:
   `NotCall S`. When 3b-2h4 landed, `ExprFacts.step` was at `false` and
   the theorem at `true` stood alone; the assembly's part A has since
   put it into the facts at the flag (`ExprFactsAt`, `exprFactsAt`). The steps of call instructions,
-  `callUB` included, are the calls' proof's:
+  `callUB` included, are the calls' proof's. When 3b-2h4 landed,
   the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
   call or C's silent failure, or a handoff), the call step's simulation
   (`call_reach`, the call transition and its label), and the target's
-  progress are still at `false`: `exprMatch_codeOK` (if the residual
+  progress were at `false`; the assembly's part B has since put the
+  first two at the flag. The target's progress is still at `false`: `exprMatch_codeOK` (if the residual
   lowered code has a first statement, it is `StOK`; it can be empty, as
   after a true `do` condition, where the target continues by
   `skipLoop`) and `rel_progress` (from a matched
@@ -1267,14 +1266,42 @@ the rest of the assembly and the pin flip are open:
   a composite subobject's volatility holds vacuously. `stmtAt_reach` is the statement
   simulation for `exprMatchAt fl`. It takes the start and the step of
   the expression match at the flag (`exprFactsAt`: `exprMatch_start`,
-  `exprMatch_step_all`) and, as hypotheses still to prove at `true`,
-  the code's first statement (`ExprCodeOKH`, `exprMatch_codeOK` at
-  `false`), the calls' readiness (`ExprCallH`, `exprMatch_call` at
-  `false`) and the step of a ready call (`CallHAt fl`, `call_reach` at
-  `false`). Its tests are `StmtAtTests`;
-- the assembly, the rest (open): the
-  calls' match and step (`exprMatch_call`, `call_reach`), the returns'
-  and the environment's steps (`ret_step`, `wait_step`), the startup
+  `exprMatch_step_all`) and, as hypotheses then still to prove at
+  `true`, the code's first statement (`ExprCodeOKH`, `exprMatch_codeOK`
+  at `false`), the calls' readiness (`exprMatch_call` at `false`) and
+  the step of a ready call (`CallHAt fl`, `call_reach` at `false`).
+  Part B discharged the last two. Its tests are `StmtAtTests`;
+- the assembly, part B: the calls, the returns and the environment at
+  either flag. The calls' match (`exprMatch_call`, `callSearch`, with
+  the ready call's arguments at `AbiTyRAt fl` and its signature from
+  `sigOf?` at `fl`), the step of a ready call (`call_reach`), the
+  returns' (`ret_step`, with `toAbiRetAt_lc`, `toAbiRetAt_c`) and the
+  environment's steps (`wait_step`, with an external call's result read
+  by `ofAbiRetAt_lc` and the calls in at `DefsOKAt fl`) are at the flag. At `true` a call may pass and return `float` and
+  `double` values. Their ABI values are their formats' (`abiTyRAt_cases`,
+  `ofAbiAt_c`, `toAbiAt_c`, `Proof/Lower/FrameAt.lean`). At a floating
+  parameter, `C.entryVal` is the identity (`entryIds_call`). The binding
+  itself converts a K&R `float` parameter's received `double`
+  (`C.BindParams.consFlt`, C17 6.9.1p10); for a lowered definition
+  `ParamOK` rules that out, since the received and declared floating
+  kinds agree. The
+  callee's received parameter types slice as its declared ones at either
+  flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
+  floating types are the same type, so a call's signature is the
+  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
+  external call's signature is that of every declaration of its symbol
+  in the lowered units (`Common.extSigOK_of_extCallOK`, with the units'
+  declarations `us.map (·.decls)`), through the environment's definition
+  type, which C asks to be compatible with each declaration and with the
+  call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here
+  checks a foreign implementation or its declarations.
+  The statement simulation (`stmtAt_reach`) and the steps of every
+  matched state (`msAt_reach`: statements, expressions, returns and the
+  environment) now take only the code's first statement
+  (`ExprCodeOKH`). Its tests are `StmtAtTests`, with a `double`
+  argument's ABI values in both directions and the `double (double)`
+  prototype's signature and result at `true` only;
+- the assembly, the rest (open): the startup
   memory's object sizes (`objPos_init`) and the target's progress
   (`exprMatch_codeOK`, `rel_progress`) at the flag, `Lower.correct` at
   the flag, its units' typing as `∀ P ∈ L.units, TypedAt fl P`
@@ -1318,14 +1345,15 @@ start), floating constants and calls included. Nor do the redex steps
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The proofs toward them that hold at
-`floats = false` only include the
-calls' match (`exprMatch_call`), the target's progress
+`floats = false` only include the target's progress
 (`exprMatch_codeOK`, `rel_progress`), `sliceFacts_setting` and
 `Lower.total`;
-the expression step (`exprMatch_step_all`) and the statement
-simulation (`stmtAt_reach`, from `ExprCodeOKH`, `ExprCallH` and
-`CallHAt`) hold at either flag
-(3b-2h4 and the assembly's part A). Before
+the expression step (`exprMatch_step_all`), the calls
+(`exprMatch_call`, `call_reach`), the returns and the environment
+(`ret_step`, `wait_step`), the statement simulation (`stmtAt_reach`)
+and the steps of every matched state (`msAt_reach`), both from
+`ExprCodeOKH`, hold at either flag
+(3b-2h4 and the assembly's parts A and B). Before
 the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE

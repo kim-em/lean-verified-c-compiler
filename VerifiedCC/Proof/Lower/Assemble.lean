@@ -17,7 +17,8 @@ lemmas:
   `Sem.BSim.step` asks; the invariants of the C state reached are those
   of the matching state, along C's steps (`InvAt.star`);
 * `Matched.reach`: the step lemmas of the environment and of returns
-  (`wait_step`, `ret_step`, which give one C step, `Matched`) reach;
+  (`wait_step`, `ret_step`, which give one C step, `MatchedAt fl`) reach,
+  at the flag `fl`;
 * the steps of a target state matched to a C statement, and of a call
   instruction ready in C, and the target's progress, are `StmtFacts`;
   the expression match's are `ExprFacts`; the facts of the first slice
@@ -84,8 +85,8 @@ theorem Rel.reach (hS : Setting ps us) {i : Nat} {t : Lc.State} {log : List C.Ev
   · exact .inl hb
 
 /-- The step lemmas of one C step reach. -/
-theorem Matched.reach {i : Nat} {log : List C.Event} {s₁ : C.State} {l : Option C.Event} {t' : Lc.State}
-    (h : Matched EM ps us E log s₁ l t') : Reach EM ps us E i (s₁, log) l t' := by
+theorem Matched.reach {fl : Bool} {i : Nat} {log : List C.Event} {s₁ : C.State} {l : Option C.Event} {t' : Lc.State}
+    (h : MatchedAt EM ps us fl E log s₁ l t') : ReachAt fl EM ps us E i (s₁, log) l t' := by
   obtain ⟨s', hst, hr⟩ := h
   have hp : Plus (C.openLTS (srcL ps) E) (s₁, log) l.toList (s', log ++ l.toList) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s' := (s', log ++ l.toList)) (l := l) ⟨hst, rfl⟩ (.refl _)
