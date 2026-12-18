@@ -2025,8 +2025,10 @@ Each PR is reported before it starts.
    other unit's `g`) with `-fPIC -c`, then make a separate checked
    `-shared` link, and build the same library in one `-fPIC -shared`
    invocation. Both are checked by their own `-shared` link.
-   The user's effective nondefault `-fvisibility=` and `-Bsymbolic` are
-   refused for now. docs/DRIVER.md.
+   The user's `-fvisibility=` other than `default` and `hidden` (#245)
+   and `-Bsymbolic` are refused for now; in a shared object a hidden
+   definition the link localises is refused by the image check
+   (`hiddenLocalized`, ack 111). docs/DRIVER.md.
 
    Status: split in three (#243, #660). **6a, the compile side, is implemented**:
    `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight

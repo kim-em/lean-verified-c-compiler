@@ -137,6 +137,11 @@ structure Options where
   /-- `-fvcc-ast-record=FILE`: with `-c` of one C file, write the unit's AST
   record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
   astRecord : Option String := none
+  /-- `-fvcc-frozen-record=FILE` (repeatable): in a checked final link,
+  the AST records of the frozen units (`lean-cc --compile-frozen`) among
+  its inputs, from which the linked-image check replays them
+  (`CheckImage.sidecarOf`; docs/DRIVER.md, *Frozen units*). -/
+  frozenRecords : Array String := #[]
   /-- The host gcc's compile default: the PIE level its preprocessor
   predefines given none of the eight code-model flags (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
@@ -465,6 +470,8 @@ where
     else if a == "-fvcc-require-image-check" then next { o with requireImageCheck := true }
     else if a.startsWith "-fvcc-ast-record=" then
       next { o with astRecord := some (dropS a "-fvcc-ast-record=".length) }
+    else if a.startsWith "-fvcc-frozen-record=" then
+      next { o with frozenRecords := o.frozenRecords.push (dropS a "-fvcc-frozen-record=".length) }
     -- Preprocessor.
     else if cppJoinable.contains a || cppSeparate.contains a then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }

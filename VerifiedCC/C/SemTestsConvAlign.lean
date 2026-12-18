@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsConvAlignTactics
 
 /-!
 # Regression tests of the C semantics: the alignment a pointer conversion asks (conv-align)
@@ -150,20 +151,6 @@ def vla (e : QualType) : QualType := .mk (.array e (.variable "n")) {} none
 /-- The conversion of a `char *` at address `a` to a pointer to `q`. -/
 abbrev CharTo (q : QualType) (a : Nat) (m' : Mem) (v : Val) : Prop :=
   Conv T unitCA Mem.empty.bumpAmb .pointerToPointer (.pointer charQT) (.pointer q) (.ptr (.addr a)) m' v
-
-/-- No conversion at `a`: the alignment `ptrAlign` gives does not divide it. -/
-macro "no_conv" : tactic => `(tactic| (
-  intro h
-  cases h with
-  | ptrToPtr hdst hal =>
-    cases hdst
-    rcases hal with hv | hv | hal
-    · cases hv
-    · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
-      fun _ _ _ h => (nomatch h)⟩
-    exact absurd this (by decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]))
 
 /-! ### Structures, unions, arrays of them, enumerated types -/
 

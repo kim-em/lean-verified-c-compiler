@@ -4,9 +4,9 @@
  * scripts/tracker/classics/listsort.c: a linked list built with malloc,
  * sorted by merge sort and freed (software tracker, docs/TRACKER.md).
  *
- * The void-ptr demo: its only constructs outside lean-cc's intake are the
- * void * types at malloc and free (malloc's result, free's parameter) and
- * the conversions to and from void * there. No string literal is used
+ * Its void * uses are at malloc and free only (malloc's result, free's
+ * parameter, and the conversions to and from void * there), which
+ * lean-cc's intake now takes; it was the void-ptr demo until then. No string literal is used
  * and no variadic function is called.
  *
  * It prints the ten smallest keys, then the count, a checksum of the

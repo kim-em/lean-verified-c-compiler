@@ -473,7 +473,12 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
         · rfl
         · exact absurd ((hc _).mp hh) hfresh
       obtain ⟨hv, hres, hloc, hsec, hvis, htls, hdef⟩ := h.symbols s hs
-      simp only [hv, bool_contains_false hres, hloc, hcs, hvis, Bool.not_true, Bool.false_eq_true, ite_false,
+      -- A symbol of another visibility than the default is global.
+      have hlv : (s.binding == .local && s.visibility != .default) = false := by
+        rcases hvis with hvis | ⟨hvis, hb⟩
+        · simp [hvis]
+        · simp [hb]
+      simp only [hv, bool_contains_false hres, hloc, hcs, hlv, Bool.not_true, Bool.false_eq_true, ite_false,
         bne_self_eq_false, Bool.and_false]
       have hsec' : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames ++
           [".note.GNU-stack", ".note.gnu.property"]).contains s.name = false := bool_contains_false hsec

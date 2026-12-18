@@ -1011,6 +1011,35 @@ found one, so the same workflow passed on a host without it and failed
 in CI. Its pyflakes integration is always off (no workflow has a
 `shell: python` step).
 
+## Daily local run of main
+
+A PR's gate runs only the areas its change touches (decision 57:b), so
+`scripts/daily-main.sh` runs the full suite on main every day at 03:00
+Sydney time (AEDT in summer), by cron on the dev host. It refreshes a
+dedicated worktree at origin/main (`/var/tmp/daily-main/wt`) and runs
+`bench/fetch.sh c-testsuite`, `bench/fetch.sh actionlint`, `lake build`,
+the gate's checks (statement-deps, check-axioms, audit, spec-imports,
+pipefail-lint, the mutation-check and tracker unit tests) and
+`tests/run.sh` with every area (a failed build skips the rest), in one
+user scope capped at 64G and 32 CPUs. It compares the failures with the
+last run that observed each check: a gate check by its name only (new if
+it fails now and there is no earlier result for it, or the last one
+passed; a run that stopped before the check leaves the earlier result in
+place), the tests one by one, by the names on tests/run.sh's FAIL lines,
+against the last run in which tests/run.sh ran every area and finished
+with a summary that agrees with its exit status, passed some test, had a
+FAIL line for each failure it counted and no more than 5000 FAIL lines. When there are new ones it files
+one issue, "Daily main run DATE TIME AEDT: N new failures" (AEST in
+winter), with the failing names, the last lines of a failing check's log
+or a failing test's FAIL line, as far as the body holds them, and main's
+revision, unless an open issue of the script's already lists them all.
+Failures it could not file (GitHub down, or more than one issue holds)
+go first in the next run's issue. `scripts/daily_main.py` is that report
+step, and `tests/daily_main_test.py` tests it. The log is
+`/var/tmp/daily-main/cron.log`; each run's check logs (and, once
+reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
+newest 30 kept, and any not yet reported kept until it is.
+
 ## Exit criteria for milestone 3
 
 These are the proposed numbers for milestone 3, with `CC_UNDER_TEST` =
@@ -1117,7 +1146,7 @@ what each project waits for. At milestone 4:
 |---|---|---|
 | expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
 | zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
-| inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
+| inih | the build: `ini.c` outside the slice (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | structs, `for`, `const`, strings, attributes |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

@@ -239,11 +239,14 @@ inductive Step where
   /-- Copy private files, one after the other, to their final place (`-`
   is standard output): a dependency file, published once the compilation
   has succeeded, with the rules of every unit whose dependency file it is
-  (`shareDepFiles`). With `keep` (`-c`'s objects), nothing is copied if
-  `dst` is one of those files when the step runs (another name of it,
-  `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
-  dependency file written there before it; none is planned when the two
-  are the same path, `normPath`). -/
+  (`shareDepFiles`). With `keep` (`-c`'s objects, a link's saved objects,
+  and a staged link's output, `stagedKeep`), nothing is copied if `dst`
+  is one of those files when the step runs (`isKeptFile`: another name of
+  it, `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
+  dependency file written there before it). The planner plans no copy
+  when a `-c` unit's dependency file is its object by `samePath`, or when
+  a link's default one is its output (`depNamesLinkOutput`); a `-MF` that
+  names a link's output is planned and checked here. -/
   | copy (srcs : Array String) (dst : String) (keep : Array String := #[])
   deriving Repr, BEq, Inhabited
 
@@ -443,6 +446,25 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
+a leading NUL (no file name has one), so that only a regular file is
+protected (`isKeptFile`; ack 129): an output that is a symbolic link
+(`app -> app.d`, `app -> old-app`) adds no protection of its own (a
+saved object it names is still kept by its own entry), and the dependency file
+is written as GCC's preprocessor writes it. -/
+def stagedKeep (p : String) : String := "\x00" ++ p
+
+/-- Whether two names are one output by `normPath`, neither naming a
+directory (ending in `/`, or with a last component `.` or `..`): `out.o/`
+is not `out.o`, as a file cannot be opened there (#634; GCC refuses
+`-MF out.o/`). -/
+def samePath (a b : String) : Bool :=
+  !dirLike a && !dirLike b && normPath a == normPath b
+where
+  /-- A name of a directory: ending in `/`, or a last component `.` or `..`. -/
+  dirLike (p : String) : Bool := p.endsWith "/" || p == "." || p == ".." ||
+    p.endsWith "/." || p.endsWith "/.."
+
 /-- The linker options that are pure queries (issue #39): the linker
 prints its answer and exits with status 0 before it reads an input or
 writes an output, whatever else the command line says. GNU ld's
@@ -486,7 +508,7 @@ file, as GCC does (#378's twentieth review), while a staged one
 twenty-first review). -/
 def depNamesLinkOutput (o : Options) (i : Input) (staged : Bool := false) : Bool :=
   o.mode == .link && (staged || !linkerNoOutput o) && hasDepFile o && !userDepOpt o "-MF" &&
-    o.output.any fun out => normPath (depFileDefault o i) == normPath out
+    o.output.any fun out => samePath (depFileDefault o i) out
 
 /-- The refusal of a dependency-output option `w` forwarded to the
 preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
@@ -591,7 +613,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
     deps := some (depSpec o i depTmp)
     -- `-MF -` is standard output, never the object's file, `./-` say
     -- (#385, a6).
-    if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
+    if (depFile o i == "-" || !obj.any (samePath (depFile o i))) && !depNamesLinkOutput o i staged then
       publish := #[.copy #[depTmp] (depFile o i) (if depFile o i == "-" then #[] else obj.toArray)]
   s := s.push (.compile i asmFile deps)
   if let some ob := obj then
@@ -702,15 +724,22 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
   -- The dependency file each host step that preprocesses assembly writes
   -- (by the step's position), for `shareDepFiles`: with `-MD` or `-MMD`
   -- given directly (then gcc ignores `DEPENDENCIES_OUTPUT` and
-  -- `SUNPRO_DEPENDENCIES`), and none forwarded with `-Wp,` or
-  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded one, so
-  -- that file is left to gcc).
+  -- `SUNPRO_DEPENDENCIES`), and no file forwarded with `-Wp,` or
+  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded `-MF`,
+  -- `-MD` or `-MMD`, so that file is left to gcc; a forwarded `-M` or
+  -- `-MM` changes only the mode, and the driver's file is still the one
+  -- written, #654's first review).
   let mut asmDeps : Std.HashMap Nat String := {}
+  let fwdFile := (cppFwdArgs o).any fun a => ["-MD", "-MMD", "-MF"].contains (a.name?.getD "")
+  -- A forwarded `-M` or `-MM` with a direct `-MF` and no `-MD`: gcc's
+  -- preprocessor writes that file too (#654's third review).
+  let fwdMode := (cppFwdArgs o).any fun a => ["-M", "-MM"].contains (a.name?.getD "")
+  let writesDep := hasDepFile o || (fwdMode && (depArgsParsed o).any (·.name? == some "-MF"))
   let asmDep (i : Input) : Option String :=
-    if i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
+    if i.lang == .asmCpp && writesDep && !fwdFile &&
         !depNamesLinkOutput o i staged then some (depFile o i) else none
-  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, and a
-  -- link's saved ones (`-save-temps`).
+  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, a
+  -- link's saved ones (`-save-temps`), and a staged link's output.
   let mut objs : Array String := #[]
   match o.mode with
   | .assemble =>
@@ -755,6 +784,11 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
       else
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | _ =>
+    -- A staged link's earlier output too (#634): a dependency file that
+    -- is it under another name (`app.d` a symbolic link to `app`) is not
+    -- written, as for `depNamesLinkOutput`'s, so that a link or check
+    -- that fails leaves it as it was.
+    if staged then objs := objs.push (stagedKeep (o.output.getD "a.out"))
     let mut linkArgs : Array String := #[]
     let mut n := 0
     for it in o.items do
@@ -920,16 +954,70 @@ structure CompileOut where
   asm : String
   reads : Option (Array String)
 
-/-- Whether the existing file `dst` is one of the files `keep` (device and
-inode, symbolic links followed, as `stat -L` reports them): one `stat` of
-`dst`, and, if it exists, one of all of `keep` (those that do not exist
-give no line). -/
+/-- Whether `dst` is one of the files `keep`. If `dst` exists: by device
+and inode, symbolic links followed, as `stat -L` reports them (one `stat`
+of `dst`, and one of all of `keep`; those that do not exist give no
+line; a name that is just a dash gets a leading `./`, as GNU `stat`
+takes a lone dash for its standard input; every lookup runs with
+`LC_ALL=C`, so that a diagnostic is never in a locale's non-UTF-8 bytes,
+#654's eighth review). If not, and `dst` is a
+symbolic link (a dangling one to a staged link's output not yet made;
+#654's reviews, narrowed by ack 123): the link is read once, and its
+target, which must not be a link itself or name a directory
+(`samePath.dirLike`), is a member of `keep` that does not exist and is
+no link either if both are one name in one directory (the directory's
+device and inode, and the last component). A longer chain of links is
+not followed: its write goes ahead. A missing `dst` that is no link is
+written. A staged output (`stagedKeep`) that is a symbolic link keeps
+nothing (ack 129). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
+  let lit (p : String) := if p == "-" then "./-" else p
+  let isLink (p : String) : IO Bool := do
+    try pure ((← System.FilePath.symlinkMetadata p).type == .symlink) catch _ => pure false
+  let absent (p : String) : IO Bool := do
+    try let _ ← System.FilePath.symlinkMetadata p; pure false catch _ => pure true
+  -- The target of the link `p`, read once (bytes that are not UTF-8: none),
+  -- relative to `p`'s directory; none for a name of a directory.
+  let linkTarget (p : String) : IO (Option String) := do
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", p], env := #[("LC_ALL", some "C")] } |>.toBaseIO
+    let .ok r := r | return none
+    if r.exitCode != 0 then return none
+    let t := (r.stdout.dropSuffix "\x00").toString
+    if t.isEmpty || samePath.dirLike t then return none
+    return some <| if t.startsWith "/" then t else
+      match (System.FilePath.mk p).parent with
+      | some d => (d / t).toString
+      | none => t
+  -- One name in one directory: the directory's device and inode, and the
+  -- last component.
+  let key (p : String) : IO (Option (String × String)) := do
+    if samePath.dirLike p then return none
+    let fp := System.FilePath.mk p
+    let some leaf := fp.fileName | return none
+    let dir := (fp.parent.map (·.toString)).getD "."
+    let dir := if dir.isEmpty then "." else dir
+    let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir], env := #[("LC_ALL", some "C")] }
+    if st.exitCode != 0 then return none
+    return some (st.stdout.trimAscii.toString, leaf)
+  -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing
+  -- (ack 129).
+  let keep : Array String ← keep.filterMapM fun (k : String) => do
+    let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
+    return if ← isLink n then (none : Option String) else some n
   if keep.isEmpty then return false
-  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
-  if d.exitCode != 0 then return false
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst], env := #[("LC_ALL", some "C")] }
+  if d.exitCode != 0 then
+    if !(← isLink dst) then return false
+    let missing ← keep.filterM absent
+    if missing.isEmpty then return false
+    let some target ← linkTarget dst | return false
+    unless ← absent target do return false
+    let some kt ← key target | return false
+    for k in missing do
+      if (← key k) == some kt then return true
+    return false
   let id := d.stdout.trimAscii.toString
-  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit, env := #[("LC_ALL", some "C")] }
   return (ks.stdout.splitOn "\n").any (· == id)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
@@ -1461,25 +1549,29 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
 backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
-frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
+frame pointer (frames are addressed from `%rsp`), places every definition
+in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
+under a `visibility("hidden")` attribute or, without a `visibility`
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
+contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, keeping the frame
-pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
-Two settings are exceptions to "refused unless carried out", accepted
-though nothing is done for them: per-function and per-object sections
-(`-ffunction-sections`, `-fdata-sections`), object-layout requests for
-which, by this project's choice (#243; the split is #244's), the output
-keeps its layout, at most one section of each kind per unit
-(`Codegen.functionSections`); and `-fstack-clash-protection`, under its
-dated exception (`Codegen.stackClashProtection`). -/
+non-allocated note with its source path, `UnitRecord.noteAsm`, which
+records the effective code model and visibility the unit was compiled
+under). So it honours every setting except: debug
+information, the visibilities `protected` and `internal`, keeping the
+frame pointer, either kind of unwind tables, `-fexceptions` and
+`-fno-plt`. Two settings are exceptions to "refused unless carried out",
+accepted though nothing is done for them: per-function and per-object
+sections (`-ffunction-sections`, `-fdata-sections`), object-layout
+requests for which, by this project's choice (#243; the split is
+#244's), the output keeps its layout, at most one section of each kind
+per unit (`Codegen.functionSections`); and `-fstack-clash-protection`,
+under its dated exception (`Codegen.stackClashProtection`). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
-    | .default => #[] | .hidden => #["-fvisibility=hidden"]
+    | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
