@@ -4168,6 +4168,12 @@ check("classify: a string literal's label is strings; another symbol the slice d
       and gen.classify("names.symbol", SYM_.format(".str.12"), rules) == "strings"
       and gen.classify("names.symbol", SYM_.format("f.counter"), rules) == "names"
       and gen.classify("names.symbol", SYM_.format(".str.x"), rules) == "names")
+# Codex #653 round 4: a refused identity pointer cast (tiny-regex's
+# '(re_t) re_compiled', after the decay) is a pointer conversion, so
+# void-ptr ("and other pointer conversions"; the message lean-cc gives).
+check("classify: an identity pointer cast is void-ptr",
+      gen.classify("slice.conv", "a cast of 'pointer to struct regex_t' to its own type (an identity pointer cast) "
+                   "is outside the slice", rules) == "void-ptr")
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked
