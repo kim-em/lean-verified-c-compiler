@@ -5075,7 +5075,9 @@ address (`return_after_free`); returning `&x` for such an `x`
 converts it to `x`'s address before `x` dies (`return_local_addr`). An
 automatic object of a suspended activation (a caller below a callback)
 whose lifetime is still active when the caller is suspended, its block
-not yet exited, stays alive across the callback (6.2.4p6), and its
+not yet exited, stays alive across the callback (6.2.4p6 for an object
+of fixed size, its lifetime the block's; 6.2.4p7 for a variable length
+array, alive until execution leaves its declaration's scope), and its
 shared bytes are in the snapshot (`callback_return_after_free`).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
@@ -7592,7 +7594,9 @@ Each external function is specified by a `Contract`:
   successful end after it is popped, as for *Inline assembly* below;
   each event is recorded for
   the innermost pending frame only, an external call or an `asm` block
-  (`recordEv`, `vol_step_event_nearest`, `asm_record`), so `hist` omits
+  (`recordEv`, `vol_step_event_nearest`, `asm_record`; the start's
+  recording below the block, `asm_rw_enter`; the end's, after the pop,
+  `Step.asmRet`), so `hist` omits
   what happens while a call or block nested in a callback is pending,
   and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation.
@@ -10646,19 +10650,23 @@ justified*):
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
    environment's memory operations and observable I/O, as normal
-   responses, an event only during an external call (`envStep`,
-   `extRet`), in the source also during a pending C `asm` block (its
-   assembly responses `asmStep` and `asmRet`), or as the operations of
-   the event that ends its turn with nothing pending: its next call in
-   (`callIn fa args ops`), `exit` or `abort`. With nothing pending
+   responses, an event only as the operations of an event it makes
+   while it has control: whenever it has control, a call in
+   (`callIn fa args ops`), `exit` or `abort`; during an external call
+   also `envStep` and `extRet`; in the source, during a pending C `asm`
+   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
    (before the first call in, between top-level calls, after the last
    return) there is no allowed `envStep`, and the state is final
    (`Open.lts`, `C.openLTS`). The source also labels a violation with
    the operations it attempts (an unsolicited `envStep` or `extRet`,
-   `Step.envBad`; an `asmStep` or `asmRet` a block's contract forbids,
-   `Step.asmBad`; a call in of a definition outside the domain,
-   `callInUncovered`): such an event ends the source trace as an
-   environment violation, and is no successful top-level activity. So an environment that, at the top level, makes
+   `Step.envBad`; an `asmStep` or `asmRet` with no block pending or one
+   the block's contract forbids, `Step.asmBad`,
+   `asm_noblock_impossible_read`; a call in of a definition outside the
+   domain, `callInUncovered`), when the event has the applicable shapes
+   and its operations are possible or bad (one whose read disagrees with
+   memory before any violation is no step at all): such an event ends
+   the source trace as an environment violation, and is no successful
+   top-level activity. So an environment that, at the top level, makes
    operations and then never calls in or ends the process (a host that
    calls an exported function and then reads its exported state for
    ever, or writes output for ever) has those operations in no trace

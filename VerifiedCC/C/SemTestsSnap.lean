@@ -526,10 +526,9 @@ theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
   exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
 
 /-- **A return into an internal caller is never a return to the
-environment**, whatever is below it: a callback's helper returns into
+environment**, whatever is below it: a callback's helper returning into
 the callback (C17 6.5.2.2p5: the result is the call expression's
-value), and records no `retOut` in the pending external call under
-it. -/
+value) has no `retOut` step. -/
 theorem no_retOut_into_internal (L : Linked) (E : EnvSpec) (log : List Event) {v k a e c k' a' stk m r sn s'} :
     ¬ Step L E log (.ret v k a (.internal e c k' a' :: stk) m) (some (.retOut r sn)) s' := by
   intro h
@@ -636,9 +635,11 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
 /-- **A callback's return while a nested external call is pending is
 recorded for that call only**: a callback of the outer call `g`, through
 an internal call, calls `f`; while `f` is pending, its callback's return
-is recorded in `f`'s history and `g`'s is unchanged. So `g`'s history holds its own
-responses and the events of the callbacks it runs, but not those of
-the calls they make: it is not a suffix of the trace. -/
+is recorded in `f`'s history and `g`'s is unchanged. So `g`'s history
+holds its own responses and the events of its callbacks and the
+internal functions they call (`recordEv` walks past internal frames),
+but not the events recorded for an external call or `asm` block nested
+in them while it is pending: it is not a suffix of the trace. -/
 theorem nested_call_own_hist (f g : String) (args args' : List AbiVal) (hf hg : List Event) (rt rt' : LeanCFrontend.Ast.QualType)
     (e e₀ e' : RExpr) (c c₀ c' : ExprCont) (k k₀ k' : Cont) (a a₀ a' : Act) (r : Option AbiVal) (sn : Snapshot) :
     recordEv [.pending f args hf rt e c k a, .internal e₀ c₀ k₀ a₀, .pending g args' hg rt' e' c' k' a']
