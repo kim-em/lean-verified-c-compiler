@@ -50,7 +50,7 @@ compatibility*).
 
 namespace VerifiedCC.C.SemTestsCompatGaps
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy fd)
 open VerifiedCC.C.SemTestsSmallGaps (enumAB enumPacked enumFwd)
 
@@ -256,7 +256,7 @@ theorem aligned_typedef_links : LG.WF := by
   have hod : LG.objDefs ⟨none, "g"⟩ = [(0, gAI)] := rfl
   have hf : LG.funDecls ⟨none, "g"⟩ = [] := rfl
   have hfd : LG.funDefs ⟨none, "g"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_⟩
   -- `tlsNoRef`: neither unit has an initialiser.
   case tlsNoRef =>
     intro u P hP g hg i hi

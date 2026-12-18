@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.ExprFlt
 /-!
 # One step of a head node's own code: the remaining heads
 
-`HeadOK` (`ExprOwn.lean`) for the heads not done there:
+`HeadOKAt` (`ExprOwn.lean`) for the heads not done there:
 
 * `!e` (`Own.logNot`, `Own.logNotReady`): the truth value's `CondRAt` code
   (a pointer's `ptrTruth` takes the node to its ready state; a floating
@@ -23,16 +23,19 @@ import VerifiedCC.Proof.Lower.ExprFlt
   C's `Red.valR`.
 
 All of them hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head
-matches its own code) and `own_headOK`: at either flag, every head other
-than a combined redex (`CombinedHead`, whose load enters the mid-stage,
-`MidHAt`) has `HeadOKAt`; the floating heads are `ExprFlt.lean`'s.
+matches its own code) and `own_headOK`: at either flag, every head
+matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
+`ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
+`MidHAt`) and `__builtin_trap()` (whose `trap` statement
+`exprCode_step` takes apart, `RStar.trap`) has `HeadOKAt`; the floating
+heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -154,6 +157,8 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | intToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToInt hk => rcases hk with h | h <;> cases h
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
+    | intToCplx hk | fltToCplx hk | cplxToCplx hk | wideToCplx hk => rcases hk with h | h | h <;> cases h
+    | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
   | convEnumFlt hk => rcases hk with h | h | h <;> cases h
@@ -187,7 +192,7 @@ theorem head_toBool {fl cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc c
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
 
@@ -210,6 +215,7 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | litEval => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
+  | vlaBoundR => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)
@@ -265,7 +271,9 @@ theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (
         have hv1 : e.eval G ρ = some v := hv.1
         rcases v with _ | z | _ <;> try rfl
         all_goals try exact (hv.2.2.2.1 _ rfl).elim
-        all_goals try exact (hv.2.2.2.2 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.1 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.1 _ _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.2 _ _ rfl).elim
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
@@ -321,14 +329,14 @@ theorem head_ptrAddLast {fl : Bool} {p i sz sub ty q f₁ j f₂ n n₀ vp o x n
           cases ptrAdd_det hpa hpa'
           exact CUm.red (.ptrAdd hnc hpa') ⟨eval_temp_set, fun z h => by cases h⟩
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-        | _ => simp_all
+        | _ => simp_all [C.vmStride]
       · exact CUm.wrong (inSlice2 rfl rfl trivial) hr
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
     | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-    | _ => simp_all
+    | _ => simp_all [C.vmStride]
 
 /-! ### A head matches its own code -/
 
@@ -403,7 +411,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
-/-! ### Every head but a combined redex -/
+/-! ### Every `OwnAt` head but a combined redex and `__builtin_trap()` -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -413,9 +421,10 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head other than a combined redex has `HeadOKAt`**, at either
-flag. -/
-theorem own_headOK {fl : Bool} (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
+/-- **Every head matched by `OwnAt` other than a combined redex and
+`__builtin_trap()` (`s ≠ .trap`) has `HeadOKAt`**, at either flag (a
+member designator's address is `OwnLAt`'s, `ownL_step`). -/
+theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
     (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom

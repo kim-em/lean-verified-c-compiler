@@ -6,7 +6,7 @@ import Kraken.X64.PrintIntel
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-! Unit tests of the integer slice's narrow ABI (issue #48) and of
 `_Bool` (milestone 4). Each theorem is the named test of a mutation of
@@ -43,7 +43,7 @@ theorem arg_ext_32 : True := by
 
 /-! ### `_Bool` -/
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Frontend
 def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- Parse and elaborate a C source without preprocessing (as
@@ -88,7 +88,7 @@ def lowVal (e : Ast.Expr) (truth : Int := 1) : Option (Sty × C.Val) :=
     let run := st.out.toList.foldlM (init := Cfg.Temps.init) fun ρ s =>
       match s with
       | .instr (.set (t := t') d v) => (v.eval G ρ).map fun w => ρ.set ⟨t', d⟩ w
-      | .instr (.load (t := t') d _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
+      | .instr (.load (t := t') d _ _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
       | .instr (.ptrTruth d _) => some (ρ.set ⟨.cint, d⟩ (.int truth))
       | _ => none
     run.bind fun ρ => (x.eval G ρ).map fun v => (t, v)

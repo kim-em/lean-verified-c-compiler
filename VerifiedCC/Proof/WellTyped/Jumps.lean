@@ -19,7 +19,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 
 mutual
 /-- **`Typed.jumps` of a well-typed statement**: every `break` and
@@ -59,7 +59,7 @@ theorem jumps_of : ∀ (s : Stmt) {Γ : Env}, StmtWT Γ s → Typed.jumps Γ.can
     | label hb => simp only [Typed.jumps]; exact (jumps_of b hb :)
   | .expr _, _, _ | .init .., _, _ | .goto _, _, _ | .ret _, _, _ | .null, _, _ | .vlaBound .., _, _
   | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vlaExit .., _, _ | .vmDecl _, _, _ | .vmStatic .., _, _
-  | .asm .., _, _ | .pragma _, _, _ => by simp [Typed.jumps]
+  | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => by simp [Typed.jumps]
 
 theorem jumpsList_of : ∀ (ss : List Stmt) {Γ : Env}, StmtsWT Γ ss →
     Typed.jumpsList Γ.canBreak Γ.canContinue ss = true
@@ -127,7 +127,7 @@ theorem cases_of : ∀ (s : Stmt) {Γ : Env} {k : IntKind}, StmtWT Γ s → Γ.s
   | .switch .., _, _, _, _ | .expr _, _, _, _, _ | .init .., _, _, _, _ | .goto _, _, _, _, _
   | .break, _, _, _, _ | .continue, _, _, _, _ | .ret _, _, _, _, _ | .null, _, _, _, _
   | .vlaBound .., _, _, _, _ | .vlaAlloc .., _, _, _, _ | .vlaFree _, _, _, _, _ | .vmDecl _, _, _, _, _
-  | .vmStatic .., _, _, _, _ | .asm .., _, _, _, _ | .pragma _, _, _, _, _ => by
+  | .vmStatic .., _, _, _, _ | .asm .., _, _, _, _ | .pragma _, _, _, _, _ | .computedGoto _, _, _, _, _ => by
     simp only [Typed.caseRanges]; exact CasesIn.nil
 
 theorem casesList_of : ∀ (ss : List Stmt) {Γ : Env} {k : IntKind}, StmtsWT Γ ss → Γ.switchKind = some k →
@@ -169,7 +169,7 @@ theorem labelsAcc_perm : ∀ (s : Stmt) (live : Live) (acc : List (String × Liv
     simp only [labelsAcc, Typed.labelNames]; exact labelsAcc_perm b live acc
   | .expr _, _, _ | .init .., _, _ | .goto _, _, _ | .break, _, _ | .continue, _, _ | .ret _, _, _
   | .null, _, _ | .vlaBound .., _, _ | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vlaExit .., _, _
-  | .vmDecl _, _, _ | .vmStatic .., _, _ | .asm .., _, _ | .pragma _, _, _ => by
+  | .vmDecl _, _, _ | .vmStatic .., _, _ | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => by
     simp only [labelsAcc, Typed.labelNames, List.nil_append]; exact List.Perm.refl _
 
 theorem labelsList_perm : ∀ (ss : List Stmt) (live : Live) (acc : List (String × Live)),
@@ -237,7 +237,7 @@ theorem gotos_of : ∀ (s : Stmt) {Γ : Env}, StmtWT Γ s → ∀ l ∈ Typed.go
     | vlaExit _ _ _ hj => simp only [Typed.gotoNames]; exact (gotos_of j hj :)
   | .expr _, _, _ | .init .., _, _ | .break, _, _ | .continue, _, _ | .ret _, _, _ | .null, _, _
   | .vlaBound .., _, _ | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vmDecl _, _, _ | .vmStatic .., _, _
-  | .asm .., _, _ | .pragma _, _, _ => by simp [Typed.gotoNames]
+  | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => by simp [Typed.gotoNames]
 
 theorem gotosList_of : ∀ (ss : List Stmt) {Γ : Env}, StmtsWT Γ ss →
     ∀ l ∈ Typed.gotoNamesList ss, l ∈ Γ.labels.map Prod.fst

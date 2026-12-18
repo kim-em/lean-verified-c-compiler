@@ -41,7 +41,7 @@ at 4096:
 
 namespace VerifiedCC.Target.ForeignStaticTests
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 open VerifiedCC.Target.X64 (byte)
 
@@ -51,14 +51,22 @@ def announceOps : List EnvOp := [.alloc 4096 4, .write 4096 7, .write 4097 0, .w
 /-- `get`'s result: the address of `x`. -/
 def getRet : Option AbiVal := some (.mk 64 4096)
 
+/-- The event is a call of `get` with no arguments. -/
+def isGetCall : Event → Bool
+  | .extCall "get" [] => true
+  | _ => false
+
+@[simp] theorem filter_isGetCall_get :
+    [Event.extCall "get" []].filter isGetCall = [.extCall "get" []] := rfl
+
 /-- The contract of `get`: it returns the address of `x`; the first call's
 return announces `x`, a later one does not (the object is live, and a
 second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun log _ _ ev =>
-          ev = .extRet getRet (if (log.filter (· == .extCall "get" [])).length ≤ 1 then announceOps else []) }
+        allowed := fun _ log _ _ ev =>
+          ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
 /-- The pending call of `get`, whose result is an `int *`. -/
@@ -67,9 +75,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap }
+    died := none, kind := .object true, owner := .envHeap, volatile := [] }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 (.object true) .envHeap).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -127,8 +135,13 @@ theorem announce_source :
   have h0 : mA = (mem1 xBlk).update 0 (xAfter []) := by
     simp only [mA, xAfter]; congr 1
   refine ⟨_, ?_, by simp [Mem.update], cand_x, fun _ _ => .ptr (fun f h => by cases h) cand_x⟩
+  have hbd : Mem.Bounded (mem1 xBlk) (fun _ => 4096) := fun b blk hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+    · simp [mem1, h] at hb
   refine .alloc (by decide) (fun _ _ h => h) (by rw [alloc_x]; rfl)
-    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact hcons, rfl⟩⟩ ?_
+    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact Mem.placement_of_bounded hcons hbd, rfl⟩⟩
+    (by rw [alloc_x]; exact VerifiedCC.C.SemTestsR4.keeps_of_reveal (b := 0) (by simp [mem1]) hcons hbd rfl) ?_
   · intro b' blk' a' hne hb' _
     rw [alloc_x] at hb'
     by_cases h : b' = 0
@@ -159,8 +172,36 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
   simp [getSpec]
+
+/-- The history counts only calls of `get` with no arguments: not a
+return to the environment, a call of another function, or a call of
+`get` with arguments. -/
+theorem isGetCall_only (sn : Snapshot) :
+    isGetCall (.retOut none sn) = false ∧ isGetCall (.extCall "put" []) = false ∧
+      isGetCall (.extCall "get" [.mk 64 1]) = false ∧ isGetCall (.extCall "get" []) = true :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- So the first call of `get` after other events, a callback's return
+among them, is announced ... -/
+theorem announce_after_callback (sn : Snapshot) :
+    (getSpec.contract "get").allowed .c17
+      [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] []
+      (.extRet getRet announceOps) := by
+  simp only [getSpec, ite_true]
+  split
+  · rfl
+  · rename_i h; exact absurd (Nat.le_of_ble_eq_true rfl) h
+
+/-- ... and the second is not. -/
+theorem second_get_unannounced (sn : Snapshot) :
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
+      [] [] (.extRet getRet []) := by
+  simp only [getSpec, ite_true]
+  split
+  · rename_i h; exact Bool.noConfusion (Nat.ble_eq_true_of_le h : false = true)
+  · rfl
 
 /-- **The announced return steps on**, with the pointer to `x` as the
 call's value (`Step.extRet` decodes it after the operations). -/
@@ -176,12 +217,13 @@ theorem unannounced_envBad (m : Mem) :
     Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) .envWrong ∧
       ∀ s', Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
-  refine ⟨.envBad (.inr ⟨m, .nil, .inr (.inl ?_)⟩), fun s' h => ?_⟩
+  refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
   · simp [ContractOK, getFrame, getSpec, announceOps]
   · cases h with
     | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
 
 /-! ### The target side -/
 

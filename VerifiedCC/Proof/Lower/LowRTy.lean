@@ -38,7 +38,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
@@ -107,11 +107,11 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht
       rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
       · exact valOk_ptr h' _
-      · exact fun τ hτ => by rw [voidPtr_slice h'] at hτ; cases hτ
+      · exact valOk_voidPtr h' _
     | memcpyLen hv => exact valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _
     | memcpy _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      exact fun τ hτ => by rw [voidPtr_slice ht.2] at hτ; cases hτ
+      exact valOk_voidPtr ht.2 _
     | ptrToInt _ hs => exact valOk_styOf (hT ▸ hs) _
     | intToPtr _ => simp [Typed.node', Typed.intConv] at ht
     | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _
@@ -433,12 +433,12 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       · simp only [Typed.node', Bool.and_eq_true] at ht
         rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
         · exact ⟨valOk_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
-        · exact ⟨fun τ hτ => (by rw [voidPtr_slice h'] at hτ; cases hτ), fltOk_none (voidPtr_flt? h')⟩
+        · exact ⟨valOk_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
     | memcpyLen hv =>
       exact ⟨valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _, fltOk_none (slice_flt? (memcpyLen_spec hv).1)⟩
     | memcpy _ _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨fun τ hτ => (by rw [voidPtr_slice ht.2] at hτ; cases hτ), fltOk_none (voidPtr_flt? ht.2)⟩
+      exact ⟨valOk_voidPtr ht.2 _, fltOk_none (voidPtr_flt? ht.2)⟩
     | intToPtr _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht

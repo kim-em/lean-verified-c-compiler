@@ -235,28 +235,43 @@ theorem callInTarget_ex {m : C.Mem} {fa : Nat} :
   · rintro ⟨u, fn, h⟩
     exact ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h, rfl⟩⟩
 
+theorem retShape_rel {stk' stk : List Frame} (h : StkRel stk' stk) (r : Option C.AbiVal) :
+    RetShape stk' r ↔ RetShape stk r := by
+  cases h with
+  | nil => exact Iff.rfl
+  | cons hf _ =>
+    cases hf <;> rcases r with _ | ((_ | _) | (_ | _) | _ | _) <;> simp [RetShape]
+
+theorem callInShape_rel {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
+    CallInShape (gs.map ssa) m fa args ↔ CallInShape gs m fa args := by
+  unfold CallInShape
+  rw [callInTarget_ex gs]
+  constructor
+  · rintro (h | ⟨u, fn', h1, h2⟩)
+    · exact .inl h
+    · obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h1
+      exact .inr ⟨u, fn, h4, h2⟩
+  · rintro (h | ⟨u, fn, h1, h2⟩)
+    · exact .inl h
+    · exact .inr ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h1, rfl⟩, h2⟩
+
 theorem envViolation_rel {E : C.EnvSpec} {log : List C.Event} {stk' stk : List Frame} (h : StkRel stk' stk)
     (m : C.Mem) (ev : C.Event) : EnvViolation (gs.map ssa) E log stk' m ev ↔ EnvViolation gs E log stk m ev := by
   cases ev with
   | extRet r ops =>
     simp only [EnvViolation]
-    refine or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl ?_)
+    refine and_congr (retShape_rel h r) (or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl ?_))
     exact or_congr (notPending_rel h) (or_congr (not_congr (contractOK_rel h _)) (pendingRt_rel h _))
   | callIn f args ops =>
-    simp only [EnvViolation]
-    rw [contractOK_rel h, callInTarget_ex gs]
+    simp only [EnvViolation, callInShape_rel gs, contractOK_rel h, callInTarget_ex gs]
+    refine or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl (and_congr Iff.rfl (or_congr Iff.rfl
+      (or_congr Iff.rfl ?_))))
     constructor
-    · rintro (h1 | ⟨m₁, h1, h2 | h2 | ⟨u, fn', h2, h3⟩⟩)
-      · exact .inl h1
-      · exact .inr ⟨m₁, h1, .inl h2⟩
-      · exact .inr ⟨m₁, h1, .inr (.inl h2)⟩
-      · obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h2
-        exact .inr ⟨m₁, h1, .inr (.inr ⟨u, fn, h4, h3⟩)⟩
-    · rintro (h1 | ⟨m₁, h1, h2 | h2 | ⟨u, fn, h2, h3⟩⟩)
-      · exact .inl h1
-      · exact .inr ⟨m₁, h1, .inl h2⟩
-      · exact .inr ⟨m₁, h1, .inr (.inl h2)⟩
-      · exact .inr ⟨m₁, h1, .inr (.inr ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h2, rfl⟩, h3⟩)⟩
+    · rintro ⟨u, fn', h2, h3⟩
+      obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h2
+      exact ⟨u, fn, h4, h3⟩
+    · rintro ⟨u, fn, h2, h3⟩
+      exact ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h2, rfl⟩, h3⟩
   | exit s ops => simp only [EnvViolation]; rw [contractOK_rel h]
   | abort ops => simp only [EnvViolation]; rw [contractOK_rel h]
   | envStep ops =>

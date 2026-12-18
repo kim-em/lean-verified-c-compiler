@@ -4,15 +4,19 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.CheckImage
+import Driver.DepFile
 
 /-!
 # `lean-cc`: planning and running the build steps
 
 The driver turns the parsed `Options` into a `Plan`: an ordered list of
 steps, each either an in-process compilation of one input to assembly
-text (`Step.compile`, done by the backend) or a command for the host
-toolchain (`Step.host`: preprocessing, assembling the user's assembly,
-assembling generated assembly, writing dependency files, linking).
+text (`Step.compile`: the backend compiles, and `execute` writes the
+private dependency file of compiled C from the files its preprocessing
+read, `Driver/DepFile.lean`), a command for the host toolchain
+(`Step.host`: preprocessing, assembling the user's assembly, which writes
+that input's own dependency file, assembling generated assembly,
+linking), or the copy of a private file to its place (`Step.copy`).
 
 The planner (`plan`) is a pure function, so that its decisions (output
 names, `-save-temps` names, dependency-file names and targets, link
@@ -21,11 +25,13 @@ order) are unit-tested (`tests/lean/DriverPlanTests.lean`). The executor
 
 **The backend slots in here.** Everything that turns a compilable input
 into assembly text is the `compile` function passed to `build`; the
-command that preprocesses C (for `-E`, `-M`/`-MM` and the dependency files
-of compiled C) is the `CppCommand` passed to `preprocess` and `build`,
-which defaults to the host `gcc` (`hostCpp`). When the frontend's own
-preprocessor command is used for C, it replaces `hostCpp`, and every C
-preprocessing step follows it.
+command that preprocesses C (for `-E`, `-M`/`-MM`, and the side pass of
+`-save-temps` and `-H` beside a compilation) is the `CppCommand` passed to
+`preprocess` and `build`, which defaults to the host `gcc` (`hostCpp`).
+When the frontend's own preprocessor command is used for C, it replaces
+`hostCpp`, and those steps follow it; the dependency file of compiled C
+is written from the frontend's own preprocessing (`Step.compile`)
+whatever the `CppCommand` is.
 -/
 
 namespace Driver
@@ -46,18 +52,6 @@ def peakRssKb : IO Nat := do
 /-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*). -/
 structure Timing where
   passes : Array (String × Nat) := #[]
-  /-- The output of a staged link as `build` resolved it (`outputTarget`),
-  against which the time report is checked before it is written. -/
-  output : Option String := none
-  /-- The files the build's alias checks found it reads
-  (`checkWritesNotInputs`, and after a link the replay's), against which
-  the time report, written last, is checked too (PR 61's third review). -/
-  reads : Array String := #[]
-  /-- Whether `reads` is complete: false while the build is finding the
-  files it reads, so that a build that fails then writes no time report,
-  which could be one of those it had not found yet (PR 61's fourth
-  review). -/
-  readsKnown : Bool := true
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -76,82 +70,34 @@ def jsonEscape (s : String) : String :=
     else if c.toNat < 0x20 then acc ++ "\\u" ++ hex4 c.toNat
     else acc.push c) ""
 
-/-- The script through which the time report is appended (issue #82): it
-opens the report once, appending (`>>`, which creates a file that does
-not exist, also through a dangling symbolic link: a report through a
-dangling link elsewhere is written there, PR 21's eighth review), reads
-the identity of the file it opened (`stat -L` of `/dev/fd/3`), and
-writes the line, its standard input of `$3` bytes, through that
-descriptor, in one write (`dd`: a record is not split among those of
-other invocations appending to the same report; Codex round 2 on PR
-#143), only if the file is none of the files listed, one per line, in
-the file `$2` (status 3 if it is one, 2 if the report cannot be
-opened). A report that does not exist yet is first compared by its
-resolved path (`readlink -m`, as `samePath` compares names, a name's
-trailing newlines kept) with those files, so that one of them that does
-not exist (the output of a failed build) is not created by opening the
-report. A listed file is passed over only if `stat` says it does not
-exist (its message's last words, after the quoted name); when its
-identity, or a resolved path, cannot be read, the line is not written
-(status 4; Codex rounds 1 and 2 on PR #143). Every exit reads the line
-first, so that its writer is not left with a closed pipe. -/
-def timingScript : String :=
-  "f=$1; list=$2; len=$3\n" ++
-  "out() { cat >/dev/null; exit \"$1\"; }\n" ++
-  "if [ ! -e \"$f\" ]; then\n" ++
-  "  t=$(readlink -m -- \"$f\" && printf x) || out 2; t=${t%?x}\n" ++
-  "  while IFS= read -r g <&4; do\n" ++
-  "    tg=$(readlink -m -- \"$g\" && printf x) || out 4; tg=${tg%?x}; [ \"$tg\" = \"$t\" ] && out 3\n" ++
-  "  done 4<\"$list\"\n" ++
-  "fi\n" ++
-  "exec 3>>\"$f\" || out 2\n" ++
-  "id=$(stat -L -c '%d:%i' /dev/fd/3) || out 2\n" ++
-  "while IFS= read -r g <&4; do\n" ++
-  "  if gid=$(stat -L -c '%d:%i' -- \"$g\" 2>/dev/null); then [ \"$gid\" = \"$id\" ] && out 3\n" ++
-  "  else e=$(stat -L -c '%d:%i' -- \"$g\" 2>&1 >/dev/null)\n" ++
-  "    case $e in *\": No such file or directory\"|*\": Not a directory\") ;; *) out 4 ;; esac; fi\n" ++
-  "done 4<\"$list\"\n" ++
-  "dd bs=\"$len\" count=1 iflag=fullblock status=none >&3 || exit 2\n"
-
 /-- One JSON line per invocation. Passes named `host:…` are stages
 delegated to the host toolchain (wall time of the child process); the peak
 memory is this process's own and excludes children. The line is appended
-through the file opened (`timingScript`), given on its standard input,
-and `forbidden` (the build's output and the files it reads, each once)
-in a file, so that neither has a limit on its length as the arguments
-of a process have (Codex rounds 1 and 2 on PR #143: a long command
-line, a link of many archive members); the line only if that file is
-none of `forbidden` (issue #82: the path is not opened again after it
-was checked). Why it was not written, if it was not: a forbidden name
-with a newline, which the list cannot hold, is not compared, and the
-report is not written. -/
-def writeTiming (file : String) (args : List String) (t : Timing) (forbidden : List String := []) :
-    IO (Option String) := do
+to `file` by one `dd` output block (given the line on its standard
+input): for a local regular file, one write when it transfers the whole
+block, so
+that it is not split among those of other invocations appending to the
+same report (`make -j` with a shared report; Codex round 2 on PR #143).
+The shell's standard error is read while the line is written (so that
+neither waits on the other), and on a failure its diagnostic is the
+error, not the broken pipe of a write it did not read (#378's first
+review). -/
+def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
   let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
-  let forbidden := forbidden.eraseDups
-  if forbidden.any (·.contains '\n') then
-    return some "a file the build reads or writes has a newline in its name, so the file opened cannot be compared with it"
-  let (h, list) ← IO.FS.createTempFile
-  try
-    h.putStr (String.join (forbidden.map (· ++ "\n"))); h.flush
-    let argsSh : Array String := #["-c", timingScript, "sh", file, list.toString, toString line.utf8ByteSize]
-    let child ← IO.Process.spawn
-      { cmd := "sh", args := argsSh, env := #[("LC_ALL", some "C")], stdin := .piped, stdout := .null, stderr := .piped }
-    let (stdin, child) ← child.takeStdin
-    -- A script that stops early still reads the line (`out`); a failure to
-    -- write it is the script's to report, by its status.
-    try stdin.putStr line; stdin.flush catch _ => pure ()
-    let err ← child.stderr.readToEnd
-    match ← child.wait with
-    | 0 => return none
-    | 3 => return some "the file opened is the output or one the build reads"
-    | 4 => return some "whether the file opened is the output or one the build reads cannot be told"
-    | _ => throw (IO.userError s!"lean-cc: {file}: the time report cannot be written: {err.trimAscii}")
-  finally
-    try IO.FS.removeFile list catch _ => pure ()
+  let script := "exec dd bs=\"$1\" count=1 iflag=fullblock status=none >>\"$2\""
+  let child ← IO.Process.spawn
+    { cmd := "sh", args := #["-c", script, "sh", toString line.utf8ByteSize, file]
+      stdin := .piped, stdout := .null, stderr := .piped, env := #[("LC_ALL", some "C")] }
+  let (stdin, child) ← child.takeStdin
+  let err ← IO.asTask child.stderr.readToEnd .dedicated
+  let wrote ← try stdin.putStr line; stdin.flush; pure none catch e => pure (some e)
+  let rc ← child.wait
+  let err := match err.get with | .ok e => e.trimAscii.toString | .error _ => ""
+  if rc != 0 then throw (IO.userError (if err.isEmpty then s!"exit status {rc}" else err))
+  if let some e := wrote then throw e
 
 /-- Base name without directory and suffix. -/
 def stem (p : String) : String :=
@@ -185,14 +131,58 @@ describe what this compiler targets. No code-model flag: the step's
 `__pie__`, `__PIE__`, `__pic__` and `__PIC__` are gcc's own default,
 which the frontend's follow (`Options.hostPieLevel`,
 `Frontend.pieMacros`), so a plan (`-###`) needs no probe of it (#187's
-fourth review). A user's `-mtune=`, `-fpie` or `-fno-pie` comes later
-and wins; any other `-march=` is rejected by the parser. -/
+fourth review). A user's `-mtune=` comes later and wins; so does a code-model flag
+(any of the eight `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`) in the steps that take the user's preprocessing options
+(`cppUser`), not in the assembly of generated text; any other `-march=` is rejected by the parser. -/
 def hostBaseline (_o : Options) : Array String :=
   #["-march=x86-64", "-mtune=generic"]
 
-/-- The user's arguments of every host preprocessing step. -/
+/-- Parsed words with `allDeps` applied to each `-MM` and `-MMD` option
+and its operand, if any (not to an operand that is spelled so, as
+`-MT -MM`'s target). -/
+def allDepsArgs (as : List Arg) : List String :=
+  as.flatMap fun
+    | .opt s _ (w :: rest) => (if s.name == w then allDeps w else w) :: rest
+    | .opt _ _ [] => []
+    | .operand w => [w]
+
+/-- The preprocessor words of `-Wp,` and `-Xpreprocessor` in `cppArgs`
+with `allDeps` applied to their `-MM` and `-MMD` options, read across all
+of them as the preprocessor reads them (`parseCppForwarded`); as given if
+they do not parse (they are refused then). -/
+def cppArgsAllDeps (o : Options) : Array String := Id.run do
+  let some as := (parseCppForwarded o.cppFwd.toList).toOption | return o.cppArgs
+  let ws := (allDepsArgs as).toArray
+  if ws.size != o.cppFwd.size then return o.cppArgs
+  let mut out : Array String := #[]
+  let mut k := 0
+  let mut i := 0
+  while i < o.cppArgs.size do
+    let a := o.cppArgs[i]!
+    if a.startsWith "-Wp," then
+      let n := ((a.drop 4).toString.splitOn ",").length
+      out := out.push ("-Wp," ++ ",".intercalate (ws.extract k (k + n)).toList)
+      k := k + n; i := i + 1
+    else if a == "-Xpreprocessor" && i + 1 < o.cppArgs.size then
+      out := out ++ #[a, ws[k]!]
+      k := k + 1; i := i + 2
+    else
+      out := out.push a; i := i + 1
+  return out
+
+/-- The user's dependency options with `allDeps` applied to `-MM` and
+`-MMD`: the host preprocessor lists system headers too. -/
+def depArgsAllDeps (o : Options) : Array String :=
+  match parseArgs driverTable .asFlag (fun _ _ => none) o.depArgs.toList with
+  | .ok as => (allDepsArgs as).toArray
+  | .error _ => o.depArgs
+
+/-- The user's arguments of every host preprocessing step, `-MM` and
+`-MMD` given as `-M` and `-MD` (`allDeps`), in `-Wp,` and
+`-Xpreprocessor` too. -/
 def cppUser (o : Options) : Array String :=
-  o.cppFlags ++ o.cppArgs ++ o.depArgs ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+  o.cppFlags ++ cppArgsAllDeps o ++ depArgsAllDeps o ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
 
 /-- Arguments common to every host preprocessing step. -/
 def cppCommon (o : Options) : Array String := hostBaseline o ++ cppUser o
@@ -202,32 +192,62 @@ extra arguments of this step (output, dependency-file names, `-E` output
 options), the command and its arguments. -/
 abbrev CppCommand := Options → Input → Array String → String × Array String
 
+/-- The dialect the host preprocessor is given for C when the user gives
+none, directly or forwarded: GNU17, the frontend's default and the
+edition C17's (`editionOf none`), not the host's default, which is
+GNU23 from GCC 15. -/
+def defaultCStd (o : Options) : Array String :=
+  if o.std.isNone && !(((parseCppForwarded o.cppFwd.toList).toOption.getD []).any fun a => (a.name?.getD "").startsWith "-std=") then #["-std=gnu17"]
+  else #[]
+
 /-- The host `gcc` as the C preprocessor; for C, with the frontend's
-profile macros (`profileCppArgs`). -/
+profile macros (`profileCppArgs`) and the default dialect (`defaultCStd`). -/
 def hostCpp : CppCommand := fun o i extra =>
-  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
+  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then defaultCStd o ++ profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
+
+/-- The dependency file of a compiled C input (`-MD`, `-MMD`), which the
+compilation writes from the files lean-c-frontend's preprocessor read
+(`Driver/DepFile.lean`). -/
+structure DepSpec where
+  /-- The private file it is written to (published by a later `copy`
+  when the plan has one: none when `-c`'s object has the same name). -/
+  file : String
+  /-- The targets, each with whether it is quoted for Make (`-MQ`, and the
+  default target, used only when the user gives no `-MT` or `-MQ`) or
+  given as it is (`-MT`), in the user's order (`DepFile.orderTargets` puts
+  them in GCC's). -/
+  targets : Array (String × Bool)
+  /-- `-MP`: a rule of its own for each dependency but the main file. -/
+  phony : Bool
+  deriving Repr, BEq, Inhabited
 
 /-- One step of a build. -/
 inductive Step where
-  /-- Compile a compilable input to assembly text, written to `out`
-  (`-` is standard output). `source` is the user's input the step comes
-  from: `i` itself, or the C source that an earlier step preprocessed to
-  `i` (for a dependency file, `-save-temps` or `-H`). The backend is given
-  `source`: C goes through `lean-c-frontend`, which preprocesses it itself
-  (`Driver/Frontend.lean`), so the host's `.i` is then only a by-product. -/
-  | compile (i : Input) (out : String) (source : Input)
+  /-- Compile the compilable input `source` (the user's own: C goes
+  through `lean-c-frontend`, which preprocesses it itself,
+  `Driver/Frontend.lean`) to assembly text, written to `out` (`-` is
+  standard output), and, with `deps`, write its dependency file from the
+  files that preprocessing read. -/
+  | compile (source : Input) (out : String) (deps : Option DepSpec)
   /-- Run a host program (`stage` names it in the time report). With
   `sidePass`, the program runs without the environment variables that
   ask GCC for an implicit dependency file (`DEPENDENCIES_OUTPUT`,
-  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C, whose
-  dependency file, if any, is the driver's own. -/
+  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C under
+  `-save-temps` or `-H`, which writes no dependency file. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
-  /-- Copy a private file to its final place (`-` is standard output):
-  a dependency file, published once the compilation has succeeded. Not
-  done if `dst` is the same file as `keep` (GCC's object replaces a
-  dependency file of the same name). -/
-  | copy (src dst : String) (keep : Option String := none)
+  /-- Copy private files, one after the other, to their final place (`-`
+  is standard output): a dependency file, published once the compilation
+  has succeeded, with the rules of every unit whose dependency file it is
+  (`shareDepFiles`). With `keep` (`-c`'s objects, a link's saved objects,
+  and a staged link's output, `stagedKeep`), nothing is copied if `dst`
+  is one of those files when the step runs (`isKeptFile`: another name of
+  it, `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
+  dependency file written there before it). The planner plans no copy
+  when a `-c` unit's dependency file is its object by `samePath`, or when
+  a link's default one is its output (`depNamesLinkOutput`); a `-MF` that
+  names a link's output is planned and checked here. -/
+  | copy (srcs : Array String) (dst : String) (keep : Array String := #[])
   deriving Repr, BEq, Inhabited
 
 structure Plan where
@@ -253,14 +273,30 @@ position: in `-MT -MD` the target is `-MD`)? -/
 def hasDepFile (o : Options) : Bool :=
   (depArgsParsed o).any fun a => a.name? == some "-MD" || a.name? == some "-MMD"
 
+/-- A dependency option that needs a dependency mode (`-MF`, `-MT`,
+`-MQ`, `-MP`, `-MG`), given with neither `-MD` nor `-MMD`, as its words:
+GCC's preprocessor refuses it ("to generate dependencies you must
+specify either -M or -MM") unless `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` supplies a dependency mode, which the driver refuses
+for compiled C anyway (`checkDepEnv`); `-MG` needs `-M` or `-MM` even
+then. C the frontend compiles is preprocessed by the
+frontend, and a host pass (for `-save-temps` or `-H`) is planned only for
+some compilations, so the driver refuses it itself, for every C
+compilation alike (#385, a8). -/
+def bareDepOption (o : Options) : Option String :=
+  if hasDepFile o then none else
+    ((depArgsParsed o).find? fun a => ["-MF", "-MT", "-MQ", "-MP", "-MG"].contains (a.name?.getD "")).map
+      fun a => " ".intercalate a.words
+
+/-- The refusal of `bareDepOption`'s option `w`. Not under `-###`, which
+runs no preprocessor (as with GCC). -/
+def bareDepMsg (w : String) : String :=
+  s!"lean-cc: '{w}': to generate dependencies you must specify either -M or -MM (as GCC's preprocessor refuses it)"
+
 /-- Did the user give the dependency option `flag` (`-MF`, `-MT`, `-MQ`),
 directly or through `-Wp,`/`-Xpreprocessor`? -/
 def userDepOpt (o : Options) (flag : String) : Bool :=
   (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some flag)
-
-/-- The direct dependency options without `-MF FILE`. -/
-def depArgsWithoutMF (o : Options) : Array String :=
-  ((depArgsParsed o).filter (·.name? != some "-MF")).flatMap (·.words) |>.toArray
 
 /-- The effective mode for dependency names: `-M`/`-MM` preprocess,
 whatever `-c`, `-S` or linking also asks. -/
@@ -316,10 +352,11 @@ def depTargetDefault (o : Options) (i : Input) : Array String :=
       | _, some out => out
       | _, none => s ++ ".o"]
 
-/-- Dependency options for an input whose dependency file the driver
-names itself (a compiled C input, or an assembly input assembled to a
-temporary object), chosen as GCC chooses them (`depFileDefault`,
-`depTargetDefault`). A user's `-MF`, `-MT` or `-MQ`, given directly or
+/-- Dependency options for an assembly input whose dependency file the
+host gcc writes where the driver names it (`-S` of `.S`, or an assembly
+input assembled to a temporary object) and for C preprocessed with
+`-E -MD` or `-E -MMD` (`planPreprocess`), chosen as GCC chooses them
+(`depFileDefault`, `depTargetDefault`; compiled C's are `depSpec`'s). A user's `-MF`, `-MT` or `-MQ`, given directly or
 through `-Wp,`/`-Xpreprocessor`, is kept. -/
 def depDefaults (o : Options) (i : Input) : Array String :=
   if !hasDepFile o then #[] else
@@ -393,9 +430,12 @@ def forwardedDepOutput (o : Options) : Option String :=
   ((cppFwdArgs o).find? fun a => ["-M", "-MM", "-MD", "-MMD", "-MF"].contains (a.name?.getD "")).bind
     (·.name?)
 
-/-- The preprocessor-output options that reach the one preprocessing pass
-of compiled C (`-dM` and the other dumps would replace the source the
-backend reads; GCC ignores them when compiling). -/
+/-- The preprocessor-output options that reach the host side pass of
+compiled C under `-save-temps` or `-H` (`compileSteps`): not `-dM` and the
+other dumps, which would change the `.i` it writes (`-dM` would replace
+it; `-dD`, `-dN`, `-dI` and `-dU` add to it), and which GCC keeps
+out of the `-E` pass that writes its saved `.i` (it gives them to the
+compiler proper, where `-dM` asks for an RTL dump). -/
 def cppOutForCompile (o : Options) : Array String :=
   o.cppOutArgs.filter (["-H", "-P", "-C", "-CC"].contains ·)
 
@@ -406,46 +446,176 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
+a leading NUL (no file name has one), so that only a regular file is
+protected (`isKeptFile`; ack 129): an output that is a symbolic link
+(`app -> app.d`, `app -> old-app`) adds no protection of its own (a
+saved object it names is still kept by its own entry), and the dependency file
+is written as GCC's preprocessor writes it. -/
+def stagedKeep (p : String) : String := "\x00" ++ p
+
+/-- Whether two names are one output by `normPath`, neither naming a
+directory (ending in `/`, or with a last component `.` or `..`): `out.o/`
+is not `out.o`, as a file cannot be opened there (#634; GCC refuses
+`-MF out.o/`). -/
+def samePath (a b : String) : Bool :=
+  !dirLike a && !dirLike b && normPath a == normPath b
+where
+  /-- A name of a directory: ending in `/`, or a last component `.` or `..`. -/
+  dirLike (p : String) : Bool := p.endsWith "/" || p == "." || p == ".." ||
+    p.endsWith "/." || p.endsWith "/.."
+
+/-- The linker options that are pure queries (issue #39): the linker
+prints its answer and exits with status 0 before it reads an input or
+writes an output, whatever else the command line says. GNU ld's
+`--version` and `--help` (either dash; ld exits at once, as gold and
+lld do). Not `-v` or `-V`: ld prints its version and goes on to link
+(gcc's startup files are inputs, so it writes the output), and not
+`--target-help`, `--print-*` and the like. -/
+def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- The linker options after which GNU ld writes no output, whatever
+else the command line says (Codex round 2 on PR #128): the pure queries
+(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
+dash), which ld answers and then exits without linking, as measured with
+the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
+`--print-memory-usage` and `--print-map` print and link). For deciding whether a link to `/dev/null` wrote its
+output, where no stamp can tell, or a staged link to its reserved
+staging file, which exists before ld runs, so that existence alone cannot
+tell (`linkerNoOutput`, `linkProduced`; #385, a4), and
+whether an unstaged link's dependency file named after its output is
+written (`depNamesLinkOutput`). -/
+def ldNoOutputNames : List String :=
+  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
+
+/-- The words the linker reads include an option of `ldNoOutputNames`, so
+that it writes no output (Codex round 2 on PR #128), read as
+`linkerQuery` reads them. -/
+def linkerNoOutput (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
+
+/-- Whether the dependency file the driver names itself (no user `-MF`)
+is the link's own output (`-MD x.c -o app.d`, whose file is `app.d`):
+then it is not written there (`/dev/null`, or the private copy not
+published), as the link replaces it, so that a staged link or check
+that fails leaves an earlier output as it was (#378's third review; an
+unstaged link's output is ld's, which may remove it on failure). A link
+that succeeds ends as GCC's, with the link's output; an unstaged
+linker query that writes none (`linkerNoOutput`) leaves the dependency
+file, as GCC does (#378's twentieth review), while a staged one
+(`staged`) does not write it, as it fails after the link (#378's
+twenty-first review). -/
+def depNamesLinkOutput (o : Options) (i : Input) (staged : Bool := false) : Bool :=
+  o.mode == .link && (staged || !linkerNoOutput o) && hasDepFile o && !userDepOpt o "-MF" &&
+    o.output.any fun out => samePath (depFileDefault o i) out
+
 /-- The refusal of a dependency-output option `w` forwarded to the
 preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
-before the code-model probes). -/
+before the PIE probe). -/
 def forwardedDepMsg (w : String) : String :=
   rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)"
+
+/-- A `-MG` with `-MD` or `-MMD`, which GCC's preprocessor refuses ("-MG
+may only be used with -M or -MM"): the driver writes the dependency file
+of compiled C itself (`DepSpec`), so it refuses it as GCC would, before any
+step runs. -/
+def mgWithDepFile (o : Options) : Bool :=
+  hasDepFile o && (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+
+/-- The refusal of `mgWithDepFile`. Not under `-###`, which runs no
+preprocessor (as with GCC). -/
+def mgDepMsg : String :=
+  "lean-cc: '-MG': -MG may only be used with -M or -MM (as GCC's preprocessor refuses it)"
+
+/-- A `-MQ` target that is empty once its leading `./` is dropped
+(`DepFile.stripDot`: `-MQ ''`, `-MQ ./`), with `-MD` or `-MMD`, as its
+words: refused, before any step runs, a restriction of the driver's own.
+GCC 11's preprocessor fails on some uses of one (an internal compiler
+error for `-MQ ''` alone, or after `-MT a`) and accepts others (`-MT a
+-MQ '' -MQ x`), which the driver does not model. An empty `-MT` target
+is GCC's, and is kept. -/
+def emptyQuotedTarget (o : Options) : Option String :=
+  if !hasDepFile o then none else
+    ((depArgsParsed o ++ cppFwdArgs o).find? fun a =>
+      a.name? == some "-MQ" && (a.value?.map fun v => (DepFile.stripDot v).isEmpty).getD false).map
+      fun a => " ".intercalate a.words
+
+/-- The refusal of `emptyQuotedTarget`'s option `w`. Not under `-###`,
+which runs no preprocessor (as with GCC). -/
+def emptyTargetMsg (w : String) : String :=
+  s!"lean-cc: '{w}': an empty dependency target is not supported with -MQ (GCC's preprocessor fails on some uses of one)"
+
+/-- The targets of the dependency file of compiled C: each `-MT` and
+`-MQ` (with whether it is quoted, `-MQ`), in order, else the default
+target, quoted (`depTargetDefault`). The plan reads a target given
+through `-Wp,`/`-Xpreprocessor` too, as `userDepOpt` does; compiling C
+refuses those forwarding options (`frontendOptions`), so a compiled C
+input's targets are its direct options. -/
+def depTargets (o : Options) (i : Input) : Array (String × Bool) :=
+  let user := ((cppFwdArgs o ++ depArgsParsed o).filterMap fun a =>
+    match a.name?, a.value? with
+    | some "-MT", some v => some (v, false)
+    | some "-MQ", some v => some (v, true)
+    | _, _ => none).toArray
+  if !user.isEmpty then user else
+    match (depTargetDefault o i).toList with
+    | [_, t] => #[(t, true)]
+    | _ => #[]
+
+/-- The dependency file of compiled C, written to the private `file`
+(`DepSpec`): `-MP` adds a rule for each dependency but the main file.
+(`-MMD` was read as `-MD`, `allDeps`: system headers are listed too.) -/
+def depSpec (o : Options) (i : Input) (file : String) : DepSpec :=
+  { file, targets := depTargets o i,
+    phony := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MP") }
 
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
 then, unless `obj` is `none` (`-S`), assemble it to `obj`. `scratch` is a
 private base name for this input's temporary files.
 
-A C input with a dependency file, or under `-save-temps`, is read once:
-one preprocessing pass writes the preprocessed source (kept as `AUX.i`
-under `-save-temps`) and the dependency file, if one is asked for, and the
-backend compiles that preprocessed source. So the dependencies are those of exactly what is compiled, also
-for standard input. The dependency file is written privately and copied
-to its place only after the compilation (and the assembly) succeeded, as
-GCC leaves none after a failed compilation; with `-c`, GCC's object
-replaces a dependency file of the same name, so none is copied then. -/
+C is preprocessed by lean-c-frontend's built-in preprocessor as part of
+its compilation (`Step.compile`), and its dependency file, if one is asked
+for, is written from the files that preprocessing read (`DepSpec`,
+`Driver/DepFile.lean`), so the dependencies are those of exactly what is
+compiled (issue #540). Under `-save-temps` or `-H` a host `gcc -E` pass
+runs first, a side pass that writes the `.i` that `-save-temps` keeps (as
+`AUX.i`) and the include listing of `-H`, and no dependency file: the
+host's predefined macros and headers are not the frontend's, so its `.i`
+and listing can differ from what is compiled, and if it fails the
+invocation fails. The dependency file is written privately and copied to
+its place only after the compilation and the assembly succeeded, the
+driver's own guarantee (GCC's preprocessor writes it as preprocessing
+ends, so GCC can leave one after a failed compilation or assembly); with `-c`, GCC's object replaces a
+dependency file of the same name, so none is copied then (none planned
+for the same path, and none made at run time to another name of the
+object, `Step.copy`'s `keep`). -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
-    (obj : Option String) : Except String (Array Step) := do
+    (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do
   let mut s : Array Step := #[]
-  let mut src := i
+  let mut deps : Option DepSpec := none
   let mut publish : Array Step := #[]
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
       throw (forwardedDepMsg w)
-  if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
+    if let some w := bareDepOption o then
+      unless o.dryRun do throw (bareDepMsg w)
+    if mgWithDepFile o then
+      unless o.dryRun do throw mgDepMsg
+    if let some w := emptyQuotedTarget o then
+      unless o.dryRun do throw (emptyTargetMsg w)
+  if i.lang == .c && (o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
-    if hasDepFile o then
-      let depTmp := scratch ++ ".d"
-      let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
-        (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args true)
-      if obj.map normPath != some (normPath (depFile o i)) then
-        publish := #[.copy depTmp (depFile o i) obj]
-    else
-      let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args true)
-    src := ⟨pp, .cpp_output⟩
-  s := s.push (.compile src asmFile i)
+    let (cmd, args) := cpp { o with depArgs := #[] } i (cppOutForCompile o ++ #["-o", pp])
+    s := s.push (.host "preprocess" cmd args true)
+  if i.lang == .c && hasDepFile o then
+    let depTmp := scratch ++ ".d"
+    deps := some (depSpec o i depTmp)
+    -- `-MF -` is standard output, never the object's file, `./-` say
+    -- (#385, a6).
+    if (depFile o i == "-" || !obj.any (samePath (depFile o i))) && !depNamesLinkOutput o i staged then
+      publish := #[.copy #[depTmp] (depFile o i) (if depFile o i == "-" then #[] else obj.toArray)]
+  s := s.push (.compile i asmFile deps)
   if let some ob := obj then
     let gen ← generatedAsmArgs o
     s := s.push (.host "assemble" "gcc"
@@ -462,6 +632,13 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
     throw "lean-cc: -E or -x required when input is from standard input"
   if o.output.isSome && ins.size > 1 && !o.depsOnly then
     throw "lean-cc: cannot specify -o with -E and multiple files"
+  -- C source is preprocessed in a dialect of an edition lean-cc
+  -- implements, as it is compiled (`cEdition`), and so is preprocessed
+  -- C (`.i`): lean-cc checks its dialect and delegates to GCC, which
+  -- skips preprocessing of this input (its output is empty; its
+  -- compile is refused in `compileToAsm`); assembly
+  -- with preprocessing (`.S`) is the host's.
+  if ins.any (fun i => i.lang == .c || i.lang == .cpp_output) then discard <| cEdition o
   let out := match o.output with | some f => #["-o", f] | none => #[]
   let mut p : Plan := {}
   for i in ins do
@@ -473,16 +650,97 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
         (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ out ++ #["-x", langFlag i.lang, i.path]))
   return p
 
+/-- One dependency file for every unit whose dependency file is the same
+path (`normPath`): several inputs with one `-MF`, a link of several
+inputs with `-o` (`-MD a.c b.c -o app`, whose units' files are all
+`app.d`), or two inputs with one stem (`-c -MD d1/x.S d2/x.S`, both
+`x.d`). GCC writes each unit's rule to it in turn, so only the last
+unit's survives and a change to a header only an earlier unit read can
+leave the output stale (where the dependency file is the build's only
+record of it); here each unit writes its own private file
+(a host step that preprocesses assembly given a last `-MF`, which gcc
+takes, `TMP/dep-N.d`; plain assembly writes no preprocessor dependency
+file) and one copy, after the
+last of them, publishes them all, in the order of the inputs (Make takes
+the prerequisites of every rule of a target). Standard output (`-MF -`)
+takes each unit's in turn already. -/
+def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat String) (guarded : Bool) :
+    Array Step := Id.run do
+  -- Each step's dependency file: a copy's destination, or the one a host
+  -- step that preprocesses assembly writes (`asmDeps`, by the step's
+  -- position, as `planBuild` names it), standard output and `/dev/null`
+  -- aside.
+  let dests : Array (Option String) := (List.range steps.size).toArray.map fun k =>
+    let d? := match steps[k]! with
+      | .copy #[_] dst _ => some dst
+      | .host .. => asmDeps.get? k
+      | _ => none
+    d?.filter fun d => d != "-" && d != "/dev/null"
+  -- How many units write each file (by `normPath`), and the last of them.
+  let mut count : Std.HashMap String Nat := {}
+  let mut last : Std.HashMap String Nat := {}
+  for k in [0:steps.size] do
+    if let some d := dests[k]! then
+      count := count.insert (normPath d) (count.getD (normPath d) 0 + 1)
+      last := last.insert (normPath d) k
+  let mut out : Array Step := #[]
+  -- Each file's sources so far, the last first.
+  let mut srcs : Std.HashMap String (List String) := {}
+  let mut n := 0
+  for k in [0:steps.size] do
+    let st := steps[k]!
+    let some d := dests[k]! | out := out.push st; continue
+    let key := normPath d
+    -- A file of one unit is published as it is, but with `guarded` (an
+    -- object to keep, `Step.copy`) one an assembly step writes is
+    -- published by a copy too, which checks it.
+    let lone := match st with | .host .. => !guarded | _ => true
+    if count.getD key 0 < 2 && lone then out := out.push st; continue
+    -- This unit's private file: a host step's last `-MF`, which gcc
+    -- takes, or the compilation's own.
+    let mut src := ""
+    match st with
+    | .host stg cmd args side =>
+      src := tmp ++ s!"/dep-{n}.d"
+      n := n + 1
+      out := out.push (.host stg cmd (args ++ #["-MF", src]) side)
+    | .copy ss _ _ => src := ss[0]!
+    | _ => out := out.push st
+    srcs := srcs.insert key (src :: srcs.getD key [])
+    if last.get? key == some k then out := out.push (.copy (srcs.getD key []).reverse.toArray d)
+  return out
+
 /-- The plan for `-S`, `-c` and linking. `tmp` is a private temporary
 directory. `linkOut`, if given, is where the link step writes instead of
 the output (`build`'s staging path, published only after the post-link
 step passes); nothing else derived from the output changes. -/
-def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none) :
+def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none)
+    (staged : Bool := false) :
     Except String Plan := do
   if o.stdinNoLang then throw "lean-cc: -E or -x required when input is from standard input"
   let ins := o.inputs
   let save := o.saveTemps.isSome
   let mut p : Plan := {}
+  -- The dependency file each host step that preprocesses assembly writes
+  -- (by the step's position), for `shareDepFiles`: with `-MD` or `-MMD`
+  -- given directly (then gcc ignores `DEPENDENCIES_OUTPUT` and
+  -- `SUNPRO_DEPENDENCIES`), and no file forwarded with `-Wp,` or
+  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded `-MF`,
+  -- `-MD` or `-MMD`, so that file is left to gcc; a forwarded `-M` or
+  -- `-MM` changes only the mode, and the driver's file is still the one
+  -- written, #654's first review).
+  let mut asmDeps : Std.HashMap Nat String := {}
+  let fwdFile := (cppFwdArgs o).any fun a => ["-MD", "-MMD", "-MF"].contains (a.name?.getD "")
+  -- A forwarded `-M` or `-MM` with a direct `-MF` and no `-MD`: gcc's
+  -- preprocessor writes that file too (#654's third review).
+  let fwdMode := (cppFwdArgs o).any fun a => ["-M", "-MM"].contains (a.name?.getD "")
+  let writesDep := hasDepFile o || (fwdMode && (depArgsParsed o).any (·.name? == some "-MF"))
+  let asmDep (i : Input) : Option String :=
+    if i.lang == .asmCpp && writesDep && !fwdFile &&
+        !depNamesLinkOutput o i staged then some (depFile o i) else none
+  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, a
+  -- link's saved ones (`-save-temps`), and a staged link's output.
+  let mut objs : Array String := #[]
   match o.mode with
   | .assemble =>
     let outs := ins.filter fun i => isCompilable i || i.lang == .asmCpp
@@ -500,29 +758,37 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
         -- to standard output; `-o` still names the dependency file and
         -- its target (`-S -MD x.S -o sub/e.s` writes `sub/e.d`, for
         -- `sub/e.s`).
+        if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
         p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++
           #["-x", langFlag i.lang, i.path]))
       else if i.lang != .asm then
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | .compile =>
-    let objs := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
-    if o.output.isSome && objs.size > 1 then
+    let objIns := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
+    if o.output.isSome && objIns.size > 1 then
       throw "lean-cc: cannot specify -o with -c and multiple files"
     let mut n := 0
     for i in ins do
       let out := o.output.getD (stem i.path ++ ".o")
+      if isCompilable i || i.lang == .asm || i.lang == .asmCpp then objs := objs.push out
       if isCompilable i then
         let scratch := tmp ++ s!"/{n}-{stem i.path}"
         let asmFile := if save then auxBase o i ++ ".s" else scratch ++ ".s"
         n := n + 1
         for s in ← compileSteps o cpp i scratch asmFile (some out) do p := p.push s
       else if i.lang == .asm || i.lang == .asmCpp then
+        if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
         p := p.push (.host "assemble" "gcc"
           (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ o.asmArgs ++ saveTempsArgs o ++
             #["-x", langFlag i.lang, i.path, "-o", out]))
       else
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | _ =>
+    -- A staged link's earlier output too (#634): a dependency file that
+    -- is it under another name (`app.d` a symbolic link to `app`) is not
+    -- written, as for `depNamesLinkOutput`'s, so that a link or check
+    -- that fails leaves it as it was.
+    if staged then objs := objs.push (stagedKeep (o.output.getD "a.out"))
     let mut linkArgs : Array String := #[]
     let mut n := 0
     for it in o.items do
@@ -531,108 +797,53 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
       | .input i =>
         let scratch := tmp ++ s!"/{n}-{stem i.path}"
         let base := if save then auxBase o i else scratch
+        if save && (isCompilable i || i.lang == .asm || i.lang == .asmCpp) then objs := objs.push (base ++ ".o")
         if isCompilable i then
           n := n + 1
-          for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) do
+          for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) staged do
             p := p.push s
           linkArgs := linkArgs.push (base ++ ".o")
         else if i.lang == .asm || i.lang == .asmCpp then
           n := n + 1
+          if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
           p := p.push (.host "assemble" "gcc"
-            (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++ o.asmArgs ++ saveTempsArgs o ++
-              #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
+            (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++
+              (if depNamesLinkOutput o i staged then #["-MF", "/dev/null"] ++ depTargetDefault o i else depDefaults o i) ++
+              o.asmArgs ++ saveTempsArgs o ++ #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
           linkArgs := linkArgs.push (base ++ ".o")
         else
           linkArgs := linkArgs.push i.path
-    -- Without `-o`, gcc's own default (`a.out`) applies, and the link line
-    -- is the one gcc itself would run (Meson's `-Wl,--version` probe).
+    -- Without `-o` or `linkOut`, the line is gcc's own: `build` passes
+    -- the explicit default (`defaultLinkOut`, `-o a.out`) as `linkOut`
+    -- for every link but a pure linker query (Meson's `-Wl,--version`
+    -- probe), and the staging path for a staged one.
     p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
-  return p
+  -- Every copy keeps every object (another unit's too: `-c -MD -MF a.o
+  -- a.c b.c`, where GCC's second preprocessor replaces `a.o`, a
+  -- departure from GCC).
+  let steps := (shareDepFiles tmp p.steps asmDeps (!objs.isEmpty)).map fun
+    | .copy ss d k => .copy ss d (if d == "-" || objs.isEmpty then k else objs)
+    | st => st
+  return { p with steps }
 
 /-- Quote one word as `-###` does. -/
 def quoteWord (s : String) : String :=
   "\"" ++ s.foldl (fun acc c => if c == '"' || c == '\\' then acc.push '\\' |>.push c else acc.push c) "" ++ "\""
 
+/-- The dependency options a compilation step carries out, as `-###`
+shows them: `-MD` (`-MMD` too: `allDeps`), `-MF` and the private file, `-MP`, and the
+targets in GCC's order (`DepFile.orderTargets`). -/
+def depWords : Option DepSpec → List String
+  | none => []
+  | some d => ["-MD", "-MF", d.file] ++ (if d.phony then ["-MP"] else []) ++
+    (DepFile.orderTargets d.targets).toList.flatMap fun (t, q) => [if q then "-MQ" else "-MT", t]
+
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
 as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
-  | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
+  | .compile i out d => " " ++ " ".intercalate ((["lean-cc", "-cc1", i.path, "-o", out] ++ depWords d).map quoteWord)
   | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
-  | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
-
-/-- The files a step names as its outputs (not counting standard output
-and `/dev/null`): the compilation's output, a copy's destination, and the
-effective `-o` and `-MF` operands of a host command. For a host `gcc`
-command, `checkWritesNotInputs` uses the outputs gcc itself plans
-(`gccWrites`) instead. -/
-def Step.writes : Step → List String
-  | .compile _ out _ => [out].filter (· != "-")
-  | .copy _ dst _ => [dst].filter (· != "-")
-  | .host _ _ args _ => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
-
-/-- The programs gcc runs when run with `args`, as it selects them (`-B`
-prefixes and directories, `--sysroot`, `-fuse-ld=`): the names `gcc ARGS
--print-prog-name=P` gives, which are the names `gcc -###` prints, with the
-tool each is (`collect2` runs `ld`; the last entry is the linker itself). -/
-def hostPrograms (args : Array String) : IO (List (String × Tool)) := do
-  let mut r : List (String × Tool) := []
-  for (p, t) in [("cc1", Tool.cpp), ("as", .as), ("collect2", .ld), ("ld", .ld)] do
-    let out ← IO.Process.output { cmd := "gcc", args := args ++ #[s!"-print-prog-name={p}"] }
-    if out.exitCode != 0 then die s!"lean-cc: the host gcc cannot name its program '{p}'"
-    r := r ++ [(out.stdout.trimAscii.toString, t)]
-  return r
-
-/-- Is the program `ld` GNU ld itself (BFD), whose map rules `ldMapFile`
-models? Gold, lld and mold name their maps otherwise (gold takes a `%`
-literally). A program that cannot be run is not. -/
-def isGnuBfd (ld : String) : IO Bool := do
-  try
-    let out ← IO.Process.output { cmd := ld, args := #["--version"] }
-    return out.exitCode == 0 && out.stdout.startsWith "GNU ld"
-  catch _ => return false
-
-/-- What gcc would do when run with `args`, as it plans it itself (`gcc
--###`): the files it would write, and whether it runs the preprocessor.
-The files include its implicit outputs: `-save-temps` files, default
-dependency files, and outputs forwarded with
-`-Wp,`/`-Xpreprocessor`/`-Wa,`/`-Wl,`. Each command is read as the tool
-gcc selected for it reads it (`hostPrograms`), with the tool's own rules:
-the last of the options setting one destination wins; `-` is standard
-output for the preprocessor's outputs and a link map, and a file named
-`-` for the assembler's and the linker's others; a link map named by a
-directory goes inside it. A command of a program gcc did not select as
-one of its tools is refused, as its writes cannot be known; so is a map
-name with `%` for a linker other than GNU ld, and an argument containing
-a newline, which `-###` prints across lines. `none` if gcc rejects `args`
-(it would then run nothing). -/
-def gccWrites (args : Array String) : IO (Option (List String × Bool × Option (List String))) := do
-  if let some a := args.find? (·.contains '\n') then
-    die s!"lean-cc: the argument '{a}' contains a newline, so the files this build writes cannot be read from gcc's plan (gcc -###); it is not supported"
-  let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
-  if out.exitCode != 0 then return none
-  let progs ← hostPrograms args
-  let ldProg := (progs.getLast?.map (·.1)).getD "ld"
-  let mut ws : List String := []
-  let mut runsCpp := false
-  let mut ldWords : Option (List String) := none
-  for l in out.stderr.splitOn "\n" do
-    unless l.startsWith " " do continue
-    match (splitResponse l).toList with
-    | [] => pure ()
-    | prog :: rest =>
-      let some t := progs.lookup prog
-        | die s!"lean-cc: cannot tell which files the host program '{prog}' would write (gcc selects {", ".intercalate (progs.map (·.1))})"
-      if t == .cpp then runsCpp := true
-      if t == .ld then ldWords := some rest
-      for d in toolWrites t rest do
-        let isDir ← match d with
-          | .ldMap m _ =>
-            if m.contains '%' && !(← isGnuBfd ldProg) then
-              die s!"lean-cc: the link map '{m}' is not supported with the linker '{ldProg}': only GNU ld's (BFD's) reading of '%' in a map name is known"
-            System.FilePath.isDir m
-          | .file _ => pure false
-        if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
-  return some (ws, runsCpp, ldWords)
+  | .copy srcs dst _ => " " ++ " ".intercalate ((["lean-cc", "-copy"] ++ srcs.toList ++ [dst]).map quoteWord)
 
 /-- The environment of the code-model probe (`hostPieLevel`): the dependency-output
 variables (`CUnit.replayClearedEnv`) unset, with which the host
@@ -643,103 +854,28 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 `__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
-/-- The prerequisites of a probe's first rule (`firstRule`): its input,
-`/dev/null`, is the first, so they are the text after the first colon
-that is not escaped and that white space and line continuations alone
-separate from the word `/dev/null`; no target of the user's (`foo\:`, `$(ROOT:a=b)`) is read
-as one (#187's twenty-third and twenty-fourth reviews). None if there is
-no such colon. -/
-def probePrereqs (r : String) : Option String :=
-  let rec blank : List Char → List Char
-    | ' ' :: cs | '\t' :: cs | '\n' :: cs => blank cs
-    | '\\' :: '\n' :: cs => blank cs
-    | cs => cs
-  let isDevNull (cs : List Char) : Bool :=
-    cs.take 9 == "/dev/null".toList && (match cs.drop 9 with
-      | [] | ' ' :: _ | '\t' :: _ | '\n' :: _ | '\\' :: '\n' :: _ => true
-      | _ => false)
-  -- `open`: the closers of the `$(`/`${` references open, innermost
-  -- first (a Make expression, whose colons are its own; a `(` or `{`
-  -- within one nests as Make counts it; #187's twenty-sixth and
-  -- twenty-seventh reviews).
-  let rec go : List Char → List Char → Option (List Char)
-    -- `\$(`: the backslash is Make's, the reference still opens (#187's
-    -- twenty-ninth review).
-    | o, '\\' :: '$' :: '(' :: cs => go (')' :: o) cs
-    | o, '\\' :: '$' :: '{' :: cs => go ('}' :: o) cs
-    | o, '\\' :: '$' :: _ :: cs => go o cs
-    | o, '\\' :: _ :: cs => go o cs
-    | o, '$' :: '(' :: cs => go (')' :: o) cs
-    | o, '$' :: '{' :: cs => go ('}' :: o) cs
-    -- `$$`, and a one-character reference (`$:`, `$@`; #187's
-    -- twenty-eighth review).
-    | o, '$' :: _ :: cs => go o cs
-    | c :: o, d :: cs =>
-      if d == c then go o cs
-      else if (c == ')' && d == '(') || (c == '}' && d == '{') then go (c :: c :: o) cs
-      else go (c :: o) cs
-    | [], ':' :: cs => if isDevNull (blank cs) then some cs else go [] cs
-    | [], _ :: cs => go [] cs
-    | _, [] => none
-  (go [] r.toList).map String.ofList
-
-/-- The definition of macro `m` in gcc's `-dM` dump `ls` (its lines):
-the text after the name (its parameters and replacement list, or a space
-and its replacement list), with the lines after it up to the next
-`#define` (a comment kept by `-CC` may span lines; #187's twenty-second
-review), as gcc prints it; none if the dump has no such line. -/
-def dumpVal (ls : List String) (m : String) : Option String :=
-  match ls with
-  | [] => none
-  | l :: rest =>
-    match l.dropPrefix? s!"#define {m}" with
-    | some r =>
-      let r := r.toString
-      if r.isEmpty || r.startsWith " " || r.startsWith "(" then
-        let cont := ((rest.takeWhile (!·.startsWith "#define ")).reverse.dropWhile (· == "")).reverse
-        some (String.join (r :: cont.map ("\n" ++ ·)))
-      else dumpVal rest m
-    | none => dumpVal rest m
+/-- The definitions of the PIE macros (`pieMacroList`) in a `-dM` dump:
+each the text after its name, or none. A function-like definition
+(`#define __PIE__(x) …`, C17 6.10.3p10) is its text from the
+parenthesis, so it is no level (#378's first review). -/
+def pieDefsIn (dump : String) : List (Option String) :=
+  let ls := dump.splitOn "\n"
+  pieMacroList.map fun m => ls.findSome? fun l => do
+    let rest := (← l.dropPrefix? s!"#define {m}").toString
+    if rest.startsWith " " || rest.startsWith "(" then some rest else none
 
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
-(`pieMacroList`, each the text after its name in gcc's dump, `dumpVal`;
-or none), given `args` (the bare baseline, or the options
-probe's `pieLevelArgs`; `pieLevelOf`), read from `gcc -E -dM`. The
-link's kind is not read: it is gcc's own link default, which a `specs`
-file may set apart from this one (`hostLinkArgs`; #187's third and sixth
-reviews). Without `predef`, with `-nostdinc`, so that no header is
-included (GCC otherwise includes `stdc-predef.h`, which `CPATH` or
-`C_INCLUDE_PATH` may supply): only gcc's own predefined macros are read
-(#187's fourth review). `-nostdinc` and `-dM` are given to the
-preprocessor itself (`-Xpreprocessor`), not to the gcc driver, whose
-`specs` may select by them, so that the driver's conditions are the
-build's (#187's tenth and eighteenth reviews). If gcc fails, its
-diagnostic, whole. -/
-def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Option String))) := do
-  let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++
-    #["-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
+(`pieMacroList`, each the text after its name in gcc's `-dM` dump, or
+none), given `args` (the bare baseline, `hostBaseline`), read from one
+`gcc -E -dM` of `/dev/null` with `-nostdinc`, so that no header is
+included (GCC otherwise includes `stdc-predef.h`): only gcc's own
+predefined macros are read (`pieDefsIn`). If gcc fails, its
+diagnostic. -/
+def pieDump? (args : Array String) : IO (Except String (List (Option String))) := do
+  let args := args ++ #["-Xpreprocessor", "-nostdinc", "-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
-  -- Its whole diagnostic, the error and its location (#187's
-  -- twenty-eighth review).
   if out.exitCode != 0 then return .error out.stderr.trimAscii.toString
-  -- The text after the name, as gcc prints it: a function-like
-  -- definition (`#define __PIE__(x) 1`, from a header) with its
-  -- parameters, an object-like one after a space (#187's sixteenth to
-  -- twentieth reviews), compared as printed: the reference run gets the
-  -- same `-C`/`-CC` (`pieRefArgs`), so that gcc keeps the same comments
-  -- in both (#187's twenty-first and twenty-ninth reviews).
-  let val := dumpVal (out.stdout.splitOn "\n")
-  return .ok (pieMacroList.map val)
-
-/-- The first rule of a dependency file: its lines up to the first that
-does not end in a backslash. `-MP` adds a phony rule for each header
-after it, whose targets are no prerequisites (#187's twenty-second
-review). -/
-def firstRule (s : String) : String :=
-  let rec go : List String → List String
-    | [] => []
-    | l :: ls => if l.endsWith "\\" then l :: go ls else [l]
-  "\n".intercalate (go (s.splitOn "\n"))
+  return .ok (pieDefsIn out.stdout)
 
 /-- The PIE level of the four macros' definitions: the level in each, or
 none of them (#187's fifteenth review). -/
@@ -750,56 +886,145 @@ def pieLevelIn : List (Option String) → Option Nat
   | _ => none
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
-its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0, from
-`pieDump?` of `args` without any header. A default of `-fpic` or
+its `__PIE__` given none of the eight code-model flags (`-f[no-]pie`,
+`-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`), or 0, from `pieDump?` of
+`args`. A default of `-fpic` or
 `-fPIC` without PIE (`__PIC__` without `__PIE__`), which no supported
 host has, is refused, and a failure of gcc's is this driver's. -/
 def hostPieLevel (args : Array String := #[]) : IO Nat := do
-  match ← pieDump? args false with
+  match ← pieDump? args with
   | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
   | .ok vs =>
     let some n := pieLevelIn vs
       | die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
     return n
 
-/-- The plans `gccWrites` found in this invocation, by the arguments of
-the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
-the alias checks ask for the same steps' plans several times, and each
-plan runs gcc several times). -/
-abbrev GccPlans := IO.Ref (Std.HashMap (Array String) (Option (List String × Bool × Option (List String))))
-
-/-- `gccWrites`, from `cache` when it has the plan. -/
-def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (List String × Bool × Option (List String))) := do
-  let some c := cache | gccWrites args
-  if let some r := (← c.get).get? args then return r
-  let r ← gccWrites args
-  c.modify (·.insert args r)
-  return r
-
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
 def fileIds (paths : Array String) : IO (Array String) := do
-  if paths.isEmpty then return #[]
-  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ paths }
-  let ids := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
-  if out.exitCode != 0 || ids.size != paths.size then
-    die s!"lean-cc: cannot identify the files {paths.toList}"
+  -- In batches of at most 16 KiB of paths (and at least one path), so
+  -- that a long list (a unit's every header) stays within the host's
+  -- argument-size limit, whatever the paths' lengths.
+  let mut batches : Array (Array String) := #[]
+  let mut cur : Array String := #[]
+  let mut bytes := 0
+  for p in paths do
+    if !cur.isEmpty && bytes + p.utf8ByteSize + 1 > 16384 then
+      batches := batches.push cur; cur := #[]; bytes := 0
+    cur := cur.push p; bytes := bytes + p.utf8ByteSize + 1
+  unless cur.isEmpty do batches := batches.push cur
+  let mut ids := #[]
+  for batch in batches do
+    let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ batch }
+    let got := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
+    if out.exitCode != 0 || got.size != batch.size then
+      die s!"lean-cc: cannot identify the files {batch.toList}"
+    ids := ids ++ got
   return ids
+
+/-- Is the file `f` one of the files `reads` (the same real path, or the
+same device and inode)? For the AST record (`writeAstRecord`). -/
+def isOneOf (f : String) (reads : List String) : IO Bool := do
+  unless ← System.FilePath.pathExists f do return false
+  let fr ← IO.FS.realPath f
+  let rs ← reads.eraseDups.filterM fun (r : String) => System.FilePath.pathExists r
+  for r in rs do
+    if (← IO.FS.realPath r) == fr then return true
+  let ids ← fileIds (#[f] ++ rs.toArray)
+  return ids.toList.tail.contains (ids[0]!)
 
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, env, stdin := .inherit, stdout := .inherit, stderr := .inherit }
   let rc ← child.wait
   if rc != 0 then die s!"lean-cc: '{cmd}' failed with exit status {rc}"
 
-/-- Write assembly to a file, or to standard output for `-o -`. -/
+/-- Write assembly to a file (`CUnit.writeFileChecked`), or to standard
+output for `-o -` (`CUnit.writeStdoutChecked`). -/
 def writeOut (path : String) (s : String) : IO Unit :=
-  if path == "-" then IO.print s else IO.FS.writeFile path s
+  if path == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked path s.toUTF8
+
+/-- What the backend's compilation of one input gives (the `compile`
+function of `build`): its assembly text and, for C, the files its
+preprocessing read (headers and `#embed` resources, in the order of their
+first read; not the main file's first load, though an
+`#include` of the main file is a read, which `DepFile.deps` drops), from
+which `execute` writes a dependency file (`Step.compile`); `none` if no
+dependency file is asked for or the preprocessor did not report them. -/
+structure CompileOut where
+  asm : String
+  reads : Option (Array String)
+
+/-- Whether `dst` is one of the files `keep`. If `dst` exists: by device
+and inode, symbolic links followed, as `stat -L` reports them (one `stat`
+of `dst`, and one of all of `keep`; those that do not exist give no
+line; a name that is just a dash gets a leading `./`, as GNU `stat`
+takes a lone dash for its standard input; every lookup runs with
+`LC_ALL=C`, so that a diagnostic is never in a locale's non-UTF-8 bytes,
+#654's eighth review). If not, and `dst` is a
+symbolic link (a dangling one to a staged link's output not yet made;
+#654's reviews, narrowed by ack 123): the link is read once, and its
+target, which must not be a link itself or name a directory
+(`samePath.dirLike`), is a member of `keep` that does not exist and is
+no link either if both are one name in one directory (the directory's
+device and inode, and the last component). A longer chain of links is
+not followed: its write goes ahead. A missing `dst` that is no link is
+written. A staged output (`stagedKeep`) that is a symbolic link keeps
+nothing (ack 129). -/
+def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
+  let lit (p : String) := if p == "-" then "./-" else p
+  let isLink (p : String) : IO Bool := do
+    try pure ((← System.FilePath.symlinkMetadata p).type == .symlink) catch _ => pure false
+  let absent (p : String) : IO Bool := do
+    try let _ ← System.FilePath.symlinkMetadata p; pure false catch _ => pure true
+  -- The target of the link `p`, read once (bytes that are not UTF-8: none),
+  -- relative to `p`'s directory; none for a name of a directory.
+  let linkTarget (p : String) : IO (Option String) := do
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", p], env := #[("LC_ALL", some "C")] } |>.toBaseIO
+    let .ok r := r | return none
+    if r.exitCode != 0 then return none
+    let t := (r.stdout.dropSuffix "\x00").toString
+    if t.isEmpty || samePath.dirLike t then return none
+    return some <| if t.startsWith "/" then t else
+      match (System.FilePath.mk p).parent with
+      | some d => (d / t).toString
+      | none => t
+  -- One name in one directory: the directory's device and inode, and the
+  -- last component.
+  let key (p : String) : IO (Option (String × String)) := do
+    if samePath.dirLike p then return none
+    let fp := System.FilePath.mk p
+    let some leaf := fp.fileName | return none
+    let dir := (fp.parent.map (·.toString)).getD "."
+    let dir := if dir.isEmpty then "." else dir
+    let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir], env := #[("LC_ALL", some "C")] }
+    if st.exitCode != 0 then return none
+    return some (st.stdout.trimAscii.toString, leaf)
+  -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing
+  -- (ack 129).
+  let keep : Array String ← keep.filterMapM fun (k : String) => do
+    let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
+    return if ← isLink n then (none : Option String) else some n
+  if keep.isEmpty then return false
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst], env := #[("LC_ALL", some "C")] }
+  if d.exitCode != 0 then
+    if !(← isLink dst) then return false
+    let missing ← keep.filterM absent
+    if missing.isEmpty then return false
+    let some target ← linkTarget dst | return false
+    unless ← absent target do return false
+    let some kt ← key target | return false
+    for k in missing do
+      if (← key k) == some kt then return true
+    return false
+  let id := d.stdout.trimAscii.toString
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit, env := #[("LC_ALL", some "C")] }
+  return (ks.stdout.splitOn "\n").any (· == id)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
 details (include search list, the linker command line) are reported as
 GCC reports them. -/
-def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) (p : Plan) : IO Unit := do
+def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileOut) (p : Plan) : IO Unit := do
   for w in p.warnings do IO.eprintln w
   if o.dryRun then
     for s in p.steps do IO.eprintln (showStep s)
@@ -807,17 +1032,22 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
   for s in p.steps do
     if o.verbose then IO.eprintln (showStep s)
     match s with
-    | .compile _ out source => writeOut out (← compile source)
-    | .copy src dst keep =>
-      let same ← match keep with
-        | some k =>
-          if dst != "-" && (← System.FilePath.pathExists k) && (← System.FilePath.pathExists dst) then
-            pure ((← fileIds #[k, dst]).toList.eraseDups.length == 1)
-          else pure false
-        | none => pure false
-      unless same do
-        let b ← IO.FS.readBinFile src
-        if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
+    | .compile source out deps =>
+      let r ← compile source
+      -- The private dependency file first (from the files the
+      -- compilation's preprocessing read, issue #540), so that a failure
+      -- there leaves the assembly output as it was.
+      if let some d := deps then
+        let some reads := r.reads |
+          die s!"lean-cc: {source.path}: the dependency file cannot be written: the preprocessor did not report the files it read"
+        let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads) d.phony
+        CUnit.writeFileChecked d.file text.toUTF8
+      writeOut out r.asm
+    | .copy srcs dst keep =>
+      if ← isKeptFile dst keep then continue
+      let mut b := ByteArray.empty
+      for src in srcs do b := b ++ (← IO.FS.readBinFile src)
+      if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       -- The link's messages and map in the C locale, which the driver
@@ -826,222 +1056,25 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
         else if stage == "link" then #[("LC_ALL", some "C")] else #[]
       timed ref s!"host:{stage}" (runOrDie cmd args env)
 
-/-- Refuse an output path that is also an input (GCC refuses this too);
-otherwise a link could overwrite its own source. -/
+/-- Refuse an output path that is also an input, as GCC does: unless the
+output is standard output (`-`) or `/dev/null`, each input is compared
+with it by real path, a name that does not resolve by its spelling
+(GCC's `canonical_filename_eq` with `lrealpath`; so `-S missing.c -o
+missing.c` is refused and `-E -x c /dev/null -o /dev/null` is not, #385,
+a7); otherwise a link could overwrite its own source. -/
 def checkOutputNotInput (o : Options) : IO Unit := do
   let some out := o.output | return
-  if out == "-" || !(← System.FilePath.pathExists out) then return
-  let outReal ← IO.FS.realPath out
+  if out == "-" || out == "/dev/null" then return
+  let canon (p : String) : IO String := do
+    match ← (IO.FS.realPath p).toBaseIO with
+    | .ok r => pure r.toString
+    | .error _ => pure p
+  let outC ← canon out
   for i in o.inputs do
-    if i.path != "-" && (← System.FilePath.pathExists i.path) then
-      if (← IO.FS.realPath i.path) == outReal then
-        die s!"lean-cc: input file '{i.path}' is the same as output file"
+    if i.path != "-" && (← canon i.path) == outC then
+      die s!"lean-cc: input file '{i.path}' is the same as output file"
 
-/-! ## The files a build reads -/
-
-/-- The state of `makeWords`: the word read so far (`cur`, `ne` when it
-has begun), the backslashes read and not yet placed (`k`), whether a `$`
-was read and not yet placed (`dollar`), and the words read. -/
-structure MakeWordsState where
-  cur : String := ""
-  ne : Bool := false
-  k : Nat := 0
-  dollar : Bool := false
-  acc : List String := []
-
-/-- One character of `makeWords`. -/
-def makeWordsStep (st : MakeWordsState) (c : Char) : MakeWordsState :=
-  let bs (n : Nat) : String := String.ofList (List.replicate n '\\')
-  let flush (st : MakeWordsState) : MakeWordsState :=
-    { st with cur := "", ne := false, acc := if st.ne then st.cur :: st.acc else st.acc }
-  -- A `$` waiting for its pair: `$$` is `$`, a lone `$` itself.
-  if st.dollar && c == '$' then { st with cur := st.cur.push '$', dollar := false }
-  else
-  let st := if st.dollar then { st with cur := st.cur.push '$', dollar := false } else st
-  let k := st.k
-  let st := { st with k := 0 }
-  if c == '\\' then { st with k := k + 1 }
-  else if c == ' ' || c == '\t' then
-    -- 2N+1 backslashes and a blank: N backslashes and the blank, in the
-    -- word; 2N: N backslashes ending it (GCC's `munge`, GNU make).
-    if k == 0 then flush st
-    else if k % 2 == 1 then { st with cur := st.cur ++ bs (k / 2) |>.push c, ne := true }
-    else flush { st with cur := st.cur ++ bs (k / 2), ne := true }
-  else if c == '#' then { st with cur := st.cur ++ bs (k - 1) |>.push '#', ne := true }
-  else if c == '\n' then flush { st with cur := st.cur ++ bs (k - 1), ne := st.ne || k > 1 }
-  else if c == '\r' then flush { st with cur := st.cur ++ bs k, ne := st.ne || k > 0 }
-  else if c == '$' then { st with cur := st.cur ++ bs k, dollar := true, ne := true }
-  else { st with cur := (st.cur ++ bs k).push c, ne := true }
-
-/-- The words of a make rule as GCC's preprocessor and GNU as write
-dependency files (GCC's `munge`), read back exactly (PR 61's fourth
-review): whitespace separates words; a space or tab after 2N+1
-backslashes is N backslashes and the blank, in the word, and after 2N,
-N backslashes ending it; a backslash-newline is whitespace; `\#` is `#`
-(the backslashes before it but one kept); `$$` is `$`; any other
-backslash is itself. (A name these rules cannot spell back is read as
-some other name, which then does not exist: the build is refused then,
-`inputReads`, `Driver.recordedReads`.) -/
-def makeWords (s : String) : List String :=
-  let st := s.toList.foldl makeWordsStep {}
-  let st := if st.dollar then { st with cur := st.cur.push '$', ne := true } else st
-  let cur := st.cur ++ String.ofList (List.replicate st.k '\\')
-  let ne := st.ne || st.k > 0
-  (if ne then cur :: st.acc else st.acc).reverse
-
-/-- The prerequisites of the (one) rule of a dependency file. -/
-def makePrereqs (s : String) : List String :=
-  match (makeWords s).dropWhile (!·.endsWith ":") with
-  | _ :: rest => rest
-  | [] => []
-
-/-- The dependency options (`-M`, `-MF`, …), which the reads pre-pass
-replaces by its own. -/
-def depOptionNames : List String := ["-M", "-MM", "-MD", "-MMD", "-MF", "-MT", "-MQ", "-MP", "-MG"]
-
-/-- The arguments with which the host preprocessor reads an input in
-this build, without any of the user's dependency outputs: the target
-baseline, the macro- and diagnostic-affecting flags, the preprocessor
-arguments (the words forwarded with `-Wp,`/`-Xpreprocessor` but their
-dependency options) and the dialect. `prof` (the profile's macros, for
-C) goes after the baseline, where `hostCpp` puts it, so that the user's
-`-D` and `-U` apply over it in both (#187's eleventh review). -/
-def cppReadArgs (o : Options) (prof : Array String := #[]) : Array String :=
-  hostBaseline o ++ prof ++ o.cppFlags ++ direct o.cppArgs.toList ++
-    ((cppFwdArgs o).filter (fun a => !depOptionNames.contains (a.name?.getD ""))).toArray.flatMap
-      (fun a => a.words.toArray.flatMap (#["-Xpreprocessor", ·])) ++
-    (match o.std with | some s => #[s!"-std={s}"] | none => #[])
-where
-  direct : List String → Array String
-  | [] => #[]
-  | a :: v :: rest =>
-    if a == "-Xpreprocessor" then direct rest
-    else if cppJoinable.contains a || cppSeparate.contains a then #[a, v] ++ direct rest
-    else if a.startsWith "-Wp," then direct (v :: rest)
-    else #[a] ++ direct (v :: rest)
-  | [a] => if a.startsWith "-Wp," then #[] else #[a]
-
-/-- The words forwarded to the assembler that only affect what it reads
-and assembles: all but those that write (`--MD`, listings). -/
-def asReadWords (o : Options) : Array String :=
-  (((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD []).filter fun
-    | .opt s _ _ => !s.writes && s.name != "-a"
-    | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
-
-/-- Does the build run the linker? Linking mode, not `-fsyntax-only` nor
-dependency output only. -/
-def runsLinker (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.depsOnly
-
-/-- Files named by the words forwarded to the assembler and the linker
-(their inputs, and the operands of their options that read a file,
-`Spec.reads`, such as a linker script or a version script, but not a
-symbol: issue #19, `-Wl,-e,main -o main`), and by `-T`, `-include` and
-`-imacros`: all are files a host tool may read, as named. A link that
-would make ld read a file it finds by searching, or one a script
-`INCLUDE`s, is refused (`refuseLinkSearch`). Names that do not exist are
-dropped. -/
-def forwardedReads (o : Options) : List String :=
-  let fromArgs (as : List Arg) : List String := as.filterMap fun
-    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
-    | .opt _ none _ => none
-    | .operand w => some w
-  let asm := fromArgs ((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD [])
-  let ld := fromArgs ((parseLdForwarded (linkerWords o.items)).toOption.getD [])
-  let after (flag : String) (l : List String) : List String :=
-    (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
-  let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
-  asm ++ ld ++ after "-T" items ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
-
-/-- GNU ld's options whose operand is a linker script. -/
-def ldScriptNames : List String := ["-T", "-script", "--script", "-dT", "--dT", "-default-script", "--default-script"]
-
-/-- GNU ld's options whose operand is an MRI script. -/
-def ldMriNames : List String := ["-c", "--mri-script"]
-
-/-- GNU ld's options whose operand, named by a relative path, ld looks for
-in its search directories (the `-L` ones, gcc's, those a script's
-`SEARCH_DIR` adds) when it is not in the current directory: the scripts,
-and the version, dynamic-list, symbol-list and section-ordering files.
-The others of `ldReadOperands` are opened as named, but a bare
-`--error-handling-script` operand, which ld may find through `PATH`, so
-the alias check protects the name as written only. -/
-def ldSearchNames : List String :=
-  ldScriptNames ++ ldMriNames ++ ["-version-script", "--version-script", "-dynamic-list", "--dynamic-list",
-    "--export-dynamic-symbol-list", "-section-ordering-file", "--section-ordering-file"]
-
-/-- The operands of the link's ld options of `names`, and, with `driverT`,
-of the driver's `-T`; none unless the build links (`runsLinker`). -/
-def ldOperandsOf (o : Options) (names : List String) (driverT : Bool) : List String :=
-  if !runsLinker o then [] else
-  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  (if driverT then (driverLinkArgs o.items).filterMap fun (a, v) => if a == "-T" then v else none else []) ++
-    ldArgs.filterMap fun
-      | .opt s (some v) _ => if names.contains s.name then some v else none
-      | _ => none
-
-/-- Is the file at `f` neither an ELF file, an archive (ordinary or thin)
-nor an x86-64 COFF object (`0x8664`, no optional header: two zero bytes
-at 16) or a PE file (`MZ`, and `PE\0\0` where its offset at `0x3c`
-says), which GNU ld reads as objects without `-b` (Codex rounds 11 and
-12 on PR #155: a text script may begin `MZ = 1;`), so that ld may read
-it as a linker script? True when it is not a regular file, which is not
-opened (a FIFO's bytes would be consumed); false when it cannot be
-read. Another binary format ld recognises is scanned as a script,
-conservatively. -/
-def notElfOrArchive (f : String) : IO Bool := do
-  try
-    if (← System.FilePath.metadata f).type != .file then return true
-    let h ← IO.FS.Handle.mk f .read
-    let b ← h.read 4096
-    let head := b.extract 0 8
-    let coff := b.size ≥ 20 && b[0]! == 0x64 && b[1]! == 0x86 && b[16]! == 0 && b[17]! == 0
-    -- An x86-64 BigObj COFF object: signatures 0 and 0xffff, version 2 or
-    -- later, machine 0x8664 (Codex round 14 on PR #155).
-    let bigobj := b.size ≥ 32 && b[0]! == 0 && b[1]! == 0 && b[2]! == 0xff && b[3]! == 0xff &&
-      (b[4]!.toNat + 256 * b[5]!.toNat ≥ 2) && b[6]! == 0x64 && b[7]! == 0x86
-    -- A PE file: `MZ`, and `PE\0\0` at the offset stored at 0x3c, which
-    -- may lie past the block read (Codex round 14 on PR #155).
-    let pe ← if b.size ≥ 0x40 && b[0]! == 0x4d && b[1]! == 0x5a then do
-        let off := b[0x3c]!.toNat + 256 * b[0x3d]!.toNat + 65536 * b[0x3e]!.toNat + 16777216 * b[0x3f]!.toNat
-        -- Read on to the offset a block at a time, keeping none of it
-        -- (Codex round 15 on PR #155: not the whole file).
-        let sig ← if off + 4 ≤ b.size then pure (b.extract off (off + 4)) else do
-          let mut pos := b.size
-          -- with the bytes of it the first block holds (Codex round 16).
-          let mut sig := if off < b.size then b.extract off b.size else ByteArray.empty
-          let mut fin := false
-          while !fin do
-            let c ← h.read 65536
-            if c.isEmpty then fin := true
-            else
-              if pos + c.size > off then
-                sig := sig ++ c.extract (off - min off pos) (off + 4 - pos)
-                if sig.size ≥ 4 then fin := true
-              pos := pos + c.size
-          pure sig
-        pure (sig.size == 4 && sig[0]! == 0x50 && sig[1]! == 0x45 && sig[2]! == 0 && sig[3]! == 0)
-      else pure false
-    return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
-      !(head.size == 8 && (String.fromUTF8? head == some "!<arch>\n" || String.fromUTF8? head == some "!<thin>\n")) &&
-      !coff && !bigobj && !pe
-  catch _ => return false
-
-/-- Can ld open the file at `f` for reading: a regular file that opens? -/
-def readableFile (f : String) : IO Bool := do
-  try
-    unless (← System.FilePath.metadata f).type == .file do return false
-    discard <| IO.FS.Handle.mk f .read
-    return true
-  catch _ => return false
-
-/-- The linker options that are pure queries (issue #39): the linker
-prints its answer and exits with status 0 before it reads an input or
-writes an output, whatever else the command line says. GNU ld's
-`--version` and `--help` (either dash; ld exits at once, as gold and
-lld do). Not `-v` or `-V`: ld prints its version and goes on to link
-(gcc's startup files are inputs, so it writes the output), and not
-`--target-help`, `--print-*` and the like. -/
-def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+/-! ## Linker queries -/
 
 /-- A link that is a pure linker query (issue #39: Meson's probe
 `cc -Wl,--version`): an option of `ldQueryNames` among the words the
@@ -1055,210 +1088,16 @@ def linkerQuery (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
 
-/-- The linker options after which GNU ld writes no output, whatever
-else the command line says (Codex round 2 on PR #128): the pure queries
-(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
-dash), which ld answers and then exits without linking, as measured with
-the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
-`--print-memory-usage` and `--print-map` print and link). Only for
-deciding whether a link to `/dev/null` wrote its output
-(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
-def ldNoOutputNames : List String :=
-  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
-
-/-- The words the linker reads include an option of `ldNoOutputNames`, so
-that it writes no output (Codex round 2 on PR #128), read as
-`linkerQuery` reads them. -/
-def linkerNoOutput (o : Options) : Bool :=
-  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
-    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
-
-/-- ld's words in the plan `p`'s link step, as gcc plans them (`gcc -###`,
-from `cache` as the write checks asked it: `gccWrites`, the last command
-that runs ld), parsed with ld's table; `none` when the build does not
-link; an error when they cannot be had (gcc rejects the step's arguments,
-or plans no link) or read. -/
-def linkPlan (o : Options) (p : Plan) (cache : Option GccPlans) : IO (Option (Except String (List Arg))) := do
-  unless runsLinker o do return none
-  let some largs := p.steps.toList.findSome? (fun | .host "link" "gcc" a _ => some a | _ => none) | return none
-  match ← gccWritesIn cache largs with
-  | some (_, _, some ws) => return some ((Tool.ld.parse ws).mapError fun e => s!"the words gcc passes the linker cannot be read ({e})")
-  | _ => return some (.error "the words gcc passes the linker cannot be read from its plan (gcc -###)")
-
-/-- The objects the plan `p` makes before its link (a C or assembly
-input's), which reach ld by their scratch names. -/
-def madeObjects (p : Plan) : List String :=
-  (p.steps.toList.filter fun | .host "link" .. => false | _ => true).flatMap (·.writes)
-
-/-- The files ld's words `as` name as files it reads (the operands of its
-options that read one, `Spec.reads`, and its inputs), but the objects the
-plan makes (`made`): reads of the build, which no output may replace
-(Codex round 12 on PR #155: read as ld binds them, not as the forwarded
-words alone bind them). -/
-def ldPlanReads (as : List Arg) (made : List String) : List String :=
-  as.filterMap fun
-    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
-    | .opt _ none _ => none
-    | .operand w => if made.contains w then none else some w
-
-/-- Refuse ld's words `ldArgs` when a word binds otherwise for ld than
-the table reads it (`why` says which build): an abbreviation of a long
-option ld takes with one dash, or an operand collect2 removes. -/
-def refuseLdBinding (ldArgs : List Arg) (why : String) : IO Unit := do
-  -- A one-dash word that abbreviates a long option ld takes with one dash
-  -- is that option to ld (`-entr` is `-entry`), not the short option its
-  -- first letter names, as the table reads it (`-e ntr`): its operand
-  -- would be another word (Codex round 13 on PR #155: `-Wl,-entr,--version`
-  -- links, its entry `--version`). Refused.
-  for a in ldArgs do
-    if let .opt _ _ (w :: _) := a then
-      let base := (w.splitOn "=").head!
-      if base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
-          ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) then
-        die s!"lean-cc: {why}, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
-  -- collect2 removes a word of gcc's plan (`collect2Drops`) wherever it
-  -- is, the operand of the driver's `-T` too, so the words after it bind
-  -- otherwise than the plan shows (Codex round 18 on PR #155). Refused.
-  -- (As an operand only: gcc itself passes collect2 a standalone
-  -- `-fuse-ld=`, `-flto` or `-fno-lto` of the driver, which it consumes;
-  -- Codex round 21 on PR #155.)
-  for a in ldArgs do
-    -- Whole words only: collect2 leaves a joined `--opt=-flto.map` (Codex
-    -- round 22 on PR #155).
-    let ws := match a with | .opt _ _ (_ :: ws) => ws | _ => []
-    if let some w := ws.find? collect2Drops then
-      die s!"lean-cc: {why}, and gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them; not supported"
-
-/-- Refuse ld's words `ldArgs` (`why` says which build) when ld reads
-another file than the one named: relative to its sysroot (`=`,
-`$SYSROOT`; Codex round 14 on PR #155), or remapped (`--remap-inputs`,
-`--remap-inputs-file`). -/
-def refuseLdIndirection (ldArgs : List Arg) (made : List String) (why : String) : IO Unit := do
-  for f in ldPlanReads ldArgs made do
-    if f.startsWith "=" || f.startsWith "$SYSROOT" then
-      die s!"lean-cc: {why}, and ld reads '{f}' relative to its sysroot, which lean-cc does not follow; not supported (name the file by its path)"
-  if ldArgs.any (fun a => ["-remap-inputs", "--remap-inputs", "-remap-inputs-file", "--remap-inputs-file"].contains (a.name?.getD "")) then
-    die s!"lean-cc: {why}, and with ld's inputs remapped (--remap-inputs, --remap-inputs-file) which files ld reads is not followed; not supported"
-
-/-- The linker scripts the user gives ld in its words `ldArgs` (but the
-objects the build makes, `made`): the operands of `ldScriptNames`
-(`-T`, `--default-script`) and `ldMriNames` (MRI scripts), section-ordering files, and the inputs that
-reach ld that are no ELF file, archive, COFF object nor PE file, which
-ld reads as scripts. -/
-def linkScripts (ldArgs : List Arg) (made : List String) : IO (List String) := do
-  let named := ldArgs.filterMap fun
-    | .opt s (some v) _ => if (ldScriptNames ++ ldMriNames ++ ["-section-ordering-file", "--section-ordering-file"]).contains s.name then some v else none
-    | _ => none
-  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
-  let inputs ← positional.filterM fun (f : String) => do
-    unless ← System.FilePath.pathExists f do return false
-    notElfOrArchive f
-  return named ++ inputs
-
-/-- Issue #19: refuse a link that replaces an existing file when the
-linker may read a file the driver does not see as it reads it:
-* an MRI script (`-c`, `--mri-script`);
-* any linker script the user gives ld (the coordinator's ruling (b) on
-  PR #155): of `ldScriptNames` (`-T`, `--default-script`), a
-  section-ordering file, or an input reaching ld that is no ELF file,
-  archive (ordinary or thin), COFF object nor PE file;
-* another file of `ldSearchNames` that is not a readable file as named
-  (`readableFile`; relative, in the current directory, where ld looks
-  first): ld would search its directories for it, also for an absolute
-  name it cannot open;
-* an input format chosen (`-b`, `--format`);
-* a word gcc's collect2 removes (`collect2Drops`), wherever it is.
-A link with an option after which ld exits without linking
-(`linkerNoOutput`: `--version`, `--help`, …) is checked as any other
-(Codex round 14 on PR #155: gcc's `collect2` may drop a word of the
-plan, `-flto`, so which word is the query, and what ld reads before it,
-cannot be told from the plan). A file named relative to the sysroot
-(`=`, `$SYSROOT`) is refused. ld's words are those of gcc's own plan for the plan
-`p`'s link step (`gccLinkArgs`; Codex round 11 on PR #155: gcc puts its
-default libraries between the forwarded words and the driver's `-T`), so
-each binds to the option ld binds it to; a link whose words cannot be
-had or read is refused. The files named as ld reads them are protected
-by `forwardedReads`. A library `-l` finds that is a linker script is not
-followed (a known gap: docs/DRIVER.md). -/
-def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (List Arg))) : IO Unit := do
-  let some plan := plan | return
-  -- The words ld reads, as gcc runs it.
-  let ldArgs ← match plan with
-    | .ok as => pure as
-    | .error e => die s!"lean-cc: this build replaces an existing file, and {e}, so which files ld reads cannot be checked; not supported"
-  refuseLdBinding ldArgs "this build replaces an existing file"
-  -- The objects the build itself makes are no input of the user's to scan.
-  let made := madeObjects p
-  refuseLdIndirection ldArgs made "this build replaces an existing file"
-  let opsOf (names : List String) : List String :=
-    ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
-  unless (opsOf ldMriNames).isEmpty do
-    die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
-  if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
-    die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
-  -- Every linker script the user gives ld is refused (the coordinator's
-  -- ruling (b) on PR #155): its grammar names files in more ways than
-  -- lean-cc follows (INCLUDE, INSERT with the default script, OUTPUT, a
-  -- file name as an input-section selector, an INCLUDE in a
-  -- section-ordering file; Codex rounds 17 to 19).
-  if let some f := (← linkScripts ldArgs made).head? then
-    die s!"lean-cc: this build replaces an existing file, and ld reads the linker script '{f}', whose reads lean-cc does not follow; not supported"
-  -- The other files ld looks for in its search directories.
-  for f in opsOf (ldSearchNames.filter fun n => !ldScriptNames.contains n && !ldMriNames.contains n) do
-    unless ← readableFile f do
-      die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
-
-/-- Run a pre-pass command, failing with its diagnostics. -/
-def runPrePass (what : String) (args : Array String) : IO Unit := do
-  let out ← IO.Process.output { cmd := "gcc", args, env := (depEnvVars.map (·, none)).toArray }
-  if out.exitCode != 0 then
-    IO.eprint out.stderr
-    die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {out.exitCode})"
-
-/-- Whether the alias scan (`inputReads`) gives its `-M` pass `-MG`: when
-the user gives `-MG`, directly or forwarded. -/
-def scanMg (o : Options) : Bool := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
-
-/-- The files the host tools read for the user's input `i`, found by
-running the reading part of the steps on their own in the private
-directory `tmp` (`n` numbers the pre-pass): the files a preprocessed
-input includes (a `-M` pass of the host preprocessor with this build's
-arguments), and the files an assembled input includes with `.include` or
-`.incbin` (a pass of the assembler with `--MD`, on the preprocessed text
-for `.S`). Standard input cannot be read twice, so nothing is listed for
-it (`docs/DRIVER.md`, known restrictions). Each listed file must exist,
-but a missing header that `-MG` accepts. -/
-def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List String) := do
-  if i.path == "-" then return []
-  let preprocessed := i.lang == .c || i.lang == .asmCpp
-  let assembled := (i.lang == .asm || i.lang == .asmCpp) && (o.mode == .compile || o.mode == .link)
-    && !o.depsOnly
-  let mg := scanMg o
-  let mut reads : List String := []
-  if preprocessed then
-    let d := tmp ++ s!"/reads{n}.d"
-    -- For C, with the profile's macros where `hostCpp` puts them (#187's
-    -- tenth and eleventh reviews). Its `-M` cannot select another code
-    -- model: `pieLevelOf` refuses a host whose `specs` would.
-    let prof := if i.lang == .c then profileCppArgs else #[]
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o prof ++ #["-w", "-M"] ++
-      (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
-    reads := reads ++ makePrereqs (← IO.FS.readFile d)
-  if assembled then
-    let mut src := i.path
-    if i.lang == .asmCpp then
-      src := tmp ++ s!"/reads{n}.s"
-      runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-x", langFlag i.lang, i.path, "-o", src])
-    let d := tmp ++ s!"/reads{n}.ad"
-    let dir := ((System.FilePath.mk i.path).parent.map (·.toString)).getD "."
-    runPrePass s!"assembling '{i.path}'" (#["-c"] ++ toolSelection o ++ hostBaseline o ++ asReadWords o ++
-      #["-Xassembler", "-I", "-Xassembler", if dir.isEmpty then "." else dir,
-        "-Xassembler", "--MD", "-Xassembler", d, "-x", "assembler", src, "-o", tmp ++ s!"/reads{n}.o"])
-    reads := reads ++ (makePrereqs (← IO.FS.readFile d)).filter (· != src)
-  for f in reads do
-    unless (← System.FilePath.pathExists f) || mg do
-      die s!"lean-cc: cannot identify the file '{f}' that the host tools read for '{i.path}' (a name the dependency output cannot spell); not supported"
-  return reads
+/-- The `-o` an unstaged link without one is given: gcc's default,
+`a.out`, explicitly, so that a linker script's `OUTPUT` cannot send the
+link elsewhere than the output the driver then reads for records (#378's
+second review), shown by `-###` too (its third); none for a pure linker
+query, to which this adds no `-o` (a link of foreign objects alone,
+Meson's `-Wl,--version` probe, then runs gcc's own line; with recorded
+units the driver still adds the check's arguments, and, when staged, the
+private map and the staging `-o`). -/
+def defaultLinkOut (o : Options) : Option String :=
+  if o.mode == .link && o.output.isNone && !linkerQuery o then some "a.out" else none
 
 /-- An entry's metadata, not followed if it is a symbolic link (the
 `lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`
@@ -1296,204 +1135,36 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
   if r.exitCode != 0 then return none
   return parseEntryInfo r.stdout
 
-/-- The effective user ID (`id -u`). -/
-def effectiveUid : IO Nat := do
-  let r ← IO.Process.output { cmd := "id", args := #["-u"], env := #[("LC_ALL", some "C")] }
-  match r.stdout.trimAscii.toString.toNat? with
-  | some u => if r.exitCode == 0 then pure u else die "lean-cc: cannot determine the effective user ID"
-  | none => die "lean-cc: cannot determine the effective user ID"
-
-/-- The mode is a directory's. -/
-def isDirMode (m : Nat) : Bool := m &&& 0o170000 == 0o040000
-
-/-- Why no user but `euid` (and root) is kept from renaming or removing
-entries of a directory with metadata `e`, if one is not (PR #43's second
-review): it must be a directory (not a symbolic link: an `lstat`), owned
-by `euid` or root, and writable by neither others nor its group, unless
-it is sticky (then only an entry's owner, the directory's owner or root
-may rename or remove it, as in `/tmp`). The group bits of a directory
-with an access control list are its mask, which bounds every entry of the
-list: a list granting another user write access shows as group-writable. -/
-def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
-  if !isDirMode e.mode then some "is not a directory"
-  else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
-  else if e.mode &&& 0o1000 != 0 then none
-  else if e.mode &&& 0o002 != 0 then some "is writable by other users and not sticky"
-  else if e.mode &&& 0o020 != 0 then some s!"is writable by its group (gid {e.gid}) and not sticky"
-  else none
-
-/-- The directories a path to an entry of the absolute, symbolic-link
-free directory `real` passes through: `/`, and each of `real`'s
-prefixes, `real` itself last. -/
-def dirChain (real : String) : List String :=
-  let parts := (real.splitOn "/").filter (· ≠ "")
-  "/" :: (parts.foldl (fun (acc : List String × String) c =>
-    let q := acc.2 ++ "/" ++ c
-    (acc.1 ++ [q], q)) ([], "")).1
-
-/-- The directory `dir` by its real path, if it is stable; else why not
-(PR #43's second review): every directory on its real path, `/` to it,
-is one no other user can rename or remove entries of (`unstableReason`),
-looked at with `lstat`, numerically. Once they all are, none can be
-changed by another user (but root) before or after the check, so the real
-path names the same directory for the whole build. -/
-def stableDir (dir : String) : IO (Except String String) := do
-  let real ← match ← (IO.FS.realPath dir).toBaseIO with
-    | .ok r => pure r.toString
-    | .error e => return .error s!"{dir} cannot be resolved: {e}"
-  let euid ← effectiveUid
-  for d in dirChain real do
-    match ← entryInfo d with
-    | none => return .error s!"{d} cannot be examined"
-    | some e =>
-      if let some why := unstableReason euid e then
-        return .error s!"{d} {why}"
-  return .ok real
-
-/-- The root the staging directory is made in (PR #43's third review):
-`TMPDIR` if it is set and stable (`stableDir`), else `/tmp` if it is;
-else why neither is. -/
-def stagingRoot (tmpdir : Option String) : IO (Except String String) := do
-  let cands := (match tmpdir with | some t => if t.isEmpty then [] else [t] | none => []) ++ ["/tmp"]
-  let mut why : List String := []
-  for c in cands do
-    match ← stableDir c with
-    | .ok r => return .ok r
-    | .error w => why := why ++ [w]
-  return .error ("; ".intercalate why)
-
-/-- The build's scratch directory (`lean-cc.XXXXXX`, by `mktemp -d`, mode
-0700), in the stable root (`stagingRoot`, as the staging is; PR #43's
-third review), so that its recursive removal after the build happens
-only in a directory no other user can change; no stable root refuses the
-build. `tmpdir` overrides `TMPDIR` (for the tests). -/
-def mkTempDir (tmpdir : Option String := none) : IO String := do
+/-- A fresh private directory (`mktemp -d`: owner-only, 0700 less what
+the umask removes, an unpredictable name `PREFIXXXXXXX`) in `TMPDIR` if
+its real path is a directory, else `/tmp` (main's fallback for a
+missing or unresolvable one, as GCC passes over a `TMPDIR` that does not
+exist; main also passed over one other users can write, which this
+does not); `tmpdir` overrides `TMPDIR` (for
+the tests). The root is taken by its real path, so the name returned is
+absolute (a relative `TMPDIR` would not be after the replay enters the
+recorded directory, #378's second review). Only `mktemp`'s terminating
+newline is stripped from its output. -/
+def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
-  let root ← match ← stagingRoot t with
-    | .ok r => pure r
-    | .error why => die s!"lean-cc: a scratch directory is made only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, "lean-cc.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  return out.stdout.trimAscii.toString
+  let real (d : String) : IO (Option String) := do
+    match ← (IO.FS.realPath d).toBaseIO with
+    | .ok r => return if ← r.isDir then some r.toString else none
+    | .error _ => return none
+  let root ← match ← (match t with | some t => if t.isEmpty then pure none else real t | none => pure none) with
+    | some r => pure r
+    | none => pure ((← real "/tmp").getD "/tmp")
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
+  if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
+  return .ok (if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout)
 
-/-- Refuse a plan that would write over a file it reads: an intermediate
-(a `-save-temps` file, a dependency file) can have the name of another
-input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
-GCC carries out, overwriting `a.s` before assembling it, or of a header
-an input includes (`a.c` including `a.i` under `-c -save-temps`).
-
-Every file every step can write counts: for a host `gcc` step, those gcc
-itself plans (`gccWrites`: its effective destinations, which include the
-step's own `-o` and `-MF`), with the dependency file named by
-`DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` where the step runs the
-preprocessor with them, or, if gcc rejects the step's arguments, the
-outputs the step names; for the other steps, those the plan names.
-
-Every file the build reads counts: the inputs, the files named by the
-words forwarded to the assembler and the linker (`forwardedReads`), and
-the files the host tools read for each input (`inputReads`: headers,
-`.include`d files), listed only if some file the build writes exists
-already. `extra` are further files the build writes that no step names:
-the output a staged link is published to (`build`; PR 21's fifth review:
-`-o defs.h` must not replace a header a compiled source includes).
-`extraReads` are further files the build reads that no input names: the
-sources and headers a separate link's check recompiles from the unit
-records of its inputs (`Driver/Main.lean`; PR 61's first review: linking
-`main.o -o main.c` must not replace the source the check reads). A file is read if it has the same real path or the same device
-and inode (a hard link). Checked before any step runs, in every mode. -/
-def buildWrites (o : Options) (p : Plan) (extra : List String := []) (cache : Option GccPlans := none) :
-    IO (Array (String × System.FilePath)) := do
-  let envDeps ← depEnvVars.filterMapM fun v => do
-    match ← IO.getEnv v with
-    | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
-    | none => pure none
-  let mut ws : Array (String × System.FilePath) := #[]
-  for s in p.steps do
-    let writes ← match s with
-      | .host _ "gcc" args side => do
-        match ← gccWritesIn cache args with
-        | some (fs, runsCpp, _) => pure (fs ++ (if runsCpp && !side then envDeps else []))
-        | none => pure s.writes
-      | _ => pure s.writes
-    for w in writes do
-      if w != "/dev/null" && (← System.FilePath.pathExists w) then
-        ws := ws.push (w, ← IO.FS.realPath w)
-  for w in extra do
-    if w != "/dev/null" && (← System.FilePath.pathExists w) then
-      ws := ws.push (w, ← IO.FS.realPath w)
-  -- A link without `-o` writes `a.out`, which gcc's plan does not name
-  -- (Codex round 17 on PR #155).
-  if runsLinker o && o.output.isNone && !(ws.any (·.1 == "a.out")) && (← System.FilePath.pathExists "a.out") then
-    ws := ws.push ("a.out", ← IO.FS.realPath "a.out")
-  return ws
-
-/-- Refuse a write of `ws` (`buildWrites`) that is one of the files `named`
-(the same real path, or the same device and inode). -/
-def refuseOverwrites (ws : Array (String × System.FilePath)) (named : List String) : IO Unit := do
-  let mut ins : Array (String × System.FilePath) := #[]
-  for f in named.eraseDups do
-    if (← System.FilePath.pathExists f) then ins := ins.push (f, ← IO.FS.realPath f)
-  if ins.isEmpty then return
-  let inIds ← fileIds (ins.map (·.1))
-  let wIds ← fileIds (ws.map (·.1))
-  for ((w, wr), wid) in ws.zip wIds do
-    for ((ip, ir), iid) in ins.zip inIds do
-      if wr == ir || wid == iid then
-        die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
-
-/-- `buildWrites` and `refuseOverwrites` of the build's reads (the doc
-above), which `onReads` is given before any is refused. -/
-def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
-    (extraReads : IO (List String) := pure []) (onReads : List String → IO Unit := fun _ => pure ())
-    (cache : Option GccPlans := none) :
-    IO Unit := do
-  let ws ← buildWrites o p extra cache
-  if ws.isEmpty then
-    -- Without `-o`, a script's `OUTPUT` may name the output, which the
-    -- writes above do not show (Codex rounds 19 and 20 on PR #155): such
-    -- a link with a user linker script is refused, a first build too.
-    if runsLinker o && o.output.isNone then
-      if let some (.ok as) ← linkPlan o p cache then
-        -- Bound as ld binds them first (Codex round 21 on PR #155).
-        refuseLdBinding as "this link has no -o"
-        refuseLdIndirection as (madeObjects p) "this link has no -o"
-        if let some f := (← linkScripts as (madeObjects p)).head? then
-          die s!"lean-cc: this link has no -o, and ld reads the linker script '{f}', which may name the output (OUTPUT) where lean-cc does not look; not supported (give -o)"
-    return
-  let mut named : List String := o.inputs.toList.filterMap fun i =>
-    if i.path == "-" then none else some i.path
-  -- ld's reads as gcc's plan binds them too (`ldPlanReads`), when it
-  -- can be had; when not, `refuseLinkSearch` refuses the build below.
-  let plan ← linkPlan o p cache
-  let ldReads := match plan with | some (.ok as) => ldPlanReads as (madeObjects p) | _ => []
-  named := named ++ forwardedReads o ++ ldReads ++ o.probeReads.toList ++ (← extraReads)
-  -- In the stable root, as every scratch directory (PR #43's fourth
-  -- review: it is removed recursively).
-  let tmp ← mkTempDir
-  try
-    let mut n := 0
-    for i in o.inputs do
-      named := named ++ (← inputReads o tmp n i)
-      n := n + 1
-  finally
-    IO.FS.removeDirAll tmp
-  onReads named
-  refuseOverwrites ws named
-  -- After the direct overwrites, which say more.
-  refuseLinkSearch o p plan
-
-/-- Is the file `f` one of the files `reads` (the same real path, or the
-same device and inode)? -/
-def isOneOf (f : String) (reads : List String) : IO Bool := do
-  unless ← System.FilePath.pathExists f do return false
-  let fr ← IO.FS.realPath f
-  let rs ← reads.eraseDups.filterM fun (r : String) => System.FilePath.pathExists r
-  for r in rs do
-    if (← IO.FS.realPath r) == fr then return true
-  let ids ← fileIds (#[f] ++ rs.toArray)
-  return ids.toList.tail.contains (ids[0]!)
+/-- The build's scratch directory (`freshTempDir`, `lean-cc.XXXXXX`). -/
+def mkTempDir (tmpdir : Option String := none) : IO String := do
+  match ← freshTempDir "lean-cc." tmpdir with
+  | .ok d => return d
+  | .error e => die s!"lean-cc: {e}"
 
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
@@ -1507,9 +1178,7 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
   unless o.dryRun do checkInputsExist o
   match planPreprocess o cpp with
   | .error e => die e
-  | .ok p =>
-    unless o.dryRun do checkWritesNotInputs o p
-    execute ref o (fun _ => pure "") p
+  | .ok p => execute ref o (fun _ => pure { asm := "", reads := none }) p
 
 /-- The scratch directory `-###` shows: it prints the plan without
 creating one. -/
@@ -1521,21 +1190,12 @@ less a short directory name (PR 21's ninth review: a valid output name
 near the file system's name-length limit would not fit with a suffix). -/
 def stagedName : String := "image"
 
-/-- The staging directory's metadata as made (PR #43's second review): a
-directory owned by `euid`, private to it (permission bits 0700; a
-set-group-ID bit inherited from a parent is allowed: it grants nothing). -/
-def privateStaging (euid : Nat) (e : EntryInfo) : Bool :=
-  isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700
-
-/-- A private staging directory (`stagingPath`): its path and the
-directory made there (`entryInfo`), so that every later use checks that
-the entry at the path is still that directory (PR #43's first review;
-defence in depth: it is in a stable root); and the output's directory by
-its real path, checked stable once before the staging (`outDir`), with
-the output's name in it (`outName`; PR #43's fourth review). -/
+/-- A private staging directory (`stagingPath`): its path; and the
+output's directory by its real path, resolved once before the staging
+(`outDir`), with the output's name in it (`outName`; PR #43's
+fourth review). -/
 structure Staging where
   dir : String
-  id : EntryInfo
   outDir : String
   outName : String
 
@@ -1545,18 +1205,12 @@ def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedNam
 /-- The output, in the validated real directory. -/
 def Staging.out (s : Staging) : String := (System.FilePath.mk s.outDir / s.outName).toString
 
-/-- The entry at the staging directory's path is still the directory
-made there (not a replacement, nor a symbolic link to another). -/
-def Staging.ours (s : Staging) : IO Bool := return (← entryInfo s.dir) == some s.id
-
 /-- Remove what the staging made, and nothing else (PR #43's first
-review): no recursive removal and no symbolic link followed. Only if
-the entry at the path is still the directory made (`ours`): the file
+review): no recursive removal and no symbolic link followed: the file
 `stagedName` in it, unlinked (a symbolic link there would be removed,
 not followed), then the directory, by `rmdir` (which removes only an
 empty directory, and never follows a link). Anything else is left. -/
 def Staging.cleanup (s : Staging) : IO Unit := do
-  unless ← s.ours do return
   if (← entryInfo s.path).isSome then
     try IO.FS.removeFile s.path catch _ => pure ()
   try IO.FS.removeDir s.dir catch _ => pure ()
@@ -1594,17 +1248,14 @@ def chmodFile (f : String) (m : Nat) : IO Unit := do
   if r.exitCode != 0 then throw (IO.userError s!"setting the mode of {f}: {r.stderr.trimAscii}")
 
 /-- Publish the checked image at the output (PR #43's third to fifth
-reviews), if the staging directory is still the one made (`ours`); else
-refuse (the file checked might not be the file there). One path, on
+reviews). One path, on
 every file system layout (PR #43's fifth review). In the output's
-directory (`Staging.outDir`: its real path, checked stable before the
-staging, so no other user can rename or remove entries there) a private
+directory (`Staging.outDir`: its real path) a private
 directory is made, under a fresh name, by `mkdir -m 0700`, which creates
 it or fails, never following or reusing an entry there (a name taken by
 anything, a FIFO or a symbolic link included, is passed over for
-another), and checked private (`privateStaging`; a set-group-ID bit it
-inherits is allowed, and gives it, and the file in it, the directory's
-group, as a linker writing there would). In it the checked bytes are
+another) (a set-group-ID bit it inherits gives it, and the file in it,
+the directory's group, as a linker writing there would). In it the checked bytes are
 written to a new file (`O_CREAT|O_EXCL`, `.writeNew`), flushed (an error
 writing or flushing refuses), given the mode the linker would have
 given it there (`linkerMode`: as created in the private directory,
@@ -1614,39 +1265,26 @@ checked file is executable; issue #65), and renamed onto the output;
 then the private directory is removed. No other user can open the copy
 before the rename, whatever the umask or a default access control list:
 the directory is private. On any failure, a tool that cannot be started
-included, the file and the directory are removed, only if the entry at
-the directory's path is still the directory made, and the build is
-refused. The identity is checked with `stat` (`info`); if that cannot
-be run (PR #74's first review), the entry is left alone, with the copy
-in it, and the diagnostic says so: no identity can be read in the
-process, and a directory of the same user's that replaced it there is
-not ours to remove (issue #82). `shown` is the output's name for diagnostics; `fresh` gives the
-names, `setMode` sets the mode and `info` reads an entry's identity
-(for the tests). -/
+included, the file and the (then empty) directory are removed, and the
+build is refused. `shown` is the output's name for diagnostics; `fresh`
+gives the names, `setMode` sets the mode and `info` reads an entry's
+metadata (for the tests). -/
 def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName)
     (setMode : String → Nat → IO Unit := chmodFile)
     (info : String → IO (Option EntryInfo) := entryInfo) : IO Unit := do
-  unless ← s.ours do
-    die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
   let some img ← entryInfo s.path
     | die s!"lean-cc: {shown}: the checked image {s.path} is gone; it is not published"
   let bytes ← IO.FS.readBinFile s.path
-  let euid ← effectiveUid
-  let mut made : Option (String × EntryInfo) := none
+  let mut made : Option String := none
   for _ in [0:64] do
     let pd := (System.FilePath.mk s.outDir / (← fresh)).toString
     let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
     if r.exitCode != 0 then
       if (← info pd).isSome then continue
       die s!"lean-cc: {shown}: the checked image could not be published: cannot create a private directory in {s.outDir}: {r.stderr.trimAscii}"
-    let some e ← info pd
-      | die s!"lean-cc: {shown}: the checked image could not be published: the private directory {pd} is gone"
-    unless privateStaging euid e do
-      try IO.FS.removeDir pd catch _ => pure ()
-      die s!"lean-cc: {shown}: the checked image could not be published: {pd} was not made private to this user"
-    made := some (pd, e)
+    made := some pd
     break
-  let some (pd, pid) := made
+  let some pd := made
     | die s!"lean-cc: {shown}: no fresh name for a private directory in {s.outDir}; the checked image is not published"
   let f := (System.FilePath.mk pd / stagedName).toString
   let res : Except String Unit ← try
@@ -1654,76 +1292,44 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
       | .error e => pure (.error s!"writing {f}: {e}")
       | .ok _ =>
         match ← info f with
-        | none => pure (.error s!"the copy {f} is gone")
+        | none => pure (.error s!"the mode of the copy {f} cannot be read")
         | some c =>
           setMode f (linkerMode c.mode (← currentUmask) (img.mode &&& 0o111 != 0))
           match ← (IO.FS.rename f s.out).toBaseIO with
           | .ok _ => pure (.ok ())
           | .error e => pure (.error s!"{f} to {s.out}: {e}")
     catch e => pure (.error (toString e))
-  -- `some true`: the directory made; `none`: it cannot be identified.
-  let ours : Option Bool ← try pure (some ((← info pd) == some pid)) catch _ => pure none
   if let .error msg := res then
-    match ours with
-    | some true =>
-      try IO.FS.removeFile f catch _ => pure ()
-      try IO.FS.removeDir pd catch _ => pure ()
-      die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
-    | some false =>
-      die s!"lean-cc: {shown}: the checked image could not be published: {msg}; {pd} is no longer the directory made, and is left"
-    | none =>
-      die s!"lean-cc: {shown}: the checked image could not be published: {msg}; {pd} cannot be identified, so it and the copy in it are left"
-  if ours == some true then
+    try IO.FS.removeFile f catch _ => pure ()
     try IO.FS.removeDir pd catch _ => pure ()
-
-/-- The refusal of a checked link to `out` whose directory is not stable
-(`why`). -/
-def unstableOutputMessage (out why : String) : String :=
-  s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+    die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
+  try IO.FS.removeDir pd catch _ => pure ()
 
 /-- The output of a checked link, resolved once (PR #43's fourth review;
-issue #65): its directory's real path, which must be stable
-(`stableDir`), else the build is refused before anything is staged, as
-the checked image could not be kept the published one there, and its
-name. `build` resolves it before any check of the output, and every
-check (`checkWritesNotInputs`, `checkAuxNotFinal`, `publishMode`), the
-staging (`stagingPath`) and the publication (`Staging.publish`) use
-that one path, so a symbolic link on the way to the output that changes
-during the build cannot make them name different files. -/
+issue #65): its directory's real path and its name, which the
+classification (`publishMode`), the staging (`stagingPath`) and the
+publication (`Staging.publish`) use. -/
 def resolveOutput (out : String) : IO (String × String) := do
   let fp := System.FilePath.mk out
   let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
   let odir := (fp.parent.map (·.toString)).getD ""
   let odir := if odir.isEmpty then "." else odir
-  match ← stableDir odir with
-    | .ok r => pure (r, base)
-    | .error why => die (unstableOutputMessage out why)
-
-/-- The output `out` pinned by its directory's real path and its name,
-the directory not required to be stable (`resolveOutput` requires it):
-for the classification (`outputTarget`), which needs no stable directory
-for a link to `/dev/null` (issue #82). -/
-def pinOutput (out : String) : IO (String × String) := do
-  let fp := System.FilePath.mk out
-  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
-  let odir := (fp.parent.map (·.toString)).getD ""
-  let odir := if odir.isEmpty then "." else odir
   match ← (IO.FS.realPath odir).toBaseIO with
-    | .ok r => pure (r.toString, base)
-    | .error e => die (unstableOutputMessage out s!"{odir} cannot be resolved: {e}")
+    | .ok r =>
+      -- A directory: one that is a file (`README.md/app`) is refused
+      -- here, before the link and the map's copy (#378's ninth review).
+      unless ← r.isDir do die s!"lean-cc: {out}: the output's directory {odir} is not a directory"
+      pure (r.toString, base)
+    | .error e => die s!"lean-cc: {out}: the output's directory {odir} cannot be resolved: {e}"
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review; PR #43's third and fourth reviews). The output is
 `resolved` (by `resolveOutput`, which it is resolved with if not
-given). Then a
-fresh directory `.lean-cc-XXXXXX` in a stable root (`stagingRoot`:
-`TMPDIR`, else `/tmp`; neither stable refuses the build), made by
-`mktemp -d`, which creates it with mode 0700, so no other user can
-create, replace or change an entry in it (checked: `privateStaging`); in
-it the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
+given). Then a fresh private directory `.lean-cc-XXXXXX`
+(`freshTempDir`: `mktemp -d`, owner-only, in `TMPDIR` or `/tmp`); in it
+the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
 `reserve`), which the linker then writes and the check reads, and which
-is then published (`Staging.publish`). Only `mktemp`'s terminating
-newline is stripped from its output. If reserving the file fails, the
+is then published (`Staging.publish`). If reserving the file fails, the
 directory is removed (`Staging.cleanup`); otherwise `build` removes what
 is left after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
 def stagingPath (out : String)
@@ -1732,147 +1338,24 @@ def stagingPath (out : String)
   let (outDir, base) ← match resolved with
     | some r => pure r
     | none => resolveOutput out
-  let t ← match tmpdir with
-    | some t => pure (some t)
-    | none => IO.getEnv "TMPDIR"
-  let root ← match ← stagingRoot t with
-    | .ok r => pure r
-    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
-  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, ".lean-cc-XXXXXX"] }
-  if r.exitCode != 0 then
-    die s!"lean-cc: {out}: cannot create a private staging directory in {root}: {r.stderr.trimAscii}"
-  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
-  let some id ← entryInfo d
-    | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
-  let s : Staging := { dir := d, id, outDir, outName := base }
-  unless privateStaging (← effectiveUid) id do
-    s.cleanup
-    die s!"lean-cc: {out}: the staging path {d} is not a private directory of this user (mode 0700)"
+  let d ← match ← freshTempDir ".lean-cc-" tmpdir with
+    | .ok d => pure d
+    | .error e => die s!"lean-cc: {out}: {e}"
+  let s : Staging := { dir := d, outDir, outName := base }
   -- Reserved: created here, failing if anything is at that name.
   try reserve s.path
   catch e => s.cleanup; throw e
   return s
 
-/-- `p` is a symbolic link itself (not followed). -/
-def isSymlink (p : String) : IO Bool := do
-  match ← (System.FilePath.symlinkMetadata p).toBaseIO with
-  | .ok m => pure (m.type == .symlink)
-  | .error _ => pure false
-
-/-- The path `p` stands for, for comparing two names of one file: its
-real path if it exists; for a dangling symbolic link (PR 21's seventh
-review), the file a write through it creates, every link of the chain
-followed (`readlink -m`), and a link whose chain cannot be resolved (a
-loop) is refused; else its directory's real path with its file name (a
-file not yet created). -/
-def canonicalPath (p : String) : IO String := do
-  if ← System.FilePath.pathExists p then return (← IO.FS.realPath p).toString
-  if ← isSymlink p then
-    let out ← IO.Process.output { cmd := "readlink", args := #["-m", "--", p] }
-    -- Only `readlink`'s terminating newline is stripped: other trailing
-    -- whitespace is part of the target's name (PR 21's eighth review).
-    let r := if out.stdout.endsWith "\n" then String.ofList out.stdout.toList.dropLast else out.stdout
-    -- A loop resolves to a link of it (`readlink -m` stops there).
-    if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then
-      die s!"lean-cc: {p}: a symbolic link whose target cannot be resolved; refused, as it may name the output"
-    return r
-  let fp := System.FilePath.mk p
-  let dir := (fp.parent.map (·.toString)).getD ""
-  let dir := if dir.isEmpty then "." else dir
-  if ← System.FilePath.pathExists dir then
-    return ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString
-  return p
-
-/-- The names `p` may stand for: `canonicalPath`, and, for a symbolic
-link, the link's own place too (its directory's real path with its file
-name), which a rename replaces (PR 21's seventh review). -/
-def pathNames (p : String) : IO (List String) := do
-  let c ← canonicalPath p
-  unless ← isSymlink p do return [c]
-  let fp := System.FilePath.mk p
-  let dir := (fp.parent.map (·.toString)).getD ""
-  let dir := if dir.isEmpty then "." else dir
-  if ← System.FilePath.pathExists dir then
-    return [c, ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString]
-  return [c, p]
-
-/-- `a` and `b` may name one file: a name in common (`pathNames`: a
-dangling symbolic link stands for the file a write through it creates;
-PR 21's seventh review), or, both existing, the same device and inode. -/
-def samePath (a b : String) : IO Bool := do
-  let nb ← pathNames b
-  if (← pathNames a).any nb.contains then return true
-  if (← System.FilePath.pathExists a) && (← System.FilePath.pathExists b) then
-    let ids ← fileIds #[a, b]
-    return ids[0]? == ids[1]?
-  return false
-
-/-- The files a staged build writes that no step of the plan names: the
-time report (`--time-report=FILE`, written after the build, whether it
-succeeded or not; PR 21's sixth review). -/
-def unplannedWrites (o : Options) : List String := o.timeReport.toList
-
-/-- The files the steps of `p` name as their outputs (`Step.writes`), and
-`unplannedWrites`: the writes known without running gcc's plan
-(`checkAuxNotFinal` adds those gcc plans for each host step). -/
-def namedWrites (o : Options) (p : Plan) : List String :=
-  p.steps.toList.flatMap Step.writes ++ unplannedWrites o
-
-/-- A staged build writes nothing at its final destination but by the
-rename after the check (PR 21's fifth and sixth reviews): any other write
-at the final output `final` would happen before the check (or, for the
-time report, after it, whatever its outcome), over an existing output,
-and stay there when the check fails. So every planned write is compared
-with `final`: of each host `gcc` step those gcc plans (`gccWrites`: a
-linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, `-save-temps`
-files), of the other steps those they name (a dependency file's copy to
-its place), and the time report (`unplannedWrites`); the staged image
-`staged` excepted. Checked before any step runs. -/
-def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) (deferred : List String := [])
-    (cache : Option GccPlans := none) : IO Unit := do
-  let mut writes : List String := unplannedWrites o ++ deferred
-  for s in p.steps do
-    let ws ← match s with
-      | .host _ "gcc" args _ => do
-        match ← gccWritesIn cache args with
-        | some (fs, _) => pure fs
-        | none => pure s.writes
-      | _ => pure s.writes
-    writes := writes ++ ws
-  for w in writes do
-    unless ← samePath w staged do
-      if ← samePath w final then
-        die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
-
-/-- Refuse a planned write of `p` that is one of the files the driver
-writes after the build (`deferred`, the user's linker map, and the time
-report), or two of those that are one file: either would be written
-before, or over, what the other's checks protect (PR 61's fourth
-review). The time report is then not written either (`Timing.readsKnown`):
-what it would replace is not known to be safe. -/
-def checkDeferredAliases (ref : IO.Ref Timing) (o : Options) (p : Plan) (deferred : List String)
-    (cache : Option GccPlans := none) : IO Unit := do
-  let late := deferred ++ unplannedWrites o
-  if late.isEmpty then return
-  let mut writes : List String := []
-  for s in p.steps do
-    let ws ← match s with
-      | .host _ "gcc" args _ => do
-        match ← gccWritesIn cache args with
-        | some (fs, _) => pure fs
-        | none => pure s.writes
-      | _ => pure s.writes
-    writes := writes ++ ws
-  for d in late do
-    for w in writes do
-      if w != "/dev/null" && (← samePath w d) then
-        ref.modify fun t => { t with readsKnown := false }
-        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map or the time report); not supported"
-  for (d, i) in late.zipIdx do
-    for e in late.drop (i + 1) do
-      if d != "/dev/null" && (← samePath d e) then
-        ref.modify fun t => { t with readsKnown := false }
-        die s!"lean-cc: the linker map and the time report are one file ('{d}', '{e}'); not supported"
+/-- The user's effective `-Map`: the position, among the linker words
+parsed (`parseLdForwarded`), and the operand of the last `-Map` other
+than the driver's own private map (`ours`), as ld takes the last `-Map`
+alone (#385, a5). In a checked link ld writes the private map, and the
+driver copies it to this destination after the checks. -/
+def userLastMap (o : Options) (ours : Option String := none) : Option (Nat × String) :=
+  (((parseLdForwarded (linkerWords o.items)).toOption.getD []).zipIdx.filterMap fun
+    | (.opt s (some v) _, i) => if s.slotName == "map" && some v != ours then some (i, v) else none
+    | _ => none).getLast?
 
 /-- Why a link staged under a temporary name (`stagingPath`) cannot be
 carried out as asked (PR 21's sixth review), given which names are
@@ -1882,32 +1365,36 @@ link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
 `DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
-explicitly by a file is not affected. The forwarded words are those the
-linker reads (`linkerWords`, with their operands). -/
-def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
+explicitly by a file is not affected. Only the user's effective map
+destination is judged, by its position (`userLastMap`): ld takes the last
+`-Map` alone, so an earlier one is not, nor is the driver's own private
+map (`ours`), given last, which is the one ld writes (#385, a5). The forwarded words are those the linker reads
+(`linkerWords`, with their operands). -/
+def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option String := none) : Option String :=
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  as.findSome? fun
-    | .opt s (some v) ws =>
+  let lastMap := (userLastMap o ours).map (·.1)
+  as.zipIdx.findSome? fun
+    | (.opt s (some v) ws, i) =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+      if s.slotName == "map" && v != "-" && some i == lastMap && (v.contains '%' || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
       else none
-    | .opt s none ws =>
+    | (.opt s none ws, _) =>
       if s.name == "--force-exe-suffix" || s.name == "-force-exe-suffix" then
         some s!"lean-cc: '{" ".intercalate ws}': the linker would also write its output with .exe appended, under the temporary name a checked link uses; not supported for a checked link"
       else none
     | _ => none
 
 /-- `stagedLinkProblem`, with the file system's directories. -/
-def checkStagedLink (o : Options) : IO Unit := do
-  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let mut dirs : List String := []
-  for a in as do
-    if let .opt s (some v) _ := a then
-      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
-  if let some e := stagedLinkProblem o (dirs.contains ·) then die e
+def checkStagedLink (o : Options) (ours : Option String := none)
+    (isDir : String → IO Bool := fun v => System.FilePath.isDir v) : IO Unit := do
+  -- Only the user's effective map destination is looked up (`userLastMap`).
+  let dirs ← match userLastMap o ours with
+    | some (_, v) => do pure (if ← isDir v then [v] else [])
+    | none => pure []
+  if let some e := stagedLinkProblem o (dirs.contains ·) ours then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth
 review): renamed over a regular file or a new name (`.file`), discarded
@@ -1922,7 +1409,7 @@ inductive Publish where
 
 def publishMode (final : String) : IO Publish := do
   unless ← System.FilePath.pathExists final do return .file
-  if (← canonicalPath final) == "/dev/null" then return .discard
+  if (← IO.FS.realPath final).toString == "/dev/null" then return .discard
   let md ← System.FilePath.metadata final
   if md.type == .file then return .file
   die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
@@ -1931,11 +1418,11 @@ def publishMode (final : String) : IO Publish := do
 it writes (`publishMode`'s `.discard`); `false` if there is no entry. -/
 def discardsOutput (final : String) : IO Bool := do
   unless ← System.FilePath.pathExists final do return false
-  return (← canonicalPath final) == "/dev/null"
+  return (← IO.FS.realPath final).toString == "/dev/null"
 
 /-- Whether a link wrote its output (PR 61's first review: a linker query
 such as `-Wl,--version` writes none): for a staged link, whether the
-staged file exists (`exists`); for one writing in place, whether the
+staged file exists (`exists`) and the linker was asked no query; for one writing in place, whether the
 output's stamp changed from the one taken before the link (`before`,
 `after`), except at `/dev/null` (`discard`), whose stamp a write does not
 change, so a link there counts as written (Codex round 6 on PR 61:
@@ -1943,101 +1430,57 @@ change, so a link there counts as written (Codex round 6 on PR 61:
 (`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
 -o /dev/null`, and round 2, `--print-sysroot`). -/
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
-  if staged then «exists» else if discard then !query else after.isSome && after != before
+  -- Staged: a link staged for publication reserves its file before ld
+  -- runs, so its existence cannot tell a query that wrote nothing from a
+  -- link (#385, a4); a staged discard's file does not exist before.
+  if staged then «exists» && !query else if discard then !query else after.isSome && after != before
 
-/-- The pre-scan `scan`, run so that the files it reads are reads of the
-build (`Timing.reads`: the time report is not written over one, `files`
-of its result), and so that, until it returns, the reads are not known
-(`Timing.readsKnown`): a scan that fails, which may have read any input,
-writes no time report (Codex round 1 on PR #128: a refusal inside the
-scan appended the report to an input object). -/
-def recordScan {α : Type} (ref : IO.Ref Timing) (files : α → List String) (scan : IO α) : IO α := do
-  let known := (← ref.get).readsKnown
-  ref.modify fun t => { t with readsKnown := false }
-  let r ← scan
-  ref.modify fun t => { t with reads := t.reads ++ (files r).toArray, readsKnown := known }
-  return r
-
-/-- Whether the time report `f` may be written after a build that
-recorded `t` (PR #74's first review): not if it names the output as the
-build resolved it (`Timing.output`), where it would append to the
-output, refused or published (`samePath`; a name that cannot be compared
-counts as the output). -/
-def timeReportAllowed (f : String) (t : Timing) : IO Bool := do
-  match t.output with
-  | none => pure true
-  | some o => try pure !(← samePath f o) catch _ => pure false
-
-/-- The destination of a staged link to `final` (issue #65; PR #74's
-first review): the output resolved once (`resolveOutput`), its path in
-the resolved directory (`target`), and how it is published, decided on
-that pinned path (`publishMode target`), not on `final` as spelled, so a
-symbolic link on the way that changes after the resolution cannot make
-the build discard an output it would publish, or the reverse. The
-output's directory is pinned by its real path (`pinOutput`), and must be
-stable (`stableDir`) only when the output is published (`.file`): a link
-to `/dev/null`, from a directory other users can write too, is discarded,
-not refused (issue #82). `record` gets the pinned path before it is
-classified (`build` records it in `Timing.output`, so the time report is
-checked against an output `publishMode` refuses, a FIFO; issue #82).
-`afterResolve` runs between the resolution and the classification (for
-the tests). -/
-def outputTarget (final : String) (afterResolve : IO Unit := pure ())
-    (record : String → IO Unit := fun _ => pure ()) :
-    IO ((String × String) × String × Publish) := do
-  let r ← pinOutput final
-  afterResolve
+/-- The destination of a staged link to `final` (issue #65): the output
+resolved once (`resolveOutput`), its path in the resolved directory
+(`target`), and how it is published, decided on that path
+(`publishMode target`). -/
+def outputTarget (final : String) : IO ((String × String) × String × Publish) := do
+  let r ← resolveOutput final
   let target := (System.FilePath.mk r.1 / r.2).toString
-  -- Recorded before it is classified, which can refuse it (a FIFO), so
-  -- that the time report is still checked against it (issue #82).
-  record target
-  let m ← publishMode target
-  -- Only an output that is published needs a stable directory; a link to
-  -- `/dev/null` (through a link in any directory) is discarded (issue #82).
-  if m == .file then
-    match ← stableDir r.1 with
-    | .ok d => unless d == r.1 do die (unstableOutputMessage final s!"{r.1} changed during the build")
-    | .error why => die (unstableOutputMessage final why)
-  return (r, target, m)
+  return (r, target, ← publishMode target)
 
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `verifiedRefusal`), so that none is accepted without being carried
-out. `preflight` refuses, after planning (so that a planning refusal is
+out, but for the documented exceptions there (the section flags, kept
+as layout no-ops, `-fstack-clash-protection`, and the flags asking for
+no unwind tables, which are emitted all the same). `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
 linked-image check (`Driver/CheckImage.lean`). It gets the path of the
-file to check, the output's name (for diagnostics), and a check that
-refuses a write of the build that is one of the files it is given
-(`refuseOverwrites`), for files the build reads that are known only
-after the link (the sources and headers of the archive members it
-included, `Driver/Main.lean`).
+file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
-of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
-0700, so the file `postLink` checks is the file published), `postLink`
+(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, owner-only, so the
+bytes `postLink` checks are the bytes published), `postLink`
 checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
 directory and renamed from there onto it): an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
-cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
-link to the output itself. The output is a write of the build, checked
-against its inputs (`checkWritesNotInputs`), and no other write of the
-build may be it (`checkAuxNotFinal`: a linker map, a dependency file, the
-time report), nor may the linker derive an auxiliary output from the
-staging name (`checkStagedLink`; PR 21's sixth review); a link to `/dev/null` is staged
-privately, checked and discarded, and one to another non-regular file is
-refused (`publishMode`; PR 21's fifth review). -/
-def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
+cannot reuse it (PR 21's fourth review); an image `postLink` passes with
+nothing to check (a link that took no recorded unit, with a note) is
+published as it is. Under `-###` the plan shows the
+link to the output itself. The linker may not derive an auxiliary
+output from the staging name (`checkStagedLink`; PR 21's sixth review);
+a link to `/dev/null` is staged privately, put through `postLink` and
+discarded, and
+one to another non-regular file is refused (`publishMode`; PR 21's fifth
+review). `beforePublish` runs after the checks, before the output is
+published. `privateMap` is the driver's own `-Map` operand, which
+`checkStagedLink` does not take for the user's. -/
+def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO CompileOut)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
     (preflight : IO Unit := pure ())
-    (postLink : String → String → (List String → IO Unit) → IO Unit := fun _ _ _ => pure ())
-    (stage : Bool := false) (extraReads : IO (List String) := pure [])
-    (auxWrites : List String → IO Unit := fun _ => pure ())
-    (deferred : List String := []) (beforePublish : IO Unit := pure ())
-    (readsAfterLink : Bool := false) :
+    (postLink : String → String → IO Unit := fun _ _ => pure ())
+    (stage : Bool := false) (beforePublish : IO Unit := pure ())
+    (privateMap : Option String := none) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -2047,7 +1490,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     if let some e := refusal o.codegen i then die e
   -- `-###` prints the plan: no input need exist and no scratch directory is made.
   if o.dryRun then
-    match planBuild o cpp dryRunScratch with
+    match planBuild o cpp dryRunScratch (defaultLinkOut o) (staged := stage && o.mode == .link) with
     | .error e => die e
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
@@ -2056,83 +1499,36 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let final := o.output.getD "a.out"
   let staging := stage && o.mode == .link
   -- The output resolved once, and classified on that pinned path
-  -- (`outputTarget`; issue #65, PR #74's first review): every check of
-  -- it, the staging and the publication use `target`.
-  -- The time report is not written where it would alias the pinned
-  -- output (`Timing.output`, read by `Main.main`; PR #74's first review),
-  -- recorded before the output is classified (issue #82).
-  let (resolved, target, publish) ← if staging then do
-      let (r, t, m) ← outputTarget final (record := fun t => ref.modify fun x => { x with output := some t })
-      pure (some r, t, m)
-    else pure (none, final, Publish.file)
+  -- (`outputTarget`; issue #65, PR #74's first review).
+  let (resolved, publish) ← if staging then do
+      let (r, _, m) ← outputTarget final
+      pure (some r, m)
+    else pure (none, Publish.file)
   let tmp ← mkTempDir
   -- The staging, once made (after every check that needs no file:
   -- `stagingPath` makes a directory in the staging root).
   let stagedRef ← IO.mkRef (none : Option Staging)
   try
-    -- Planned with the staged name a link to `/dev/null` uses for every
-    -- check made before anything is written: the plan's writes other than
-    -- the link's output do not depend on that name.
-    let pre := if staging then some (tmp ++ "/discarded.out") else none
-    match planBuild o cpp tmp pre with
+    match planBuild o cpp tmp (staged := staging) with
     | .error e => die e
-    | .ok p =>
-      -- A refusal of the preflight comes before the alias checks, so the
-      -- reads are not known then and no time report is written (Codex
-      -- round 3 on PR #213: `--time-report=x.c x.c` under a refused C23).
-      ref.modify fun t => { t with readsKnown := false }
+    | .ok _ =>
       preflight
-      -- The final output is written too, by the rename (PR 21's fifth
-      -- review), and the time report and the driver's `deferred` writes
-      -- (the user's linker map), after the build (PR 61's third review);
-      -- the files found read are kept for the report's own check
-      -- (`Timing.reads`).
-      let extraWrites := (if staging then [target] else []) ++ o.timeReport.toList ++ deferred
-      -- The reads are all known once the alias checks have found them:
-      -- before the link, or, with `readsAfterLink` (archive members'
-      -- headers, which only the link shows), after it (PR 61's fifth
-      -- review).
-      let plans : GccPlans ← IO.mkRef {}
-      let keepReads (rs : List String) : IO Unit :=
-        ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-      ref.modify fun t => { t with readsKnown := false }
-      checkWritesNotInputs o p extraWrites extraReads keepReads plans
-      unless readsAfterLink do ref.modify fun t => { t with readsKnown := true }
-      -- No planned write may be a write the driver makes after the build
-      -- (PR 61's fourth review): that one would be checked too late.
-      checkDeferredAliases ref o p deferred plans
-      -- The writes of the build that exist already, the outputs aside
-      -- (`auxWrites`: the driver refuses those it cannot check before
-      -- they are written).
-      auxWrites ((← buildWrites o p (cache := plans)).toList.map (·.1) |>.filter (· != final))
-      if let some s := pre then
-        checkStagedLink o
-        unless publish == .discard do checkAuxNotFinal o p s target deferred plans
+      if staging then checkStagedLink o privateMap
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
+      -- A link to `/dev/null` is staged in the private directory; an
+      -- unstaged link without `-o` gets `defaultLinkOut`.
       let staged := match stg with
         | some g => some g.path
-        | none => pre
-      let p₀ := p
-      let p ← match planBuild o cpp tmp staged with
+        | none => if staging then some (tmp ++ "/discarded.out") else none
+      let linkOut := staged <|> defaultLinkOut o
+      let p ← match planBuild o cpp tmp linkOut (staged := staging) with
         | .ok p => pure p
         | .error e => die e
       execute ref o (compile o.codegen) p
       if o.mode == .link then
-        -- The file checked is in the staging directory made (`Staging.ours`),
-        -- and is published only from it (`Staging.publish`).
-        if let some g := stg then
-          unless ← g.ours do
-            die s!"lean-cc: {final}: the staging directory {g.dir} was replaced during the build; the image is not checked or published"
-        postLink (staged.getD final) final fun reads => do
-          keepReads reads
-          ref.modify fun t => { t with readsKnown := true }
-          -- The writes as planned before the staging (`p₀`: they differ only
-          -- in the link's output, which `extraWrites` names), so that each
-          -- gcc plan is asked for once (`plans`).
-          refuseOverwrites (← buildWrites o p₀ extraWrites plans) reads
-        ref.modify fun t => { t with readsKnown := true }
+        postLink (staged.getD final) final
         -- After the checks, before the output is published: a failure
         -- here leaves an existing output as it was.
         beforePublish
@@ -2140,10 +1536,13 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         | some g => g.publish (shown := final)
         | none => if let some s := staged then IO.FS.removeFile s
   finally
-    IO.FS.removeDirAll tmp
-    -- What the staging made, and nothing else (`Staging.cleanup`: the
-    -- image if it is left, then the empty directory, neither followed).
-    if let some g ← stagedRef.get then g.cleanup
+    -- The staging's cleanup is attempted whether or not the scratch
+    -- directory's removal fails (#385, a3).
+    try IO.FS.removeDirAll tmp
+    finally
+      -- What the staging made, and nothing else (`Staging.cleanup`: the
+      -- image if it is left, then the empty directory, neither followed).
+      if let some g ← stagedRef.get then g.cleanup
 
 /-! ## What the verified backend honours -/
 
@@ -2151,26 +1550,37 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
 backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
-frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.data` or `.bss`, contains no debug
-information, no CFI and no `.ident`, and gives no library
+frame pointer (frames are addressed from `%rsp`), places every definition
+in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
+under a `visibility("hidden")` attribute or, without a `visibility`
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
+contains no debug information and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, per-function or
-per-object sections, keeping the frame pointer, either kind of unwind
-tables, `-fexceptions` and `-fno-plt`. -/
+non-allocated note with its source path, `UnitRecord.noteAsm`, which
+records the effective code model and visibility the unit was compiled
+under). It always emits CFI, from which the
+assembler writes asynchronous unwind tables (`.eh_frame`, precise at
+every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
+it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
+`-fexceptions` (unwinding through its frames), for every function within
+the CFI limits (a function past them gets none). It honours every setting
+except: debug information, the visibilities `protected` and `internal`,
+keeping the frame pointer and `-fno-plt`.
+Three settings are exceptions to "refused unless carried out", accepted
+though nothing is done for them: per-function and per-object sections
+(`-ffunction-sections`, `-fdata-sections`), object-layout requests for
+which, by this project's choice (#243; the split is #244's), the output
+keeps its layout, at most one section of each kind per unit
+(`Codegen.functionSections`); `-fstack-clash-protection`, under its
+dated exception (`Codegen.stackClashProtection`); and
+`-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, under which the
+tables are emitted all the same, as unwinders expect of most code. -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
-    | .default => #[] | .hidden => #["-fvisibility=hidden"]
+    | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
-  (if c.functionSections then #["-ffunction-sections"] else #[]) ++
-  (if c.dataSections then #["-fdata-sections"] else #[]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
-  (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
-  (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++
-  (if c.exceptions then #["-fexceptions"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
 
 /-- The refusal of the verified backend: for a C input, the first setting
@@ -2276,7 +1686,7 @@ def effectiveLazy (items : Array LinkItem) : Bool :=
 
 /-- Why a link of C compiled here with the host C library is outside the
 linked-image check's scope, as the user asked for: a static glibc
-(`-static`: IFUNC, TLS and IRELATIVE relocations the reader refuses;
+(`-static`: IRELATIVE relocations the reader refuses;
 GCC's `-static` also overrides `-pie`) or lazy binding (`-z lazy`). Each
 is decided on the effective options of the link the driver runs
 (`hostLink`: the driver's own flags first, then the user's, in link
@@ -2390,206 +1800,12 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
-/-- Whether a `-D` or `-U` operand names one of the macros the PIE level
-predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`;
-`macroOperandName`). -/
-def pieMacroName (v : String) : Bool := pieMacroList.contains (macroOperandName v)
-
-/-- The `-D` and `-U` options of a PIE macro among the preprocessor
-arguments `args`, in order, each one word (`-DN=v`, `-UN`). Another
-option's separate operand (`-I -D__PIE__`, a directory) is not one. -/
-def pieUserArgs : List String → List String
-  | a :: v :: rest =>
-    if a == "-D" || a == "-U" then
-      (if pieMacroName v then [a ++ v] else []) ++ pieUserArgs rest
-    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then pieUserArgs rest
-    else one a ++ pieUserArgs (v :: rest)
-  | [a] => one a
-  | [] => []
-where
-  one (a : String) : List String :=
-    if (a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString then [a] else []
-
-/-- `-std=` as the frontend's host preprocessor gets it
-(`CFrontend.Dialect.hostStdFlags`, its last, most widely accepted
-spelling: GCC 11 and 13 take `c2x`, not `c23`). -/
-def probeStd (o : Options) : Array String :=
-  match o.std with
-  | some s => match CFrontend.Dialect.parse? s with
-    | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
-    | none => #[s!"-std={s}"]
-  | none => #[]
-
-/-- The arguments of the **reference run** (`pieLevelOf`): gcc's
-preprocessor without gcc's own predefined macros, the four code-model
-ones among them (`-undef`, which keeps only the standard ones such as
-`__STDC_VERSION__`), and no header, given
-the PIE macros at `level` as the frontend defines them
-(`Frontend.pieMacros`), then the user's `-D` and `-U` of them, in order
-(`pieUserArgs`), and the dialect: its dump is the four macros the
-frontend defines, in gcc's own spelling, which the options probes must
-match exactly (#187's eighteenth to twentieth reviews). All are given
-to the preprocessor itself (`-Xpreprocessor`), so that no `specs`
-condition of the driver's sees them. -/
-def pieRefArgs (o : Options) (level : Nat) (scan : Bool := false) : Array String :=
-  let defs := if level == 0 then [] else pieMacroList.map (s!"-D{·}={level}")
-  -- The dialect too, through `-Xpreprocessor`, so that the driver's
-  -- `specs` does not see it: a rule keyed on `-std=` fires only in the
-  -- options probes, which are refused (#187's twenty-seventh and
-  -- twenty-ninth reviews). And the options probe's `-C` and `-CC`
-  -- (`pieLevelArgs`; the scan gets none), so that gcc keeps the comments
-  -- of a user's `-D` in both dumps alike, which are compared as printed
-  -- (`dumpVal`; #187's twenty-first and twenty-ninth reviews).
-  let cmt := if scan then [] else (cppOutForCompile o).toList.filter (["-C", "-CC"].contains ·)
-  (["-undef"] ++ defs ++ pieUserArgs o.cppArgs.toList ++ cmt ++ (probeStd o).toList).toArray.flatMap (#["-Xpreprocessor", ·])
-
-/-- The arguments of the **options probe** (`pieLevelOf`), which only
-checks that this invocation's options do not change the host gcc's
-compile default: those of its host preprocessing step of C (`hostCpp`:
-`hostBaseline`, the profile's macros, `profileCppArgs`, the user's
-preprocessing flags and arguments, its output options `-H`, `-P`, `-C`
-and `-CC` (`cppOutForCompile`; not given to the scan, which reads none), its
-`-o`, to standard output, `-std=`), and either the dependency
-options that step gets (but `-MG`, which gcc takes only with `-M` or
-`-MM`) or, with `scan`, the alias scan's `-M` (and its `-MG`, `scanMg`) instead (`inputReads`,
-which gets no dependency option of the user's), each set probed apart
-(#187's thirteenth review), with a last `-MF /dev/null`, so that no
-dependency file is written (gcc writes the last `-MF`, and prints
-`-dM`'s macros under `-M` too). The files of `-include` and `-imacros`
-are replaced by `/dev/null`, so that none is read. Not given: the words
-forwarded unread (`-Wp,`, `-Xpreprocessor`). The `-D` and `-U` of a PIE
-macro are given (`pieRefArgs` applies them over the level, as the
-frontend does; #187's eighteenth review). Each option is read with
-its separate operand (`-I -Dinc` is a directory, kept), as the parser
-stored them. With `flags := false`, without the code-generation, warning
-and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
-frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
-its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
-`c23`). -/
-def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : Array String := Id.run do
-  let mut out : Array String := #[]
-  let mut i := 0
-  let ws := o.cppArgs
-  while h : i < ws.size do
-    let a := ws[i]
-    if (cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor") && i + 1 < ws.size then
-      let v := ws[i + 1]!
-      if a == "-include" || a == "-imacros" then out := out ++ #[a, "/dev/null"]
-      else unless a == "-Xpreprocessor" do
-        out := out ++ #[a, v]
-      i := i + 2
-    else
-      unless a.startsWith "-Wp," do
-        out := out.push a
-      i := i + 1
-  let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
-  -- The scan's own options; or the step's, with the target `-MQ` the
-  -- driver adds (`depTargetDefault`), only in a dependency mode: alone,
-  -- `-MP`, `-MF`, `-MT` and `-MQ` are not forwarded (#187's fifteenth
-  -- review).
-  let mode := (depArgsParsed o).any fun a => ["-M", "-MM", "-MD", "-MMD"].contains (a.name?.getD "")
-  -- The preprocessing step's output options (`cppOutForCompile`: `-H`,
-  -- `-P`, `-C`, `-CC`), which a `specs` file may select by too (#187's
-  -- sixteenth review); the scan gets none.
-  -- The scan's `-MG` when it takes one, and the step's `-o`, to
-  -- standard output, which the probe reads (#187's seventeenth review).
-  let deps := if scan then #["-w", "-M"] ++ (if scanMg o then #["-MG"] else #[]) ++
-      #["-MF", "/dev/null", "-MT", "lean-cc-reads"]
-    else if !mode then cppOutForCompile o ++ #["-o", "-"]
-    else cppOutForCompile o ++ deps ++ #["-MF", "/dev/null"] ++
-      (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"]) ++ #["-o", "-"]
-  -- The step's `-v`, which `execute` adds under `-v` (#187's
-  -- twenty-sixth review); the scan runs without it.
-  return (if o.verbose && !scan then #["-v"] else #[]) ++ hostBaseline o ++ profileCppArgs ++
-    (if flags then o.cppFlags else #[]) ++ out ++ deps ++ probeStd o
-
-/-- The refusal of an invocation whose options or headers change the host
-gcc's PIE macros (`pieLevelOf`): its level `base` without them, and
-the macros `vs` it defines with them. -/
-def pieSpecsMsg (base : Nat) (vs : List (Option String)) : String :=
-  let shown := ", ".intercalate ((pieMacroList.zip vs).map fun
-    | (m, none) => s!"{m} undefined"
-    | (m, some v) => s!"'{m}{v}'")
-  s!"lean-cc: the host gcc's compile default depends on this invocation's options or headers (its PIE level is {base} without them; with them gcc's preprocessor defines {shown}, not what lean-cc's frontend defines: a specs file selecting the code model by an option, or a stdc-predef.h on the include path redefining __PIE__ or __PIC__), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
-
 /-- **The compile default of an invocation**: `hostPieLevel` of the bare
-`hostBaseline`, the host gcc's own default. A `specs` file that selects
-the code model by some other option of the invocation (`-pthread`, a
-`-D`, `-include`, a dependency option, `-H`, `-o`, or the alias scan's
-`-M`), or a `stdc-predef.h` on the include path that redefines the PIE
-macros (under any condition), is an unsupported toolchain setup
-(docs/DRIVER.md, *Known restrictions*; docs/design/CODE-MODELS.md,
-section 6; the coordinator, on #187's twelfth review): the options
-probes (`pieLevelArgs`, as the preprocessing step and as the alias scan)
-must give the four macros the frontend defines, as gcc's reference run
-prints them, comments kept by `-C` or `-CC` included (`dumpVal`; `pieRefArgs`: the level, with the user's `-D`
-and `-U` of them applied; #187's eighteenth to twentieth reviews), or the invocation is refused (`pieSpecsMsg`). If gcc refuses
-the options, it is retried without the code-generation, warning and
-machine flags (`pieLevelArgs o false`): lean-cc accepts some of those as
-having no effect that an older gcc does not know (`-mno-ibt` on GCC 11),
-and an invocation with no host preprocessing step (`-c` without
-dependency output, `-fsyntax-only`) gives gcc none of them (#187's
-seventh review). With the level, the headers the probes read (#187's
-nineteenth review). -/
-def pieLevelOf (o : Options) : IO (Nat × List String) := do
-  let n ← hostPieLevel (hostBaseline o)
-  let readErr {α : Type} (e : String) : IO α := die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
-  -- The headers each probe reads (`stdc-predef.h`, from the include path
-  -- too), from a dependency file its preprocessor writes (given with
-  -- `-Xpreprocessor`, unseen by the driver's `specs`), in the driver's
-  -- scratch directory (`mkTempDir`): reads of the build, which no output
-  -- or time report may replace (#187's nineteenth and twentieth reviews).
-  let tmp ← mkTempDir
-  try
-    let mut reads : List String := []
-    -- The reference of each probe; the scan's is run apart only when
-    -- it differs (`-C`, `-CC`; `pieRefArgs`).
-    let ref (scan : Bool) : IO (List (Option String)) := do
-      match ← pieDump? (pieRefArgs o n scan) false with
-      | .ok vs => pure vs
-      | .error e => readErr e
-    let stepRef ← ref false
-    let scanRef ← if pieRefArgs o n true == pieRefArgs o n then pure stepRef else ref true
-    for scan in [false, true] do
-      let want := if scan then scanRef else stepRef
-      let d := tmp ++ s!"/probe-{scan}.d"
-      let deps := #["-Xpreprocessor", "-MD", "-Xpreprocessor", d]
-      let vs ← match ← pieDump? (pieLevelArgs o (scan := scan) ++ deps) true with
-        | .ok vs => pure vs
-        | .error _ => match ← pieDump? (pieLevelArgs o false scan ++ deps) true with
-          | .ok vs => pure vs
-          | .error e => readErr e
-      if vs != want then die (pieSpecsMsg n vs)
-      if ← System.FilePath.pathExists d then
-        let s ← IO.FS.readFile d
-        let unread {α : Type} : IO α :=
-          die "lean-cc: cannot identify the headers the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell, such as one with a newline); not supported"
-        let r := firstRule s
-        -- gcc writes a carriage return in a name as it is, which
-        -- `makeWords` reads as white space (#187's twenty-fifth review).
-        if r.contains '\r' then unread
-        let some body := probePrereqs r | unread
-        let ps := makePrereqs ("lean-cc-probe-reads: " ++ body)
-        -- After the first rule, only with `-MP`, its phony rule of each
-        -- header (`HEADER:`); any other line is a name the file cannot
-        -- spell (a newline in a directory; #187's twenty-third and
-        -- twenty-fourth reviews).
-        let mp := !scan && (pieLevelArgs o (scan := scan)).contains "-MP"
-        let rest := ((s.drop r.length).toString.splitOn "\n").filter (·.trimAscii.toString != "")
-        unless rest.all fun l => mp && match makeWords l with
-            | [w] => w.endsWith ":" && ps.contains (w.dropEnd 1).toString
-            | _ => false do
-          unread
-        reads := reads ++ ps.filter (· != "/dev/null")
-    -- Each must be a file: a name the dependency file cannot spell (a
-    -- newline in a directory) is no read the build can protect (#187's
-    -- twenty-first review), as for the alias scan (`inputReads`).
-    for f in reads do
-      unless ← System.FilePath.pathExists f do
-        die s!"lean-cc: cannot identify the file '{f}' that the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell); not supported"
-    return (n, reads.eraseDups)
-  finally
-    IO.FS.removeDirAll tmp
+`hostBaseline`, the host gcc's own default, from one `gcc -E -dM` probe.
+A `specs` file that selects the code model by some other option of the
+invocation is an unsupported toolchain setup (docs/DRIVER.md, *Known
+restrictions*). -/
+def pieLevelOf (o : Options) : IO Nat := hostPieLevel (hostBaseline o)
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

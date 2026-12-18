@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.LinkAttrs
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -27,8 +27,7 @@ the forms resolution relies on and its results on them:
   diagnose C17 6.7.4p3 (an inline definition referring to a `static`
   object, or defining a modifiable `static` one, used or not), so the
   semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
-  reference in `sizeof`, or in a parameter's array bound, is erased,
-  and not seen;
+  reference in a fixed-size `sizeof n` is erased, and not seen;
 * `frontend_overridden_init_erased`: an overridden designated
   initialiser keeps no reference (a limitation of `InlineRefsOK`).
 * `frontend_section_dead_static`: a dead static's section is not one of
@@ -87,12 +86,12 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsLinkAttrsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -159,9 +158,12 @@ theorem frontend_inline_constraints_unchecked : True := by
     -- `sizeof s` is erased by the frontend: the reference is not seen.
     let p ← parseOk "static int s; inline unsigned long bad4(void) { return sizeof s; }"
     check "sizeof reference erased" (stmtRefs ((fun? p "bad4").bind (·.body)).get!.body == [])
-    -- So is a parameter's array bound: `n` is not seen.
+    -- A parameter's array bound is not erased (the frontend keeps it,
+    -- lean-c-frontend 205c176 and 9e5af26, `Param.outerBound`): `n` is
+    -- seen.
     let p ← parseOk "static int n = 2; inline int bad5(int a[static n]) { return a[0]; }"
-    check "parameter bound erased" (stmtRefs ((fun? p "bad5").bind (·.body)).get!.body == [])
+    check s!"parameter bound kept: {stmtRefs ((fun? p "bad5").bind (·.body)).get!.body}"
+      (stmtRefs ((fun? p "bad5").bind (·.body)).get!.body == ["n"])
   trivial
 
 theorem frontend_va_arg_pack_variadic : True := by
@@ -564,33 +566,40 @@ theorem frontend_asm_quoted : True := by
   trivial
 
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)
-or rejects (`section`): the frontend merges them into the entity, which
-has a block-scope declaration (`blockDecl`), so `ResolveOK.blockAttrs`
-refuses it. -/
+or rejects (`section` on a block-scope `EXT` declaration): the
+frontend merges an `alias` into the entity, which has a block-scope
+declaration (`blockDecl`), so `ResolveOK.blockAttrs` refuses it; such a
+`section` the frontend rejects, as GCC does (`attr.section-not-allowed`,
+lean-c-frontend 9a423d8). A block-scope `static` object may have a
+section, as in GCC 11, which emits it into that section: the frontend
+accepts it. -/
 theorem frontend_block_attrs : True := by
   run_tac do
     let a ← parseOk ("int t(void) { return 4; }\nint main(void) { " ++ kE ++
       " int a(void) __attribute__((alias(\"t\"))); return a(); }")
     check "a: alias, block declaration" ((fun? a "a").any fun f =>
       f.attrs.aliasOf == some "t" && blockDecl f.declLocs)
-    let a ← parseOk ("int t = 3;\nint main(void) { " ++ kE ++
-      " int t __attribute__((section(\"us\"))); return t; }")
-    check "t: section, block declaration" ((glob? a "t").any fun g =>
-      g.attrs.sectionName == some "us" && blockDecl g.declLocs)
+    match parse ("int t = 3;\nint main(void) { " ++ kE ++
+      " int t __attribute__((section(\"us\"))); return t; }") with
+    | .error ids => check s!"t: section rejected: {ids}" (ids.contains "attr.section-not-allowed")
+    | .ok _ => check "t: block-scope section rejected" false
+    match parse "int main(void) { static int x __attribute__((section(\"foo\"))); return x; }" with
+    | .error ids => check s!"static x: section accepted: {ids}" false
+    | .ok _ => pure ()
   trivial
 
-/-- The assembler-name merge loses the block scope: with `int a = 2;`
-and, in `main`, a declaration of `other` with `__asm__("a")` and
-`section("foo")` (which GCC rejects at block scope), the frontend puts
-the section on `a` and keeps no block-scope declaration, so
-`ResolveOK.blockAttrs` cannot see it (*Known imprecisions*;
-kim-em/lean-c-frontend#153). -/
+/-- A block-scope `EXT` declaration with `__asm__("a")` and
+`section("foo")` (which GCC rejects on such a declaration; a block-scope
+`static` object may have one, `frontend_block_attrs`) is rejected by the frontend
+(`attr.section-not-allowed`, lean-c-frontend 9a423d8), where it used to
+merge the section into `a` and keep no block-scope declaration
+(kim-em/lean-c-frontend#153). -/
 theorem frontend_asm_block_section_merge : True := by
   run_tac do
-    let a ← parseOk ("int a = 2;\nint main(void) { " ++ kE ++
-      " int other __asm__(\"a\") __attribute__((section(\"foo\"))); return other; }")
-    check "a: section foo, no block declaration" ((glob? a "a").any fun g =>
-      g.attrs.sectionName == some "foo" && !blockDecl g.declLocs)
+    match parse ("int a = 2;\nint main(void) { " ++ kE ++
+      " int other __asm__(\"a\") __attribute__((section(\"foo\"))); return other; }") with
+    | .error ids => check s!"other: section rejected: {ids}" (ids.contains "attr.section-not-allowed")
+    | .ok _ => check "other: block-scope section rejected" false
   trivial
 
 /-- `_Generic`'s controlling expression is erased too: no reference to

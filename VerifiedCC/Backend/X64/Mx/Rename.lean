@@ -48,8 +48,8 @@ def Instr.rename : Instr → Instr
   | .div s w q r a b => .div s w (q.map σ) (r.map σ) (σ a) (σ b)
   | .shift op w d a n => .shift op w (σ d) (σ a) (n.rename σ)
   | .setcc w c d a b => .setcc w c (σ d) (σ a) (b.rename σ)
-  | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, σ p.2))
-  | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, σ p.2))
+  | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
+  | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ))
 
 def Edge.rename (e : Edge) : Edge := { target := e.target, args := e.args.map σ }
 

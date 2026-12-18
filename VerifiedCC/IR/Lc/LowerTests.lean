@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Tests of the lowering (`Compile/Lower.lean`)
@@ -29,7 +29,7 @@ Owner: lane A.
 
 namespace VerifiedCC.IR.Lc.LowerTests
 
-open CFrontend VerifiedCC.IR VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile
 
 /-- Parse and elaborate a C source without preprocessing. -/
 def parse (src : String) : Except String Ast.Program :=
@@ -71,7 +71,7 @@ def Instr.tag : Instr → String
   | .set _ (.itof _) => "set itof"
   | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
-  | .load (t := t) _ _ _ => s!"load {reprStr t}"
+  | .load (t := t) _ _ _ c => s!"load {reprStr t}{if c then " char" else ""}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
@@ -173,7 +173,7 @@ def eNum {t : Sty} : Expr t → String
 what, and what is stored and returned. -/
 def flow : Lc.Stmt → List String
   | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
-  | .instr (.load x _ _) => [s!"t{x.idx} := load"]
+  | .instr (.load x _ _ _) => [s!"t{x.idx} := load"]
   | .instr (.store _ v _) => [s!"store {eNum v}"]
   | .instr (.farith x op a b) =>
     let o := match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
@@ -398,7 +398,12 @@ interface with the environment; a used one does. -/
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
 #guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
+-- The escaping shape of docs/design/CONCURRENCY.md 1.4 N8(c): the address is published, and padding follows `c`.
+#guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { { l: ; struct S s = { 1, 2 }; publish(&s); if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
+#guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { goto l; { m: ; struct S s = { 1, 2 }; l: publish(&s); if (!n) { n = 1; goto m; } return s.x; } }" = ["slice.jump-init", "slice.goto-reinit"]
+-- (The second value names `a`, so the frontend evaluates it before the
+-- stores, since lean-c-frontend 63fa194: `slice.init-order` too.)
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
@@ -485,8 +490,13 @@ def retInner (p : Ast.Program) : Ast.Program :=
 def cSyms (p : Ast.Program) : List (String × Bool) :=
   (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
+/-- The fixtures the driver's frontend profile refuses whose tree, elaborated
+without it, is in the slice. -/
+def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
+
 /-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one; an exception fails the build. -/
+reject every rejected one but `profileOnly`'s; an exception fails the
+build. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -505,11 +515,27 @@ def checkSlice : IO PUnit := do
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
+      -- Nor one the driver makes from the source tokens, of an attribute
+      -- that the frontend discards (`Driver/PlacementAttr.lean`): the
+      -- elaborated program no longer shows it, so lowering cannot check
+      -- the expected diagnostic, which the driver's harness does.
+      if !accept && (src.splitOn "expect: slice.placement-attribute").length > 1 then continue
+      -- Nor one the driver's frontend profile refuses during elaboration,
+      -- before the slice check, whose unprofiled tree is in the slice
+      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
+      -- `__atomic_is_lock_free` is in the slice once elaborated, and so
+      -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
+      -- external declaration that the slice check does not see). The
+      -- other profile fixtures that reach `parse` (no `#include`) and
+      -- elaborate are still checked to be rejected.
+      if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
         if accept then throw (IO.userError s!"{f.path}: {e}")
-      | .ok p =>
+      | .ok p₀ =>
+        -- Pruned with no system header (see `Slice.prune`).
+        let p := Frontend.Slice.prune (fun _ => false) p₀
         match lower p, accept with
         | .ok u, true =>
           unless Frontend.Typed p do throw (IO.userError s!"{f.path}: not Typed")
@@ -571,6 +597,38 @@ def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
 def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
+
+/-! String steps (the strings slice) and `Typed.initStep` (see there):
+`char s[3] = "ok"` and `char s[2] = "ab"` (the null dropped) are typed;
+for the steps refused below see `Typed.initStep` and `Slice.strArrOk`. -/
+
+def chArr (n : Nat) (q : Ast.Quals := {}) : Ast.QualType := .mk (.array (.mk (.int .char) q none) (.fixed n)) {} none
+
+theorem typed_string_step :
+    (Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[111, 107, 0] 3) = true ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 0] 2) = true) ∧
+    (Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[97, 0] 1) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 99, 0] 2) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[97, 0] 3) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 0] 3) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 3 { volatile := true }) (.string #[] #[97, 0] 2) = false) := by
+  decide +kernel
+
+/-- The bytes a string step stores before its zero fill: the copied
+units, each in its width, little-endian (`Lower.strData`), and the sizes
+of the stores of 23 bytes (`Lower.pieceLen`: 8, 8, 4, 2, 1). -/
+theorem string_step_bytes :
+    Lower.strData 2 #[0x1234, 0x7a, 0] 2 = [0x34, 0x12, 0x7a, 0] ∧
+      [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
+  decide +kernel
+
+-- Arrays initialised from string literals lower, and a volatile one is
+-- refused by `compInitStep` (`slice.init`) besides its type.
+#guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
+#guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
+-- Rows of an array of arrays, through a member (the type itself in the
+-- slice): refused by the string step's `rowsOnPath`, `slice.init`.
+#guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
 
 -- `p ? p : p` at type `void`, alone or as a null pointer constant
 -- (whose lowering, null, would differ from the C semantics' `p`), is
@@ -746,6 +804,9 @@ are rejected. -/
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- A `void *` source is converted to `const void *`, and accepted.
+#guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
+  (·.startsWith "copy") = ["copy 1"]
 -- Its value (of type `void *`) is admitted only where it is discarded: as
 -- a statement, the third clause of a `for`, the operand of a cast to
 -- `void`, or the left operand of a comma. A use of it is rejected.
@@ -755,12 +816,14 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
   ["slice.expr"]
-#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
-  ["slice.conv", "slice.expr"]
--- A comma of type `void *` (its right operand is the copy) is outside the
--- slice's types.
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" = ["slice.expr"]
+-- A comma whose right operand is the copy, its value compared here.
 #guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
-  ["slice.type", "slice.type"]
+  ["slice.expr"]
+-- Also when the comma's own value is discarded (C17 6.8.3p2): the rule is on the copy's
+-- immediate position (`Slice.checkExpr` passes `discarded` to a comma's
+-- left operand only).
+#guard rejections "void f(char *p, char *q) { (0, __builtin_memcpy(p, q, 4)); }" = ["slice.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
@@ -1093,7 +1156,7 @@ directly (the frontend's run does not reduce in the kernel). -/
 def usedPtr : Ast.GlobalVar :=
   { name := "p", symbol := "p", type := .mk (.pointer intTy) {} none, linkage := .external,
     status := .definition, threadLocal := false, align := 8,
-    init := some (Ast.GlobalInit.mk default #[.addr "used" 0] none), loc := pos0 }
+    init := some (Ast.GlobalInit.mk default #[.addr "used" 0] none 0), loc := pos0 }
 
 def declsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[],
@@ -1235,7 +1298,7 @@ def unprotoDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then { f with type := unproto f.type } else f }
 
 def unprotoCallE : Ast.Expr → Ast.Expr
-  | .mk (.call fn args fty) ty c l => .mk (.call fn args (unproto fty)) ty c l
+  | .mk (.call fn args fty gen) ty c l => .mk (.call fn args (unproto fty) gen) ty c l
   | e => e
 
 /-- `declsProg` with the declaration `name` unprototyped (`int name();`). -/
@@ -1255,9 +1318,8 @@ def declsVariadic (v : Bool) (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := match f.type with | .mk r _ _ p => .mk r [intTy] v p } else f }
 
-/-- A used declaration is not variadic (`Typed.check`, for
-`Target.Open.extOf_lookup`: the interface intercepts no variadic
-function); an unused one may be, and the used one with the same fixed
+/-- A used declaration is not variadic (`Typed.check`); an unused one
+may be, and the used one with the same fixed
 parameter and no ellipsis is accepted. -/
 theorem typed_decl_variadic :
     (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
@@ -1338,7 +1400,7 @@ def declInt (name : String) : Ast.GlobalVar :=
 def objDeclsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
     globals := #[declInt "unusedX", declInt "usedY",
-      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0] none) }] }
+      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0] none 0) }] }
 
 theorem lower_unused_obj_decl :
     (match Lower.unit Target.x86_64_linux objDeclsProg with
@@ -1663,4 +1725,102 @@ conditionals check in linear time. -/
 #guard typedAt ("double f(int c) { return " ++ String.join (List.replicate 40 "c ? 0.0 : (") ++ "1.0" ++
   String.join (List.replicate 40 ")") ++ "; }") = some (false, true)
 
+/-! The stores a string initialisation lowers to (`Lower.strStores`, then
+`Lower.zeroLoop`): for `char s[26]` from 22 letters, the 23 bytes copied
+in pieces of 8, 8, 4, 2 and 1 bytes, then a loop zeroing the 3 elements
+left (its body one store of a zero byte); for the exact fit `char t[2] = "ab"`, one store of the 2 bytes and
+no terminator; for `char u[3] = "x"`, the 2 bytes `x` and its null, then
+one store, no loop, for the one element left; for the exact fit
+`unsigned short w[2] = u"ab"`, one store of its 4 bytes. -/
+
+def strSrc : String :=
+  "int f(void) { char s[26] = \"abcdefghijklmnopqrstuv\"; char t[2] = \"ab\"; char u[3] = \"x\"; " ++
+  "unsigned short w[2] = u\"ab\"; return s[0] + t[0] + u[0] + w[0]; }"
+
+/-- The body of the function named `f` in the lowered source `src`
+(`lowerSrc`, the raw lowering of the unpruned AST: a source the driver
+accepts only after `prune`, `return sizeof "abc";` say, gives `none`). -/
+def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
+  match lowerSrc src with
+  | .ok u => (u.funcs.find? (·.name.name == f)).map (·.body)
+  | .error _ => none
+
+#guard (bodyTags strSrc "f").filter (fun (t : String) => t.startsWith "init" || t == "loop") =
+  ["b64", "b64", "b32", "b16", "b8", "loop", "b8", "b16", "b16", "b8", "b32"].map fun w =>
+    if w == "loop" then w else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
+#guard (bodyOf strSrc "f").map UnionZero.zeroLoops = some [(some 3, 1, some 0, some 1)]
+#guard (bodyOf strSrc "f").map (UnionZero.consts · |>.2) =
+  some [0x6867666564636261, 0x706f6e6d6c6b6a69, 0x74737271, 0x7675, 0, 0, 0x6261, 0x78, 0, 0x620061]
+
+/-- The alignment each `init` of a statement claims. -/
+def initAligns : Lc.Stmt → List Nat
+  | .instr (.init _ _ al) => [al]
+  | .seq a b | .ite _ a b => initAligns a ++ initAligns b
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => initAligns b
+  | _ => []
+
+/-- The slot of a pointer, its offset there, and whether a variable
+index was added to it, from the `ptrAdd`s seen so far (`env`, by
+temporary). -/
+def slotOff (env : List (Nat × (Nat × Int × Bool))) : IR.Expr .ptr → Option (Nat × Int × Bool)
+  | .slot s => some (s, 0, false)
+  | .temp x => env.lookup x.idx
+  | _ => none
+
+/-- The destinations of a statement's `.init` instructions (and the
+`base` entries below), in order: `init s:o` for
+an `init` at offset `o` of slot `s`, `init s:o+i` for one through the
+pointer a `ptrAdd` of a variable index made from offset `o` of slot `s`
+(a zero loop's store), `init ?` for any other address; and `base s:o`
+for each such `ptrAdd`. -/
+def initDests : Lc.Stmt → List (Nat × (Nat × Int × Bool)) → List String × List (Nat × (Nat × Int × Bool))
+  | .instr (.ptrAdd x p k sc _), env => match slotOff env p, UnionZero.cInt? k with
+    | some (s, o, false), some c => ([], (x.idx, (s, o + c * sc, false)) :: env)
+    | some (s, o, false), none => ([s!"base {s}:{o}"], (x.idx, (s, o, true)) :: env)
+    | _, _ => ([], env)
+  | .instr (.init a _ _), env =>
+    ([match slotOff env a with
+      | some (s, o, false) => s!"init {s}:{o}"
+      | some (s, o, true) => s!"init {s}:{o}+i"
+      | none => "init ?"], env)
+  | .seq a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
+  | .ite _ a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
+  | .block b, env | .loop b, env | .scope _ b, env | .label _ b, env | .switch _ b, env
+  | .case _ _ _ b, env | .dflt _ b, env => initDests b env
+  | _, env => ([], env)
+
+/-! A member at an odd offset and a 32-bit exact fit: `struct P p =
+{'a', "abcdefgh"}` zeroes the structure (a loop of byte stores), stores
+`c` (converted, so no constant), then the 9 bytes of `m` at offset 1 in
+pieces of 8 and 1 bytes, each store claiming alignment 1 (a character array
+has natural alignment 1, and `m` is at offset 1, in the x86-64 layout,
+C17 6.2.8), and `unsigned int w[1] =
+U"\x10ffff"` is one 32-bit store, no terminator (C17 6.7.9p15), and
+`unsigned short v[3] = u"\x1234"` one 32-bit store of the unit and its
+null, then one 16-bit zero store at byte 4 for its one-element tail. -/
+
+def strSrc2 : String :=
+  "struct P { char c; char m[9]; }; int g(void) { struct P p = {'a', \"abcdefgh\"}; " ++
+  "unsigned int w[1] = U\"\\x10ffff\"; unsigned short v[3] = u\"\\x1234\"; return p.m[0] + (int)w[0] + v[2]; }"
+
+#guard (bodyTags strSrc2 "g").filter (fun (t : String) => t.startsWith "init" || t == "loop") =
+  ["loop", "b8", "b8 true", "b64", "b8", "b32", "b32", "b16"].map fun w =>
+    if w == "loop" then w else if w == "b8 true" then "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) true"
+    else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
+#guard (bodyOf strSrc2 "g").map initAligns = some [1, 1, 1, 1, 1, 1, 1]
+-- The destinations, `slot:offset` (`p` slot 0, `w` 1, `v` 2): the
+-- structure's zero loop from 0:0, `c` at 0:0, `m`'s pieces at 0:1 and
+-- 0:9, `w` at 1:0, `v` at 2:0 and its tail at 2:4 (the last three bases
+-- are the `return`'s element reads).
+#guard (bodyOf strSrc2 "g").map (initDests · [] |>.1) =
+  some ["base 0:0", "init 0:0+i", "init 0:0", "init 0:1", "init 0:9", "init 1:0", "init 2:0", "init 2:4",
+    "base 0:1", "base 1:0", "base 2:0"]
+-- For `strSrc` (`s` slot 0, `t` 1, `u` 2, `w` 3): `s`'s pieces at 0, 8,
+-- 16, 20 and 22, its zero loop from 0:23 storing through the loop's pointer
+-- (`0:23+i`); `t` at 1:0; `u` at 2:0, its
+-- one-element tail at 2:2; `w` at 3:0 (then the `return`'s reads).
+#guard (bodyOf strSrc "f").map (initDests · [] |>.1) =
+  some ["init 0:0", "init 0:8", "init 0:16", "init 0:20", "init 0:22", "base 0:23", "init 0:23+i", "init 1:0", "init 2:0",
+    "init 2:2", "init 3:0", "base 0:0", "base 1:0", "base 2:0", "base 3:0"]
+#guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff, 0x1234, 0]
 end VerifiedCC.IR.Lc.LowerTests

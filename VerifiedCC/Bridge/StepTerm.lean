@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.TermLemmas
+import VerifiedCC.Bridge.Snap
 
 /-!
 # The memory bridge: terminators
@@ -143,6 +144,7 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
   | ptr p => exact absurd (hr.2.2.1 p rfl) (by simp)
   | f32 _ => exact absurd hr.2.2.2 (by simp [FltOk])
   | f64 _ => exact absurd hr.2.2.2 (by simp [FltOk])
+  | c32 _ _ | c64 _ _ => exact hr.2.2.2.elim
   | undef => simp [C.truth] at ht
   | mixed => simp [C.truth] at ht
   | agg => simp [C.truth] at ht
@@ -406,13 +408,14 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
 
 /-- A return to the environment, given how the source's value and the
 flat one are related. -/
-theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame} {f f' : FMem}
-    {s : Cfg.State} {log : List Event} {res : Option FVal}
+theorem retOut_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame}
+    {f f' : FMem} {s : Cfg.State} {log : List Event} {res : Option FVal} {sn : Snapshot}
     (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hni : NotInternal fstk)
     (hty : res.map (·.1) = fa.fn.sig.ret) (hfm : FrameMem fa.sp fa.base f f')
+    (hsn : Cfg.SnapAt FL fstk fa.callerSp f' sn)
     (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
       res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
-    StepGoal gs E FL m₀ s log (some (.retOut (res.map FVal.abi))) (.wait fstk f' fa.callerSp fa.heap) := by
+    StepGoal gs E FL m₀ s log (some (.retOut (res.map FVal.abi) sn)) (.wait fstk f' fa.callerSp fa.heap) := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
   have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
     fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
@@ -437,9 +440,11 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
       obtain ⟨m₃, hexp, hM₃, hg₃⟩ := MemInv.exposeClosure_exists [val] hM₂
       have hk₃ := Keeps.ofGrow hg₃
       have he₃ := hg₃.memExt ta
-      have hs : Step instrSem gs E log (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi)))
-          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi))) m₃) :=
-        Step.retOut (R := instrSem) hni' hv hab₁ hexp
+      have hsnC : m₃.SnapOK sn :=
+        snapOK_of_snapAt hlo hM₃ (hsk₂.keeps he₃ hk₃) ⟨hgf.hi, hgn⟩ (StackOwn.keeps hown₂ hk₃) hsn
+      have hs : Step instrSem gs E log (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi) sn))
+          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) sn)) m₃) :=
+        Step.retOut (R := instrSem) hni' hv hab₁ hexp hsnC
       refine .inr ⟨_, ?_, plus1 hs⟩
       exact .inr (.inr ⟨ta, {
         reach := reach_step hI.reach hs
@@ -453,7 +458,7 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
         heap := (heapInv_freeAll (hI.heap.keeps hk₁) a.live).keeps hk₃ }⟩)
     · exact .inl (silentBad_one (cstep (Step.retOutUB (R := instrSem) hni' hv hex)) trivial)
 
-theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
+theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
     {r : Option AExpr} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
     (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hst : FStep gs FL (.run fa [] (.ret r) fstk f) l t') :
     StepGoal gs E FL m₀ s log l t' := by
@@ -475,14 +480,14 @@ theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : 
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
   | retInternalMissing _ hfm hset => exact retInternal_goal hI hfm hset (hvoid _ _)
-  | retOut hni hf hty hfm =>
-    exact retOut_goal hI hni hty hfm fun a₁ stk₁ m₁ he val hv => by
+  | retOut hni hf hty hfm hsn =>
+    exact retOut_goal hlo hI hni hty hfm hsn fun a₁ stk₁ m₁ he val hv => by
       cases he
       rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
-  | @retOutMissing _ t x _ _ f' hni hret hfm =>
-    exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm (hvoid _ _)
+  | @retOutMissing _ t x _ _ f' _ hni hret hfm hsn =>
+    exact retOut_goal (res := some ⟨t, x⟩) hlo hI hni (by simp [hret]) hfm hsn (hvoid _ _)
   | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
     | none => exact .inl (bad hv)
@@ -570,12 +575,13 @@ theorem trap_sim {ta : TA} {fa : FAct} {fstk : List FFrame} {f : FMem} {s : Cfg.
 
 /-- **Terminators**: the simulation of the flat machine's jumps, branches
 and returns, given `RetDstTyped` (proved in `Bridge/RetTyped.lean`). -/
-theorem termSim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E FL m₀ := by
+theorem termSim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) :
+    TermSim gs E FL m₀ := by
   intro ta fa term fstk f s log l t' hI hst
   cases term with
   | jump e => exact jump_sim hok hI hst
   | branch c et ef => exact branch_sim hok hI hst
-  | ret r => exact ret_sim hok hdt hI hst
+  | ret r => exact ret_sim hlo hok hdt hI hst
   | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

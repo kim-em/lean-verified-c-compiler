@@ -26,7 +26,7 @@ functions*):
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Object sizes -/
 
@@ -58,8 +58,13 @@ instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed wi
 /-! ### Floating builtins -/
 
 /-- The C view's unary operation of a floating builtin: `__builtin_fabs`
-and `__builtin_sqrt`, on `double` (the frontend's only floating builtins
-with a node; it converts the operand to `double`). -/
+and `__builtin_sqrt`, on `double` (for which the frontend converts the
+operand to `double`; `Red.fltBuiltin` steps only a node of type `double`
+on a `double` operand, so `fabsf` and `fabsl`, the `fabs` node at `float`
+and `long double`, have no step once their operand is a value, a `long
+double` of `double`'s format included, and are outside `NodeInSlice`;
+their operand is still evaluated first, and may itself step or be
+undefined). -/
 def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
   | .fabs => some .fabs
   | .sqrt => some .sqrt
@@ -158,10 +163,10 @@ def ChkSpec.baseArgs {α : Type} (k : ChkSpec) (args : List α) : List α :=
 /-- The value of an ABI argument of class INTEGER, as a natural number.
 The arguments it is used for (`os`, `flag` and the lengths) have integer
 types in the checking functions' prototypes, so they are never of class
-SSE or aggregates; those give 0. -/
+SSE or aggregates, and the units pass them, so never `unread`; those give 0. -/
 def abiNat : AbiVal → Nat
   | .mk _ v => v.toNat
-  | .sse .. | .agg _ => 0
+  | .sse .. | .agg _ | .unread .. => 0
 
 /-- `(size_t)-1`, the unknown object size: `2 ^ 64 - 1` on x86-64. -/
 def sizeUnknown : Nat := 2 ^ 64 - 1
@@ -260,14 +265,15 @@ so that a contract that reads the call it answers finds it.
 
 With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
 the contract is the unchecked function's on `baseArgs` and the projected
-trace. -/
+trace. Each clause reads the unchecked function's at the caller's
+edition (`std`). -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
-  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m
-  allowed log args hist ev :=
+  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) m
+  allowed std log args hist ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
+      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
         (k.MayFire args ∧ ChkLate ev))
-  diverge log args hist := ¬ k.Fires args ∧ c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
+  diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 
 end VerifiedCC.C

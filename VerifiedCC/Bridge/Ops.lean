@@ -20,7 +20,7 @@ blocks, per-block alignment, ownership).
 
 namespace VerifiedCC.Bridge
 
-open C Flat CFrontend CFrontend.Ast
+open C Flat LeanCFrontend LeanCFrontend.Ast
 
 /-- `blk` with the given address and exposure and sharing flags. -/
 abbrev _root_.VerifiedCC.C.Block.flags (blk : Block) (addr : Option Nat) (e s : Bool) : Block :=
@@ -36,6 +36,7 @@ structure Grow (m m' : Mem) : Prop where
     (blk.exposed = true → e = true) ∧ (∀ a, blk.addr = some a → addr = some a) ∧
     (blk.shared = true → s = true)
   amb : m'.ambChoice = m.ambChoice
+  rep : m'.ambRep = m.ambRep
   ambNext : m'.ambNext = m.ambNext
   cons : m'.constraints = m.constraints
 
@@ -44,7 +45,7 @@ variable {m m' m'' : Mem}
 
 theorem refl (m : Mem) : Grow m m :=
   ⟨rfl, rfl, fun _ => Iff.rfl, fun _ blk h => ⟨blk.addr, blk.exposed, blk.shared, h, id, fun _ => id, id⟩,
-    rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl⟩
 
 theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
   next := by rw [h₂.next, h₁.next]
@@ -55,6 +56,7 @@ theorem trans (h₁ : Grow m m') (h₂ : Grow m' m'') : Grow m m'' where
     obtain ⟨a₂, e₂, s₂, h₂', he₂, ha₂, hs₂⟩ := h₂.same b _ h₁'
     exact ⟨a₂, e₂, s₂, h₂', fun h => he₂ (he₁ h), fun a h => ha₂ a (ha₁ a h), fun h => hs₂ (hs₁ h)⟩
   amb := h₂.amb.trans h₁.amb
+  rep := h₂.rep.trans h₁.rep
   ambNext := h₂.ambNext.trans h₁.ambNext
   cons := h₂.cons.trans h₁.cons
 
@@ -84,6 +86,7 @@ theorem update_flags {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) {a
       exact ⟨addr', e', s', Mem.update_self _ _ _, hexp, haddr, hs⟩
     · exact ⟨blk'.addr, blk'.exposed, blk'.shared, by simp [hbb, h], id, fun _ => id, id⟩
   amb := rfl
+  rep := rfl
   ambNext := rfl
   cons := rfl
 
@@ -136,7 +139,7 @@ theorem aliveB (h : Grow m m') (b : BlockId) : m'.aliveB b = m.aliveB b := by
 /-- Exposure does not resolve ambiguities. -/
 theorem norm (h : Grow m m') (p : Ptr) : m'.norm p = m.norm p := by
   cases p with
-  | amb b₁ b₂ i => simp only [Mem.norm, h.amb, h.blockSize, h.aliveB]
+  | amb b₁ b₂ i => simp only [Mem.norm, Mem.choiceOf, h.amb, h.rep, h.blockSize, h.aliveB]
   | _ => rfl
 
 theorem ptrAddr (h : Grow m m') {p : Ptr} {x : Nat} (hp : m.ptrAddr p = some x) : m'.ptrAddr p = some x := by

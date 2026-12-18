@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
+import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.Profile
 
 /-!
@@ -27,7 +28,7 @@ static storage duration are initialised before program startup).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A linked set of translation units for one target. -/
 structure Linked where
@@ -77,6 +78,10 @@ def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) : EnumCmp where
   left := L.enumInt u₁
   right := L.enumInt u₂
 
+/-- The program of unit `u` (an empty one for a unit that does not
+exist). -/
+def Linked.prog (L : Linked) (u : Nat) : Program := (L.units[u]?).getD default
+
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
 6.2.2: the same identifier with internal linkage in two units denotes two
@@ -107,26 +112,33 @@ header is ignored): only the symbols a unit defines, and those its
 definitions refer to, are symbols of the linked program (`unitSyms`). -/
 
 mutual
-/-- The global symbols an expression refers to (`var (.global s)`),
+/-- The global symbols an expression refers to (`var (.global s _)`,
+through the symbol's own name or another C name of it: the symbol is the
+entity either way),
 including inside the subexpressions, initialisers and statements of
 every form the frontend has. -/
 def exprRefs : Ast.Expr → List String
   | .mk n _ _ _ => nodeRefs n
 
 def nodeRefs : ExprNode → List String
-  | .var (.global s) => [s]
+  | .var (.global s _) => [s]
   | .var (.local _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  -- A label's address (GNU `&&label`) names a function's label, not a
+  -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
+  | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprRefs e
+  | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprRefs a ++ exprRefs b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
-  | .call f args _ => exprRefs f ++ exprArrRefs args
+  | .call f args _ _ => exprRefs f ++ exprArrRefs args
   | .builtin _ args _ _ => exprArrRefs args
   | .compoundLit _ steps => stepArrRefs steps
   | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v
@@ -163,6 +175,7 @@ def stmtRefs : Stmt → List String
   | .vlaBound _ e | .vlaAlloc _ e _ => exprRefs e
   | .vlaExit _ j => stmtRefs j
   | .asm _ outs ins => exprArrRefs outs ++ exprArrRefs ins
+  | .computedGoto e => exprRefs e
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
 
 def stmtArrRefs : Array Stmt → List String
@@ -242,6 +255,18 @@ in unit order: block `L.syms.length + i` of the startup memory is the
 def Linked.strs (L : Linked) : List (Nat × StringData) :=
   L.units.zipIdx.flatMap fun (P, u) => P.strings.toList.map (u, ·)
 
+/-- **The static objects of the linked units** (ledger decision 49:d),
+one per block of the startup memory below the environment's own storage
+(`InitMem`): the symbols (`syms`), then the units' anonymous static
+objects, each named as its unit names it, `⟨some u, name⟩`: the string
+literals (`strs`, the literal's symbol `.str.N`, which no C identifier
+spells, so no name of a symbol). Block `i` is the `i`-th. -/
+def Linked.statics (L : Linked) : List Sym :=
+  L.syms ++ L.strs.map fun x => ⟨some x.1, x.2.symbol⟩
+
+theorem Linked.statics_length (L : Linked) : L.statics.length = L.syms.length + L.strs.length := by
+  simp [Linked.statics]
+
 /-- The block of the string literal `name` of unit `u` (the first of
 that symbol, which the frontend makes unique in its unit). -/
 def Linked.strBlock (L : Linked) (u : Nat) (name : String) : Option BlockId :=
@@ -316,7 +341,9 @@ def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .addr sym off => match L.resolve u sym with
     | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
     | none => none
-  | .float80 _ | .float128 _ => none
+  -- A label's address (GNU `&&label`) has no bytes here: outside the
+  -- slice (`Slice.checkGlobal`, `slice.label-address`).
+  | .float80 _ | .float128 _ | .labelAddr .. => none
 
 /-- The initial bytes of the object `g` defined in unit `u`: its
 initialiser, or zeros for a tentative definition (C11 6.9.2p2,
@@ -378,6 +405,31 @@ of the symbols a unit contributes). -/
 def Linked.DeclUsed (L : Linked) (d : Nat × GlobalVar) : Prop :=
   d.2.status ≠ .declaration ∨ ∃ P, L.units[d.1]? = some P ∧ d.2.symbol ∈ usedSyms P
 
+/-- The symbol attributes `Linked.WF` admits: none, or a visibility
+attribute, `visibility("default")` (`LEAN_EXPORT`'s) or
+`visibility("hidden")`. `-fvisibility=hidden` is an emission option
+(`Opts.hiddenDefault`), not an attribute: an unannotated definition
+compiled with it has none. -/
+def _root_.LeanCFrontend.Ast.SymbolAttrs.visOnly (a : SymbolAttrs) : Bool :=
+  decide (a = {}) || decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })
+
+/-- Unit `u` refers to the symbol named `n` (`usedSyms`, the references
+the elaborated AST retains: the global references of function bodies
+and the addresses of flattened initialisers; an operand the frontend
+drops, as `_Generic`'s controlling expression, is none). For an external
+declaration, a compiler may emit an undefined symbol whether or not it
+is referred to (lean-cc's assembly can leave a default one), but makes
+it hidden, with the declaration's visibility, only for a reference its
+emitted code or data keeps, which may be fewer (GCC drops references in
+code it discards; the image check refuses a definition made hidden only
+by such a reference, `ImageCheck.hiddenByReference`).
+An external definition of the compiler's slice is emitted whether or
+not it is used (GCC may omit an unused internal inline one). -/
+def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
+  match L.units[u]? with
+  | some P => (usedSyms P).contains n
+  | none => false
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -408,16 +460,25 @@ structure Linked.WF (L : Linked) : Prop where
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
   parameters, so `int f(int);` does not agree with it. A restriction: no
-  parameter of such a definition has an atomic type that the promotions
-  could change (`promoChanges`: of an integer type of rank below `int`,
-  `float` or an enumerated type), whatever the prototype, so `int
-  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
-  The frontend records the atomic type itself as the incoming type, not
-  a promoted type, and compilers differ on these (GCC 11 accepts `int
-  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
-  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
-  promote to themselves and are compared as recorded. The frontend's
-  profile has no atomics. -/
+  parameter of such a definition has a recorded incoming type that is
+  atomic and that the promotions could change (`promoChanges`: of an
+  integer type of rank below `int`, `float` or an enumerated type),
+  whatever the prototype. Since lean-c-frontend 1c6036c (#143) the
+  frontend records an atomic parameter's incoming type with its base
+  promoted (`_Atomic short` comes in as `_Atomic int`), so the guard does
+  not fire on what it gives for an integer or floating base. It still
+  fires for an `_Atomic enum E` whose compatible type the promotions keep
+  (`unsigned int`), which the frontend keeps as it is (its promotion would
+  only replace `E` by that type) and `promoChanges` counts as changed, so
+  such a definition agrees with no prototype, a matching one included. A
+  packed enumeration whose compatible type is `unsigned char` promotes,
+  and it comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
+  it. `int f(_Atomic int);` against `int f(x)
+  _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
+  and `int f(_Atomic short);` against it does not (the incoming `_Atomic
+  int` is not compatible with `_Atomic short`). Other atomic parameters
+  (`_Atomic int`, `_Atomic(int *)`) promote to themselves and are
+  compared as recorded. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
@@ -484,10 +545,31 @@ structure Linked.WF (L : Linked) : Prop where
   semantics, a subset choice. -/
   tlsNoRef : ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
     ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
-  /-- No symbol attributes (weak, alias, section, visibility), and no
-  inline-only function definitions (C11 6.7.4p7). -/
-  noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
-  noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
+  /-- No symbol attributes but a visibility, the default or hidden
+  (`SymbolAttrs.visOnly`: no weak, alias, section, used, protected or
+  internal), and no inline-only function definitions (C11 6.7.4p7). A
+  visibility decides link admission (here and `visDef`: a hidden
+  declaration referred to needs a definition in a C unit), but does not
+  change the C semantics of an admitted executable
+  (docs/C-SEMANTICS.md, *Visibility and interposition*): no definition
+  in it can be interposed, and the environment may reach every external
+  definition by name (`ExportReach`), a hidden one too, which
+  over-approximates what a shared library can do. -/
+  noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true
+  noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
+  /-- An external symbol that a unit declares hidden and refers to is
+  defined by a unit (GCC ignores the visibility of an internal one). A
+  hidden reference binds only to a definition within the static link
+  (an object file's, or a linker-defined symbol's), never to a shared library's, and the semantics does not say
+  which component defines a symbol the units do not, so that case is
+  refused, as resolution refuses it (`Linked.ResolveOK.visDef`). A
+  hidden declaration its unit does not refer to does not count (GCC
+  emits no symbol for it): another unit's default reference to the name
+  may bind to a shared library's definition. -/
+  visDef : ∀ s ∈ L.syms, s.unit = none →
+    ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
+    (L.objDefs s ≠ [] ∨ L.funDefs s ≠ [])
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
   /-- A definition is at least as aligned as every declaration of its
   object (C11 6.7.5p7: a declaration with an alignment specifier needs an
@@ -538,22 +620,29 @@ exposure and sharing (which `InitMem` constrains):
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`). -/
+Writability comes from the declared type (`objKind`), and so do the
+bytes of its volatile-qualified subobjects (`Block.volatile`,
+`volRanges`): of the definition's type, or for an object no unit
+defines, of every declaration's (compatible declarations have the same
+qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
+      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk
+      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
+      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
@@ -571,9 +660,18 @@ the units names (the private static object of a foreign component, say),
 reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
 owns, born at time 0, of positive size (C17 6.2.6.1p2: an object is one
-or more bytes), holding integer bytes it chose. -/
+or more bytes), holding integer bytes it chose, and with no volatile bytes:
+the semantics records an object's volatile bytes only from a type of a
+linked symbol, and this block has none. So one the foreign code defines
+`volatile`, or one a unit only declares (a declaration of `volatile int v`
+with external linkage that is no definition: not the file-scope `volatile
+int v;`, a tentative definition, C17 6.9.2p2) but reaches only through a
+pointer foreign code passes, so that it has no symbol in
+the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
+accesses*). -/
 def EnvStatic (blk : Block) : Prop :=
-  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
+    blk.volatile = []
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
@@ -627,6 +725,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
   revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
   ambFresh : ∀ i, m.ambChoice i = none
+  /-- No ambiguity is linked to another yet (`Mem.link`). -/
+  ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none
@@ -637,6 +737,15 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   `va_copy` (a `static va_list` starts uninitialised, C11 7.16.1.3p2). -/
   vaSlots : ∀ b o, m.vaSlots b o = none
   vaLive : ∀ b o, m.vaLive b o = false
+  /-- No startup block is `register`-like: every object here has static
+  or thread storage duration (the symbols' objects, thread-local ones'
+  main instances among them, the string literals, the environment's
+  static storage; a function's block is no object, and is not
+  `register`-like either), and C17 6.3.2.1p2's `register` case covers
+  only objects of automatic storage duration, so a character read of a
+  byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
+  dead pointer's fragment is not `.undef`, and reads as `undef`). -/
+  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

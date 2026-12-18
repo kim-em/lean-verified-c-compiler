@@ -25,14 +25,19 @@ open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck Ve
 /-- The piece moved by `β`. -/
 def _root_.VerifiedCC.Target.Link.Piece.rebase (β : Nat) (p : Piece) : Piece := { p with base := p.base + β }
 
-/-- The component with every piece moved by `β`. -/
-def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
-  { c with pieces := c.pieces.map (·.rebase β) }
+/-- A range `[lo, hi)` moved by `β`. -/
+def rebaseRange (β : Nat) (r : Nat × Nat) : Nat × Nat := (r.1 + β, r.2 + β)
 
-/-- **The linked program at its run-time addresses**: every piece moved
-by the load bias `β`. -/
+/-- The component with every piece and every candidate range
+(`Component.relro`) moved by `β`. -/
+def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
+  { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β) }
+
+/-- **The linked program at its run-time addresses**: every piece, and
+every kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
+moved by the load bias `β`. -/
 def _root_.VerifiedCC.Target.Link.Linked.rebase (β : Nat) (L : Linked) : Linked :=
-  { L with pieces := L.pieces.map (·.rebase β) }
+  { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β) }
 
 /-- The image's sections and symbols moved by `β`, with the file's bytes
 (no relocation applied: the code's bytes, which no relocation writes,
@@ -58,6 +63,7 @@ variable (β : Nat)
 @[simp] theorem piece_hi (p : Piece) : (p.rebase β).hi = p.hi + β := by
   simp only [Piece.hi, piece_base, piece_size]; omega
 @[simp] theorem piece_labels (p : Piece) : (p.rebase β).labels = p.labels := rfl
+@[simp] theorem piece_mentions (p : Piece) : (p.rebase β).mentions = p.mentions := rfl
 @[simp] theorem comp_pieces (c : Component) : (c.rebase β).pieces = c.pieces.map (·.rebase β) := rfl
 @[simp] theorem comp_defs (c : Component) : (c.rebase β).defs = c.defs := rfl
 @[simp] theorem comp_foreign (c : Component) : (c.rebase β).foreign = c.foreign := rfl
@@ -67,6 +73,8 @@ variable (β : Nat)
 @[simp] theorem linked_exported (L : Linked) : (L.rebase β).exported = L.exported := rfl
 @[simp] theorem linked_envRet (L : Linked) : (L.rebase β).envRet = L.envRet := rfl
 @[simp] theorem linked_symbols (L : Linked) : (L.rebase β).symbols = L.symbols := rfl
+@[simp] theorem comp_relro (c : Component) : (c.rebase β).relro = c.relro.map (rebaseRange β) := rfl
+@[simp] theorem linked_relro (L : Linked) : (L.rebase β).relro = L.relro.map (rebaseRange β) := rfl
 
 theorem comp_labels (c : Component) : (c.rebase β).labels = c.labels := by
   simp [Component.labels, List.flatMap_map]
@@ -250,7 +258,7 @@ namespace Rebase
 variable (β : Nat)
 
 theorem symValue_eq (L : Linked) (l : Label) : L.symValue l = (L.addr l).map Int64.toInt := by
-  simp only [Linked.symValue, X86Asm.Link.LinkModel.symValue, X86Asm.Link.LinkModel.bind, Linked.model]
+  simp only [Linked.symValue, X86Asm.Link.LinkModel.symValue, VerifiedAsm.Link.LinkCore.bind, Linked.model]
   cases L.addr l <;> rfl
 
 /-- The pieces of the moved program end by `2 ^ 47`. -/

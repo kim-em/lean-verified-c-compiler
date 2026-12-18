@@ -38,6 +38,8 @@ definition is checked here even when it also breaks a proof downstream.
   is defined is a violation after permitted operations),
   `envStep_output`, `envStep_alloc_heap`, `envStep_retaddr_envBad`,
   `envStep_needs_pending` (operations during a pending external call),
+  `extRet_discarded`, `extRet_discarded_shape` (a discarded result keeps
+  the call's width),
   `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
@@ -45,7 +47,11 @@ definition is checked here even when it also breaks a proof downstream.
   (a live allocation of the environment is not private to it),
   `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
-  assigned simultaneously).
+  assigned simultaneously);
+* the snapshot at a return to the environment (`SnapAt`) agrees with
+  the memory outside the free stack `[stackLo, sp)` and the reserved
+  bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
 -/
 
 namespace VerifiedCC.Backend.X64.Mx.SemTests
@@ -65,7 +71,7 @@ def incB : Block := { params := [], body := [.alu .add .b32 (r 1) (r 0) (.imm 1)
 /-- `inc(x) = x + 1`, at 32 bits. -/
 def incF : Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8 }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
 
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
@@ -238,7 +244,7 @@ theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo s
 def ρin : Regs := fun x => if x = r 0 then 5 else 0
 
 /-- The environment calls `inc(5)`; it returns 6. -/
-theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6))]
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6)) mem0]
     (.wait [] m' 0x400 []) := by
   refine ⟨mem0, ?_⟩
   have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] []))
@@ -251,14 +257,26 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [],
         mem0) :=
     Step.exec (a := enter 0 incF fr 0x400 0x400 ρin []) rfl
   have h3 : L.step (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } []
-      (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)))) (.wait [] mem0 0x400 []) :=
-    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)) mem0)) (.wait [] mem0 0x400 []) :=
+    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
   exact .step h1 (.step h2 (.step h3 (.refl _)))
 
-/-- A call in with a 64-bit argument for the 32-bit parameter breaks
-the contract. -/
-theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+/-- A call in with a 64-bit argument for the 32-bit parameter does not
+have the parameter's shape: it is no response at all, not even a
+violation (`CallInShape`); one with an argument the environment did not
+pass, of the parameter's shape, breaks the contract. -/
+theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    rcases hw.1 with hn | ⟨u, fn, hf, hs⟩
+    · cases hn.symm.trans rfl
+    · have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
+      rw [this] at hf; cases hf
+      cases hs
+
+theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [])) .envWrong :=
+  Step.envBad ⟨.inr ⟨0, incF, rfl, rfl⟩, Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- A call in at an address where no unit defines a function is a contract violation, after
 permitted operations; with operations that are neither permitted nor
@@ -266,7 +284,7 @@ rejected (a read of `k`'s first byte, which holds `0x10`, not private to
 the environment, seeing 0) the response is impossible: no violation (as
 `Cfg.EnvWrong`). -/
 theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+  Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
     ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0])) .envWrong := by
@@ -277,7 +295,7 @@ theorem callIn_unknown_impossible :
     have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
-    obtain ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ := hw
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [stkReserved] at h
@@ -294,7 +312,28 @@ def pendSt : State := .wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] me
 /-- The environment writing the return address of `inc` breaks the
 contract. -/
 theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
-  Step.envBad ⟨_, _, _, _, _, rfl, Or.inl ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+  Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- The state during an external call of `int` result whose result the
+caller discards (`some (.b32, none)`). -/
+def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, none)) [] (.ret none)] mem0 0x3E8 []
+
+/-- A discarded `int` result still has the call's width: a 32-bit result
+returns without changing the caller's registers ... -/
+theorem extRet_discarded :
+    L.step pendDisc (some (.extRet (some (.mk 32 7)) []))
+      (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
+  Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- ... while no result, or one of another width, is no response at all:
+neither a step nor a violation (`resultFits`). -/
+theorem extRet_discarded_shape (s : State) :
+    ¬ L.step pendDisc (some (.extRet none [])) s ∧ ¬ L.step pendDisc (some (.extRet (some (.mk 64 7)) [])) s := by
+  constructor <;> intro h <;> cases h with
+  | extRet hf _ _ => cases hf
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
+    cases hstk; cases hf
 
 /-- `exit` carries the environment's operations: one that writes the
 return address of `inc` breaks the contract, one with permitted
@@ -339,7 +378,7 @@ theorem envStep_needs_pending (s : State) : ¬ L.step (init FL mem0) (some (.env
 /-- The environment calls by address: at the address of the object `k`
 no function is defined, a contract violation. -/
 theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+  Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
@@ -391,24 +430,68 @@ theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x30
   simp [memH', memH] at a2
 
 /-- A return to the environment hands it the live allocations (here a
-`return;` of `inc`, which returns `int`: any bits, C11 6.9.1p12). -/
+`return;` of `inc`, which returns `int`: any bits. In C such a
+`return;` violates the constraint of 6.8.6.4p1; the IR's `ret none` is
+also reaching the end of the body, C11 6.9.1p12). -/
 theorem retOut_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0)
-      (some (.retOut (some (.mk 32 7)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
-  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (some (.retOut (some (.mk 32 7)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
 
 /-- The same with a value. -/
 theorem retOut_value_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret (some (.b32, r 1))) [] mem0)
-      (some (.retOut (some (.mk 32 0)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
-  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (some (.retOut (some (.mk 32 0)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
 
-/-- ... and never returns no value for a non-`void` function. -/
-theorem retOut_missing_some (s : State) :
-    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none)) s := by
+/-- `inc` called in at `0x300` under the environment's free-stack bound
+`0x400`. -/
+def act300 : Act := { act0 (fun _ => 0) with base := 0x300 }
+
+/-- `mem0` with another byte at `0x350`: free stack under the bound
+`0x400`, though above the call in's frame. -/
+def snap350 : C.Snapshot := fun x => if x = 0x350 then some 9 else mem0 x
+
+/-- `mem0` with another byte of the global `k`. -/
+def snapK : C.Snapshot := fun x => if x = 0x2000 then some 9 else mem0 x
+
+theorem snapAt_350 : SnapAt FL [] 0x400 mem0 snap350 := by
+  intro x _ hfs
+  by_cases hx : x = 0x350
+  · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
+  · simp [snap350, hx]
+
+/-- **The snapshot is checked against the environment's free-stack
+bound** (`outSP`), not the call in's stack pointer: both returns admit a
+disagreement at `0x350`. -/
+theorem retOut_bound_free :
+    L.step (.run act300 [] (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 0)) snap350))
+        (.wait [] mem0 0x400 []) ∧
+      L.step (.run act300 [] (.ret none) [] mem0) (some (.retOut (some (.mk 32 7)) snap350))
+        (.wait [] mem0 0x400 []) :=
+  ⟨Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      snapAt_350,
+    Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl
+      (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) snapAt_350⟩
+
+/-- ... and no return admits one at a global. -/
+theorem retOut_global_kept (v : Option (Bits × VReg)) (r' : Option C.AbiVal) (s : State) :
+    ¬ L.step (.run act300 [] (.ret v) [] mem0) (some (.retOut r' snapK)) s := by
   intro h
   cases h with
-  | retOut _ hv _ => exact absurd (hv rfl) (by decide)
+  | retOut _ _ hf hs =>
+    have := hs 0x2000 rfl (by decide)
+    rw [(hf 0x2000).2 (by decide)] at this; simp [snapK, mem0] at this
+  | retOutMissing _ _ hf hs =>
+    have := hs 0x2000 rfl (by decide)
+    rw [(hf 0x2000).2 (by decide)] at this; simp [snapK, mem0] at this
+
+/-- ... and never returns no value for a non-`void` function. -/
+theorem retOut_missing_some (sn : C.Snapshot) (s : State) :
+    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none sn)) s := by
+  intro h
+  cases h with
+  | retOut _ hv _ _ => exact absurd (hv rfl) (by decide)
 
 /-- `deep`'s frame of `0x2F8` bytes, below the aligned stack pointer
 `0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at
@@ -448,7 +531,8 @@ applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
 declare is not constrained. -/
 theorem declFits_cases :
     declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, none)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = false ∧
     declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
     declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
     declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
@@ -462,5 +546,36 @@ theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame
     (Mx.lts P FL).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL).trap .trapped ∧
       ¬ (Mx.lts P FL).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
+
+
+/-! ### The snapshot at a return (`SnapAt`, #36's snapshot part) -/
+
+/-- A disagreement exactly at `sp`, outside the reserved bytes, is no
+snapshot: the free stack is `[stackLo, sp)`. -/
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot)
+    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h sp hr (by omega))
+
+/-- Nor is one at a byte below the stack's low end (not free stack,
+though below `sp`). -/
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h x hr (by omega))
+
+/-- A disagreement just below `sp`, in the free stack, is allowed. -/
+theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+  intro x _ hfs
+  by_cases hx : x = sp - 1
+  · exact absurd ⟨by omega, by omega⟩ hfs
+  · simp [hx]
+
+/-- So is one at a reserved byte of a suspended frame. -/
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hx : stkReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+  intro x hr _
+  by_cases h : x = x₀
+  · subst h; rw [hx] at hr; cases hr
+  · simp [h]
 
 end VerifiedCC.Backend.X64.Mx.SemTests

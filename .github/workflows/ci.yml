@@ -29,6 +29,7 @@ jobs:
     # (ubuntu-latest, 26.04: GCC 15, binutils 2.45) part of the failures
     # were toolchain drift (as -s, CMake 4's ctest summary); ubuntu:22.04
     # (binutils 2.38, meson 0.61, clang 14) fell short of the pin in turn.
+    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).
     runs-on: ubuntu-latest
     container:
       image: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
@@ -43,8 +44,9 @@ jobs:
       run:
         shell: bash /usr/local/bin/as-ci {0}
     steps:
-      # As root. Everything the job runs comes from the image's apt
-      # archive, at the versions of the pinned image's release: the
+      # As root. Every package this step installs comes from the image's
+      # apt archive (elan and Lean come from elan's installer later), at the
+      # versions of the pinned image's release: the
       # toolchain; the build tools whose compiler detection
       # tests/driver/probes.sh runs with CC=lean-cc, and with which
       # tests/build-systems/run.sh builds its toy projects; and
@@ -63,13 +65,17 @@ jobs:
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
+            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd jq \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
-          # GCC 11 under the plain names every test and lean-cc itself use
-          # (/usr/local/bin comes first on PATH); the image has no other gcc.
-          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          # GCC 11 under the plain names every test and lean-cc itself use;
+          # the image has no other gcc. gcc, its tools and cpp go in /usr/bin,
+          # which has none of them, so that with PATH unset lean-cc's
+          # launcher (the Lean runtime's, libuv's: /usr/bin:/bin;
+          # Driver/CUnit.lean) finds GCC 11 too (tests/run.sh, separate
+          # link, PATH unset). /usr/bin/cc is clang (the image's
+          # alternatives), so cc goes in /usr/local/bin, first on PATH.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib cpp; do ln -s "/usr/bin/$t-11" "/usr/bin/$t"; done
           ln -s /usr/bin/gcc-11 /usr/local/bin/cc
-          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           # A supplementary group, so that the delivery tests can check that
@@ -93,6 +99,7 @@ jobs:
           printf 'int main(void) { return 0; }\n' > /tmp/san.c
           clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
           /tmp/san-asan
+    # <<< The pinned container (end).
 
       - uses: actions/checkout@v4
 
@@ -102,11 +109,14 @@ jobs:
       # without one; and tracker.yml restores .lake alone, with this key
       # and the same path list (the path list is part of a cache's
       # version).
+      # The key's last part names the Lean release tests/run.sh's area lake
+      # pins (tests/MANIFEST, [lean-toolchain-v4-37-0]), which elan installs
+      # into this cache: change both together.
       - name: Cache elan
         uses: actions/cache@v4
         with:
           path: ~/.elan
-          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}
+          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-lake-fixture-v4.37.0
 
       - name: Cache Lake
         uses: actions/cache@v4
@@ -136,6 +146,12 @@ jobs:
       - name: Build
         run: lake build
 
+      # The manifest's dependency checkouts on disk, after the build: at
+      # their pins, clean, with origin configured as the manifest's URL
+      # (scripts/dep_pins.py).
+      - name: Check the dependency checkouts
+        run: python3 -I scripts/dep_pins.py
+
       # The Cerberus witness's Lean check (docs/design/CERBERUS-WITNESS.md,
       # *Lean check*), built explicitly so that it is elaborated whatever
       # VerifiedCC.lean imports. The nightly `cerberus` job has no Lean, so
@@ -163,7 +179,12 @@ jobs:
       # seccomp profile denies, so some runs fail at start-up
       # ("CHECK failed: msan_linux.cpp"), whatever the program. The
       # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
+      # About twice the step's normal time (23 minutes on 2026-12-17): a
+      # hung test fails the run instead of holding main's queue, whose
+      # runs are not cancelled, until the job's default limit of 360
+      # minutes (counted from the job's start, the build included).
       - name: Test suite
+        timeout-minutes: 60
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |

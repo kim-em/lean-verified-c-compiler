@@ -19,7 +19,8 @@
 #      - its own tests pass, and the demonstration program prints the
 #        expected text;
 #      - the dependency information the build tool keeps (Automake's
-#        .deps, Ninja's deps log) is gcc's, and touching the header
+#        .deps, Ninja's deps log) is gcc's, less gcc's implicit
+#        <stdc-predef.h> (`without_predef`, `ninja_records`), and touching the header
 #        rebuilds the objects that include it;
 #      - both linked programs pass the linked-image check: the driver
 #        runs it on the build system's link from the unit records of
@@ -28,17 +29,22 @@
 #        (`lean-cc --check-image=FILE`) and against the sources
 #        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
-#    backend does not have yet, the default configuration is tried first
-#    and must fail as an expected rejection (below); then the project is
-#    configured with the documented workaround:
+#    backend does not have yet, the defaults are tried first (below):
+#    Autoconf's configure must succeed or fail as an expected rejection,
+#    and if it failed the workaround is used; Meson's setup with its
+#    defaults must succeed, and its build must succeed or fail on exactly
+#    the expected refusals, and Meson's workaround tree is always set up,
+#    built and tested too:
 #      - Autoconf >= 2.70: the check "whether we are cross compiling"
-#        runs a program with `FILE *` (a pointer to a structure, outside the
-#        slice until the structs slice). Workaround: configure as a cross
-#        build (--build/--host), which skips that one run.
-#      - Meson: its defaults compile static libraries with -fPIC
-#        (b_staticpic, milestone 6) and debug builds with -g (debug
-#        information, milestone 11), which the verified backend refuses.
-#        Workaround: -Db_staticpic=false -Ddebug=false.
+#        compiles and runs a program with the string literals
+#        "conftest.out" and "w" (fopen's arguments; refused at compilation,
+#        outside the slice until the strings slice, #175). Workaround:
+#        configure as a cross build (--build/--host), which neither
+#        compiles nor runs that probe.
+#      - Meson: its default debug builds pass -g (debug information,
+#        milestone 11), which the verified backend refuses. (Its
+#        b_staticpic -fPIC objects are accepted, milestone 6's PIC compile
+#        side, PIC PR 6a.) Workaround: -Ddebug=false.
 #    Autoconf 2.69 is skipped: its test program `int main ()` has no
 #    prototype, outside the slice (tests/driver/probes.sh covers it).
 #
@@ -130,7 +136,11 @@ setup() {
 }
 
 # image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES: both programs pass the
-# linked-image check, with the frontend options they were compiled with.
+# linked-image check, from their unit records (each unit replayed with its
+# own recorded options and code model) and with explicit --c-unit
+# sources, all given one set of frontend options: an agreement check for
+# these sources, which do not branch on the code-model macros (Meson
+# compiles the library's units with -fPIC, the programs' without).
 # lean-cc runs directly, so with the original PATH (its host gcc).
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6
@@ -168,6 +178,56 @@ decisive_autoconf() {
   awk '/^configure:[0-9]+: checking /{buf=""} {buf=buf $0 "\n"} /^configure:[0-9]+: error:/{printf "%s", buf; exit}' "$1"
 }
 
+# without_predef FILE: a Make dependency file as normalised logical lines
+# (continuations joined, words separated by one space, empty lines
+# dropped), without GCC's implicit <stdc-predef.h> and its -MP rule:
+# lean-cc writes the dependency file of compiled C from the files the
+# frontend's preprocessor read, which do not include it (issue #540;
+# docs/DRIVER.md, *Dependency files*), and these sources include no
+# system header. Line continuations are joined, so a difference in
+# wrapping that removing it makes does not count. A space in a name is
+# Make's `\ `, kept in its word.
+without_predef() {
+  [ -r "$1" ] || return 1
+  awk 'function emit(line,   n, w, i, out) {
+         gsub(/\\ /, "\001", line); gsub(/\\\t/, "\002", line)
+         n = split(line, w, /[ \t]+/); out = ""
+         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /(^|\/)stdc-predef\.h:?$/) {
+           gsub(/\001/, "\\ ", w[i]); gsub(/\002/, "\\\t", w[i]); out = out (out == "" ? "" : " ") w[i] }
+         if (out != "") print out
+       }
+       { if (sub(/\\$/, "")) { acc = acc $0 " "; next }; emit(acc $0); acc = "" }
+       END { if (acc != "") emit(acc) }' "$1"
+}
+
+# ninja_records FILE: the log of `ninja -t deps` as one line per record,
+# sorted (the order of the log is the order of the build): the record's
+# header (`TARGET: #deps N, deps mtime M (VALID)`) without its counts,
+# taken from the right, then each path byte for byte after a tab (Ninja
+# indents each by four spaces), but GCC's implicit <stdc-predef.h>
+# (`without_predef`).
+ninja_records() {
+  [ -r "$1" ] || return 1
+  awk '/: #deps [0-9]+, deps mtime -?[0-9]+ \([A-Z]+\)$/ {
+         if (l != "") print l
+         l = $0; m = match(l, / #deps [0-9]+, deps mtime -?[0-9]+ \([A-Z]+\)$/)
+         l = substr(l, 1, m - 1) " " substr(l, m + RLENGTH - length($NF)); next }
+       /^    / { q = substr($0, 5); if (q !~ /(^|\/)stdc-predef\.h$/) l = l "\t" q }
+       END { if (l != "") print l }' "$1" | LC_ALL=C sort
+}
+
+# The normalisers themselves: a <stdc-predef.h> under a directory with a
+# space (CPATH, say), in Make's syntax and in Ninja's log, is dropped
+# whole, and other names with spaces are kept as they are.
+wp_t=$out/wp-selftest
+if mkdir "$wp_t" \
+   && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h /t\\\tdir/stdc-predef.h t\\\tc.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
+   && printf 'x #deps 1, deps mtime 2 (VALID).o: #deps 5, deps mtime -1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n    i #deps 2/h.h\n\n' > "$wp_t/nj"; then
+  if mk=$(without_predef "$wp_t/mk") && nj=$(ninja_records "$wp_t/nj") && [ "$mk" = "$(printf 'x.o: x.c a\\ b.h mini.h t\\\tc.h')" ] && [ "$nj" = "$(printf 'x #deps 1, deps mtime 2 (VALID).o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
+    pass "without_predef, ninja_records: an implicit header under a directory with a space is dropped whole, other names kept"
+  else fail "without_predef, ninja_records: $mk / $(printf '%s' "$nj" | tr '\t' '|')"; fi
+else fail "without_predef, ninja_records: the fixtures could not be written in $wp_t"; fi
+
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
 # ---------------------------------------------------------------- Autoconf
@@ -184,7 +244,7 @@ else
       pass "autoconf: the control (gcc) configures, builds and passes make check"
     else fail "autoconf: the control (gcc) fails: $(tail -3 "$d/gcc/"*.log | tr '\n' ' ')"; fi
     # The native configuration: it succeeds, or stops at the cross
-    # compilation check on its FILE * program.
+    # compilation check on its program's string literals.
     ldir=$d/lean
     new_invocations "$d" inv-native; inv_native=$LEANCC_INVOCATIONS
     if (cd "$d/native" && timeout 1200 ../src/configure CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" > configure.log 2>&1); then
@@ -193,8 +253,8 @@ else
       decisive_autoconf "$d/native/config.log" > "$d/native/decisive.log"
       if grep -q "checking whether we are cross compiling" "$d/native/decisive.log" \
          && grep -qE "lean-cc: conftest\.c: outside the slice" "$d/native/decisive.log" \
-         && grep -q "pointer to a structure or union type" "$d/native/decisive.log"; then
-        pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its FILE * program, [slice.type])"
+         && grep -q "string literals are outside the slice \[slice\.string\]" "$d/native/decisive.log"; then
+        pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its program's string literals, [slice.string])"
       else fail "autoconf: native configure fails, not on the cross-compilation check's slice rejection: $(head -5 "$d/native/decisive.log" | tr '\n' ' ')"; fi
       configure_ok "autoconf: native configure" "$inv_native"
       new_invocations "$d" inv-configure
@@ -217,8 +277,11 @@ else
     build_ok "autoconf: the build" "$inv_build"
     objects_by_lean autoconf "$ldir" 4 "$inv_native" "$inv_cfg" "$inv_build"
     demo_output autoconf "$ldir/demo" "$d/demo.out"
-    ok=1; for f in arith seq demo test-mini; do cmp -s "$ldir/.deps/$f.Po" "$d/gcc/.deps/$f.Po" || ok=0; done
-    [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's" || fail "autoconf: the dependency files differ from gcc's"
+    ok=1; for f in arith seq demo test-mini; do
+      if lpo=$(without_predef "$ldir/.deps/$f.Po") && gpo=$(without_predef "$d/gcc/.deps/$f.Po") \
+         && [ -n "$lpo" ] && [ "$lpo" = "$gpo" ] && ! grep -q stdc-predef "$ldir/.deps/$f.Po"; then :; else ok=0; fi
+    done
+    [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's, without its implicit <stdc-predef.h>" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
     new_invocations "$d" inv-rebuild
@@ -277,8 +340,8 @@ else
         && meson test -C gcc > gcc-test.log 2>&1); then
     pass "meson: the control (gcc) configures, builds and passes meson test"
   else fail "meson: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  # The defaults: -fPIC for static libraries and -g are refused, or the
-  # build works. Judged per invocation (a crash beside the refusals fails).
+  # The defaults: -g is refused (b_staticpic's -fPIC is accepted), or
+  # the build works. Judged per invocation (a crash beside the refusals fails).
   new_invocations "$d" inv-default-setup
   if (cd "$d" && CC="$lcc" LDFLAGS="$imgld" timeout 1200 meson setup src default > default-setup.log 2>&1); then
     configure_ok "meson: setup with the defaults" "$LEANCC_INVOCATIONS"; inv_dcfg=$LEANCC_INVOCATIONS
@@ -290,17 +353,17 @@ else
     objects_by_lean "meson: the default build" "$d/default" $(( brc == 0 ? 4 : 0 )) "$inv_dcfg" "$LEANCC_INVOCATIONS"
     if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
     else
-      # Every failing invocation must be a refusal of -fPIC or -g, and
-      # both must occur (PR 50's second review).
-      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '(-fPIC|-g)' is not supported: "
-      [ "$CF_REFUSED" = "-fPIC -g " ] \
-        && pass "meson: with Meson's defaults exactly -fPIC (b_staticpic, milestone 6) and -g (debug information) are refused" \
-        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -fPIC and -g"
+      # Every failing invocation must be a refusal of -g (PR 50's second
+      # review), and -fPIC is not refused (PIC PR 6a).
+      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '-g' is not supported: "
+      [ "$CF_REFUSED" = "-g " ] \
+        && pass "meson: with Meson's defaults exactly -g (debug information) is refused; b_staticpic's -fPIC is accepted" \
+        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -g alone"
     fi
   else fail "meson: lean-cc setup with the defaults fails: $(tail -3 "$d/default-setup.log")"; fi
   new_invocations "$d" inv-setup
-  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 meson setup -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
-    pass "meson: lean-cc configures (-Db_staticpic=false -Ddebug=false)"
+  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 meson setup -Ddebug=false src lean > lean-setup.log 2>&1); then
+    pass "meson: lean-cc configures (-Ddebug=false; b_staticpic's -fPIC kept)"
   else fail "meson: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
   configure_ok "meson: setup" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
   objects_by_lean "meson: setup" "$d/lean" 0 "$inv_cfg"
@@ -315,17 +378,34 @@ else
     else fail "meson: meson test with lean-cc: $(tail -5 "$d/lean-test.log" | tr '\n' ' ')"; fi
   else fail "meson: the build with lean-cc fails: $(grep -E 'lean-cc|FAILED' "$d/lean-build.log" | head -3)"; fi
   build_ok "meson: the build" "$inv_build"
+  # b_staticpic's -fPIC reached the static library's compiles (arith.c,
+  # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a):
+  # each library object's unit record names PIC level 2 (its code-model
+  # word, the ninth field, pic2).
+  pic_c=0 pic_bad=
+  for u in arith seq; do
+    o=$(find "$d/lean" -name "$u.c.o" -print -quit)
+    w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-4\x00"):].split(b"\x00")[8].decode())
+PY
+)
+    if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
+  done
+  [ "$pic_c" = 2 ] && pass "meson: b_staticpic's -fPIC reached both library objects (arith.c, seq.c: their records' code model is pic2)" \
+    || fail "meson: the library objects not compiled at PIC level 2:$pic_bad"
   objects_by_lean meson "$d/lean" 4 "$inv_cfg" "$inv_build"
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
-  # for every object as gcc's. One line per object (its block of the
-  # log), sorted: the order of the log is the order of the build.
-  ninja_deps() { (cd "$1" && ninja -t deps) | sed 's/, deps mtime [0-9]*//' \
-    | awk '/^[^ ]/{if (l != "") print l; l=$0; next} NF{l=l " " $1} END{if (l != "") print l}' | sort; }
-  ninja_deps "$d/lean" > "$d/lean-deps.txt"
-  ninja_deps "$d/gcc" > "$d/gcc-deps.txt"
-  if [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt"; then
-    pass "meson: Ninja's dependency log is gcc's"
+  # for every object as gcc's, but gcc's implicit <stdc-predef.h>
+  # (`ninja_records`: one line per object, sorted).
+  nd_ok=1
+  (cd "$d/lean" && ninja -t deps) > "$d/lean-deps0.txt" && ninja_records "$d/lean-deps0.txt" > "$d/lean-deps.txt" || nd_ok=0
+  (cd "$d/gcc" && ninja -t deps) > "$d/gcc-deps0.txt" && ninja_records "$d/gcc-deps0.txt" > "$d/gcc-deps.txt" || nd_ok=0
+  if [ $nd_ok = 1 ] && [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt" \
+     && ! grep -q stdc-predef "$d/lean-deps0.txt"; then
+    pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
   new_invocations "$d" inv-rebuild
@@ -439,7 +519,7 @@ if real inih inih-r58 meson ninja; then
     pass "inih: the control (gcc) configures and builds"
   else fail "inih: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   new_invocations "$d" inv-setup
-  if (cd "$d" && CC="$lcc" timeout 1800 meson setup "${mopts[@]}" -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
+  if (cd "$d" && CC="$lcc" timeout 1800 meson setup "${mopts[@]}" -Ddebug=false src lean > lean-setup.log 2>&1); then
     pass "inih: lean-cc configures"
     configure_ok "inih: setup" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
     objects_by_lean "inih: setup" "$d/lean" 0 "$inv_cfg"
@@ -449,7 +529,7 @@ if real inih inih-r58 meson ninja; then
     else clean_failure "inih: the build" "$LEANCC_INVOCATIONS" "$brc"; fi
     objects_by_lean inih "$d/lean" $(( brc == 0 ? 1 : 0 )) "$inv_cfg" "$LEANCC_INVOCATIONS"
     tool_logs_ok inih "$d/lean" "$d/lean-setup.log" "$d/lean-build.log"
-    # What its source waits for, beyond the refused option.
+    # What its source waits for (its -fvisibility=hidden is honoured, #245).
     new_invocations "$d" inv-syntax
     timeout 600 "$lcc" -fsyntax-only -I"$d/src" "$d/src/ini.c" > "$d/syntax.log" 2>&1; src=$?
     # Its record is judged on success too (PR 50's third review).

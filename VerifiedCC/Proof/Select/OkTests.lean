@@ -41,7 +41,7 @@ def ret0 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 0⟩)
 
 /-- A one-block function returning `int`, with one 8-byte slot. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8 }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -60,7 +60,7 @@ theorem ret_nested_flt_refused :
 
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
-    FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8),
+    FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 false),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
 
 /-- `long`, the INTEGER-class type of the tests, and `double`. -/
@@ -90,9 +90,9 @@ theorem mx_flt_decl_refused :
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit L L) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit D L) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit L D) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } (defUnit D D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isNone
 
 end VerifiedCC.Proof.Select.OkTests

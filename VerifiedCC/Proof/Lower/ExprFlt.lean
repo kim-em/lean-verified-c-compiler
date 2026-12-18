@@ -28,7 +28,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -62,6 +62,7 @@ theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.R
   cases hr with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | unary => exact hv.2.2.1 _ rfl
+  | cneg hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
   | fneg hf hneg =>
     rw [hka] at hf; cases hf
     exact h ⟨_, _, .set (by simp only [Expr.eval, hv.1, Option.bind_some]; exact hneg)⟩
@@ -93,6 +94,8 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | arith _ hnc' => exact hnc hnc'
       | farith _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
+      | carith hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
 
 /-- **Floating arithmetic with no lowered step**: the operands are not
 both of the format, and C's `Red.farith` has no rule either. -/
@@ -107,10 +110,12 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
   cases hr with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith => exact hx.2.2.1 _ rfl
+  | carith hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
   | farith hf _ hfa =>
     rw [hka] at hf; cases hf
     rw [← fbinOf_op ho] at hfa
     exact h ⟨_, _, .farith hx.1 hy.1 hfa⟩
+  | vmStride hk => simp [C.vmStride] at hk
 
 /-! ### Floating comparisons -/
 
@@ -143,6 +148,8 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
+      | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-- **A floating comparison with no lowered step**: the operands are not
 both of the format, and C's `Red.cmpFlt` has no rule either. -/
@@ -164,6 +171,8 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
   | ptrRel => exact hx.2.1 _ rfl
   | cmpNullptr _ _ _ hx₀ =>
     cases xv <;> first | exact hx.2.2.1 _ rfl | exact hx.2.1 _ rfl | simp [C.NullVal] at hx₀
+  | vmStride hk => simp [C.vmStride] at hk
+  | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-! ### Conversions involving a floating type -/
 
@@ -267,7 +276,8 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
           exact CUm.red hred' (valR_set (TyOK.int (Bridge.fltToIntS_fits hz)))
         | fltToWide _ _ _ hdst hw' =>
           cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+      | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
       | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
       | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
@@ -303,7 +313,8 @@ theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
       exact h ⟨_, _, .set (by simp only [Expr.eval, hv.1, hres]; rfl)⟩
     | fltToWide _ _ _ hdst hw' =>
       cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+  | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
   | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
   | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
 
@@ -334,15 +345,15 @@ theorem step_fconv {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType}
           cases fmt_eq hv.2 (fltConv_src hfc')
           rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
           exact CUm.red (.conv (.fltToFlt hk' hsrc hf₁ hfk hff hfc)) (valR_set (tyOK_fltConv hfc))
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+      | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
       | convEnumFlt _ hen hc =>
         rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
         split at hen
         · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
           obtain ⟨_, -, rfl, rfl⟩ := hen
           cases hc <;> first | exact (hv.2.2.1 _ rfl).elim | simp_all
-        · simp_all
-        · simp at hen
+        all_goals first | simp_all | simp at hen
       | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -367,15 +378,15 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
       cases fmt_eq hv.2 (fltConv_src hfc')
       rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
       exact h ⟨_, _, .fconv hv.1 hfc'⟩
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+  | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
   | convEnumFlt _ hen hc =>
     rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
     split at hen
     · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
       obtain ⟨_, -, rfl, rfl⟩ := hen
       cases hc <;> first | exact hv.2.2.1 _ rfl | simp_all
-    · simp_all
-    · simp at hen
+    all_goals first | simp_all | simp at hen
   | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
 
 /-! ### The operand types of the floating conversions -/
@@ -451,7 +462,7 @@ theorem head_fneg {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_fneg hka hcu (hb.2.2 _ rfl) hi) (rb_temp (by omega)) (by omega)
     (step_fneg_stuck hn hka hcu)
@@ -465,7 +476,7 @@ theorem head_farith {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
   have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl
     (fun ρ' m' hi => step_farith hn hka ho hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
@@ -480,7 +491,7 @@ theorem head_fcmp {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
   have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hck : C.cmpFltOf L.target ck = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl
     (fun ρ' m' hi => step_fcmp hn hck hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
@@ -494,7 +505,7 @@ theorem head_fltConv {cf fe : Bool} {ck e ty k n v n₁ t st}
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>

@@ -33,7 +33,9 @@ zero, undefined out of range and for NaNs and infinities (6.3.1.4p1,
 
 namespace VerifiedCC.C.SemTestsInt128Float
 
-open CFrontend CFrontend.Ast
+variable {P : LeanCFrontend.Ast.Program}
+
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsFltCompound
 
 abbrev T : Target := Target.x86_64_linux
@@ -92,9 +94,9 @@ theorem fromInt128_float :
 /-- So `(double)x` for the `__int128` `x` with the value `2^64`, and
 `(float)UINT128_MAX`, convert: to `2^64` and `+∞`. -/
 theorem conv_fromInt128 (m : Mem) :
-    Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64d) ∧
-      Conv T m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) ∧
-      Conv T m .usualArith (.int .int128) (.float .double) (.int (-2 ^ 127)) m (.f64 negTwo127d) :=
+    Conv T P m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64d) ∧
+      Conv T P m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) ∧
+      Conv T P m .usualArith (.int .int128) (.float .double) (.int (-2 ^ 127)) m (.f64 negTwo127d) :=
   ⟨.wideToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel),
     .wideToFlt (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel),
     .wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)⟩
@@ -139,14 +141,14 @@ theorem toInt128_float_boundaries :
 
 /-- So `(__int128)1.0` is `1` and `(unsigned __int128)0x1p127` is `2^127`. -/
 theorem conv_toInt128 (m : Mem) :
-    Conv T m .cast (.float .double) (.int .int128) (.f64 SemTestsFloat.one64) m (.int 1) ∧
-      Conv T m .assign (.float .double) (.int .uint128) (.f64 two127d) m (.int (2 ^ 127)) :=
+    Conv T P m .cast (.float .double) (.int .int128) (.f64 SemTestsFloat.one64) m (.int 1) ∧
+      Conv T P m .assign (.float .double) (.int .uint128) (.f64 two127d) m (.int (2 ^ 127)) :=
   ⟨.fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel)⟩
 
 /-- `(__int128)0x1p127` has no conversion: undefined (6.3.1.4p1). -/
 theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
+    ¬ Conv T P m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
   intro h
   cases h with
   | fltToFlt _ _ _ hd => cases hd
@@ -155,12 +157,13 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     cases hs; cases hd
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
     rw [show fltToInt T .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `(unsigned __int128)-1.0f` and `(unsigned __int128)NAN` have no
 conversion: undefined (6.3.1.4p1, 4p2). -/
 theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .float) (.int .uint128) (.f32 0xBF800000) m' v ∧
-      ¬ Conv T m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
+    ¬ Conv T P m .cast (.float .float) (.int .uint128) (.f32 0xBF800000) m' v ∧
+      ¬ Conv T P m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
     | fltToFlt _ _ _ hd => cases hd
@@ -169,6 +172,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .float = some .f32 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   · cases h with
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
@@ -176,6 +180,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f64 (.f64 SemTestsFloat.qnan64) = none by decide +kernel] at hr; cases hr
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-! ### Compound assignment -/
 
@@ -190,8 +195,10 @@ theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0) 0 0 xObj (.int 0) :=
   .mk (.blk rfl rfl rfl (by decide) al16) rfl (.int (ints := zeros16) (exposeInts _ zeros16) rfl)
 
 /-- Every `__int128` read of the object is that one. -/
-theorem load_x_det {al b off m₁ x} (h : xObj.Load (.int 16 true) al (.blk 0 0) b off m₁ x) :
+theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = xObj ∧ x = .int 0 := by
+  cases h with
+  | other _ h =>
   cases h with
   | mk hr hb hd =>
     cases hr with
@@ -214,9 +221,9 @@ sum is `2^64`, and it converts back to the `__int128` `2^64`, which the
 object then holds (beyond the low 64 bits). -/
 theorem fcompound_int128_step :
     ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
-      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false⟩, ⟨true, 0, 0, 16, false, false, false⟩])) m' ∧
+      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false, .plain⟩, ⟨true, 0, 0, 16, false, false, false, .plain⟩])) m' ∧
       ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
-  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) load_x
+  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_x)
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) al16) rfl rfl rfl) (noClash _), ?_⟩
@@ -264,10 +271,12 @@ theorem fcompound_int128_range_ub :
           rw [show fltFmt ctxA.L.target .double = some .f64 from rfl] at hf; cases hf
           rw [show fltToInt ctxA.L.target .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
         | fltToFlt _ _ _ hd => cases hd
+        | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToFlt _ hs => cases hs
     | fltToInt hk' => rcases hk' with h | h <;> cases h
     | fltToWide hk' => rcases hk' with h | h <;> cases h
+    | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-! ### The frontend -/
 

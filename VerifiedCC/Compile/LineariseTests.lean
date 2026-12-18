@@ -36,7 +36,7 @@ def x1 : Temp .cint := ⟨1⟩
 def set1 : Instr := .set x0 (.const (s := true) (w := .b32) 1)
 def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, true⟩, ⟨1, 4, 4, true⟩, ⟨2, 4, 4, true⟩, ⟨3, 4, 4, true⟩]
+def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 4, 4, true, [], false⟩, ⟨3, 4, 4, true, [], false⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], body }

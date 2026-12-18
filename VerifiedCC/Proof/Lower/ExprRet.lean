@@ -8,23 +8,25 @@ import VerifiedCC.Proof.Lower.ExprDone
 # Full-expression steps: `return e`
 
 The step of the target from `return e` once the expression's lowered
-code has run (`FullR.ret` with no code left for the operand match), for
-`StepParts.done`. C catches up on what has no lowered code
+code has run (`FullRAt.ret` with no code left for the operand match), for
+`StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
-the returns match (`MS.ret`). The returned value has the function's
-lowered result type (`RetVal`): the result's type is that type
-(`RetR`, which `FullR.ret` keeps) and the value is of its type (`ValR`).
+the returns match (`MSAt.ret`): both return states hold the same
+runtime value, which satisfies `RetVal` for the function's lowered
+result type (`RetR`, which `FullRAt.ret` keeps). A missing non-`void`
+result goes wrong at `return e` (`retMissingUB`). The value's delivery
+to the caller is a separate, later transition.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- A value of the lowered result, of the result type `rt` (`RetR`), is
 a value of `rt`. -/
@@ -35,13 +37,15 @@ theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : Option AExpr} 
   | some r => cases hr; exact hv.2
 
 /-- **`return e`, its code done**: the lowered `ret` returns the value C
-returns, of the function's lowered result type; or C goes wrong. -/
-theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Setting ps us)
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e .ret k a stk m))
-    (hns : NoStutter S K) (hm : MR X.E (a'.ctx us) a'.temps m e n [] r n')
-    (hf : FullR (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
+returns, with `RetVal` (of the function's lowered result type; possibly
+an indeterminate representation, which the later return transition
+checks); or C goes wrong. -/
+theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl ps us)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .ret k a stk m))
+    (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
+    (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e .ret k a stk m, log) l t' := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e .ret k a stk m, log) l t' := by
   have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
     obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
     obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
@@ -57,7 +61,7 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
     rcases hcu with ⟨v, fp, hs, hv⟩ | hw
     · have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := .inl ⟨v, fp, hs, hv⟩
       have hms : ∀ {w}, ValR (a'.ctx us) a'.temps w r →
-          MS (exprMatch us) ps us i (.ret w K a' stk' m') (.ret w k a stk m) := fun hw =>
+          MSAt (exprMatchAt fl us) ps us fl i (.ret w K a' stk' m') (.ret w k a stk m) := fun hw =>
         .ret hx.act hsc (retVal_of hrr hw) hx.stk hx.dst hx.mem
       cases hst with
       | retSome he =>

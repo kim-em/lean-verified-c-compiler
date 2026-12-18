@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -38,12 +38,12 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsVarargsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -118,7 +118,7 @@ each operand is the `va_list` decayed to a pointer to the structure, as
 theorem frontend_va_nodes : True := by
   run_tac do
     expectOk (withProgram fun p => (stmtsOf p "f").map shapesOf)
-      [("vaStart", 1, true), ("vaCopy", 2, true), ("vaArg CFrontend.Ast.CType.int (CFrontend.IntKind.int)", 1, true),
+      [("vaStart", 1, true), ("vaCopy", 2, true), ("vaArg LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)", 1, true),
         ("vaEnd", 1, true), ("vaEnd", 1, true)]
   trivial
 
@@ -127,7 +127,7 @@ its arguments' types and whether each is a default argument promotion. -/
 def callShape (p : Ast.Program) : Except String (Nat × Bool × List (CType × Bool)) := do
   let ss ← stmtsOf p "g"
   let call? : Stmt → Option (Nat × Bool × List (CType × Bool)) := fun
-    | .ret (some (.mk (.call _ args fty) _ _ _)) =>
+    | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
       some (fty.params.length, fty.variadic, args.toList.map fun a =>
         (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
     | _ => none
@@ -186,7 +186,7 @@ def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
   let some body := f.body | .error "h has no body"
   let ss ← stmtsOf p "k"
   let n? : Stmt → Option Nat := fun
-    | .ret (some (.mk (.call _ args fty) _ _ _)) => some (args.size - fty.params.length)
+    | .ret (some (.mk (.call _ args fty _) _ _ _)) => some (args.size - fty.params.length)
     | _ => none
   let some n := ss.findSome? n? | .error "no call"
   .ok (vaFixed Target.x86_64_linux 0 0 (body.params.toList.map (·.incoming.ty)), n)

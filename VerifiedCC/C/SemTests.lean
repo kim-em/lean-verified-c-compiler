@@ -50,7 +50,7 @@ with at most two operands (no held read, `Red.compoundHeld`), has no
 step if it has none but `Red.defer`'s (docs/C-SEMANTICS.md, *Deferred
 stores and early reads*): that rule steps only where another steps to a
 value. -/
-theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
+theorem noStep_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
     (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : ∀ r' m', Red X (.op n ty kids) m r' m' → (∀ st e, r' ≠ .pend st e) → False) :
     ∀ r' m', ¬ Red X (.op n ty kids) m r' m' := by
@@ -65,7 +65,7 @@ theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast
 
 /-- `noStep_of_imm`'s converse form: a step of such a redex gives one to
 no pending store. -/
-theorem nonPend_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr}
+theorem nonPend_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr}
     {m : Mem} {r' : RExpr} {m' : Mem} (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : Red X (.op n ty kids) m r' m') :
     ∃ r'' m'', Red X (.op n ty kids) m r'' m'' ∧ ∀ st e, r'' ≠ .pend st e :=
@@ -85,7 +85,9 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
-open CFrontend CFrontend.Ast
+variable {P : LeanCFrontend.Ast.Program}
+
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -214,19 +216,20 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
-/-- A builtin without a semantics (here `__builtin_complex`) does not
+/-- A builtin without a semantics (here `__builtin_va_arg_pack`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
-reaches it is stuck, even if an operand would be undefined
-(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
-unfold to their operands. -/
+reaches it is stuck, even if an operand would be undefined. The builtins
+with a semantics unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .complex args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .complex args "" false) ty cat loc)) m r m' := by
+    kidsOf (.builtin .vaArgPack args "" false) = none ∧
+      kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .vaArgPack args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -242,6 +245,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -255,6 +259,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
@@ -279,11 +284,11 @@ def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : 
   { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
     body := b, loc := default }
 
-def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false⟩
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false, none⟩
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
-def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy false
 
 /-- `counter; add(40, 2);` -/
 def mainBody : FunctionBody :=
@@ -381,22 +386,30 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
 `align`, holding `byte`. -/
 def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
-  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
     shared, kind, owner }
 
-def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A placement of a one-block memory at `a`. -/
 theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
   · by_cases h : b = 0
-    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, h₃, h₄⟩
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, Block.fits_of_le h₁ h₂ h₃ h₄, h₄⟩
     · simp [mem1, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
       · exact absurd (h.trans h'.symm) hne
       · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+
+/-- The placement of `consistent_one` (see `Mem.placement_of_bounded`). -/
+theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
+    (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Placement (mem1 blk) (fun _ => a) :=
+  Mem.placement_of_bounded (consistent_one blk a h₁ h₂ h₃ h₄) fun b blk' hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact h₃
     · simp [mem1, h] at hb
 
 /-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
@@ -408,7 +421,7 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
   intro h
   cases h with
   | blk _ _ _ _ hal =>
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     simp [Mem.locOf] at this
 
 /-- A byte access at offset 1 is aligned in every placement. -/
@@ -441,7 +454,7 @@ def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
 theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
-    ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -461,10 +474,11 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
           simp [blk0] at ha
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
-  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
@@ -489,21 +503,23 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) ∧
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]])
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride, plusNode] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :
-    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m
-      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]) m := by
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   refine .arith rfl ?_ (by decide)
   rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
   have hf' := List.mem_of_getElem? hf
@@ -519,11 +535,11 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       intObj r' m' := by
   -- No step to a value; so none that defers the store (`Red.defer`).
   suffices H : ∀ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5)
-      [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) intObj r' m' →
+      [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' →
       (∀ st e, r' ≠ .pend st e) → False by
     intro h
     by_cases hp : ∃ st e, r' = .pend st e
@@ -547,6 +563,33 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
       | blk =>
         exact hcl (by unfold WriteClash Touch.Same; decide)
 
+/-! ### Signed left shift (c17-137) -/
+
+def shlNode : ExprNode := .arith .shl (.signed 32) (ex (.intConst (-1))) (ex (.intConst 1)) false
+
+/-- `(-1) << 1` at `int`, its operands evaluated: a value step to -2
+(`Red.arith`; GCC's two's complement, c17-137, undefined in C17
+6.5.7p4), and the redex is not undefined (no `RedWrong`). -/
+theorem shl_negative_step (m : Mem) :
+    Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m ∧
+      ¬ RedWrong ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m := by
+  have hs' : ∀ m, Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m := by
+    intro m
+    refine .arith rfl ?_ (by decide)
+    rintro i j f g - hf - ⟨x, hx, -⟩
+    have hf' := List.mem_of_getElem? hf
+    simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
+    subst hf'; simp at hx
+  refine ⟨hs' m, ?_⟩
+  rintro (⟨-, h⟩ | h)
+  · exact h ⟨_, _, hs' m⟩
+  · cases h with
+    | placed _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | picked _ _ _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | bitField _ hb _ => cases hb
+    | volBitField _ _ _ _ _ hb => cases hb
+    | _ => simp_all [shlNode, RedInSlice, NodeInSlice, accessed, NullptrRedex, vmStride, vaAccessed, bfAccessed]
+
 /-! ### The environment -/
 
 /-- An allocation by the environment creates a shared, exposed object it
@@ -554,7 +597,7 @@ owns, at the address it gives. -/
 theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps EnvSpec.any.imageArea Mem.empty [.alloc 16 8] m') :
     ∃ blk, m'.blocks 0 = some blk ∧ blk.shared ∧ blk.exposed ∧ blk.owner = .envHeap ∧ blk.addr = some 16 := by
   cases h with
-  | alloc _ _ hb _ hn =>
+  | alloc _ _ hb _ _ hn =>
     cases hn
     simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb ⊢
     subst hb
@@ -580,7 +623,7 @@ theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea sh
 
 /-- The contract of `f`: it returns 0, touching nothing. -/
 def retZeroSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+  { contract := fun f => if f = "f" then { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
       else Contract.any }
 
 /-- A response the contract does not allow is a contract violation, and
@@ -593,11 +636,12 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
   | extRet hal | extRetNoreturnUB hal => simp [retZeroSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, retZeroSpec] at hc
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
   { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment can call only functions shared with it. -/
 theorem callIn_unshared_rejected (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) :

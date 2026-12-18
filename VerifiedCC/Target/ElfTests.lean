@@ -78,6 +78,30 @@ section-name table, a symbol table with a local and two global symbols.
   executable page under `PT_GNU_RELRO`, in the loader's view too).
 * PR 21's eleventh review: `dyn_verneed_file` (a version requirement
   names one of the `DT_NEEDED` dependencies).
+* Foreign thread-local storage (issue #290, item 2; `tlsF`): `tls_ok`
+  (another object's `PT_TLS`: `.tdata` a section of the view, `.tbss`
+  and the thread-local symbols left out), `tls_two`, `tls_filesz`,
+  `tls_align`, `tls_mapped`, `tls_inside`, `tls_meets` (each malformed
+  case refused, naming its header), `tls_sym_value` (no symbol of the
+  view labels the initialization image; GNU ld's `__start_S`/`__stop_S`
+  bounds left out), `tls_sections` (a thread-local section's type,
+  permissions and overlaps) and `tls_tbss_relocs` (a `.tbss` is no
+  memory for the dynamic relocations).
+* lld's `.relro_padding` (issue #244; `rpF`): `relro_padding_out` (the
+  section is left out of the section view, `.got` and `.data` stay, and
+  a thread-local symbol's offset is no address in it),
+  `relro_padding_kept` (it stays in the view when any one condition of
+  `Elf.File.relroPadding` fails: the name, `SHT_NOBITS`, `SHF_WRITE` in
+  its header, no symbol of either table in it by raw `st_value` (a
+  non-TLS symbol, whatever its section, absolute ones included) or by
+  section index (any symbol), ending where
+  `PT_GNU_RELRO` ends; and when its segment is executable) and
+  `relro_padding_read_first` (a nonempty section meeting them is still refused
+  for an overlap, a missing permission, no loading segment, or a range in
+  its segment's file-backed part); and `relro_padding_whole` (`rpWhole`,
+  `rpLld`: `toRawImage` on modified parsed records, with the padding
+  omitted and kept, off a page boundary, in a segment running past it,
+  and in lld's order between `.got` and `.data`).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -119,7 +143,7 @@ theorem hdr_errors : True := by
   run_tac expectEq (err (List.replicate 64 0)) (some .badMagic)
   run_tac expectEq (err (header 1 2 62)) (some (.badIdent "EI_CLASS (ELFCLASS64 = 2)" 1))
   run_tac expectEq (err ((header 2 2 62).take 40)) (some (.truncated "the ELF header" 0 64 40))
-  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" 1))
+  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE or a shared object)" 1))
   run_tac expectEq (err (header 2 2 3)) (some (.badHeader "e_machine (EM_X86_64 = 62)" 3))
   trivial
 
@@ -199,23 +223,27 @@ structure Spec where
   bssAddr : Nat := 0x401208
   mainName : Nat := 1
   mainShndx : Nat := 1
+  /-- `main`'s `st_other` (its visibility in the low two bits). -/
+  mainOther : Nat := 0
   entry : Nat := 0x400100
   seg0memsz : Nat := 0x104
   dataName : Nat := 7
   textFlags : Nat := 6
   dataSize : Nat := 8
+  dataType : Nat := 1
+  dataAlign : Nat := 1
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
 
 def phdr (type flags off vaddr filesz memsz : Nat) : List UInt8 :=
   le 4 type ++ le 4 flags ++ le 8 off ++ le 8 vaddr ++ le 8 vaddr ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
 
-def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) : List UInt8 :=
+def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) (align : Nat := 1) : List UInt8 :=
   le 4 name ++ le 4 type ++ le 8 flags ++ le 8 addr ++ le 8 off ++ le 8 size ++ le 4 link ++ le 4 info ++
-    le 8 1 ++ le 8 entsize
+    le 8 align ++ le 8 entsize
 
-def sym (name info shndx value size : Nat) : List UInt8 :=
-  le 4 name ++ [info.toUInt8, 0] ++ le 2 shndx ++ le 8 value ++ le 8 size
+def sym (name info shndx value size : Nat) (other : Nat := 0) : List UInt8 :=
+  le 4 name ++ [info.toUInt8, other.toUInt8] ++ le 2 shndx ++ le 8 value ++ le 8 size
 
 def strs (ss : List String) : List UInt8 := ss.flatMap fun s => s.toUTF8.toList ++ [0]
 
@@ -229,9 +257,9 @@ def elf (sp : Spec := {}) : ByteArray :=
     le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
   let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 sp.seg0memsz ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
-  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
+  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 sp.mainOther ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
-  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff sp.dataSize ++
+  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName sp.dataType sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
     shdr 28 2 0 0 0x280 symtab.length 6 2 24 ++ shdr 36 3 0 0 0x2e0 strtab.length
   let bs := pad (pad (pad (pad (pad (pad (ehdr ++ phdrs) 0x100 ++ [0xc3, 0x90, 0x90, 0x90]) 0x200 ++
@@ -256,8 +284,8 @@ theorem elf_ok : True := by
   trivial
 
 def okSyms : List RawSym :=
-  [{ name := "main", value := 0x400100, size := 4, func := true },
-    { name := "x", value := 0x401200, size := 4, func := false }]
+  [{ name := "main", value := 0x400100, size := 4, func := true, obj := false },
+    { name := "x", value := 0x401200, size := 4, func := false, obj := true }]
 
 def okBytes : List (List UInt8) := [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], []]
 
@@ -270,6 +298,22 @@ theorem elf_ok_syms : True := by
 
 theorem elf_ok_bytes : True := by
   run_tac expectEq (sectionBytes) (some okBytes)
+  trivial
+
+/-- A symbol's visibility is the low two bits of `st_other` (ELF gABI,
+`ELF64_ST_VISIBILITY`; #245): `main` is `STV_DEFAULT` by default,
+`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3,
+`STV_INTERNAL` with 1 or `0xfd`. -/
+def mainVis (sp : Spec := {}) : Option (Option Nat) :=
+  (Elf.parse (elf sp)).toOption.map fun f => (f.symbols.find? (·.name == "main")).map (·.vis)
+
+theorem elf_sym_vis : True := by
+  run_tac expectEq (mainVis) (some (some 0))
+  run_tac expectEq (mainVis { mainOther := 2 }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 0xfe }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 3 }) (some (some 3))
+  run_tac expectEq (mainVis { mainOther := 1 }) (some (some 1))
+  run_tac expectEq (mainVis { mainOther := 0xfd }) (some (some 1))
   trivial
 
 /-- Segment 0 writable (`PF_W`): `.text` is writable, though its flags say not. -/
@@ -557,8 +601,8 @@ symbols `environ`, a weak object. -/
 theorem dyn_ok : True := by
   run_tac expectEq ((dynF).isDynamic) true
   run_tac expectEq (dynErr (dynF)) none
-  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true }])
-  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, weak := true }]
+  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true, obj := false }])
+  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, obj := true, weak := true }]
   run_tac expectEq ((dynF).dynTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   trivial
 
@@ -701,6 +745,22 @@ theorem dyn_meta : True := by
 def rwAll : Elf.Segment :=
   { index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }
 
+/-- The file `dynProblemsOf` checks: `ImageTests.relocFile 1` with one
+dynamic relocation `rel`, the dynamic symbol `dsym`, and a `PT_GNU_RELRO`
+of `relroSz` bytes at `relro`. -/
+def dynFileOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
+    (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
+    (type : Nat := 2) : Elf.File :=
+  let f := ImageTests.relocFile 1
+  { f with
+    header := { f.header with type }
+    dynsyms := dynSyms.take 1 ++ [dsym]
+    dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
+    sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
+    segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := relroSz, memsz := relroSz, align := 1 }] ++
+      (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
+      loads }
+
 /-- The dynamic loader's writes in the image (`ImageCheck.dynamicProblems`)
 against the linking fixture (our pieces at `0x401000`, `0x402000`,
 `0x403000`, `0x404000`): a relocation field in our `.data`, a dynamic
@@ -709,17 +769,7 @@ objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
     (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
     (L : Link.Linked := LinkTests.fixtureL) (type : Nat := 2) : List ImageCheck.Problem :=
-  let f := ImageTests.relocFile 1
-  ImageCheck.dynamicProblems
-    { f with
-      header := { f.header with type }
-      dynsyms := dynSyms.take 1 ++ [dsym]
-      dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
-      sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
-      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := relroSz, memsz := relroSz, align := 1 }] ++
-        (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
-        loads }
-    L
+  ImageCheck.dynamicProblems (dynFileOf rel dsym relro interp dynAt relroSz loads type) L
 
 def far : Elf.Symbol := { index := 1, name := "far", value := 0x405000, size := 8, bind := 1, type := 1, shndx := 1 }
 
@@ -730,6 +780,21 @@ theorem dyn_problems : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)) [.relro 0x403000 0x404000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402000]
+  trivial
+
+/-- `dynFileOf` with a `PT_GNU_RELRO` page over our `.data`. -/
+def relroDataF : Elf.File := dynFileOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)
+
+/-- **A RELRO range over our `.data`** (docs/TRUST.md, *What the
+open target semantics assumes of the environment*): the file whose `PT_GNU_RELRO` covers our `.data` page gives the
+range `[0x403000, 0x404000)` (`ImageCheck.relroRanges`); `Link.link` drops
+it from a foreign component (`Linked.relroKept`,
+`LinkTests.relro_over_our_data_dropped`), and `ImageCheck.dynamicProblems`
+reports it. -/
+theorem dyn_problems_relro_data : True := by
+  run_tac expectEq (ImageCheck.relroRanges relroDataF) [(0x403000, 0x404000)]
+  run_tac expectEq (LinkTests.relroOf (Link.link [LinkTests.unitA, { LinkTests.libc with relro := ImageCheck.relroRanges relroDataF }] LinkTests.envRetL)) []
+  run_tac expectEq (ImageCheck.dynamicProblems relroDataF LinkTests.fixtureL) [.relro 0x403000 0x404000]
   trivial
 
 /-- A foreign `.text` piece at `0x406000`, after the fixture's pieces. -/
@@ -761,9 +826,13 @@ theorem dyn_relro_code : True := by
     (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) []
   trivial
 
-/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a file without a
-program interpreter (a static `-nostdlib` link with `-z relro` and an
-unrelated `.data.rel.ro` object) nothing applies it, and the range may
+/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a constructed
+`ET_EXEC` file without a program interpreter (the shell test's static
+`-nostdlib` link is the real case), nothing applies it, by
+the trusted premise on static startup (an `ET_DYN` file without one, a
+shared object or a static PIE, is dynamically loaded for the RELRO
+helpers, `relro_shared_object`; the reader refuses a static PIE and
+reads a shared object since PIC PR 4a, `Elf.File.toRawImage`), and the range may
 meet our pieces' objects; in a file with one it may not (PR 21's fourth
 review). -/
 theorem dyn_relro_static : True := by
@@ -1047,6 +1116,110 @@ theorem loader_relro_unmapped : True := by
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x2000) { sections := [], symbols := [] } none) [.relroUnmapped 0x400000 0x402000]
   run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
+  trivial
+
+/-- `relroF 0x1000` with a second, last `PT_GNU_RELRO` of size 0 (glibc
+records it as the last header and protects nothing), which gives an empty range and still
+counts. -/
+def relroTwoF : Elf.File :=
+  { relroF 0x1000 with
+    header := { (relroF 0x1000).header with phnum := 5 }
+    segments := (relroF 0x1000).segments ++
+      [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 0, memsz := 0, align := 1 }] }
+
+/-- `f` without a `PT_INTERP` or `PT_DYNAMIC` header and without an
+`SHT_DYNAMIC` or `SHT_DYNSYM` section, so that `Elf.File.isDynamic` is
+false. -/
+def staticOf (f : Elf.File) : Elf.File :=
+  let segs := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_DYNAMIC
+  { f with header := { f.header with phnum := segs.length }, segments := segs,
+           sections := f.sections.filter fun s => s.type != Elf.SHT_DYNAMIC && s.type != Elf.SHT_DYNSYM }
+
+/-- `relroTwoF` made static (`staticOf`), an `ET_EXEC` file: by the
+trusted premise on static startup its two headers are inert (the parsed
+static case is tests/link-image.sh's `get-relro2`). -/
+def relroTwoStaticF : Elf.File := staticOf relroTwoF
+
+/-- `relroTwoF` of ELF type `ET_DYN`: a PIE (with its `PT_INTERP`), or,
+without it, a shared object (`relroRanges`; the helpers only, on a
+constructed file). -/
+def relroTwoDynF (interp : Bool) : Elf.File :=
+  let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
+  { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
+
+/-- `relroF 0x1000` with a writable loadable segment mapping the page
+`0x406000`, away from `LinkTests.fixtureL`'s pieces, and a second
+`PT_GNU_RELRO` header protecting that whole page (without the first
+header when `first` is false): two distinct, nonempty, mapped, eligible
+ranges. -/
+def relroDistinctF (first : Bool := true) : Elf.File :=
+  let base := if first then (relroF 0x1000).segments else (relroF 0x1000).segments.filter (·.type != Elf.PT_GNU_RELRO)
+  let segs := base ++
+    [{ index := 4, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x406000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 },
+      { index := 5, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x1000, vaddr := 0x406000, filesz := 0x1000, memsz := 0x1000, align := 1 }]
+  { relroF 0x1000 with header := { (relroF 0x1000).header with phnum := segs.length }, segments := segs }
+
+/-- `relroTwoF` without its `PT_GNU_RELRO` headers: a dynamically linked
+file with none. -/
+def relroNoneF : Elf.File :=
+  let segs := relroTwoF.segments.filter (·.type != Elf.PT_GNU_RELRO)
+  { relroTwoF with header := { relroTwoF.header with phnum := segs.length }, segments := segs }
+
+/-- **At most one `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
+docs/design/CODE-MODELS.md, D5): glibc keeps only the last one, so a file
+with two is refused, by the loader's view as by `dynamicProblems`, and
+one with none passes (`-z norelro`: a header is optional). A static
+file's headers are inert by the trusted premise on static startup (no
+dynamic loader applies them, and the startup is assumed to apply none),
+so two there pass. A PIE's two are refused, and, for the helpers, a
+shared object's; the parsed files are tests/link-image.sh's
+`dyndemo-relro2`, `dyn-pie-relro2` and `get-relro2`. -/
+theorem relro_multiple : True := by
+  run_tac expectEq (ImageCheck.relroCountProblems (relroF 0x1000)) []
+  run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroMapProblems relroTwoF) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.loaderFileProblems relroTwoF { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoF LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (Elf.File.isDynamic relroTwoStaticF) false
+  run_tac expectEq (ImageCheck.relroCountProblems relroTwoStaticF) []
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF true)) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF false)) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (ImageCheck.loaderFileProblems relroTwoStaticF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroTwoDynF true) LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  -- Two distinct nonempty ranges, both mapped and eligible: each alone
+  -- passes both paths, and the pair is refused on both for its count
+  -- alone.
+  run_tac expectEq (ImageCheck.relroRanges (relroDistinctF)) [(0x400000, 0x401000), (0x406000, 0x407000)]
+  run_tac expectEq (ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.dynamicProblems (relroDistinctF (first := false)) LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroDistinctF (first := false)) { sections := [], symbols := [] } none) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroDistinctF) { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.dynamicProblems (relroDistinctF) LinkTests.fixtureL) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroCountProblems relroNoneF) []
+  run_tac expectEq (ImageCheck.loaderFileProblems relroNoneF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems relroNoneF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  trivial
+
+/-- `relroF 0x1000` of ELF type `type`, without its `PT_INTERP`: for
+`ET_DYN`, a constructed shared object (its dynamic metadata kept). -/
+def relroNoInterpF (type : Nat) : Elf.File :=
+  { relroF 0x1000 with
+    header := { (relroF 0x1000).header with type }
+    segments := (relroF 0x1000).segments.filter (·.type != Elf.PT_INTERP) }
+
+/-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`, the
+helper's classification; the reader reads such a file by the rules of
+PIC PR 4a, `shared_reader`):
+`ld.so` protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no
+`PT_INTERP`; in a supported static `ET_EXEC`, by the trusted premise
+on static startup nothing protects it. -/
+theorem relro_shared_object : True := by
+  run_tac expectEq (ImageCheck.relroRanges (relroNoInterpF Elf.ET_DYN)) [(0x400000, 0x401000)]
+  run_tac expectEq (Elf.File.isDynamic (staticOf (relroF 0x1000))) false
+  run_tac expectEq (ImageCheck.relroRanges (staticOf (relroF 0x1000))) []
+  run_tac expectEq (ImageCheck.relroRanges (relroF 0x1000)) [(0x400000, 0x401000)]
   trivial
 
 /-! ### PR 21's ninth review -/
@@ -1350,8 +1523,9 @@ def pieF (tags : List (Nat × Nat) := pieTags) (dynRel : Elf.Reloc := copy5) (ty
 /-- A relative relocation of `.dynbss`. -/
 def rel8 : Elf.Reloc := { offset := 0x400180, type := 8, sym := 0, addend := 0x1234 }
 
-/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; without it (a shared
-library) it is refused, as is `DF_1_PIE` in an `ET_EXEC`. A relative
+/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; one with a program
+interpreter without it is refused, as is `DF_1_PIE` in an `ET_EXEC` (a
+shared object, without an interpreter, is `shared_reader`'s). A relative
 relocation passes in a PIE, not with a symbol, and not in a non-PIE. -/
 theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF)) none
@@ -1375,6 +1549,241 @@ theorem pie_reader : True := by
     { f with sections := f.sections ++ (f.sections.filter (·.name == ".dynbss")).map fun s =>
         { s with index := f.sections.length, name := ".empty", type := 8, addr := 0x400184, size := 0 } })) none
   run_tac expectEq (dynErr (dynF (dynRel := rel8))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
+  trivial
+
+/-! ### Shared objects (milestone 6, PIC PR 4a)
+
+docs/design/CODE-MODELS.md, section 10: `pieF` without its program
+interpreter and its `PT_PHDR`, and without `DF_1_PIE`; `rel8` (a
+relative relocation) replaces the `.rela.dyn` COPY, and `plt7` stays in
+`.rela.plt`, since the checker's shared-object
+profile refuses `R_X86_64_COPY` (PIC PR 4b). -/
+
+/-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/
+def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
+
+def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) (dynRel : Elf.Reloc := rel8) : Elf.File :=
+  let f := pieF (tags := tags) (phdr := false) (type := type) (dynRel := dynRel)
+  let segments := f.segments.filter (·.type != Elf.PT_INTERP)
+  { f with segments, header := { f.header with phnum := segments.length } }
+
+/-- The reader: an `ET_DYN` without a program interpreter and without
+`DF_1_PIE` is a shared object, read with no `PT_PHDR` first; with
+`DF_1_PIE` it is a static PIE; `DT_SONAME` once, naming a string, only in
+a shared object; a dynamically linked `ET_EXEC` missing its interpreter
+is refused (a static `ET_EXEC`, with no dynamic linking information, is
+supported). -/
+theorem shared_reader : True := by
+  run_tac expectEq ((sharedF).isShared, (sharedF).isPie, (pieF).isShared, (dynF).isShared) (true, true, false, false)
+  run_tac expectEq (dynErr (sharedF)) none
+  -- Without DT_FLAGS_1: DT_FLAGS's DF_BIND_NOW still binds eagerly.
+  run_tac expectEq (dynErr (sharedF (tags := dynTagsOk))) none
+  run_tac expectEq (dynErr (sharedF (tags := pieTags))) (some (.dynamic "DF_1_PIE in an ET_DYN file without a program interpreter (a static PIE) is not supported"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 1)]))) none
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(14, 1)]))) (some (.dynamic "unsupported dynamic tag 0xe"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 1), (14, 1)]))) (some (.dynamic "dynamic tag 0xe more than once"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 100)]))) (some (.dynamic "dynamic tag 0xe: an offset that names no string of the dynamic string table"))
+  run_tac expectEq (dynErr (sharedF (type := 2))) (some (.dynamic "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed"))
+  trivial
+
+/-- `dynF`'s bytes with its dynamic string table NUL at 5 (ending
+`DT_NEEDED`'s string at 1) and at 12, and byte 10 `0xe9` (not UTF-8). -/
+def strBytesNotUtf8 : ByteArray :=
+  ⟨(strBytes 5).toList.toArray.mapIdx fun i b => if i == 0x132 then 0xe9 else if i == 0x134 then 0 else b⟩
+
+/-- `sharedF` with `dynF`'s bytes `bytes` and further segments `more`. -/
+def sharedWith (bytes : ByteArray) (tags : List (Nat × Nat) := sharedTags ++ [(14, 1)])
+    (more : List Elf.Segment := []) : Elf.File :=
+  let f := sharedF (tags := tags)
+  { f with bytes, segments := f.segments ++ more,
+           header := { f.header with phnum := f.segments.length + more.length } }
+
+/-- **`DT_SONAME`'s string and file kind**: one at offset 1 of a table
+whose only NUL is at 5 passes, at 6 runs past `DT_STRSZ` (not
+NUL-terminated within it) and is refused, and a terminated one that is
+not UTF-8 is refused (the checker's restriction; the string after that
+byte passes); a dynamically linked
+`ET_EXEC` with one is refused as a PIE is. -/
+theorem shared_soname : True := by
+  run_tac expectEq (dynErr (sharedWith (strBytes 5))) none
+  run_tac (expectEq (dynErr (sharedWith (strBytes 5) (sharedTags ++ [(14, 6)])))
+    (some (.dynamic "dynamic tag 0xe: an offset that names no string of the dynamic string table")))
+  run_tac expectEq (dynErr (sharedWith strBytesNotUtf8 (sharedTags ++ [(14, 11)]))) none
+  run_tac (expectEq (dynErr (sharedWith strBytesNotUtf8 (sharedTags ++ [(14, 10)])))
+    (some (.dynamic "dynamic tag 0xe: an offset that names no string of the dynamic string table")))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(14, 1)]))) (some (.dynamic "unsupported dynamic tag 0xe"))
+  trivial
+
+/-- `dynF` with a second `PT_INTERP`, its header counting it. -/
+def twoInterpF : Elf.File :=
+  let segments := (dynF).segments ++
+    [{ index := 5, type := 3, flags := 4, offset := 0x100, vaddr := 0x400100, filesz := 28, memsz := 28, align := 1 }]
+  { dynF with segments, header := { (dynF).header with phnum := segments.length } }
+
+/-- **One `PT_DYNAMIC`, at most one `PT_INTERP`**: a shared object with a
+second `PT_DYNAMIC` elsewhere, and an executable with a second
+`PT_INTERP`, are refused by the count before either table or name is
+read. -/
+theorem shared_phdr_counts : True := by
+  run_tac (expectEq (dynErr (sharedWith (dynBytes) (tags := sharedTags)
+      (more := [{ index := 5, type := 2, flags := 6, offset := 0x100, vaddr := 0x400100, filesz := 0x10, memsz := 0x10, align := 8 }])))
+    (some (.dynamic "more than one PT_INTERP or PT_DYNAMIC")))
+  run_tac (expectEq (dynErr twoInterpF) (some (.dynamic "more than one PT_INTERP or PT_DYNAMIC")))
+  trivial
+
+def sharedLayoutErr (f : Elf.File) : Option Elf.Error :=
+  match f.sharedLayoutErrors with | .ok () => none | .error e => some e
+
+/-- A shared object's loadable segments have a `p_align` that is a
+positive multiple of the page: not 1, not 0 (a PIE's may be 1). -/
+def withLoadAlign (f : Elf.File) (a : Nat) : Elf.File :=
+  { f with segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with align := a } else g }
+
+theorem shared_layout : True := by
+  run_tac expectEq (sharedLayoutErr (sharedF)) none
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 1)) (some (.unsupported "a shared object whose loadable segment 2 has p_align 1, not a positive multiple of the page size (4096)"))
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 0)) (some (.unsupported "a shared object whose loadable segment 2 has p_align 0, not a positive multiple of the page size (4096)"))
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 0x2000)) none
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (pieF) 1)) none
+  trivial
+
+/-- A hand-made file with the symbol table `syms` (entry 0 first) and
+dynamic symbol table `dyn`, a shared object unless `shared` is false, its section 1 an allocated, executable `.text` at `0x1000`
+of `0x100` bytes. -/
+def localsF (syms : List Elf.Symbol) (shared : Bool := true) (dyn : List Elf.Symbol := []) : Elf.File :=
+  let header : Elf.Header :=
+    { type := if shared then 3 else 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 0, shstrndx := 0 }
+  { bytes := ByteArray.empty, header := header, segments := [],
+    sections := [ImageTests.sec0, { ImageTests.textSec with addr := 0x1000, size := 0x100 }], symbols := syms,
+    hasSymtab := true, relocs := [], dynsyms := dyn }
+
+/-- Symbol `index`, at `0x1000 + 8 * index` in section `shndx` (1, the
+`.text` of `localsF`). -/
+def locSym (index : Nat) (name : String) (bind size : Nat) (type : Nat := 2) (shndx : Nat := 1)
+    (value : Nat := 0x1000 + 8 * index) : Elf.Symbol :=
+  { index, name, value, size, bind, type, shndx }
+
+/-- Kept: the global `g`, the local function `hid` and object `obj`.
+Left out: a local of a global's name (`g`), two locals of one name
+(`dup`), a local of size 0 (`zero`) or of no type (`label`), an absolute
+one (`abs`), one past its section's end (`past`) and one starting
+before it (`below`), and a local of a name another local has whatever
+its type or size (`twofold`, an `STT_NOTYPE` of size 0 beside it; section
+and file symbols are not counted, so `meta`, beside a file symbol of its
+name, and `sect`, beside a section symbol of its name, are kept), a GNU-unique symbol has (`uniq`), an undefined global has (`ext`, an
+import), or a dynamic symbol has, global or local (`dyn` and `ldyn`, `locDyn`). -/
+def localsSyms : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   locSym 1 "g" 1 4, locSym 2 "hid" 0 4, locSym 3 "dup" 0 4, locSym 4 "dup" 0 4, locSym 5 "zero" 0 0,
+   locSym 6 "obj" 0 8 (type := 1), locSym 7 "g" 0 4, locSym 8 "label" 0 4 (type := 0),
+   locSym 9 "abs" 0 4 (shndx := 0xfff1), locSym 10 "past" 0 4 (value := 0x10fe),
+   locSym 11 "twofold" 0 4, locSym 12 "twofold" 0 0 (type := 0), locSym 13 "ext" 0 4,
+   locSym 14 "ext" 1 0 (shndx := 0) (value := 0), locSym 15 "dyn" 0 4, locSym 16 "below" 0 4 (value := 0xfff),
+   locSym 17 "uniq" 10 4, locSym 18 "uniq" 0 4, locSym 19 "meta" 0 0 (type := 4) (shndx := 0xfff1),
+   locSym 20 "meta" 0 4, locSym 21 "ldyn" 0 4, locSym 22 "sect" 0 0 (type := 3), locSym 23 "sect" 0 4]
+
+def locDyn : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   { index := 1, name := "dyn", value := 0, size := 0, bind := 1, type := 2, shndx := 0 },
+   { index := 2, name := "ldyn", value := 0x10a8, size := 4, bind := 0, type := 2, shndx := 1 }]
+
+/-- `localsF` as a dynamically linked executable (`ET_EXEC` with a
+program interpreter), or a position-independent one (`ET_DYN` with it). -/
+def localsExe (syms : List Elf.Symbol) (pie : Bool) (dyn : List Elf.Symbol := []) : Elf.File :=
+  let f := localsF syms (shared := pie) (dyn := dyn)
+  let interp : Elf.Segment :=
+    { index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 }
+  { f with segments := [interp] }
+
+/-- **The local definitions of a shared object or a dynamically linked
+executable** (GNU ld's and lld's hidden ones, #245): its loader view's
+symbols (PLT entries and dynamic definitions aside) are the global ones and each local function or object of nonzero
+size inside its allocated section (`Elf.File.localCandidate` has the full
+rule) whose name no other local, no
+non-local symbol and no dynamic symbol has (`localsSyms`); a static
+executable's are the global ones alone. -/
+theorem shared_locals : True := by
+  run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false },
+           { name := "hid", value := 0x1010, size := 4, func := true, obj := false },
+           { name := "obj", value := 0x1030, size := 8, func := false, obj := true },
+           { name := "meta", value := 0x10a0, size := 4, func := true, obj := false },
+           { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
+  run_tac (expectEq ((localsF localsSyms (shared := false)).rawSymbols).toOption
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
+  run_tac (expectEq (((localsExe localsSyms false (dyn := locDyn)).rawSymbols).toOption,
+      ((localsExe localsSyms true (dyn := locDyn)).rawSymbols).toOption)
+    (((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption, ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption))
+  -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
+  run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
+  trivial
+
+/-- `localsSyms` with `hid` moved down by one byte, its extent still in
+`.text` (`tests/link-image.sh`'s `hidemoved.so`). -/
+def movedSyms : List Elf.Symbol :=
+  localsSyms.map fun s => if s.name == "hid" then { s with value := s.value - 1 } else s
+
+/-- `symOkWith` of a model `hid` of size 4 at `0x1010` against `syms`'
+loader view. -/
+def hidOk (syms : List Elf.Symbol) : Option Bool :=
+  ((localsF syms).rawSymbols).toOption.map fun rs =>
+    symOkWith (fun n => rs.find? (·.name == n)) (fun n => if n == "hid" then some 0x1010 else none) (fun _ => false)
+      { name := "hid", size := 4 }
+
+/-- **A moved local definition is kept, and refused by the model's
+comparison**: the reader keeps the moved `hid` at its new address, so the
+refusal is the address comparison's, not a missing symbol's; at its
+checked address it passes. -/
+theorem shared_local_moved : True := by
+  run_tac (expectEq ((((localsF movedSyms).rawSymbols).toOption).map (·.find? (·.name == "hid")))
+    (some (some { name := "hid", value := 0x100f, size := 4, func := true, obj := false })))
+  run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
+  trivial
+
+/-- `symOkWith` of a model definition `d` at `a` against the loader view
+of the executable (`localsExe`, PIE or not) with `syms`. -/
+def exeOk (syms : List Elf.Symbol) (pie : Bool) (a : Int64) (d : Link.SymDef) : Option Bool :=
+  ((localsExe syms pie).rawSymbols).toOption.map fun rs =>
+    symOkWith (fun n => rs.find? (·.name == n)) (fun n => if n == d.name then some a else none) (fun _ => false) d
+
+/-- **An executable's localised definitions are compared as a shared
+object's are** (#245): the moved `hid` is refused at its checked address,
+and the localised object `obj` (8 bytes at `0x1030`) passes as itself and
+is refused with another address, size or kind. -/
+theorem exe_local_compared : True := by
+  run_tac (expectEq ([false, true].map fun pie => (exeOk movedSyms pie 0x1010 { name := "hid", size := 4 },
+      exeOk localsSyms pie 0x1010 { name := "hid", size := 4 }))
+    [(some false, some true), (some false, some true)])
+  run_tac (expectEq ([false, true].map fun pie =>
+      [exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1038 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 4, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := true }])
+    [[some true, some false, some false, some false], [some true, some false, some false, some false]])
+  trivial
+
+/-- Sections for `localCandidate`: `.text` at `0x1000` (index 1), one not
+allocated at `0x2000` (2), an allocated thread-local one at `0x3000` (3). -/
+def locSecs : Array Elf.Section :=
+  #[ImageTests.sec0, { ImageTests.textSec with addr := 0x1000, size := 0x100 },
+    { ImageTests.textSec with index := 2, flags := 0, addr := 0x2000, size := 0x100 },
+    { ImageTests.textSec with index := 3, flags := 0x403, addr := 0x3000, size := 0x100 }]
+
+/-- A section table with allocated sections at the last ordinary index
+`0xfeff` and at `0xfff1`, the number of `SHN_ABS`. -/
+def locSecsWide : Array Elf.Section :=
+  ((Array.replicate 0xfff2 ImageTests.sec0).set! 0xfeff { ImageTests.textSec with index := 0xfeff, addr := 0x1000, size := 0x100 }).set!
+    0xfff1 { ImageTests.textSec with index := 0xfff1, addr := 0x1000, size := 0x100 }
+
+/-- **A local candidate's section** (`localCandidate`): an allocated,
+non-thread-local section at an ordinary index holding all of it; not one
+not allocated, not a thread-local one, and not a reserved index
+(`SHN_ABS`) even when a section of that number exists. -/
+theorem shared_local_sections : True := by
+  run_tac (expectEq ([(1, 0x1000), (2, 0x2000), (3, 0x3000)].map fun (i, v) =>
+      Elf.File.localCandidate locSecs (locSym 1 "f" 0 4 (shndx := i) (value := v))) [true, false, false])
+  run_tac (expectEq ([0xfeff, 0xfff1].map fun i =>
+      Elf.File.localCandidate locSecsWide (locSym 1 "f" 0 4 (shndx := i) (value := 0x1000))) [true, false])
   trivial
 
 /-- An `R_X86_64_64` naming a global object the executable defines in a
@@ -1597,14 +2006,37 @@ theorem pie_relacount : True := by
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
   trivial
 
-/-- An `ET_DYN` file without a program interpreter (a static PIE, which
-relocates itself) is refused. -/
+/-- `elf`, the small static executable, made an `ET_DYN` file laid out
+from 0 (every address `0x400000` lower): no program interpreter and no
+dynamic linking information, otherwise a file the reader's other rules
+accept. -/
+def staticDynAt0 : Option Elf.File :=
+  match Elf.parse (elf) with
+  | .ok f =>
+    let d := 0x400000
+    some { f with header := { f.header with type := 3, entry := f.header.entry - d },
+                  segments := f.segments.map fun g => { g with vaddr := g.vaddr - d },
+                  sections := f.sections.map fun t => if t.alloc then { t with addr := t.addr - d } else t,
+                  symbols := f.symbols.map fun y => if y.shndx != 0 && y.shndx < Elf.SHN_LORESERVE then { y with value := y.value - d } else y }
+  | .error _ => none
+
+def okR {α : Type} (r : Elf.R α) : Bool := match r with | .ok _ => true | .error _ => false
+
+/-- An `ET_DYN` file without a program interpreter is refused when it has
+no dynamic linking information at all (a shared object has some), on a
+file the reader's other rules accept (`staticDynAt0`), and as a static PIE
+(which relocates itself) when it has `DF_1_PIE`. -/
 theorem pie_static : True := by
-  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  run_tac (expectEq (staticDynAt0.map fun f =>
+      (okR f.staticErrors, okR f.tlsErrors, okR f.pieLayoutErrors, okR f.sharedLayoutErrors, okR f.rawSections,
+        okR f.rawSymbols, f.isShared, f.isDynamic))
+    (some (true, true, true, true, true, true, true, false)))
+  run_tac (expectEq (staticDynAt0.map fun f => match f.toRawImage with | .ok _ => none | .error e => some e)
+    (some (some (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information"))))
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
   -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
   -- links (#169's twenty-third review).
-  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter, with DF_1_PIE (a static PIE)"))
   trivial
 
 /-- `pieF` laid out from 0, with a further loadable segment of `0x1000`
@@ -1741,10 +2173,10 @@ theorem pie_abs_code : True := by
   trivial
 
 def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
-def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+def alignF : Open.Iface := { extNames := [], objs := [("o", 4, 8192)], objAligns := [], vols := [] }
 /-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
 only in `objAligns` (#169's fourth review). -/
-def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
+def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192, 1)], vols := [] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
@@ -1773,11 +2205,15 @@ theorem raw_with_bias : True := by
   run_tac expectEq (({ zeroSec with nobits := true }.withBias [(0x1008, 0x1234)]).bytes.toList) (List.replicate 16 0)
   trivial
 
-/-- The fixture with a foreign object `far` of size `n` at `0x405100`. -/
-def farL (n : Nat) : Link.Linked :=
+/-- The fixture with a foreign object `far` of size `n` at `base`
+(`0x405100` by default), in a foreign piece of `max n 8` bytes. The
+piece follows `.bss`, out of `SecKind.rank` order, so this is a
+predicate fixture of `dynamicProblems`, not a link; the whole-reader
+cases are tests/link-image.sh's foreign RELRO ones. -/
+def farL (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
   { LinkTests.fixtureL with
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
-    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("far", 0)]] }
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data base (max n 8) [("far", 0)]] }
 
 /-- The fixture with a foreign object `far` of size 0 at `base`, whose
 address our `.data` word holds: our units mention it. -/
@@ -1788,10 +2224,19 @@ def farLUsed (base : Nat) : Link.Linked :=
       if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p) ++
       [Link.opaquePiece .data base 8 [("far", 0)]] }
 
-/-- An object of size 0 our units mention has an unknown extent
-(an array of unknown size declared elsewhere): refused when it starts in `PT_GNU_RELRO`, or below
-it, but not above it (#169's first review). -/
+/-- An object of modeled size 0 our units mention (a definition whose
+symbol records no size, as an assembly one without `.size`) has an
+unknown extent: refused when it starts below the end `hi` of the
+nonempty protected range (the header's span page-rounded, here
+`[0x405000, 0x406000)` for a header at `0x405100`), at the range's
+start, its last byte, or below it, in `ET_EXEC` and `ET_DYN` alike, but
+not at `hi` or above (#169's first review). -/
 theorem relro_unknown_extent : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405000)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405fff)) [.relro 0x405000 0x406000]
+  -- Below the range in a PIE and in a shared object (`ET_DYN`) too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
@@ -1812,7 +2257,7 @@ def dsoLUsed : Link.Linked :=
 
 /-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
 its 8 bytes when its symbol says 0 and they lie in one allocated
-section; any other symbol, or one whose 8 bytes leave the section, or
+section that is not thread-local (not a `.tbss` or a `.tdata`); any other symbol, or one whose 8 bytes leave the section, or
 one outside every allocated section, keeps its size (#169's nineteenth
 review). -/
 def dsoF (flags : Nat := 2) : Elf.File := { pieG with sections := [dsec 1 ".data.rel.ro" 1 flags 0x1000 16 0 0 0] }
@@ -1826,21 +2271,192 @@ theorem dso_handle_size : True := by
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
   run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  -- A `.tbss`.
+  run_tac expectEq ({ dsoF with sections := [dsec 1 ".tbss" 8 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  -- A `.tdata`.
+  run_tac expectEq ({ dsoF with sections := [dsec 1 ".tdata" 1 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 
-/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
-`.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
-`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
-foreign function could return as writable storage (#169's eighteenth
-review), or one of size 8, it is refused, a PIE's too. -/
-theorem relro_empty_object : True := by
+/-- `farL n base` with our `.data` word holding `far`'s address: our
+units mention it. -/
+def farLMentioned (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n base` with our `.data` holding the word `w` of `sz` bytes in
+place of its own; the callers pass a `w` naming `far`, its sole mention
+(a label plus an addend, a 4-byte word; #550's fourth review). -/
+def farLWord (n base sz : Nat) (w : ConstExpr) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word sz w, sz⟩] } else p }
+
+/-- `farL n base` with our `.rodata`, outside the range, holding an
+absolute word naming `far`, its sole mention (#550's fifth review). -/
+def farLRoWord (n base : Nat) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .rodata && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n base` with a word `w` in our `.text`, after our code's `ret`
+(the call dropped, so the piece still ends before the foreign one at
+`0x401010`), its sole mention of `far` (#550's sixth review). -/
+def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.loadI, 7⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.word 4 w, 4⟩] }
+      else p }
+
+/-- `farL n base` with a second name `far_alias` for `far` (a global
+alias, same address and size), our `.data` word naming `far_alias` when
+`mention`: a reference by the alias alone is detected (#550's eighth
+review). -/
+def farLAlias (n base : Nat) (mention : Bool) : Link.Linked :=
+  let L := farL n base
+  { L with
+    symbols := L.symbols ++ [{ name := "far_alias", func := false, size := n }]
+    pieces := L.pieces.map fun p =>
+      if p.foreign && p.base == base then Link.opaquePiece .data base (max n 8) [("far", 0), ("far_alias", 0)]
+      else if mention && p.kind == .data && !p.foreign then
+        { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far_alias"), 8⟩] }
+      else p }
+
+/-- `farL 8 0x405000` with our `.data` moved to `0x404ff8`, after our
+`.bss` in the piece list so that the pieces stay in address order,
+holding the `sz`-byte word `far - .` (8, which fits), its sole mention
+of `far` (#550's eighth and ninth reviews). -/
+def farLNarrow (sz : Nat) : Link.Linked :=
+  { farL 8 0x405000 with
+    pieces := (farL 8 0x405000).pieces.flatMap fun p =>
+      if p.kind == .data && !p.foreign then []
+      else if p.kind == .bss && !p.foreign then
+        [p, { foreign := false, kind := .data, base := 0x404ff8,
+              dirs := [⟨.label "counter", 0⟩, ⟨.word sz (.sub (.label "far") .before_current_instruction), sz⟩] }]
+      else [p] }
+
+/-- The RIP-relative operand naming `far`. -/
+def farRip : AddrExpr :=
+  { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }
+
+/-- `farL n` with our code's load replaced by `i`, of `sz` bytes, its
+sole mention of `far`: an SSE operand or a symbolic immediate (#550's
+seventh review). -/
+def farLInstr (n : Nat) (i : type_of% LinkTests.loadI) (sz : Nat) : Link.Linked :=
+  { farL n with
+    pieces := (farL n).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr i, sz⟩, ⟨.instr LinkTests.retI, 1⟩] }
+      else p }
+
+/-- `farLMentioned n` with `far` a weak definition (the image's winner,
+`STB_WEAK`; #550's sixth review). -/
+def farLWeak (n : Nat) : Link.Linked :=
+  { farLMentioned n with
+    symbols := (farLMentioned n).symbols.map fun d => if d.name == "far" then { d with weak := true } else d }
+
+/-- `farL n` with `helper`, which our code calls, recorded with size 0
+(an assembly function without `.size`): functions are not objects
+(#550's fifth review). -/
+def farLHelper0 (n : Nat) : Link.Linked :=
+  { farL n with
+    symbols := (farL n).symbols.map fun d => if d.name == "helper" then { d with size := 0 } else d }
+
+/-- `LinkTests.loadI` reading `far` instead of `counter`, RIP-relative. -/
+def loadFarI : type_of% LinkTests.loadI := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }))) false
+
+/-- `farL n` with our code's load reading `far` (`loadFarI`) and no data
+word naming it: our units mention it by an instruction alone (#550's
+first review). -/
+def farLLoaded (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr loadFarI, 7⟩, ⟨.instr LinkTests.retI, 1⟩] }
+      else p }
+
+/-- **Foreign objects under `PT_GNU_RELRO`** (issue #244, the
+foreign-RELRO PR; docs/TRUST.md, *The dynamic loader*): a foreign object
+our units do not mention may lie in a kept range, whatever its name and
+size and whether the file is a PIE (a PIE's or a non-PIE's
+`__dso_handle`, an object of size 0 or 8, as the Lean runtime's C++
+typeinfo and vtables do), the argument that nothing of ours writes it
+being docs/TRUST.md's (*The dynamic loader*). One our units mention, by
+a data word or by an instruction alone (`farLLoaded`), is refused (a
+PIE's `__dso_handle` too, #169's twenty-fourth review) when its extent
+meets the range, not merely its start (one straddling the range's start
+is refused, one ending at it or starting at its end is not), as is one
+of size 0 our units mention, whose extent is unknown
+(`relro_unknown_extent`). When the link otherwise succeeds (a writable
+extent in `.rodata` is refused first, `readOnlyObject`), a resolved
+writable extent of a unit's non-`const` declaration that meets the range
+drops it from the model,
+which the check refuses (the model's drop: `LinkTests`, D5; the
+check's `Problem.relroDropped`: `ImageTests.model_relro_only`). -/
+theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
-  -- A PIE's `__dso_handle` that our units mention is not exempt (#169's
-  -- twenty-fourth review).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 40)) []
+  -- Unmentioned at the lower boundary: one straddling the range's start,
+  -- and one of size 0 below it, pass too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 9 0x404ff8)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x404f00)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x405000)) []
+  -- A shared object (`ET_DYN`, no program interpreter): the same rule.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farL 8) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]
+  -- Mentioned by our units: refused.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 40)) [.relro 0x405000 0x406000]
+  -- Mentioned by an instruction alone.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 8)) [.relro 0x405000 0x406000]
+  -- Of size 0 below the range, mentioned by an instruction alone.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 0 0x404f00)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a word in our `.rodata`.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLRoWord 8 0x405100)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a PC-relative word in our `.text` (`.long far - .`)
+  -- or in our `.data` (`.long far + 4 - .`), or as a weak definition.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLTextWord 8 0x405100 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.add (.label "far") (.int64 4)) .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWeak 8)) [.relro 0x405000 0x406000]
+  -- An SSE load (`addsd far(%rip), %xmm0`), a symbolic immediate
+  -- (`movq $far, %rax`), and 1- and 2-byte PC-relative words.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem farRip))) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "far"))) false) 7)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 1)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 2)) [.relro 0x405000 0x406000]
+  -- `far` as the first operand of a binary instruction (`cmpq $1,
+  -- far(%rip)`), and as the right operand of a label difference
+  -- (`.long counter - far`, a predicate-level expression: GNU `as`
+  -- refuses it with `far` undefined in the unit).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.cmp (.mem farRip) (.imm (.int64 1))) false) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.label "counter") (.label "far")))) [.relro 0x405000 0x406000]
+  -- An object enclosing the whole range, and one straddling its end.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 0x1010 0x404ff8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 2 0x405fff)) [.relro 0x405000 0x406000]
+  -- Aliases: the one our units mention is refused; unmentioned, both pass.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 true)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 false)) []
+  -- A function of size 0 our code calls is no object.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
+  -- By its extent, not its start: one straddling the range's start is
+  -- refused; one ending at the start, or starting at the end, is not.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 9 0x404ff8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8 0x404ff8)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8 0x406000)) []
+  -- The last protected byte, and a one-byte object ending at the start.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 1 0x405fff)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 1 0x404fff)) []
+  -- Mentioned only by a label plus an addend, or by a 4-byte word.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 8 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.label "far"))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405108 8 (.sub (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
   trivial
 
 def biasSec : RawSection where
@@ -1861,6 +2477,897 @@ theorem pie_data_at_bias : True := by
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403008)) (some 7)
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB 0x403008) none
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
+  trivial
+
+/-! ### Shared objects (PIC PR 4b): the relocation rules
+
+docs/design/CODE-MODELS.md, section 10. -/
+
+/-- `pieG` as a shared object: without its `PT_INTERP` and `PT_PHDR`, and
+`DT_FLAGS_1` `DF_1_NOW` alone. -/
+def sharedG : Elf.File :=
+  let f := pieG
+  let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+  { f with segments, header := { f.header with phnum := segments.length },
+           dynamic := f.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+
+/-- `dynSyms` with `labs` (the `R_X86_64_JUMP_SLOT`'s symbol) defined at
+`0x400050`, in section 2, which holds it. -/
+def defSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 } else d
+
+/-- `dynSyms` with its third entry (index 2, `environ`, which
+`sharedF`'s relative relocation does not use) a second, defined `labs`:
+the slot's own symbol stays undefined, and the table keeps the three
+entries its 72 bytes hold. -/
+def twinSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 2 then { d with name := "labs", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
+
+/-- `dynSyms` with its third entry a defined `twice`, which a second
+`R_X86_64_JUMP_SLOT` names (`laterSlotRelocs`). -/
+def laterSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 2 then { d with name := "twice", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
+
+/-- `sharedF`'s relocations with a second slot, for `twice`: a focused
+test of the relocation loop (`dynamicErrors`), whose table size tags
+still describe one slot. -/
+def laterSlotRelocs : List Elf.RelocSection :=
+  [{ index := 7, name := ".rela.plt", target := 3, relocs := [plt7, { plt7 with offset := 0x400108, sym := 2 }] },
+   { index := 8, name := ".rela.dyn", target := 0, relocs := [rel8] }]
+
+/-- An `R_X86_64_GLOB_DAT` for `environ`, which `dynSyms` defines. -/
+def glob6 : Elf.Reloc := { offset := 0x400180, type := 6, sym := 2, addend := 0 }
+
+/-- **A shared object's relocations**: an `R_X86_64_64` naming an object
+the library defines is not a bias relocation (the executable's object
+can preempt it), where in a PIE naming `pieG`'s qualifying global it is; an `R_X86_64_COPY` is refused,
+where a PIE's passes; an `R_X86_64_JUMP_SLOT` for a name the library
+defines is refused, where a PIE's is the PLT check's; and an initialiser
+or finaliser tag may occur once, where an executable's may repeat.
+The slot rule is by name: another `.dynsym` entry defining the slot's
+name is refused too. -/
+theorem shared_relocs : True := by
+  run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
+  run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
+  -- It is symbolic instead: the dynamic checks (`dynamicErrors`) accept
+  -- it, and its field is a symbolic target (which the image check keeps off our pieces).
+  run_tac expectEq (dynErr sharedG) none
+  run_tac expectEq (((sharedG).symbolicTargets.contains (0x400180, 0x400188)), ((pieG).symbolicTargets.contains (0x400180, 0x400188))) (true, false)
+  -- A protected (`STV_PROTECTED`) definition too.
+  run_tac (expectEq (let g : Elf.File := { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with other := 3 } else d }
+      (g.biasRelocs, g.symbolicTargets.contains (0x400180, 0x400188))) ([], true))
+  run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac (expectEq (dynErr (sharedF (dynRel := { copy5 with type := 16 })))
+    (some (.dynReloc 8 0 "type 16 is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)")))
+  run_tac expectEq (dynErr (pieF)) none
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac expectEq (dynErr { pieF with dynsyms := defSlotSyms }) none
+  -- A later slot is checked too: the first (`labs`) is allowed, the
+  -- second names `twice`, which the library defines. (Its field at
+  -- `0x400108` is past `.got`: the name refusal comes first.)
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs })
+    (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A twin of type `STT_NOTYPE`, and a slot whose own symbol is a
+  -- defined local, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with bind := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- `DT_RELACOUNT` in a shared object: over the relative relocation it
+  -- passes; over a symbolic record, or past the table, it is refused.
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 1)]))) none
+  run_tac (expectEq (dynErr (sharedF (dynRel := glob6) (tags := sharedTags ++ [(0x6ffffff9, 1)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 2)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  -- A COPY first in its table, before another record; a COPY of a
+  -- `STT_NOTYPE` symbol of 4 bytes.
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [copy5, rel8] } else rs })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  run_tac (expectEq (dynErr { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with type := 0, size := 4 } else d })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  -- A defined slot first in its table, an undefined one after it.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs.map fun rs => { rs with relocs := rs.relocs.reverse } })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A COPY of a strong definition, its table before `DT_JMPREL`'s.
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map (fun d => if d.index == 2 then { d with bind := 1 } else d) }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.reverse }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  -- The slot's own defined symbol an object, or hidden.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A repeated tag in a library with no relocation table.
+  run_tac do
+    let g := sharedF (tags := (sharedTags.filter fun (t, _) => ![2, 7, 8, 9, 20, 23].contains t) ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with dynRelocs := [] }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
+  -- A COPY into a section of type `SHT_NOBITS`: the section type alone
+  -- (the destination stays in the file-backed part of its load, which
+  -- the reader's `rawSection` refuses as `nobitsInFile`).
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.name == ".dynbss" then { x with type := 8 } else x }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac do
+    -- Relocation and dynamic sections by their tags and type, not their
+    -- names (the decoded table's and the section header's).
+    let ren (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" },
+               sections := f.sections.map fun x => if x.type == 4 then { x with name := ".rela.foreign" } else x }
+    expectEq (dynErr (ren (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (ren { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (tags := sharedTags ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 6 then { x with name := ".dyn2" } else x }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
+  -- The defined names from `SHT_DYNSYM` under another name; a COPY in a
+  -- table whose `sh_info` names a section, a defined slot in one whose
+  -- `sh_info` is 0; a COPY with no `DT_JMPREL` table, a defined slot with
+  -- no `DT_RELA` table.
+  run_tac do
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 11 then { x with name := ".dsym" } else x }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 8 then { rs with target := 6 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 7 then { rs with target := 0 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5) (tags := sharedTags.filter fun (t, _) => ![2, 20, 23].contains t)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.filter (·.index == 8) }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g := sharedF (tags := sharedTags.filter fun (t, _) => ![7, 8, 9].contains t)
+    let g : Elf.File := { g with dynsyms := defSlotSyms, dynRelocs := g.dynRelocs.filter (·.index == 7) }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- Middles: a COPY between two records; a defined slot between two
+  -- undefined ones; a table between two empty relocation sections (on the null section); the
+  -- slot's name defined between two other definitions; a 16-byte COPY.
+  run_tac do
+    let g : Elf.File := { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 8 then { rs with relocs := [rel8, copy5, glob6] } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object"))
+    let three := [plt7, { plt7 with offset := 0x400108, sym := 2 }, { plt7 with offset := 0x400110 }]
+    let g : Elf.File := { sharedF with dynsyms := laterSlotSyms, dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 7 then { rs with relocs := three } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let pad (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := [{ index := 0, name := ".rela.a", target := 0, relocs := [] }] ++ f.dynRelocs ++ [{ index := 0, name := ".rela.b", target := 0, relocs := [] }] }
+    expectEq (dynErr (pad (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (pad { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let defd (i : Nat) (n : String) : Elf.Symbol := { index := i, name := n, value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 }
+    let g : Elf.File := { sharedF with dynsyms := dynSyms.take 2 ++ [defd 2 "a", defd 3 "labs", defd 4 "b"] }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g : Elf.File := { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with size := 16 } else d }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  -- A versioned definition (version index 2) of the slot's name.
+  run_tac do
+    let f := pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))
+    let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+    let g : Elf.File := { f with segments, header := { f.header with phnum := segments.length } }
+    let g : Elf.File := { g with dynamic := g.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- An `ET_EXEC`'s defined slot is not this rule's.
+  run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
+  -- A COPY after a relative relocation is refused at its index (its
+  -- field at `0x400188` is past `.dynbss`: the COPY refusal comes first).
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [rel8, { copy5 with offset := 0x400188 }] } else rs })
+    (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object")))
+  -- An object twin, and an absolute one, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := Elf.SHN_ABS, value := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- An `STT_COMMON` twin, and a `STB_GNU_UNIQUE` object twin, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 5 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 1, bind := Elf.STB_GNU_UNIQUE } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A weak, and a hidden, definition of the name count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- An `R_X86_64_GLOB_DAT` naming a definition of the library passes,
+  -- its field symbolic.
+  run_tac expectEq (dynErr (sharedF (dynRel := glob6))) none
+  run_tac expectEq ((sharedF (dynRel := glob6)).symbolicTargets.contains (0x400180, 0x400188)) true
+  -- Name-wide: another entry of `.dynsym` defining the slot's name.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Whatever the slot's own symbol's type or binding (`STT_NOTYPE`, weak).
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- The definition before the undefined entry the slot names.
+  run_tac (expectEq (dynErr { sharedF with
+      dynsyms := dynSyms.map (fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 }
+        else if d.index == 2 then { d with name := "labs", value := 0, size := 0, bind := 1, type := 2, shndx := 0 } else d),
+      dynRelocs := (sharedF).dynRelocs.map fun rs => { rs with relocs := rs.relocs.map fun r => if r.type == 7 then { r with sym := 2 } else r } })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Two undefined entries of the name pass.
+  run_tac expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := 0, value := 0 } else d }) none
+  -- Across versions: in `sharedG`, the slot's `labs` has version index
+  -- 2 (a needed version) and a defined twin index 1.
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs", shndx := 0, value := 0 } else d })
+    none)
+  -- Each of the six tags, repeated with two different values and with
+  -- the same value.
+  run_tac do
+    for t in [12, 13, 25, 26, 27, 28] do
+      for v in [0x400058, 0x400050, 0] do
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- The first occurrence the table's first record.
+        expectEq (dynErr (sharedF (tags := [(t, 0x400050)] ++ sharedTags ++ [(t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- A first value 0.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- Not adjacent: another of the six between the repetitions.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (if t == 12 then 13 else 12, 0x400060), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- Three times.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
+  -- An executable's may repeat, each of the six, in a PIE and in a
+  -- dynamically linked `ET_EXEC`.
+  run_tac do
+    for t in [12, 13, 25, 26, 27, 28] do
+      for v in [0x400058, 0x400050] do
+        expectEq (dynErr (pieF (tags := pieTags ++ [(t, 0x400050), (t, v)]))) none
+        expectEq (dynErr (dynF (tags := dynTagsOk ++ [(t, 0x400050), (t, v)]))) none
+  trivial
+
+/-! ### Foreign thread-local storage
+
+`tlsF`: the small static executable (`elf`) as a link with another
+object's TLS: `.data` is `.tdata` (`SHF_TLS`), the initialization image
+of a `PT_TLS` (program header 2, `[0x401200, 0x401208)` from file offset
+`0x200`, `p_memsz` 16, `p_align` 8); `.tbss` (section 7, 8 bytes) at
+`0x401208` in its zero-filled tail, where `ld` also puts the next
+section, here `.bss`; `x` is a thread-local symbol of `.tbss` (its value
+8, an offset in the TLS block), and `.data`'s symbols thread-local
+symbols of `.tdata`. -/
+
+def tlsSeg : Elf.Segment :=
+  { index := 2, type := 7, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8, memsz := 16, align := 8 }
+
+def tbssSec : Elf.Section :=
+  { ImageTests.sec0 with index := 7, name := ".tbss", type := 8, flags := 0x403, addr := 0x401208, offset := 0x208, size := 8 }
+
+def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List Elf.Segment := [])
+    (tbss : Elf.Section → Elf.Section := id) (sp : Spec := {}) (xAt : Option Nat := some 8)
+    (withTbss : Bool := true) : Elf.File :=
+  match Elf.parse (elf sp) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := 3 + extra.length }
+      segments := f.segments ++ [g] ++ extra
+      sections := f.sections.map (fun s => if s.index == 2 then { s with name := ".tdata", flags := tdataFlags } else s) ++
+        (if withTbss then [tbss tbssSec] else [])
+      symbols := (f.symbols.filter fun y => y.name != "x" || xAt.isSome).map fun y =>
+        if y.name == "x" then { y with type := 6, value := xAt.getD 8, shndx := 7 }
+        else if y.shndx == 2 && tdataFlags &&& 0x400 != 0 then { y with type := 6, value := y.value - 0x401200 } else y }
+  | .error _ => dynF
+
+def tlsView (f : Elf.File) : Except Elf.Error (List (String × Nat × Nat × Bool × Bool × Bool) × List RawSym) := do
+  let R ← f.toRawImage
+  pure (R.sections.map (fun s => (s.name, s.addr, s.size, s.write, s.exec, s.nobits)), R.symbols)
+
+def tlsErr (f : Elf.File) : Option Elf.Error :=
+  match tlsView f with | .error e => some e | .ok _ => none
+
+/-- `tlsF` with `x` at the reserved index `SHN_ABS` (`0xfff1`), and a
+thread-local section at that position of the section table. -/
+def tlsAbsF : Elf.File :=
+  let f := tlsF
+  let pad := (List.range (0xfff1 - 8)).map fun i => ({ ImageTests.sec0 with index := 8 + i } : Elf.Section)
+  { f with
+    symbols := f.symbols.map (fun y => if y.name == "x" then { y with shndx := 0xfff1 } else y)
+    sections := f.sections ++ pad ++ [{ tbssSec with index := 0xfff1, size := 0 }] }
+
+/-- `tlsF` with its `.tdata` named `my_tls` (`sec`, to keep another
+name) and `x`
+the `STT_NOTYPE` symbol `n` of size 0 at `v` in it (or in section
+`idx`). -/
+def tlsBoundF (n : String) (v : Nat) (sec : String := "my_tls") (idx : Nat := 2) : Elf.File :=
+  { tlsF with
+    sections := tlsF.sections.map fun s => if s.index == 2 then { s with name := sec } else s
+    symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := idx, value := v, size := 0 } else y }
+
+/-- `tlsErrors`'s refusal alone (before the rest of `toRawImage`). -/
+def tlsOnlyErr (f : Elf.File) : Option Elf.Error :=
+  match f.tlsErrors with | .error e => some e | .ok _ => none
+
+/-- `tlsF` with nine program headers from offset 64 (their file bytes reach
+the initialization image's; `AT_PHDR`, in the first segment, does not). -/
+def tlsPhdrF : Elf.File := { tlsF with header := { tlsF.header with phnum := 9 } }
+
+/-- `tlsF` with its initialization image at file offset `0x10` (in the ELF
+header), mapped by the first segment, made read-only; `.data` not
+thread-local, `.tbss` in the tail at `0x400018`. -/
+def tlsEhdrF : Elf.File :=
+  let f := tlsF { tlsSeg with offset := 0x10, vaddr := 0x400010, filesz := 8, memsz := 16 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x400018 })
+  { f with segments := f.segments.map fun g => if g.index == 0 then { g with flags := 4 } else g }
+
+/-- An empty initialization image at 0x401204, inside `.data` (not
+thread-local), with `loc` across that address. -/
+def tlsEmptyLocF : Elf.File :=
+  let f := tlsF { tlsSeg with filesz := 0, memsz := 4, vaddr := 0x401204, offset := 0x204, align := 4 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x401204, size := 4 }) (xAt := some 0)
+  { f with symbols := f.symbols.map fun y => if y.name == "loc" then { y with value := 0x401202 } else y }
+
+/-- The loader's view of `tlsF`: `.tdata` a section like `.data` was,
+`.tbss` left out (so its addresses, `.bss`'s, are no overlap), the
+thread-local `x` no symbol (its value is no address). -/
+theorem tls_ok : True := by
+  run_tac (expectEq ((tlsView (tlsF)).toOption)
+    (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
+      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true, obj := false }])))
+  -- No thread-local symbol, local ones included, is left for placement.
+  run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
+  -- An empty initialization image, and `p_align` 1; one at an address
+  -- inside `.tdata` (not thread-local), which it, and `loc` across it,
+  -- do not meet. (`x` at offset 0 of the block, which is `.tbss`.)
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x208, align := 1 } (tdataFlags := 3) (xAt := some 0))) none
+  run_tac expectEq (tlsErr tlsEmptyLocF) none
+  -- An empty one outside every loadable segment (a `.tbss` alone).
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x500000, offset := 0x500000 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x500000 }) (xAt := some 0))) none
+  trivial
+
+/-- At most one `PT_TLS`. -/
+theorem tls_two : True := by
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3 }]))) (some (.badSegment 3 "a second PT_TLS (the first is program header 2)"))
+  trivial
+
+theorem tls_filesz : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 4 })) (some (.badSegment 2 "PT_TLS: p_filesz exceeds p_memsz"))
+  trivial
+
+/-- `p_align` not a power of two (0 included), or `p_vaddr` and
+`p_offset` not congruent modulo it (congruent but not multiples of it,
+which the gABI's rule admits, passes, also as the parser reads the
+program header from the file). -/
+theorem tls_align : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 24 })) (some (.badSegment 2 "PT_TLS: p_align 24 is not a power of two"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0 })) (some (.badSegment 2 "PT_TLS: p_align 0 is not a power of two"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) none
+  -- The same header (residue 0x200 modulo 0x1000) as `parseSegment` reads
+  -- it from its 56 bytes.
+  run_tac (expectEq ((Elf.parseSegment ⟨(List.replicate 112 0 ++ phdr 7 4 0x200 0x401200 8 16).toArray⟩ { tlsF.header with phoff := 0 } 2).toOption.map
+      fun g => (g.align, tlsErr (tlsF g))) (some (0x1000, none)))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x204 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 and p_offset 0x204 are not congruent modulo p_align 8"))
+  run_tac (expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x20c } (tdataFlags := 3)))
+    (some (.badSegment 2 "PT_TLS: p_vaddr 0x401208 and p_offset 0x20c are not congruent modulo p_align 8")))
+  -- `.tdata`'s `sh_addralign` as the parser reads it from the file (16,
+  -- more than `p_align`).
+  run_tac expectEq (tlsErr (tlsF (sp := { dataAlign := 16 }))) (some (.badSection 2 "thread-local section .tdata: its alignment 16 is not met in PT_TLS (p_align 8)"))
+  -- Above the profile: `p_align` or `p_memsz` beyond `2 ^ 47`.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 2 ^ 48 })) (some (.badSegment 2 "PT_TLS: p_align 0x1000000000000 is above 0x800000000000"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x800000000010 is above 0x800000000000"))
+  -- The accepted endpoints: `p_memsz` `2 ^ 47`, and `p_filesz = p_memsz`
+  -- (no zero-filled tail: an empty `.tbss` at its end, or none).
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 })) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (tbss := fun s => { s with size := 0 }) (xAt := none))) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (withTbss := false) (xAt := none))) none
+  -- A thread-local section asking for more than `p_align`, or whose
+  -- address does not meet its alignment.
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 4, align := 8 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 8 is not met in PT_TLS (p_align 8)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 3, align := 3 }))) (some (.badSection 7 "thread-local section .tbss: sh_addralign 3 is not 0 or a power of two"))
+  -- A nonempty initialization image at 0.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0, offset := 0, filesz := 8, memsz := 8 })) (some (.badSegment 2 "PT_TLS: a nonempty initialization image at address 0"))
+  trivial
+
+/-- The initialization image is the file's bytes a readable loadable
+segment maps at `p_vaddr`: not at another file offset, nor past the
+segment's file part (into `.bss`), nor in an unreadable segment. -/
+theorem tls_mapped : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x208 })) (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) is not mapped from the file, readable, at p_vaddr by one loadable segment"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 16 })) (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401210) is not mapped from the file, readable, at p_vaddr by one loadable segment"))
+  run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.map fun g => if g.index == 1 then { g with flags := 2 } else g }))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) is not mapped from the file, readable, at p_vaddr by one loadable segment")))
+  -- Mapped by an executable segment, `SHF_EXECINSTR` clear.
+  run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.map fun g => if g.index == 1 then { g with flags := 7 } else g }))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) is in the executable loadable segment 1 (PF_X)")))
+  trivial
+
+/-- Every thread-local section inside `PT_TLS`: `.tdata` in the
+initialization image, `.tbss` in the zero-filled tail; none without a
+`PT_TLS`. -/
+theorem tls_inside : True := by
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 4 })) (some (.badSection 2 "thread-local section .tdata is not inside PT_TLS's initialization image [0x401200, 0x401204)"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 12 })) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x40120c)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x401200 }))) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x401210)"))
+  run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.filter (·.type != 7), header := { f.header with phnum := 2 } }))
+    (some (.badSection 2 "thread-local section .tdata without a PT_TLS segment")))
+  -- `.tdata` at another file offset than `PT_TLS` maps to its address.
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections.map fun s => if s.index == 2 then { s with offset := 0x208 } else s })
+    (some (.badSection 2 "thread-local section .tdata: its file offset 0x208 is not the one PT_TLS maps to its address")))
+  -- A thread-local symbol at `SHN_ABS` (GNU ld's absolute alias, a TLS
+  -- offset) passes, and an ordinary one there is not taken for a
+  -- symbol of the thread-local section at that position of the table.
+  run_tac expectEq (tlsErr tlsAbsF) none
+  run_tac (expectEq (({ tlsAbsF with symbols := tlsAbsF.symbols.map fun y => if y.name == "x" then { y with type := 1 } else y } : Elf.File).tlsErrors.toOption)
+    (some ()))
+  -- An ordinary symbol in a thread-local section, which has no storage
+  -- in the image.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1 } else y })
+    (some (.badSymbol 3 "symbol x is defined in a thread-local section but is not STT_TLS")))
+  -- A thread-local symbol defined outside a thread-local section.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
+    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 7, value := 0x401208, size := 8 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) is defined in a thread-local section but is not STT_TLS")))
+  -- No field the check reads (a GOT slot's lazy stub address) is read
+  -- from a thread-local section.
+  run_tac expectEq (tlsF.readAddr 0x401200 8) none
+  run_tac expectEq ((tlsF (tdataFlags := 3)).readAddr 0x401200 8).isSome true
+  -- `SHF_TLS` without `SHF_ALLOC`.
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 0x401 }))) (some (.badSection 7 "thread-local section .tbss is not allocated (SHF_ALLOC)"))
+  trivial
+
+/-- No other section meets the initialization image: `.tdata` without
+`SHF_TLS`, or a section without it (`.tbss` with its flag cleared) at
+its last 4 bytes. -/
+theorem tls_meets : True := by
+  -- An empty metadata range (`DT_RELA` with `DT_RELASZ` 0) inside the
+  -- image meets nothing.
+  run_tac expectEq (tlsErr { tlsF with dynamic := [(7, 0x401204), (8, 0)] }) none
+  -- The initialization image over the program-header table, which the
+  -- loader reads at `AT_PHDR` (`File.loaderMeta`).
+  -- (The first segment made read-only, so that its `PF_X` is not the reason.)
+  run_tac (expectEq (tlsErr (let f := tlsF { tlsSeg with vaddr := 0x400040, offset := 0x40, filesz := 8, memsz := 8 }; { f with segments := f.segments.map fun g => if g.index == 0 then { g with flags := 4 } else g }))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x400040, 0x400048) meets the dynamic loader's metadata")))
+  -- The interpreter's name over it, read for its `p_filesz` bytes though
+  -- `p_memsz` says 0; but not a `p_memsz` tail past the name.
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 3, filesz := 8, memsz := 0 }])))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) meets the dynamic loader's metadata")))
+  run_tac (expectEq ((tlsF (extra := [{ tlsSeg with index := 3, type := 3, vaddr := 0x4011f8, offset := 0x1f8, filesz := 8, memsz := 16 }])).tlsErrors.toOption)
+    (some ()))
+  run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
+  -- By file offset: the section-header and program-header tables, a
+  -- section's contents (unallocated, at another address), and a program
+  -- header's bytes (a note), by offset or by address.
+  run_tac (expectEq (tlsErr { tlsF with header := { tlsF.header with shoff := 0x204 } })
+    (some (.badSegment 2 "PT_TLS: its initialization image's file bytes [0x200, 0x208) meet the file header or a header table")))
+  -- The program-header table's file bytes (nine entries from offset 64),
+  -- whose address (`AT_PHDR`, in the first segment) is elsewhere.
+  run_tac (expectEq (tlsOnlyErr tlsPhdrF)
+    (some (.badSegment 2 "PT_TLS: its initialization image's file bytes [0x200, 0x208) meet the file header or a header table")))
+  -- The ELF header's: an image at file offset 0x10, in a first segment
+  -- made read-only.
+  run_tac (expectEq (tlsOnlyErr tlsEhdrF)
+    (some (.badSegment 2 "PT_TLS: its initialization image's file bytes [0x10, 0x18) meet the file header or a header table")))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".alias", type := 1, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "section .alias's file bytes meet PT_TLS's initialization image at file offsets [0x200, 0x208)")))
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x500000, offset := 0x204, filesz := 4, memsz := 4 }])))
+    (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e553, vaddr := 0x401204, offset := 0x900, filesz := 4, memsz := 4 }])))
+    (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
+  -- Empty ranges inside it meet nothing: an allocated section, a note.
+  run_tac expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".e", type := 1, flags := 2, addr := 0x401204, offset := 0x204, size := 0 }] }) none
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x401204, offset := 0x204, filesz := 0, memsz := 0 }]))) none
+  -- An allocated `SHT_NULL` entry with contents is no exception.
+  run_tac (expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".null", type := 0, flags := 2, addr := 0x500000, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "section .null's file bytes meet PT_TLS's initialization image at file offsets [0x200, 0x208)")))
+  -- A second loadable segment mapping its file bytes at another address
+  -- (where the interpreter's name, read by address, could be).
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 1, flags := 4, vaddr := 0x500200, offset := 0x200, filesz := 8, memsz := 8 }])))
+    (some (.badSegment 3 "loadable segment 3 maps PT_TLS's initialization image's file bytes [0x200, 0x208) at another address")))
+  -- `PT_GNU_RELRO` over it (as `ld` lays it out) reads none of its bytes.
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e552, filesz := 8, memsz := 8 }]))) none
+  trivial
+
+/-- No symbol the view keeps labels bytes of the initialization image,
+whatever its section index; no ordinary symbol of the dynamic table is in
+a thread-local section, a section symbol included. -/
+theorem tls_sym_value : True := by
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401204, size := 4 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- Size 0 at its first byte (taken as one byte), in either table.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401200, size := 0 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x401200, size := 0 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- GNU ld's bounds of a thread-local section, `__start_S` and
+  -- `__stop_S`, pass (and are left out of the view); a symbol of that
+  -- name elsewhere in the section is an ordinary one.
+  run_tac (expectEq ([("__start_my_tls", 0x401200), ("__stop_my_tls", 0x401208)].map fun (n, v) =>
+      (tlsView (tlsBoundF n v)).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr (tlsBoundF "__stop_my_tls" 0x401204))
+    (some (.badSymbol 3 "symbol __stop_my_tls is defined in a thread-local section but is not STT_TLS")))
+  run_tac (expectEq (tlsErr (tlsBoundF "__start_my_tls" 0x401204))
+    (some (.badSymbol 3 "symbol __start_my_tls is defined in a thread-local section but is not STT_TLS")))
+  -- GNU ld's default script's `__tdata_start`, at `.tdata`'s first
+  -- address, passes too; elsewhere in it, it is an ordinary symbol.
+  run_tac (expectEq ((tlsView (tlsBoundF "__tdata_start" 0x401200 ".tdata")).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  -- In the dynamic table too (`--export-dynamic-symbol` exports GNU ld's
+  -- protected `__start_S`): left out; an ordinary symbol there is refused.
+  run_tac (expectEq ((tlsView { tlsBoundF "__start_my_tls" 0x401200 with dynsyms := [{ index := 1, name := "__start_my_tls", bind := 1, type := 0, shndx := 2, value := 0x401200, size := 0 }] }).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  run_tac (expectEq (tlsErr { tlsBoundF "__start_my_tls" 0x401200 with dynsyms := [{ index := 1, name := "__start_my_tls", bind := 1, type := 0, shndx := 2, value := 0x401204, size := 0 }] })
+    (some (.dynamic "dynamic symbol __start_my_tls (entry 1) is defined in a thread-local section but is not STT_TLS")))
+  run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata"))
+    (some (.badSymbol 3 "symbol __tdata_start is defined in a thread-local section but is not STT_TLS")))
+  -- Under another section's index: at `p_vaddr` it is the marker,
+  -- elsewhere an ordinary symbol.
+  run_tac (expectEq ((tlsView (tlsBoundF "__tdata_start" 0x401200 ".tdata" 1)).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata" 1))
+    (some (.badSymbol 3 "symbol __tdata_start labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- GNU ld's bounds of an empty array outside an output section, with a
+  -- thread-local section's index: after a `.tdata`, at a `.tbss`'s start.
+  run_tac (expectEq ([(2, 0x401208), (7, 0x401208)].map fun (i, v) =>
+      (tlsView (tlsBoundF "__preinit_array_start" v ".tdata" i)).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr (tlsBoundF "__init_array_end" 0x401204 ".tdata"))
+    (some (.badSymbol 3 "symbol __init_array_end is defined in a thread-local section but is not STT_TLS")))
+  -- A size-0 symbol at the end of its own section where the image
+  -- starts (`__stop_S`, `etext`, a zero-length array; here an empty
+  -- section's) is a marker; at `p_vaddr` under a section that does not
+  -- end there, it labels the image.
+  run_tac (expectEq ([0, 1].map fun t =>
+      (tlsView { tlsF with
+        sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".eh_frame", type := 1, flags := 2, addr := 0x401200, offset := 0x200, size := 0 }]
+        symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := t, shndx := 8, value := 0x401200, size := 0 } else y }).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 0, shndx := 1, value := 0x401200, size := 0 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- The bounds of an empty section ld dropped, under a thread-local
+  -- section's index at its end; elsewhere in it, ordinary symbols.
+  run_tac (expectEq (["__start_before_tls", "__stop_before_tls"].map fun n =>
+      ((tlsView (tlsBoundF n 0x401208 ".tdata")).toOption.map (·.2.map (·.name)), tlsErr (tlsBoundF n 0x401204 ".tdata")))
+    (["__start_before_tls", "__stop_before_tls"].map fun n =>
+      (some ["main"], some (.badSymbol 3 s!"symbol {n} is defined in a thread-local section but is not STT_TLS"))))
+  -- A thread-local symbol of size 0 (GCC's zero-length array) in
+  -- another section.
+  run_tac expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 0 } else y }) none
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 4 } else y })
+    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
+  -- A thread-local dynamic definition's value is an offset: not taken as
+  -- an address in the image (`dynamicErrors` refuses it as thread-local).
+  run_tac expectEq (tlsOnlyErr { tlsF with dynsyms := [{ index := 1, name := "z", bind := 1, type := 6, shndx := 7, value := 0x401200, size := 4 }] }) none
+  -- Entering it from below; ending where it starts (no byte of it).
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x4011fc, size := 8 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  run_tac expectEq (({ tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x4011f8, size := 8 } else y } : Elf.File).tlsErrors.toOption) (some ())
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x4011fc, size := 8 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- Just past it, size 0: no byte of it.
+  run_tac expectEq (({ tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401208, size := 0 } else y } : Elf.File).tlsErrors.toOption) (some ())
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x401200, size := 8 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "", bind := 1, type := 3, shndx := 2, value := 0x401200, size := 0 }] })
+    (some (.dynamic "dynamic symbol  (entry 1) is defined in a thread-local section but is not STT_TLS")))
+  trivial
+
+/-- Thread-local sections are data (`SHT_PROGBITS` or `SHT_NOBITS`, not
+executable), and no two of them share bytes of the TLS block. -/
+theorem tls_sections : True := by
+  -- Refused as the parser reads the section headers.
+  run_tac (expectEq ([9, 2, 7].map fun t => match Elf.parse (elf { dataType := t, dataFlags := 0x403 }) with | .error e => some e | .ok _ => none)
+    ([9, 2, 7].map fun t => some (.badSection 2 s!"thread-local section .data: type {t} is not SHT_PROGBITS or SHT_NOBITS")))
+  run_tac expectEq (tlsErr (tlsF (tdataFlags := 0x407))) (some (.badSection 2 "thread-local section .tdata is executable (SHF_EXECINSTR)"))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x40120c, size := 4 }] })
+    (some (.badSection 8 "thread-local section .tbss2 meets the thread-local section .tbss (section header 7)")))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tdata2", type := 1, addr := 0x401204, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "thread-local section .tdata2 meets the thread-local section .tdata (section header 2)")))
+  -- An empty thread-local section inside `.tdata` meets nothing.
+  run_tac expectEq (tlsOnlyErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tdata.e", type := 1, addr := 0x401204, offset := 0x204, size := 0 }] }) none
+  -- Adjacent ones do not meet.
+  run_tac expectEq (tlsErr (let f := tlsF { tlsSeg with memsz := 20 }; { f with sections := f.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x401210, size := 4 }] })) none
+  trivial
+
+/-- A `.tbss` is no memory of the image: a dynamic relocation's field
+whose only candidate writable section is a `.tbss` is in none
+(`File.dynRelocErrors`; one also in a section ld places at `.tbss`'s
+addresses, such as `.init_array`, is that section's), and a bias
+relocation's file-backed field at `.tbss`'s addresses is not in a
+`@nobits` section. -/
+theorem tls_tbss_relocs : True := by
+  run_tac (expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400300 }) (sections := dynSections ++ [dsec 10 ".tbss" 8 0x403 0x400300 16])))
+    (some (.dynReloc 8 0 "its field at 0x400300 is not inside one writable section that is not executable")))
+  run_tac expectEq (dynErr (let f := pieF (dynRel := rel8); { f with sections := f.sections ++ [dsec 10 ".tbss" 8 0x403 0x400180 8] })) none
+  -- A TLS block a shared library defines or binds to: a thread-local
+  -- dynamic symbol, and the TLS dynamic relocations (`DTPMOD64`,
+  -- `DTPOFF64`, `TPOFF64`) at an otherwise eligible field.
+  run_tac (expectEq (dynErr { dynF with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with type := 6 } else d })
+    (some (.unsupported "dynamic symbol environ: TLS or STT_GNU_IFUNC")))
+  run_tac (expectEq ([16, 17, 18].map fun t => dynErr (dynF (dynRel := { copy5 with type := t })))
+    ([16, 17, 18].map fun t => some (.dynReloc 8 0 s!"type {t} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")))
+  trivial
+
+/-! ### lld's `.relro_padding` (issue #244) -/
+
+/-- lld's padding section, as `rpF` places it. -/
+def rpSec : Elf.Section :=
+  { index := 2, name := ".relro_padding", type := Elf.SHT_NOBITS, flags := 3, addr := 0x402020, offset := 0x1020,
+    size := 0xfe0, link := 0, info := 0, entsize := 0 }
+
+/-- The padding's loadable segment (index 3), of flags `flags`, with
+`filesz` bytes of file contents. -/
+def rpLoad (flags filesz : Nat) : Elf.Segment :=
+  { index := 3, type := Elf.PT_LOAD, flags, offset := 0x1020, vaddr := 0x402020, filesz, memsz := 0xfe0, align := 0x1000 }
+
+/-- A section-reader fixture in lld's order (its load headers are no
+valid file, `phnum` 0 and `.got` and the padding in separate loads on one
+page, so it is for `rawSections` alone; `rpLld` has lld's load layout,
+through `toRawImage`): `.got` (`gotSize` bytes at `0x402000`, in
+segment 0) and lld's zero-filled `.relro_padding` (`[0x402020, 0x403000)`,
+in segment 3, of flags `padFlags` and `padFilesz` bytes of file contents;
+none when not `padSeg`), with `PT_GNU_RELRO` from `0x402000` to
+`relroEnd`, then `.data` (8 bytes) in segment 1. `pad` varies the padding
+section; `syms` and `dsyms` are the symbol tables after entry 0. -/
+def rpF (pad : Elf.Section := rpSec) (syms dsyms : List Elf.Symbol := []) (relroEnd : Nat := 0x403000)
+    (gotSize : Nat := 0x20) (padSeg : Bool := true) (padFlags : Nat := 6) (padFilesz : Nat := 0)
+    (relro : Bool := true) : Elf.File :=
+  let y0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
+  { bytes := ⟨(List.replicate 0x2008 (0 : UInt8)).toArray⟩
+    header := { type := 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 4, shstrndx := 0 }
+    segments :=
+      [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x402000, filesz := 0x20, memsz := 0x20, align := 0x1000 },
+       { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0x2000, vaddr := 0x403000, filesz := 8, memsz := 8, align := 0x1000 },
+       { index := 2, type := if relro then Elf.PT_GNU_RELRO else Elf.PT_GNU_STACK, flags := 4, offset := 0x1000,
+         vaddr := 0x402000, filesz := 0x20, memsz := relroEnd - 0x402000, align := 1 }] ++
+      (if padSeg then [rpLoad padFlags padFilesz] else [])
+    sections := [ImageTests.sec0,
+      { index := 1, name := ".got", type := 1, flags := 3, addr := 0x402000, offset := 0x1000, size := gotSize, link := 0, info := 0, entsize := 0 },
+      pad,
+      { index := 3, name := ".data", type := 1, flags := 3, addr := 0x403000, offset := 0x2000, size := 8, link := 0, info := 0, entsize := 0 }]
+    symbols := y0 :: syms
+    hasSymtab := true
+    relocs := []
+    dynsyms := if dsyms.isEmpty then [] else y0 :: dsyms }
+
+def rpKept : Option (List String) := some [".got", ".relro_padding", ".data"]
+
+/-- `rpF` with extended numbering: the padding at index `0xfff1` (the
+value of `SHN_ABS`), after empty sections (an empty one stands in for
+`rpF`'s section 2, so that the list position of each record is its
+index), and the symbols `syms` and `dsyms`. -/
+def rpAbsF (syms dsyms : List Elf.Symbol) : Elf.File :=
+  let f := rpF (syms := syms) (dsyms := dsyms)
+  let fill := (List.range (0xfff1 - 4)).map fun i => ({ ImageTests.sec0 with index := 4 + i } : Elf.Section)
+  { f with
+    header := { f.header with shnum := 0xfff2 }
+    sections := (f.sections.map fun s => if s.index == 2 then { ImageTests.sec0 with index := 2 } else s) ++
+      fill ++ [{ rpSec with index := 0xfff1 }] }
+
+def rpNames (f : Elf.File) : Option (List String) :=
+  (f.rawSections.map (·.map (·.name))).toOption
+
+def rpErr (f : Elf.File) : Option Elf.Error :=
+  match f.rawSections with | .error e => some e | .ok _ => none
+
+/-- The symbol `name`, entry `index` of its table, with the raw fields
+`st_value` (`value`, a raw number: an address, an absolute constant
+for `SHN_ABS`, or for a thread-local symbol an offset in the TLS block)
+and `st_shndx` (`shndx`: a section index, or a
+reserved one such as `SHN_ABS`), of type `type` (an object by
+default). -/
+def rpSym (index : Nat) (name : String) (value shndx : Nat) (type : Nat := 1) (bind : Nat := 1) : Elf.Symbol :=
+  { index, name, value, size := 0, bind, type, shndx }
+
+theorem relro_padding_out : True := by
+  run_tac expectEq ((rpF).relroPadding rpSec) true
+  run_tac expectEq (rpNames rpF) (some [".got", ".data"])
+  -- Symbols elsewhere (in `.got`, and at the padding's end, `.data`'s
+  -- start) do not keep it; nor does a thread-local symbol whose value, an
+  -- offset in the TLS block, reads as an address in it.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1, rpSym 2 "d" 0x403000 3]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x402800 1 (type := Elf.STT_TLS)]))) (some [".got", ".data"])
+  -- An absolute symbol (`SHN_ABS`) outside it, in either table, does not
+  -- keep it; nor where extended numbering puts the padding at index
+  -- `0xfff1` (`rpAbsF`): a reserved index names no section (#488's
+  -- fifth review); an `STT_FILE` symbol, when present, is an example of
+  -- `SHN_ABS`.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x10 Elf.SHN_ABS]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "z" 0x10 Elf.SHN_ABS]))) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpAbsF [rpSym 1 "f.c" 0 Elf.SHN_ABS (type := 4) (bind := 0)] [])) (some [".got", ".data"])
+  run_tac expectEq (rpNames (rpAbsF [] [rpSym 1 "f.c" 0 Elf.SHN_ABS (type := 4) (bind := 0)])) (some [".got", ".data"])
+  trivial
+
+theorem relro_padding_kept : True := by
+  -- Another name (lld's padding is only `.relro_padding`).
+  run_tac expectEq (rpNames (rpF { rpSec with name := ".relro_pad" })) (some [".got", ".relro_pad", ".data"])
+  -- Not `SHT_NOBITS` (its segment holding its contents), or not
+  -- writable (`SHF_WRITE`; its segment still is): the section stays.
+  run_tac expectEq ((rpF).relroPadding { rpSec with type := 1 }) false
+  run_tac expectEq (rpNames (rpF { rpSec with type := 1 } (padFilesz := 0xfe0))) rpKept
+  run_tac expectEq ((rpF).relroPadding { rpSec with flags := 2 }) false
+  run_tac expectEq (rpNames (rpF { rpSec with flags := 2 })) rpKept
+  -- A symbol in it, by raw `st_value` in its range (in `.symtab` or
+  -- `.dynsym`), or by section index (in either table).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "a" 0x402100 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "b" 0x402020 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "e" 0x403000 2]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "f" 0x403000 2]))) rpKept
+  -- Both tables with entries: a blocker in either one keeps it, the
+  -- other holding a harmless `.got` symbol (#488's fifth review).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "c" 0x402100 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "c" 0x402100 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) (some [".got", ".data"])
+  -- An absolute symbol (`SHN_ABS`) whose value lies in its range, in
+  -- either table, a constant such as lld's `--defsym=abi=0x402020` too:
+  -- the value alone keeps it (#488's third and eighth reviews).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
+  -- Local symbols too: a section symbol naming it, and an ordinary
+  -- local one at an address in it; and a thread-local symbol naming it
+  -- by index, whatever its value.
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "" 0x402020 2 (type := 3) (bind := 0)]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "l" 0x402100 1 (bind := 0)]))) rpKept
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x10 2 (type := Elf.STT_TLS)]))) rpKept
+  -- Not ending where `PT_GNU_RELRO` ends (the padding ends at
+  -- `0x403000`): `PT_GNU_RELRO` ending at `0x402020` (the padding ends
+  -- after it, on the next page: no rounding of the RELRO end up), or at
+  -- `0x403010` (the padding ends before it, in the same page: no
+  -- rounding of the RELRO end down); or no `PT_GNU_RELRO` at all (the
+  -- padding's own `PT_LOAD` still ends with it); or a shorter padding.
+  run_tac expectEq (rpNames (rpF (relroEnd := 0x402020))) rpKept
+  run_tac expectEq (rpNames (rpF (relroEnd := 0x403010))) rpKept
+  run_tac expectEq (rpNames (rpF (relro := false))) rpKept
+  run_tac expectEq (rpNames (rpF { rpSec with size := 0xfd0 })) rpKept
+  -- In an executable segment: kept, writable and executable, so that
+  -- the writable-and-executable check sees it (#488's third review).
+  run_tac expectEq ((rpF (padFlags := 7)).rawSections.toOption.map fun ss =>
+    ss.filterMap fun s => if s.name == ".relro_padding" then some (s.write, s.exec) else none) (some [(true, true)])
+  run_tac expectEq ((rpF (padFlags := 7)).rawSections.toOption.map fun ss =>
+    (ImageCheck.loaderFileProblems (rpF (padFlags := 7)) { sections := ss, symbols := [] } none).contains
+      (.image (.writeExec ".relro_padding"))) (some true)
+  trivial
+
+/-- A nonempty section meeting the four conditions is still read as any other
+first (#488's first review): overlapping `.got`, in a segment that does
+not grant `SHF_WRITE`, read permission or (for `SHF_EXECINSTR`, #488's
+fourth review) execute permission, in no loadable segment, or in its
+segment's file part, it is refused. -/
+theorem relro_padding_read_first : True := by
+  run_tac expectEq (rpErr (rpF (gotSize := 0x40))) (some (.sectionsOverlap ".got" ".relro_padding"))
+  -- Two `SHT_NOBITS` sections that each pass `rawSection` in the
+  -- padding's zero-filled tail still overlap (#488's ninth review).
+  run_tac (expectEq (rpErr (let f := rpF
+    { f with sections := f.sections ++ [{ rpSec with index := 4, name := ".x", addr := 0x402800, size := 0x10 }] }))
+    (some (.sectionsOverlap ".relro_padding" ".x")))
+  run_tac expectEq (rpErr (rpF (padFlags := 4))) (some (.permission ".relro_padding" "SHF_WRITE, but its segment 3 is not writable (PF_W)"))
+  run_tac expectEq (rpErr (rpF (padFlags := 2))) (some (.permission ".relro_padding" "its segment 3 is not readable (PF_R)"))
+  run_tac expectEq (rpErr (rpF { rpSec with flags := 7 })) (some (.permission ".relro_padding" "SHF_EXECINSTR, but its segment 3 is not executable (PF_X)"))
+  run_tac expectEq (rpErr (rpF (padSeg := false))) (some (.notLoaded ".relro_padding"))
+  run_tac expectEq (rpErr (rpF (padFilesz := 0x10))) (some (.nobitsInFile ".relro_padding"))
+  -- An empty one is not loaded or put in the view by `rawSections`, as
+  -- no empty section is, even with a
+  -- symbol naming it (lld's `ADDR(.relro_padding)` with `--defsym`;
+  -- #488's sixth review).
+  run_tac expectEq (rpNames (rpF { rpSec with addr := 0x403000, size := 0 } (syms := [rpSym 1 "pad_end" 0x403000 2]))) (some [".got", ".data"])
+  -- Its name still counts: beside a nonempty `.relro_padding` the view
+  -- keeps (a symbol names it), an empty one is a second section of that
+  -- name (#488's eighth review).
+  run_tac (expectEq (rpErr (let f := rpF (syms := [rpSym 1 "e" 0x403000 2])
+    { f with sections := f.sections ++ [{ rpSec with index := f.sections.length, addr := 0x403000, size := 0 }] }))
+    (some (.duplicateSection ".relro_padding")))
+  trivial
+
+/-- `toRawImage` on a modified parsed record (#488's third review):
+`elf`'s parsed file with lld's padding after its `.bss`,
+`[0x401210, 0x401a00)` (index 7, in segment 1), and a `PT_GNU_RELRO`
+ending with it, at a synthetic address off a 4 KiB page boundary (lld ends
+the two together on a boundary of its effective common page size; the
+rule asks only that the ends be equal). Segment 1 ends at `loadEnd`,
+with the padding or past it; `kept` adds a symbol of the padding. -/
+def rpWhole (kept : Bool := false) (loadEnd : Nat := 0x401a00) : Elf.File :=
+  match Elf.parse (elf {}) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := 3, shnum := 8 }
+      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := loadEnd - 0x401200 } else g) ++
+        [{ index := 2, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
+           memsz := 0x800, align := 1 }]
+      sections := f.sections ++ [{ rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }]
+      symbols := f.symbols ++ (if kept then [rpSym f.symbols.length "p" 0x401300 7] else []) }
+  | .error _ => rpF
+
+/-- `rpLld`'s `PT_TLS` with `tls`: the 8 bytes of its `.tbss`. -/
+def rpTlsSeg : Elf.Segment :=
+  { index := 4, type := 7, flags := 4, offset := 0x208, vaddr := 0x401208, filesz := 0, memsz := 8, align := 8 }
+
+/-- lld's own order through `toRawImage` (#488's fourth review), on a
+modified parsed record: `elf`'s `.data` renamed `.got`, in the file part
+of segment 1; its `.bss` turned into the padding, `[0x401208, 0x402000)`,
+the segment's zero-filled tail, with `PT_GNU_RELRO` `[0x401200,
+0x402000)`; then a new `.data` (8 bytes, index 7) in a new segment at
+`0x402240`, whose 8 file bytes (the start of `elf`'s section name
+table) are not `.got`'s; with `tls`, an 8-byte `.tbss` and its `PT_TLS`
+at the padding's address; with `exec`, segment 1 (holding `.got` and
+the padding) also executable. -/
+def rpLld (tls : Bool := false) (exec : Bool := false) : Elf.File :=
+  match Elf.parse (elf {}) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := if tls then 5 else 4, shnum := if tls then 9 else 8 }
+      segments := f.segments.map (fun g => if g.index == 1 then
+          { g with memsz := 0xe00, flags := if exec then 7 else g.flags } else g) ++
+        [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x240, vaddr := 0x402240, filesz := 8,
+           memsz := 8, align := 0x1000 },
+         { index := 3, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
+           memsz := 0xe00, align := 1 }] ++
+        (if tls then [rpTlsSeg] else [])
+      sections := f.sections.map (fun s =>
+          if s.index == 2 then { s with name := ".got" }
+          else if s.index == 3 then { rpSec with index := 3, addr := 0x401208, offset := 0x208, size := 0xdf8 }
+          else s) ++
+        [{ index := 7, name := ".data", type := 1, flags := 3, addr := 0x402240, offset := 0x240, size := 8,
+           link := 0, info := 0, entsize := 0 }] ++
+        (if tls then [{ tbssSec with index := 8 }] else []) }
+  | .error _ => rpF
+
+
+/-- `rpLld` with a `.tbss`, and the `.tbss`'s local section symbol, as
+`--emit-relocs` keeps it: its raw `st_value` is the padding's start. -/
+def rpTbssSym : Elf.File :=
+  let f := rpLld (tls := true)
+  { f with symbols := f.symbols ++ [rpSym f.symbols.length "" 0x401208 8 (type := 3) (bind := 0)] }
+
+/-- `rpWhole` with a dynamic symbol table whose one symbol is in the
+padding. -/
+def rpWholeDyn : Elf.File :=
+  { rpWhole with dynsyms := [{ rpSym 0 "" 0 0 with type := 0, bind := 0 }, rpSym 1 "c" 0x401300 1] }
+
+/-- Through `toRawImage`: the padding is omitted and the rest is `elf`'s
+view, sections (with their bytes) and symbols, also when its segment
+runs past it; with a symbol in it, it is kept, writable and `@nobits`,
+with the symbol. In lld's order (`rpLld`) it is omitted between `.got`
+and `.data`, each section with its own bytes, also beside a `.tbss` at
+the padding's address. In an executable segment, it is kept in the
+image `toRawImage` gives, so the writable-and-executable check reports
+it (#488's seventh review). -/
+theorem relro_padding_whole : True := by
+  run_tac expectEq ((rpWhole).relroPadding { rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }) true
+  run_tac expectEq ((tlsView rpWhole).toOption) (some (okSections, okSyms))
+  run_tac expectEq ((tlsView (rpWhole (loadEnd := 0x401b00))).toOption) (some (okSections, okSyms))
+  run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
+  run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
+    (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
+      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false, obj := true }])))
+  run_tac expectEq ((rpWhole (loadEnd := 0x401b00)).toRawImage.toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
+  run_tac (expectEq ((tlsView rpLld).toOption)
+    (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),
+      (".data", 0x402240, 8, true, false, false)], okSyms)))
+  run_tac (expectEq ((rpLld.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList))
+    (some [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0x2e, 0x74, 0x65, 0x78, 0x74, 0, 0x2e]]))
+  run_tac (expectEq (((rpLld (tls := true)).toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList))
+    (some [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0x2e, 0x74, 0x65, 0x78, 0x74, 0, 0x2e]]))
+  -- A `.tbss` at the padding's address (the overlap check leaves it
+  -- out) does not stop the omission (#488's fifth review).
+  run_tac expectEq ((tlsView (rpLld (tls := true))).toOption) ((tlsView rpLld).toOption)
+  -- With `--emit-relocs`, the `.tbss`'s local section symbol, whose raw
+  -- `st_value` is the padding's start, keeps the padding (the numeric
+  -- check; #488's ninth review); so does a dynamic symbol in it, through
+  -- `toRawImage` too.
+  run_tac expectEq (rpTbssSym.toRawImage.toOption.map fun R => R.sections.any (·.name == ".relro_padding")) (some true)
+  run_tac expectEq (rpWholeDyn.toRawImage.toOption.map fun R => R.sections.any (·.name == ".relro_padding")) (some true)
+  run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
+    (R.sections.filter (·.name == ".relro_padding")).map (fun s => (s.write, s.exec))) (some [(true, true)])
+  run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
+    (ImageCheck.loaderFileProblems (rpLld (exec := true)) R none).contains (.image (.writeExec ".relro_padding"))) (some true)
   trivial
 
 end VerifiedCC.Target.ElfTests

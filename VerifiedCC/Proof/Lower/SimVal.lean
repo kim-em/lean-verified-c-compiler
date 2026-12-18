@@ -20,7 +20,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 theorem bitsOf_n {k : Nat} {w : Bits} (h : bitsOf k = some w) : w.n = k := by
   unfold bitsOf at h
@@ -173,7 +173,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
       have hc' : C.chunkOf T (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
-        cases k <;> first | exact absurd rfl hb | rfl
+        cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
       rw [hc'] at hc; cases hc
       obtain ⟨-, -, rfl⟩ := styOf_int hs hb
       simp [Cfg.chunkOf, styOf_bytes hs hb]
@@ -252,5 +252,17 @@ theorem ChunkR.load {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al 
   rcases h with rfl | ⟨rfl, rfl⟩
   · exact hl
   · exact load_bool_int hl
+
+/-- The C read of an lvalue of type `q` at chunk `c` is the step of its
+lowered `load` at `t` (`charRead_loadAt`; a `_Bool`'s read is no
+character read, and is `ChunkR.load`'s). -/
+theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T q = some (c, al'))
+    (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
+    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (charRead T q) m (Cfg.chunkOf t) al p b off m' v := by
+  rcases h with rfl | ⟨rfl, rfl⟩
+  · exact charRead_loadAt hacc hl
+  · have hf : charRead T q = false := by unfold charRead; rw [hacc]
+    rw [hf]
+    exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
 
 end VerifiedCC.Proof.Lower

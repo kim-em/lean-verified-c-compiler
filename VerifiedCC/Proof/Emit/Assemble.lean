@@ -31,7 +31,6 @@ parameters) and `EmitGaps`, so that `emitCorrect_of_gaps` gives
 calls from `simAt_call_body` and `simAt_callInd_body`, the call in from
 `emitSim_callIn`, its fault from `emitSim_pfault`.
 
-`RetNotExt` is the second half of `Open.ForeignRet` (`retNotExt`), and
 `GuardBig` is `Open.Boundary.guard` of the loaded image (`guardBig_of`).
 Derived too (lane E5):
 
@@ -42,14 +41,17 @@ Derived too (lane E5):
 * `CallPlaced.direct` and `.indirect` from the functions' labels
   (`callDirect_of`, `callIndirect_of`, `Proof/Emit/LinkFacts.lean`),
   `CallPlaced.guardRW` from `X64.Loaded.readOnly` (`guardRW_of`);
-* `ExtIntercepted.extInj` from `Open.Boundary.extInj`;
+  likewise `EntryIface.entry` (`findByAddr_entry_of`) and
+  `ExtIntercepted.addr` (`abiAddr_ctxOf`);
 * from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
-  `CallPlaced.noUndefInternal`, `EntryIface.retW` and at most six
-  parameters (`ParamsFit`);
+  `CallPlaced.noUndefInternal`, at most six parameters (`ParamsFit`,
+  `EntryIface.params6`) and at most six arguments of a call;
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
-  link (`Link.LinkError.readOnlyObject`), the allocations because
+  link (`link_writable_not_readOnly`: the `.rodata` hull by
+  `Link.LinkError.readOnlyObject`, the kept `PT_GNU_RELRO` ranges by
+  `Link.Linked.relroKept`), the allocations because
   `Open.Ops.alloc` allocates no read-only byte;
 * `ShapeStep` (`shapeStep_of`, `Proof/Emit/ShapeStep.lean`, lane E6):
   Kraken's step keeps the mapped bytes (`X64.keeps_step`), the
@@ -57,19 +59,10 @@ Derived too (lane E5):
   byte (none is private), its operations write only mapped bytes and
   allocate no read-only byte.
 
-What `EmitGaps` still assumes, none of it derivable from the premises
-of `EmitCorrectStatement`:
-
-* `ExtIntercepted.direct`, `ExtDecl` and `EntryIface.entry` (the
-  interface `F` against the units' functions and calls): `F` is any
-  interface in `EmitCorrectStatement`, so these need a premise relating
-  `F` to `ms` (`IfaceMx`, with `F := ifaceOf .x86_64_linux units`; derived in
-  `Proof/Emit/IfaceFacts.lean`). `ExtIntercepted.indirect` follows from `ExtDecl`
-  (`extIndirect_of`, lane E6): an indirect call's widths are its
-  pointer type's, and `Mx.callIndExt` now asks them to fit the
-  declarations (`Mx.declFits`; undefined otherwise, C17 6.5.2.2p9 with
-  6.2.7p2, which the C semantics has through `ExtDefOK`, see
-  `ExtIntercepted`);
+What `EmitGaps` still assumes: the targets of the units' foreign calls
+(`ExtIntercepted.direct` and `.indirect`) have an address outside our
+code that is no return address of the environment's (`Open.ForeignRet`),
+so that the open process calls out there.
 -/
 
 set_option linter.unusedVariables false
@@ -119,7 +112,7 @@ def CallBodySim (E : ECtx) : Prop :=
 /-- **Every body position simulates** (`BodySim`): the instructions
 (`simAt_instr_bodyM`), the calls, and the terminators. -/
 theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
-    (hSW : StoreWritable E) (hRX : RetNotExt E) (hC : CallBodySim E) : BodySim E := by
+    (hSW : StoreWritable E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hC : CallBodySim E) : BodySim E := by
   intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   subst hcode hterm
   cases hd : b.body.drop k with
@@ -129,7 +122,7 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
     cases ht : b.term with
     | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody hi.1).toI
     | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody hi.1).toI
-    | ret v => exact (simAt_ret_body hP hRX hhp hdf hMA hi hb ht hbody).toI
+    | ret v => exact (simAt_ret_body hP hlo hhp hdf hMA hi hb ht hbody).toI
     | trap => exact (simAt_trap_body hP hb ht hbody).toI
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
@@ -140,11 +133,11 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
 /-- **`CallBodySim` from the calls' lemmas** (`simAt_call_body`,
 `simAt_callInd_body`). -/
 theorem callBodySim_of {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
-    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
+    (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
   intro s ctl h a i is term stk m l b k hcall hb hd hterm hhp hdf hMA hi hbody
   rcases hcall with ⟨f, args, ret, rfl⟩ | ⟨g, args, ret, rfl⟩
-  · exact (simAt_call_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
-  · exact (simAt_callInd_body hP hC hX hRX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact (simAt_call_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact (simAt_callInd_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
@@ -152,7 +145,6 @@ structure EmitHyps (E : ECtx) : Prop where
   tramp : TrampPlaced E
   slots : SlotsNodup E
   store : StoreWritable E
-  retNotExt : RetNotExt E
   callBody : CallBodySim E
   paramsFit : ParamsFit E
   envAgree : EnvAgree E
@@ -162,7 +154,7 @@ structure EmitHyps (E : ECtx) : Prop where
 
 theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
   entryCont_of_body hP H.term H.paramsFit H.shape
-    (bodySim_of hP H.term H.tramp H.slots H.store H.retNotExt H.callBody)
+    (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
 
 /-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
 or after a call. -/
@@ -172,7 +164,7 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
   intro s ctl h a code term stk m hi hm
   obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact bodySim_of hP H.term H.tramp H.slots H.store H.retNotExt H.callBody
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
@@ -218,30 +210,6 @@ theorem emitCorrect_of_hyps
 
 /-! ## The units' foreign functions -/
 
-/-- **The units' declared foreign functions are the boundary's**: a
-function a unit declares with external linkage, at most six parameters
-and no unit defines is a foreign function of the interface, at its
-declared widths. `un.decls` are the declarations `un` uses (lowering
-keeps those of `C.usedSyms`, as `C.unitSyms`): an unused declaration has
-no block in the C semantics, so no pointer to it is ever called. One
-fact of the interface `F` against the units, which
-`ExtIntercepted.indirect` follows from (`extIndirect_of`); `F :=
-ifaceOf .x86_64_linux units` gives it (`Open.extOf`, filtered likewise, and to at most
-six arguments; the call's own bound is `callArgsOk`). -/
-def ExtDecl (E : ECtx) : Prop :=
-  ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), E.P[u]? = some un → d ∈ un.decls → d.name.internal = false →
-    Mx.findDef E.P ⟨none, d.name.name⟩ = none → d.sig.params.length ≤ 6 →
-    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => .int (Mx.width t).n), d.sig.ret.map (fun t => .int (Mx.width t).n)⟩
-
-theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
-    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
-  intro u un f hu hf heq
-  have hmem : (u, f) ∈ Mx.funcsOf P := by
-    simp only [Mx.funcsOf, List.mem_flatMap, List.mem_map]
-    exact ⟨(un, u), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hu), f, hf, rfl⟩
-  have := List.find?_eq_none.mp h _ hmem
-  simp [heq] at this
-
 /-- The function symbol at an address is declared by a unit when no unit
 defines it. -/
 theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym : C.Sym}
@@ -263,70 +231,36 @@ theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym
   · obtain ⟨f, hf, he⟩ := hf
     exact absurd he (findDef_none hfd u un f (by simpa using List.mem_zipIdx_iff_getElem?.mp hz) hf)
 
-/-- **`ExtIntercepted.indirect` from `ExtDecl`**, where the layout's
-external symbols are at their labels (`hAddr`) and an indirect call
-passes at most six arguments (`hArgs`, `callArgsOk`). -/
-theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
-    (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
-      E.I.base.addr n = some (Int64.ofBitVec x))
-    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length) :
-    ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
-      Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
-      Mx.declFits E.P sym.name args ret = true →
-      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
-        args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
-  intro u g args ret x sym hc hsym hfd hun hfits
-  have hal : args.length ≤ 6 := hArgs u g args ret hc
-  obtain ⟨hadr, u', un, d, hu, hd, hs⟩ := decl_of_symAt hsym hfd
-  obtain ⟨un0, nm⟩ := sym
-  simp only at hun; subst hun
-  obtain ⟨dn, di⟩ := d.name
-  have hdn : d.name = { name := nm, internal := false } := by
-    revert hs; unfold Cfg.symOfRef; obtain ⟨⟨dn, di⟩, _⟩ := d; cases di <;> simp
-  have hnm : d.name.name = nm := by rw [hdn]
-  have hint : d.name.internal = false := by rw [hdn]
-  -- the declaration's widths are the call's
-  unfold Mx.declFits at hfits
-  simp only [List.all_eq_true] at hfits
-  have hd' := hfits un (List.mem_of_getElem? hu) d hd
-  simp only [hdn, bne_self_eq_false, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hd'
-  obtain ⟨hps, hrs⟩ := hd'
-  have hlen : d.sig.params.length ≤ 6 := by
-    have := congrArg List.length hps; simp at this; omega
-  have hext := hD u' un d hu hd hint (by rw [hnm]; exact hfd) hlen
-  rw [hnm] at hext
-  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, fun p hp => ?_, hal, hAddr nm x hadr⟩
-  · rw [hext]
-    have := congrArg (List.map Open.AbiSlot.int) hps
-    simp only [List.map_map, Function.comp_def] at this
-    simp only [Option.map_map, Function.comp_def, this]
-  rw [Option.mem_def] at hp; subst hp
-  simpa using hrs
-
 /-! ## From the link -/
 
 /-- **What `Emit.correct` assumes beyond the link's placement**
-(`placed_ctxOf`) and `Mx.Ok`. -/
+(`placed_ctxOf`) and `Mx.Ok`: the units' foreign calls leave our code
+for an address that is no return address of the environment's. -/
 structure EmitGaps (E : ECtx) : Prop where
-  /-- `ExtIntercepted.direct`: a direct call of a function no unit
-  defines is a call of the interface's foreign function, at the call's
-  widths. -/
+  /-- `ExtIntercepted.direct`'s target. -/
   extDirect : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-    E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
-      ∃ pc, E.I.base.addr f.name = some pc
-  /-- The units' declared foreign functions are the interface's, at their
-  declared widths (`ExtDecl`); `ExtIntercepted.indirect` follows
-  (`extIndirect_of`). -/
-  extDecl : ExtDecl E
-  /-- `EntryIface.entry`: the open image's entries are the units'
-  functions, by name. -/
-  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
-    E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-    e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
+    ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧ ∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra
+  /-- `ExtIntercepted.indirect`'s target: the address of a function
+  symbol with outside linkage that no unit defines. -/
+  extIndirect : ∀ (x : BitVec 64) sym, Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none →
+    sym.unit = none → ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧ ∀ ra, Open.ForeignRet E.I ra → x ≠ ra
 
-/-- **`RetNotExt`** is the second half of `Open.ForeignRet`: the
-environment's return addresses are no foreign function's (lane G3). -/
-theorem retNotExt (E : ECtx) : RetNotExt E := fun _ hra g sig hg => hra.2 g sig hg
+/-- **`ExtIntercepted`** from `EmitGaps`, where the layout's external
+symbols are at their labels (`hAddr`) and a call passes at most six
+arguments (`callArgsOk`). -/
+theorem extIntercepted_of {E : ECtx} (G : EmitGaps E)
+    (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
+      E.I.base.addr n = some (Int64.ofBitVec x))
+    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length)
+    (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length)
+    (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat) : ExtIntercepted E where
+  direct u f args ret hc hint hfd := ⟨hDA u f args ret hc, G.extDirect u f args ret hc hint hfd⟩
+  indirect u g args ret x sym hc hsym hfd hun hfits := by
+    obtain ⟨hadr, -⟩ := decl_of_symAt hsym hfd
+    obtain ⟨un0, nm⟩ := sym
+    simp only at hun; subst hun
+    exact ⟨hArgs u g args ret hc, hAddr nm x hadr, G.extIndirect x _ hsym hfd rfl⟩
+  addr := hAbi
 
 /-- **`GuardBig`** of a context whose image has the boundary's guard of
 at least a page (`Open.Boundary.guard`). -/
@@ -372,17 +306,18 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hF : FramesPlaced E) (hEA : EnvAgree E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hGB : GuardBig E)
     (hRW : ∀ x, E.I.base.guardLo ≤ x → x < E.I.base.stackLo → ¬ E.I.base.ReadOnlyAt x)
     (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x)
-    (hB : Open.Boundary E.I) (hFL : FuncLabels E)
+    (hFL : FuncLabels E)
     (hAddr : ∀ (n : String) (x : BitVec 64), E.FL.symAddr ⟨none, n⟩ = some x.toNat →
       E.I.base.addr n = some (Int64.ofBitVec x))
+    (hDA : ∀ u f args ret, CallIn E u (.call f args ret) → args.length ≤ Backend.X64.argRegs.length)
     (hArgs : ∀ u g args ret, CallIn E u (.callInd g args ret) → args.length ≤ Backend.X64.argRegs.length)
+    (hAbi : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat)
+    (hEntry : ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
+      ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)))
     (hCI : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
-    (hRet : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-      ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
-      b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
       f.params.length ≤ Backend.X64.argRegs.length)
     (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
@@ -391,22 +326,21 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
   tramp := hT
   slots := slotsNodup_of_ok hOk
   store := hSW
-  retNotExt := retNotExt E
   callBody := callBodySim_of hP
     { direct := callDirect_of hFL, indirect := hCI, noUndefInternal := hNU
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
-    ⟨G.extDirect, extIndirect_of G.extDecl hAddr hArgs, hB.extInj, hB.arity⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
+    (extIntercepted_of G hAddr hDA hArgs hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=
-    { entry := G.entry
+    { entry := hEntry
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      retW := hRet }
+      params6 := hPL }
   guardBig := hGB
   shape := hSh
 
@@ -445,10 +379,10 @@ theorem emitCorrect_of_gaps
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms al objs L st F pl)
-      (callIndArgs_of he hl)
+      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hFL (extAddr_ctxOf os ms al objs L st F pl)
+      (callArgs_of he hl) (callIndArgs_of he hl) (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (retW_of he hl) (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

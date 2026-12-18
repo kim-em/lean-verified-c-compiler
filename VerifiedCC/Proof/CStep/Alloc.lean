@@ -17,7 +17,7 @@ units, of the sizes of the objects' types (`allocLocals_facts`,
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
 
 /-- Every local the activation binds has a block of its object's size. -/
 def BoundOK (L : Linked) (a : Act) (m : Mem) : Prop :=
@@ -83,9 +83,9 @@ theorem next_of_pres {m m' : Mem} (h : Keep m m') (hw : MInv m') : ∀ b blk, m.
 /-- One allocation, of a block of `n` bytes for `x`, then whatever `m₁`
 does to it (a store, for a parameter), then the rest. -/
 theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List String} {n al : Nat}
-    {kd : BlockKind} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
-    (hc : ∃ pl, Consistent (m.alloc n al kd).1 pl) (hm₁ : Pres (m.alloc n al kd).1 m₁)
-    (hn₁ : m₁.next = (m.alloc n al kd).1.next)
+    {vol : List (Nat × Nat)} {kd : BlockKind} {rl : Bool} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
+    (hc : ∃ pl, Consistent (m.alloc n al vol kd .unit rl).1 pl) (hm₁ : Pres (m.alloc n al vol kd .unit rl).1 m₁)
+    (hn₁ : m₁.next = (m.alloc n al vol kd .unit rl).1.next)
     (hlv : ∃ lv, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n)
     (ih : MInv m₁ → AllocFacts L (a.bind x m.next) m₁ xs a' m' bs) :
     AllocFacts L a m (x :: xs) a' m' (m.next :: bs) := by

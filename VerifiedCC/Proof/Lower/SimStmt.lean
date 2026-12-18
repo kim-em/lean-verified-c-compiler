@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.Assemble
 # Step lemmas: statements, the common part
 
 The steps of the lowered code from a state matched to a C statement
-(`MS.stmt`), in the terms of `StR`:
+(`MSAt.stmt`), in the terms of `StRAt fl`:
 
 * the target's stuttering steps (`seq`, `skip` before a `seq`) keep the
   code it runs (`cfg`), so the same C state matches, with a smaller index
@@ -19,15 +19,19 @@ The steps of the lowered code from a state matched to a C statement
   (`reach_step`, `reach_stay`), and from C's silent steps first
   (`Reach.prepend`).
 
+The statement step lemmas here and in `SimStmt*.lean` are at the flag
+`fl` of the lowering, of the relations at that flag (`MSAt`, `StRAt`,
+`InvAt fl`, `ReachAt fl`); `StmtAt.lean` puts them together at `true`.
+
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- `.void` is a value of every lowered result type. -/
 theorem retVal_void : ∀ rt, RetVal rt .void
@@ -43,27 +47,27 @@ theorem cstar1 {s s₁ : C.State} {log : List C.Event} (h : C.Step (srcL ps) E l
 
 /-- A C step with the target's label to a matching state. -/
 theorem reach_step {i i' : Nat} {log : List C.Event} {s s₁ : C.State} {l : Option C.Event} {t' : Lc.State}
-    (h : C.Step (srcL ps) E log s l s₁) (hms : MS EM ps us i' t' s₁) : Reach EM ps us E i (s, log) l t' := by
+    (h : C.Step (srcL ps) E log s l s₁) (hms : MSAt EM ps us fl i' t' s₁) : ReachAt fl EM ps us E i (s, log) l t' := by
   refine .inr ⟨i', (s₁, log ++ l.toList), .inl ?_, .inl hms⟩
   simpa using Plus.step (L := C.openLTS (srcL ps) E) (s' := (s₁, log ++ l.toList)) (l := l) ⟨h, rfl⟩ (.refl _)
 
 /-- A C step with the target's label to undefined behaviour. -/
 theorem reach_wrong {i : Nat} {log : List C.Event} {s : C.State} {l : Option C.Event} {t' : Lc.State}
-    (h : C.Step (srcL ps) E log s l .wrong) : Reach EM ps us E i (s, log) l t' := by
+    (h : C.Step (srcL ps) E log s l .wrong) : ReachAt fl EM ps us E i (s, log) l t' := by
   refine .inr ⟨i, (.wrong, log ++ l.toList), .inl ?_, .inr (silentBad_wrong _)⟩
   simpa using Plus.step (L := C.openLTS (srcL ps) E) (s' := (.wrong, log ++ l.toList)) (l := l) ⟨h, rfl⟩ (.refl _)
 
 /-- No C step, a smaller index. -/
 theorem reach_stay {i i' : Nat} {log : List C.Event} {s : C.State} {t' : Lc.State}
-    (hms : MS EM ps us i' t' s) (hi : i' < i) : Reach EM ps us E i (s, log) none t' :=
+    (hms : MSAt EM ps us fl i' t' s) (hi : i' < i) : ReachAt fl EM ps us E i (s, log) none t' :=
   .inr ⟨i', (s, log), .inr ⟨.refl _, hi⟩, .inl hms⟩
 
 /-- **A step of the loop of a zero initialisation** still to run
-(`StR.zeroS`, `ZeroRunS.step`) is matched by no C step, with the smaller
+(`StRAt.zeroS`, `ZeroRunS.step`) is matched by no C step, with the smaller
 fuel as the index. -/
 theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ sts n₁ L B tgt}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hb : (a'.ctx us).slot s = some b) (his : LowIs X s ty steps n₀ sts n₁) (hk : LowK X k L B)
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hb : (a'.ctx us).slot s = some b) (his : LowIsAt fl X s ty steps n₀ sts n₁) (hk : LowKAt fl X k L B)
     (htgt : tgt = (sts.flatMap flatS ++ L, B))
     (hform : ∀ (us' : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
         a.ctx us' = a'.ctx us → a.temps = a'.temps → ∀ l t, Lc.Step us' E log (.stmt S K a stk m') l t →
@@ -72,9 +76,9 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
         a.ctx us' = a'.ctx us → a.temps = a'.temps → ∀ l S' K' ρ' mL',
           Lc.Step us' E log (.stmt S K a stk m') l (.stmt S' K' { a with temps := ρ' } stk mL') →
           ZeroRunS (a'.ctx us) tgt m N S' K' ρ' mL')
-    (hN : N + 1 ≤ i) (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hN : N + 1 ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    l = none ∧ Reach EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
+    l = none ∧ ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   subst htgt
   obtain ⟨rfl, S', K', ρ', mL', rfl⟩ := hform us E log a' stk' rfl rfl _ _ h
   have hz := hnext us E log a' stk' rfl rfl _ _ _ _ _ h
@@ -86,11 +90,11 @@ def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .s
 
 /-- **The target's stuttering steps** are matched by no C step: the
 relation reads the target's code only through `cfg`, but for the loop of
-a zero initialisation (`StR.zeroS`), whose run covers every step. -/
+a zero initialisation (`StRAt.zeroS`), whose run covers every step. -/
 theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
-    (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
+    (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') (hs : Stutter S K) :
-    l = none ∧ Reach EM ps us E i (.stmt s k a stk m, log) l t' := by
+    l = none ∧ ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t' := by
   have hsc := stutter_cfg h hs
   cases hms with
   | stmt hA hX hV hst hi hstk hd =>

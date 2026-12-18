@@ -107,12 +107,11 @@ theorem shapeStep_of {I : Open.Image} (hord : I.base.guardLo ≤ I.base.stackLo 
     ShapeStep I := by
   intro t l t' hi hs
   cases hs with
-  | exec _ _ _ ho => exact ⟨hi.1.of_sameDom ((keeps_step I.base.exe _).out ho _ rfl), hi.2⟩
-  | vol _ _ _ ho => exact ⟨hi.1.of_sameDom ((keeps_step I.base.exe _).out ho.out _ rfl), hi.2⟩
+  | exec _ _ _ ho => exact ⟨hi.1.of_sameDom ((keeps_step I.base.exe _).out ho.out _ rfl), hi.2⟩
   | guard | trap | hwFault | unimpl => trivial
-  | extCall => exact hi
+  | callOut => exact hi
   | extRet he hd => rw [show OInv I _ = (MemShape I _ ∧ HeapRO I _) from rfl, hd]; exact envMem_shape hord he hi
-  | callIn _ _ _ he _ _ _ _ _ hd => rw [show OInv I _ = (MemShape I _ ∧ HeapRO I _) from rfl, hd]; exact envMem_shape hord he hi
+  | callIn _ he _ _ _ _ _ hd _ => rw [show OInv I _ = (MemShape I _ ∧ HeapRO I _) from rfl, hd]; exact envMem_shape hord he hi
   | retOut => exact hi
   | exit | abort => trivial
   | envStep he => exact envMem_shape hord he hi

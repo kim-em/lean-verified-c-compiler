@@ -3,21 +3,26 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Profile
 
 /-!
 # Events, the environment's operations, and external contracts
 
 The linked units interact with an environment (PLAN.md, *Open
-semantics*): it answers external calls, calls into the units (also as
-callbacks during an external call), and reads and writes the memory
-shared with it. This file defines
+semantics*): it answers external calls and runs the units' `asm`
+blocks, calls into the units (also as callbacks during an external call
+or an `asm` block), and reads and writes the memory shared with it;
+in a block's own responses it accesses what the block's permissions
+allow instead, its memory operands, shared or not, included
+(`Mem.AsmOps`, `Mem.AsmBadOps`). This file defines
 
 * the trace events (`Event`), with ABI-level values;
 * the environment's operations on memory (`EnvOp`), carried by its
   responses so that what it observes and changes is in the trace, and
   their effect (`EnvOps`) or contract violation (`EnvBadOps`);
 * the external-contract format (`Contract`): how the allowed behaviour of
-  an external function is specified.
+  an external function is specified, with the contracts of `asm` blocks
+  (`AsmContract`) and of the top-level caller (`EnvSpec.topLevel`).
 
 docs/C-SEMANTICS.md, *The environment* and *External contracts*.
 -/
@@ -59,32 +64,58 @@ inductive EnvOp where
   | threadExit
   deriving DecidableEq, Repr
 
-/-- Trace events. `none` values are the results of `void` functions. -/
+/-- **A snapshot of memory at a return to the environment** (#36's
+snapshot part, decision 61:a): for each address, a byte or `none`. On
+the target it is the machine's data memory at the return (`X64.byte`,
+`none` for an unmapped address). In the C semantics only the bytes of
+live objects shared with the environment are constrained
+(`Mem.SnapOK`): each is mapped, to its integer value where that is
+defined. Elsewhere a source snapshot may hold any byte or `none`, so
+`none` there is no evidence that the address is unmapped. -/
+abbrev Snapshot := Nat → Option (BitVec 8)
+
+/-- Trace events. A `none` result of a successful return (`extRet` of a
+pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
-  /-- The innermost pending external call returns, after the
-  environment's operations `ops`. -/
+  /-- The pending external call at the head of the waiting stack
+  returns, after the environment's operations `ops` (with an `asm` block
+  at the head, an `extRet` is no return: see `EnvViolation`). -/
   | extRet (v : Option AbiVal) (ops : List EnvOp)
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
   `CallInTarget`; two units' static functions of one name are different
   addresses), after `ops`. -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
-  /-- A function the environment called returns. -/
-  | retOut (v : Option AbiVal)
-  /-- The process terminates with status `status`: the environment
-  ends an `exit` call (C11 7.22.4.4), including the one that returning
-  from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
-  contract specifies, whose operations are `ops` (the output of flushing
-  the streams, 7.22.4.4p4, and the reads of the buffers it flushes). -/
+  /-- A function the environment called returns, with the memory `mem`
+  at the return (`Mem.SnapOK`: every byte of a live object shared with
+  the environment is mapped in `mem`, and is the object's byte where
+  that is defined). -/
+  | retOut (v : Option AbiVal) (mem : Snapshot)
+  /-- The process terminates with status `status`, after the operations
+  `ops`, as the contract of the head of the waiting stack (an external
+  call or an `asm` block, which also limits `ops` to input and output,
+  `asmRespOK`) or, with nothing pending, the top-level caller's allows
+  (`Step.exit`, `ContractOK`). One case is the environment ending an
+  `exit` call (C11 7.22.4.4), including the one that returning from the
+  initial call of `main` is (5.1.2.2.3, `closedLTS`), after the exit
+  processing its contract specifies, whose operations then include, for
+  example, the output of flushing the streams (7.22.4.4p4) and the reads
+  of the buffers it flushes. -/
   | exit (status : BitVec 32) (ops : List EnvOp)
-  /-- The process terminates abnormally (`abort`, C11 7.22.4.1), after
-  `ops` (whether streams are flushed is implementation-defined,
-  7.22.4.1p2: the contract says). -/
+  /-- The process terminates abnormally, after `ops`, as the contract of
+  the head of the waiting stack (an external call or an `asm` block,
+  which also limits `ops` to input and output, `asmRespOK`) or, with
+  nothing pending, the top-level caller's allows (`Step.abort`,
+  `ContractOK`). One case is the environment ending an `abort` call
+  (C11 7.22.4.1), where whether streams are flushed is
+  implementation-defined (7.22.4.1p2: the contract says). -/
   | abort (ops : List EnvOp)
-  /-- During the innermost pending external call, the environment makes
-  the operations `ops` and keeps control: the call is still pending. So
+  /-- During the pending external call at the head of the waiting stack,
+  the environment makes the operations `ops` and keeps control: the call
+  is still pending (with an `asm` block at the head, an `envStep` is no
+  step of a call: see `EnvViolation`; a block's are `asmStep`). So
   a function that writes a byte and then computes for ever has the
   byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
   | envStep (ops : List EnvOp)
@@ -96,6 +127,14 @@ inductive Event where
   object's bytes in the modelled memory: changes outside the modelled
   steps (6.7.3p7) are outside the model (docs/PROFILE.md, *Volatile*). -/
   | vol (write : Bool) (addr : Nat) (v : AbiVal)
+  /-- A volatile atomic read-modify-write by the units (C17 7.17.7.3,
+  5.1.2.3p6): one indivisible access to the object at address `addr`,
+  which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
+  event, not a read and a write, since no other access can come between
+  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
+  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  has no case for it yet: the intake refuses every atomic operation. -/
+  | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
   -- `asm` statement is foreign code, an interaction with the environment.
   /-- An `asm` statement of the units starts (GCC manual, *Extended
@@ -109,8 +148,11 @@ inductive Event where
   values (`ToAbi`: a pointer is its address, and exposes its block); the
   address of a memory operand (which exposes its object); `none` for a
   write-only (`=`) register output. The environment then has control,
-  until the block ends (`asmRet`), terminates the process, or diverges. -/
-  | asm (info : CFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
+  until the block ends (`asmRet`), calls back into the units (`callIn`,
+  from a block with `asmMemory`; the block stays pending, and the
+  callee's `retOut` gives control back to the environment during it),
+  terminates the process, traps (`Step.asmTrap`), or diverges. -/
+  | asm (info : LeanCFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
   /-- The innermost pending `asm` block ends, after its operations `ops`
   (on the memory its contract lets it access: `Mem.AsmOps`), with the
   values `outs` of its register outputs, in order, as ABI values, and
@@ -125,31 +167,46 @@ inductive Event where
   `envStep` for an `asm` block, whose operations are checked against the
   block's memory permissions (`Mem.AsmOps`), not the external calls'. -/
   | asmStep (ops : List EnvOp)
-  deriving DecidableEq, Repr
+  /-- **The environment calls, at address `fa`, a definition outside the
+  ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
+  section 4), after `ops`: a definition the environment may call
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
+  result, a `long double`, a `va_list` parameter, ...). It carries no
+  arguments: the semantics does not read them, as the call is the
+  environment's violation at once (`EnvViolation`), and the theorems give
+  such a call no guarantee. A call in to a covered definition is a
+  `callIn`, never this event. -/
+  | callInUncovered (fa : Nat) (ops : List EnvOp)
+  /-- **An access the compiled code must not make** (decision 50,
+  docs/design/ABI-MATCH.md, section 4): the source side of a target
+  access matched by no source event that touches a static volatile
+  range (`Abi.AccsMatch.forbidden`). No C step on a trace from startup
+  makes this event (`openLTS_abiEvents`; for one step, from a state
+  whose pending events are the units', `State.EmitsOK`,
+  `Step.abiEvents`), so no execution of the source from its initial
+  states has it in its trace: it only lets a target
+  event with such an access chop into a block of source events that ends
+  there, keeping the prefix of matched accesses before it. -/
+  | forbidden
 
 namespace Mem
 
-/-- The environment's operations, applied in order, each in the memory
-the earlier ones left (the spike's `EnvAccesses`, with allocation), for
-the image's area `A` (`EnvSpec.imageArea`: the addresses the loaded
-program occupies, at which the environment never allocates):
-* a read sees a byte of a live shared object (`ReadOK`);
-* a write hits a byte of a live, shared, writable object;
-* an allocation creates an object owned by the environment (`.envHeap`),
-  of positive size, outside the image's area, at an address valid for it,
-  shared and exposed from the start: the units can reach it only through
-  the addresses the environment gives them;
-* a free ends the lifetime of a live object the environment allocated,
-  given its address. -/
+/-- The environment's permitted operations, for the image's area `A`
+(`EnvSpec.imageArea`): see the constructors. An
+allocated object is not volatile: allocated storage has no declared
+type, so it is no object defined with a volatile type (C17 6.7.3p7,
+6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
   | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -157,13 +214,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
-/-- The environment's operations break its contract: the first operation
-that is not permitted (a read or write outside live shared memory, a
-write to a read-only object, an allocation that meets the image's area
-or has no valid address, a free of something that is not a live object
-it allocated) comes after operations that were. As in the spike, a read that disagrees with the
-memory before any violation makes the response impossible: it is neither
-accepted nor a violation. -/
+/-- The environment's operations break its contract: see the
+constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
@@ -172,12 +224,17 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+      ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+          { blk with addr := some a, exposed := true, shared := true }))) →
+      EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvBadOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
@@ -196,6 +253,32 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   never permitted either. -/
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
 
+/-- **The environment's operations fail at a read's exposure or
+closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): see the
+constructors and `Step.envPlaceUB`. -/
+inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
+  | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
+      ByteMayRead m (blk.contents (a - base)) v →
+      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
+  | readClosure {m m₁ a v ops b blk base} : SharedAt m a b blk base → ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
+  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+      EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
+  | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) ops →
+      EnvPlaceFail A m (.alloc a n :: ops)
+  | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
+      EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
+  | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
+  | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
+
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
@@ -207,7 +290,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × CFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -227,12 +310,17 @@ source semantics. It has two parts:
   given the trace of the whole execution so far (`log`: every event
   before the response, so the earlier calls and their responses too: an
   `exit` can see the handlers that `atexit` calls registered, and in
-  which order), the call's arguments, and everything that has happened
-  during the call so far (`hist`: the earlier responses, `callIn` events,
-  the units' `retOut` events of the callbacks, and the volatile accesses
-  the units make in the callbacks and the functions they call, each in
-  the nearest pending external call's `hist` only, `Step.recordEv`; a
-  suffix of `log`). A
+  which order), the call's arguments, and the call's history (`hist`:
+  the ordered events recorded for that pending frame, `Step.recordEv`:
+  its earlier `envStep` responses, and, while it is the innermost
+  pending frame, its callbacks' `callIn` and `retOut` events, the
+  volatile accesses the units make in them and the functions they call,
+  and the start and end of an `asm` block they run (the start is
+  recorded before the block's frame is pushed, a successful end after
+  it is popped); each event goes to the innermost pending frame only,
+  an external call or an `asm` block, so `hist` omits the events
+  recorded while an external call or `asm` block nested in a callback
+  is pending, and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 
@@ -255,6 +343,27 @@ function was never given a pointer to, allocation and deallocation
 `EnvOp.input`, in the operations of the responses, so in the trace) are
 all constraints on the responses.
 
+The library clauses are edition-indexed (decision 70(b)): `pre`,
+`allowed` and `diverge` take the edition (`Std`) of the calling unit,
+`(L.profile u).std` for the unit `u` the call is made from, so a C99 unit
+and a C11/17 unit calling the same function are held to the contract of
+their own edition, as the environment supplies them (N1256 clause 7 for
+`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`).
+One such difference is `realloc` of a size of zero for which no new
+object is allocated: C17 makes it implementation-defined whether the old
+object is freed (N2176 7.22.3.5p3), where N1256 7.20.3.4p3 keeps it
+whenever the new object cannot be allocated. A contract states each
+edition's clause in full, from N1256 7.20.3.4 and N2176 7.22.3.5
+themselves; other branches can differ too (which pointers `realloc`
+accepts: those `calloc`, `malloc` or `realloc` returned in N1256, those
+of any memory management function, `aligned_alloc` among them, in
+C17).
+A response, and the divergence clause, are judged at the edition
+of the pending call they answer, the one its call was judged at. The
+definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
+not edition-indexed: it is the environment's one definition of the
+symbol, shared by every unit whatever its edition.
+
 TODO (cross-repo, PLAN.md *External functions*): the format is to be
 shared with lean-c-frontend's interpreter libc model, which does not
 exist yet at the pinned commit; this is the proposal. -/
@@ -271,7 +380,7 @@ structure Contract where
   undefined. With the type, the unit of the linked program in whose
   composite and enumeration tables it is read (the definition's home,
   `ExtDefOK`): the environment's definition belongs to no unit. -/
-  type : Option (Nat × CFrontend.Ast.FunType) := none
+  type : Option (Nat × LeanCFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or
@@ -279,25 +388,25 @@ structure Contract where
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
   units. Meaningful only with `type`. -/
   knr : Bool := false
-  /-- The units' precondition on a call (`pre log args m`): given the
+  /-- The units' precondition on a call (`pre std log args m`): given the
   trace of the execution before the call (`log`, as for `allowed`: a
   second call of `exit`, from an `atexit` handler during the first, is
   undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
   unit values with their provenance, and the memory at the call as the
   environment sees it (`Mem.envView`: without the definitions earlier
   calls bound, which the program does not observe). -/
-  pre : List Event → List Val → Mem → Prop := fun _ _ _ => True
-  /-- The environment's permitted responses: `allowed log args hist e`. -/
-  allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
+  pre : Std → List Event → List Val → Mem → Prop := fun _ _ _ _ => True
+  /-- The environment's permitted responses: `allowed std log args hist e`. -/
+  allowed : Std → List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
-  silently for ever instead of responding (`diverge log args hist`): an
+  silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
   the frontend interpreter's libc model. The semantics does not check it
   (`Step.envIdle` needs no permission): computing for a while is never
   a violation, and a forbidden infinite idle is a silent divergence of
   the source (`Beh.diverge`), which permits only a target that diverges
   silently after the same trace, never one that returns. -/
-  diverge : List Event → List AbiVal → List Event → Prop := fun _ _ _ => True
+  diverge : Std → List Event → List AbiVal → List Event → Prop := fun _ _ _ _ => True
 
 /-- The contract of a function about which nothing is known: any
 response, or none (divergence), and no precondition. -/
@@ -349,21 +458,27 @@ structure AsmContract where
 its operands and clobbers. -/
 def AsmContract.any : AsmContract := {}
 
-/-- The contracts of the environment's functions, and the image's area. -/
+/-- The contracts of the environment's functions, of the units' `asm`
+blocks and of the top-level caller, and the image's area. -/
 structure EnvSpec where
   contract : String → Contract := fun _ => Contract.any
   /-- The contract of each `asm` statement of the units, by the block
   (`AsmInfo`: its template, operands' constraints, clobbers and position,
   so two blocks with the same text at different places may have
   different contracts). -/
-  asm : CFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
+  asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates: the
   stack, and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
-  from every other object; System V: `mmap` and `brk` return no range
-  already mapped, so never the stack or a loaded segment. An allocation
+  from every other object; Linux: absent `MAP_FIXED` (which may replace
+  an existing mapping), `mmap` returns no range already mapped, and
+  `brk` only moves the program break, which starts after the
+  executable's data segment. That keeps allocations off mapped
+  segments, but not off every address of the footprint, which may
+  include unmapped bytes (below the stack): the area is an explicit
+  premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
   revealed, and over the stack, which the semantics does not know
@@ -371,12 +486,16 @@ structure EnvSpec where
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
-  responses the environment may make while no external call is pending
-  (`topLevel log ev`, after the trace `log`): its calls into the units
+  responses the environment may make while nothing is pending (no
+  external call and no `asm` block: `ContractOK`'s case of the empty
+  stack; `topLevel log ev`, after the trace `log`): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
-  call, a response it forbids is a contract violation of the environment
-  (`Beh.envBad`), not undefined behaviour: so an exported
+  call and `AsmContract.allowed` for those during an `asm` block, a
+  response it forbids is a contract violation of the environment
+  (`Beh.envBad`), not undefined behaviour (which responses are
+  violations and which have no step: `EnvViolation`, `AsmViolation`):
+  so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). Any response, by
   default. -/

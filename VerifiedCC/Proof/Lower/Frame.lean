@@ -24,32 +24,67 @@ relates them:
   environment's step lemmas do not depend on how expressions in
   mid-evaluation are matched (`MatchExpr.lean`, `MatchFull.lean`);
 * a pending external call has the same function, arguments and history
-  in both, and C's result type lowers to `Lc`'s (`RetTyR`), with the
+  in both, and C's result type lowers to `Lc`'s (`RetTyRAt fl`), with the
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
-The stack relation `StkR` is pointwise. Related stacks have the same
-contracts' verdicts (`StkR.contractOK`), record events alike
-(`StkR.recordEv`), and have a pending call, or an internal caller, on
-top together (`StkR.pending`, `StkR.notPending`, `StkR.notInternal`).
+The stack relation `StkR` is pointwise. On related stacks a response C's
+contracts allow `Lc`'s allow too (`StkRAt.contractOK`; `Lc` checks only
+the top-level caller's contract, where no call is pending). Related
+stacks record events alike
+(`StkRAt.recordEv`), and have a pending call, or an internal caller, on
+top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-! ### Types at the ABI boundary -/
 
 /-- The C type `c` of a value crossing the ABI boundary lowers to the IR
-type `t`, and is not a pointer to a function (the first slice has no
-function pointers; `C.OfAbi.funPtr` reads one differently from `Lc`). -/
-def AbiTyR (T : Target) (c : CType) (t : Sty) : Prop :=
-  styOf? T c = some t ∧ ∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f
+type `t` at the flag `fl` of the floats slice (`styOf?`: at `true`, a
+floating type with a format lowers to its floating IR type), is not a
+pointer to a function (the first slice has no function pointers;
+`C.OfAbi.funPtr` reads one differently from `Lc`), and is not excluded
+from the ABI boundary (`C.noAbiTy`: `long double`, which `styOf?` lowers
+by its storage format on a target where it has the format of a
+`double`, has no ABI format, `C.abiFmt`). -/
+def AbiTyRAt (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
+  styOf? T c fl = some t ∧ (∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f) ∧ C.noAbiTy T c = false
 
-/-- A call's result type in C lowers to its result type in `Lc`. -/
-def RetTyR (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
-  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyR T rt.ty t
+/-- `AbiTyRAt` without the floats slice. -/
+abbrev AbiTyR := AbiTyRAt false
+
+/-- A type the lowering gives a scalar type without the floats slice is
+not excluded from the ABI boundary. -/
+theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
+  cases c <;> first | rfl | simp [styOf?] at h
+
+/-- On x86-64, at either flag, nor is one the lowering gives a scalar
+type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
+theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :
+    C.noAbiTy Target.x86_64_linux c = false := by
+  cases fl with
+  | false => exact noAbiTy_of_styOf h
+  | true =>
+    cases c with
+    | float k =>
+      cases k
+      · rfl
+      · rfl
+      · obtain ⟨a, ha, -⟩ := by simpa [styOf?] using h
+        rw [show C.fltFmt Target.x86_64_linux .longDouble = none from rfl] at ha; cases ha
+    | _ => first | rfl | simp [styOf?] at h
+
+/-- A call's result type in C lowers to its result type in `Lc`, at the
+flag `fl`. -/
+def RetTyRAt (fl : Bool) (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
+  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyRAt fl T rt.ty t
+
+/-- `RetTyRAt` without the floats slice. -/
+abbrev RetTyR := RetTyRAt false
 
 theorem bitsOf_n {x : Nat} {w : Bits} (h : bitsOf x = some w) : w.n = x := by
   unfold bitsOf at h
@@ -105,7 +140,7 @@ theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q,
   · exact ⟨_, rfl⟩
   · cases h
 
-variable {tb : Array CFrontend.Ast.Composite} {te : Array CFrontend.Ast.EnumInfo}
+variable {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
 
 theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
     (hb : k.isBits = false) (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
@@ -132,7 +167,7 @@ which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
 bits 1 to 7 zero, so the environment broke its contract). -/
 theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : Cfg.OfAbi m t a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int w s bv =>
     cases c with
@@ -161,7 +196,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m t a m' v := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int k n bv hk _ hsz =>
     cases t with
@@ -244,7 +279,7 @@ theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {r
     | void => exact .void
     | val h => cases h
   · cases h with
-    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (ofAbi_c ht h)
 
 /-- A value read from the ABI needs no conversion at entry: a parameter
@@ -345,7 +380,7 @@ theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (ht : t.isFlt = fals
     (hN : N = Cfg.abiBits t) : Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
   subst hN; exact .missing ht
 
-theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_lc {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : Cfg.ToAbiRet m rt' v m' r) : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -355,10 +390,10 @@ theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.
     | missingFlt => exact (styOf_flt ht.1).elim
     | @missing _ a _ =>
       have hv : C.isVoid t₀ = false := by
-        cases t₀ <;> first | rfl | (simp [AbiTyR, styOf?, QualType.ty] at ht)
+        cases t₀ <;> first | rfl | (simp [AbiTyRAt, styOf?, QualType.ty] at ht)
       exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
 
-theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_c {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r) : Cfg.ToAbiRet m rt' v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -368,14 +403,14 @@ theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x
     | val h => cases h
     | missing hv => cases hv
   · cases h with
-    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (toAbi_c ht h)
     | missing hv hw =>
       rename_i a
       rw [abiWidth_of ht] at hw; cases hw
       exact lc_toAbiRet_missing (styOf?_isFlt ht.1) a rfl
-    | missingFlt => simp [AbiTyR, styOf?, QualType.ty] at ht
-    | missingAgg | missingEnum => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | missingFlt => simp [AbiTyRAt, styOf?, QualType.ty] at ht
+    | missingAgg | missingEnum => simp [AbiTyRAt, styOf?, QualType.ty] at ht
 
 /-! ### Frames -/
 
@@ -451,41 +486,52 @@ theorem DstChain.recordEv {rt : Option Sty} {stk : List Lc.Frame} (h : DstChain 
   | .pending .. :: _, h => exact h
 
 section
-variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
+variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 
 /-- A suspended caller, in C and in `Lc`: related activations; the `Lc`
 continuation runs the code still to run for the suspended expression,
-its use and the statement continuation (`EM.susp`). -/
-def SuspR (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
+its use and the statement continuation (`EM.susp`). At the flag `fl`,
+the function lowered at `fl` (`ActRAt`). -/
+def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
     (a' : Lc.Act) : Prop :=
-  ∃ P X, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
+  ∃ P X, ActRAt fl ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
-/-- Call-stack frames. -/
-inductive FrameR : C.Frame → Lc.Frame → Prop
-  | internal {e c k a dst K a'} : SuspR EM ps us e c k a dst K a' → FrameR (.internal e c k a) (.internal dst K a')
-  | pending {f args hist rt e c k a rt' dst K a'} : SuspR EM ps us e c k a dst K a' →
-      RetTyR Target.x86_64_linux rt rt' →
-      FrameR (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
+/-- Call-stack frames, at the flag `fl`. A pending call's result type is
+related by `RetTyRAt fl`: at `true`, a floating result type with a
+format lowers to its floating IR type. -/
+inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
+  | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
+  | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
+      RetTyRAt fl Target.x86_64_linux rt rt' →
+      FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
 
 /-- Call stacks, frame by frame. -/
-def StkR : List C.Frame → List Lc.Frame → Prop := Pw (FrameR EM ps us)
+def StkRAt (fl : Bool) : List C.Frame → List Lc.Frame → Prop := Pw (FrameRAt EM ps us fl)
+
+/-- `SuspRAt` without the floats slice. -/
+abbrev SuspR := SuspRAt EM ps us false
+/-- `FrameRAt` without the floats slice. -/
+abbrev FrameR := FrameRAt EM ps us false
+/-- `StkRAt` without the floats slice. -/
+abbrev StkR := StkRAt EM ps us false
 
 end
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
-theorem StkR.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
-    Lc.ContractOK E log stk' ev ↔ C.ContractOK E log stk ev := by
+theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
+    C.ContractOK (srcL ps) E log stk ev → Lc.ContractOK E log stk' ev := by
   cases h with
-  | nil => exact Iff.rfl
+  | nil => exact id
   | cons hf _ =>
     cases hf with
-    | internal => exact Iff.rfl
-    | pending => exact Iff.rfl
+    | internal => exact fun _ => trivial
+    | pending => exact fun _ => trivial
 
-theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
-    StkR EM ps us (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
+omit [Profiles ps] in
+theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
+    StkRAt EM ps us fl (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
   induction h with
   | nil => exact .nil
   | cons hf hs ih =>
@@ -493,36 +539,40 @@ theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
     | internal hs' => exact .cons (.internal hs') ih
     | pending hs' hr => exact .cons (.pending hs' hr) hs
 
+omit [Profiles ps] in
 /-- A pending call on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkR.pending {stk f args hist rt' dst K a' stk'}
-    (h : StkR EM ps us stk (.pending f args hist rt' dst K a' :: stk')) :
-    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧
-      RetTyR Target.x86_64_linux rt rt' ∧ StkR EM ps us stk₀ stk' := by
+theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
+    (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
+      RetTyRAt fl Target.x86_64_linux rt rt' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
     | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, h2, hs⟩
 
-theorem StkR.pending_c {stk' f args hist rt e c k a stk}
-    (h : StkR EM ps us (.pending f args hist rt e c k a :: stk) stk') :
+omit [Profiles ps] in
+theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}
+    (h : StkRAt EM ps us fl (.pending f args hist rt e c k a :: stk) stk') :
     ∃ rt' dst K a' stk₀, stk' = .pending f args hist rt' dst K a' :: stk₀ := by
   cases h with
   | cons hf _ =>
     cases hf with
     | pending => exact ⟨_, _, _, _, _, rfl⟩
 
+omit [Profiles ps] in
 /-- No pending call on top of the `Lc` stack: none on top of the C one. -/
-theorem StkR.notPending {stk stk'} (h : StkR EM ps us stk stk')
+theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
     ∀ f args hist rt e c k a stk₀, stk ≠ .pending f args hist rt e c k a :: stk₀ := by
   rintro f args hist rt e c k a stk₀ rfl
   obtain ⟨_, _, _, _, _, rfl⟩ := h.pending_c
   exact hn _ _ _ _ _ _ _ _ rfl
 
+omit [Profiles ps] in
 /-- No internal caller on top of the `Lc` stack: none on top of the C
 one. -/
-theorem StkR.notInternal {stk stk'} (h : StkR EM ps us stk stk')
+theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ dst k a stk₀, stk' ≠ .internal dst k a :: stk₀) :
     ∀ e c k a stk₀, stk ≠ .internal e c k a :: stk₀ := by
   rintro e c k a stk₀ rfl
@@ -531,13 +581,16 @@ theorem StkR.notInternal {stk stk'} (h : StkR EM ps us stk stk')
     cases hf with
     | internal => exact hn _ _ _ _ rfl
 
+omit [Profiles ps] in
 /-- An internal caller on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkR.internal {stk dst K a' stk'} (h : StkR EM ps us stk (.internal dst K a' :: stk')) :
-    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧ StkR EM ps us stk₀ stk' := by
+theorem StkRAt.internal {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :
+    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
     | internal h1 => exact ⟨_, _, _, _, _, rfl, h1, hs⟩
+
+
 
 end VerifiedCC.Proof.Lower

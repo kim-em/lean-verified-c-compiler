@@ -24,7 +24,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep
 
 section
@@ -98,6 +98,7 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrDiff hnc' => exact hnc hnc'
 
@@ -111,6 +112,7 @@ theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : 
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp [C.vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrDiff _ he hsz hmod hty' hin =>
     rw [hty] at hty'; cases hty'

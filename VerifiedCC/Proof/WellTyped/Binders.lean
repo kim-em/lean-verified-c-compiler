@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 
 /-- `L` is contained in `A`, up to order, with multiplicities. -/
 def Sub (L A : List String) : Prop := ∃ R, A.Perm (L ++ R)
@@ -70,21 +70,23 @@ theorem grows_E : ∀ (e : Expr) (acc : List String × List String), Grows acc (
 
 theorem grows_N : ∀ (n : ExprNode) (acc : List String × List String), Grows acc (bindersN acc n) []
   | .var _, acc | .intConst _, acc | .floatConst _, acc | .complexConst .., acc | .stringLit _, acc
-  | .sizeofType .., acc | .alignofType .., acc | .atomicFence _, acc | .atomicSignalFence _, acc => by
+  | .sizeofType .., acc | .alignofType .., acc | .atomicFence _, acc | .atomicSignalFence _, acc
+  | .labelAddr .., acc => by
     simp only [bindersN]; exact Grows.refl acc
   | .vlaSizeof _ e, acc | .conv _ e _ _, acc | .unary _ _ e, acc | .logNot e, acc | .deref e _, acc
   | .addrOf e, acc | .member e _ _, acc | .bitField e _ _, acc | .complexPart _ e, acc
-  | .incDec _ _ e _ _ _, acc | .ptrIncDec _ _ e _, acc | .vaArg e, acc | .atomicLoad e _, acc => by
+  | .incDec _ _ e _ _ _, acc | .ptrIncDec _ _ e _, acc | .vaArg e, acc | .atomicLoad e _ _, acc => by
     simp only [bindersN]; exact grows_E e acc
   | .arith _ _ a b _, acc | .cmp _ _ a b _, acc | .ptrAdd a b _ _, acc | .ptrDiff a b _, acc
   | .logAnd a b, acc | .logOr a b, acc | .comma a b, acc | .assign a b, acc
   | .compoundAssign _ _ a b _ _ _ _, acc | .ptrCompoundAssign a b _ _, acc | .intPtrAddAssign a b _ _, acc
-  | .atomicStore a b _, acc | .atomicExchange a b _, acc | .atomicRMW _ a b _ _, acc => by
+  | .atomicStore a b _ _, acc | .atomicExchange a b _ _, acc | .atomicRMW _ a b _ _, acc
+  | .vlaBoundExpr _ a b, acc | .vmPtrIncDec _ _ a b, acc => by
     simp only [bindersN]; exact (grows_E a acc).trans0 (grows_E b _)
-  | .cond a b c, acc | .atomicCompareExchange a b c _ _ _, acc | .vmPtrAdd a b c _, acc
-  | .vmPtrDiff a b c, acc => by
+  | .cond a b c, acc | .atomicCompareExchange a b c _ _ _ _ _, acc | .vmPtrAdd a b c _, acc
+  | .vmPtrDiff a b c, acc | .vmPtrCompoundAssign a b c _, acc => by
     simp only [bindersN]; exact ((grows_E a acc).trans0 (grows_E b _)).trans0 (grows_E c _)
-  | .call f ⟨args⟩ _, acc => by simp only [bindersN]; exact (grows_E f acc).trans0 (grows_Es args _)
+  | .call f ⟨args⟩ _ _, acc => by simp only [bindersN]; exact (grows_E f acc).trans0 (grows_Es args _)
   | .builtin _ ⟨args⟩ _ _, acc => by simp only [bindersN]; exact grows_Es args acc
   | .compoundLit _ ⟨steps⟩, acc => by simp only [bindersN]; exact grows_Is steps acc
   | .stmtExpr ls ⟨body⟩ v, acc => by
@@ -135,7 +137,7 @@ theorem grows_S : ∀ (s : Stmt) (acc : List String × List String), Grows acc (
   | .ret e, acc => by simp only [bindersS, Typed.blockVars]; exact grows_O e acc
   | .goto _, acc | .break, acc | .continue, acc | .null, acc | .vlaFree _, acc | .vmDecl _, acc
   | .vmStatic .., acc | .pragma _, acc => by simp only [bindersS, Typed.blockVars]; exact Grows.refl acc
-  | .vlaBound _ e, acc => by simp only [bindersS, Typed.blockVars]; exact grows_E e acc
+  | .vlaBound _ e, acc | .computedGoto e, acc => by simp only [bindersS, Typed.blockVars]; exact grows_E e acc
   | .vlaAlloc n e _, acc => by
     simp only [bindersS, Typed.blockVars]
     have h0 : Grows acc (n :: acc.1, acc.2) [] := ⟨[n], [], rfl, sub_nil _⟩
@@ -194,7 +196,7 @@ theorem fresh_of : ∀ (s : Stmt) {Γ : Env}, StmtWT Γ s → ∀ x ∈ Typed.bl
   | .expr _, _, _, _, hx | .init .., _, _, _, hx | .goto _, _, _, _, hx | .break, _, _, _, hx
   | .continue, _, _, _, hx | .ret _, _, _, _, hx | .null, _, _, _, hx | .vlaBound .., _, _, _, hx
   | .vlaAlloc .., _, _, _, hx | .vlaFree _, _, _, _, hx | .vmDecl _, _, _, _, hx
-  | .vmStatic .., _, _, _, hx | .asm .., _, _, _, hx | .pragma _, _, _, _, hx => by
+  | .vmStatic .., _, _, _, hx | .asm .., _, _, _, hx | .pragma _, _, _, _, hx | .computedGoto _, _, _, _, hx => by
     simp [Typed.blockVars] at hx
 
 theorem freshList_of : ∀ (ss : List Stmt) {Γ : Env}, StmtsWT Γ ss → ∀ x ∈ Typed.blockVarsList ss, x ∉ Γ.scope

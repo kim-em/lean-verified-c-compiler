@@ -139,26 +139,15 @@ repository:
   from one, and agent context from other projects are never inputs.
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
-  - **Toolchain: `leanprover/lean4:v4.38.0-rc1`** (since #253). This
-    checkout and the revisions of the other three repositories it pins
-    (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`)
-    and Kraken use this same toolchain, so everything builds in one
-    process; #253 kept the old `CFrontend` pin, so consuming the
-    frontend's published `main` waits for the CFrontend repin, and
-    consuming its outstanding milestone 16 API (`elaboratePinned`, the
-    occurrence origins) waits for the later repin to the frontend commit
-    that completes milestone 16 (`docs/TOOLCHAIN.md`).
-    - Upstream Kraken `main` is on an older nightly. Until it moves, take
-      Kraken from the `integration` branch of `kim-em/kraken`, at the
-      commit `docs/TOOLCHAIN.md` pins. That branch grew from the
-      `bump/v4.37.0-rc2` toolchain-bump branch; the pinned commit,
-      `35c1bf14`, includes its v4.38.0-rc1 bump and the matching
-      `hardwarefloat` pin.
-      Move off `integration` (a separate PR, not the CFrontend repin)
-      only to upstream `main` once it is on the current toolchain and has
-      every change the consumers need, or to a published `kim-em/kraken`
-      release branch with them, a recorded exception in
-      `docs/TOOLCHAIN.md`.
+  - **Toolchain: the one in `lean-toolchain`.** All four repositories
+    (`lean-c-frontend`, `lean-verified-asm`, `lean-x86-float`,
+    `lean-verified-c-compiler`) and Kraken use this same toolchain, so
+    everything builds in one process.
+    (2026-12-18: corrected per ledger 81.)
+    - Take Kraken from the `kim-em/kraken` fork at the commit pinned in
+      `lake-manifest.json`. Once upstream Kraken `main` is on this
+      toolchain or later, switch back to upstream `main`.
+      (2026-12-18: corrected per ledger 81.)
     - Bump the toolchain only for all four repositories and Kraken at
       once.
     - Record the pin in `docs/TOOLCHAIN.md`, and pin the whole dependency
@@ -209,8 +198,12 @@ repository:
   - **Retained test cases:** keep the provenance of minimised regression
     cases derived from third-party programs.
 - **CI.** Set it up in milestone 1, before other work:
-  - `.github/workflows/ci.yml` runs on every push and PR, on
-    `ubuntu-latest` (x86-64). It installs elan from `lean-toolchain`,
+  - `.github/workflows/ci.yml`, as defined on `main`, is triggered by
+    pushes to `main` and by manual dispatch, so pushes to PR branches do
+    not run it; PRs are gated locally before merge. It runs on
+    `ubuntu-latest` (x86-64).
+    (2026-12-18: corrected per ledger 81.)
+    It installs elan from `lean-toolchain`,
     caches `~/.elan` and `.lake` keyed on the toolchain and
     `lake-manifest.json`, runs `lake build` and the whole test suite, and
     runs the audit for forbidden constructs (`sorry`, `axiom`, `@[extern]`,
@@ -370,6 +363,9 @@ Requirements:
   - Exception (decision 26, 2026-12-16): the order of the volatile
     accesses within a single volatile read-modify-write (`v += w`, `v++`,
     `v--`) is fixed to GCC's, recorded in `docs/C-SEMANTICS.md`.
+  - Direction principle (decision 72, 2026-12-17): `Allowed` must match
+    C17; σ_gcc must satisfy `Allowed`; no proof may rely on determinism
+    (docs/design/CHOICE-ORACLE.md).
   - NaN payloads are chosen at the producing operation, as
     `lean-hardware-float`'s C view allows. They are then preserved exactly.
   - Payload freedom justifies reordering the operands of commutative
@@ -422,7 +418,7 @@ Requirements:
   functions a header declares, each checked against that header's
   declaration, combined into an environment with disjoint symbols.
 - **The reference interpreter is the frontend's.** The frontend provides
-  `CFrontend.Interp`, which has bounded all-orders exploration and UB
+  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
   - **Soundness.** Every termination or UB witness it reports is permitted
     by the relational semantics. `unsupported` and `out-of-fuel` are
@@ -751,25 +747,23 @@ for this project, within these requirements:
     behaviour, which can occur only after a stack-overwriting UB prefix.
   - `-fstack-clash-protection`: the probes provably never skip the guard
     page the stack premise assumes.
-    - Temporary exception (decision 62, 2026-12-17): until milestone 11,
-      `lean-cc` accepts the flag, because `leanc` always passes it, and
-      emits no stack probes for it. The probes the compiler already
-      emits are kept: frames grow in probed steps no larger than the
-      guard page, which the *Finite stack* argument uses. Stack
-      exhaustion stays a witnessed fault under the theorem, so no
-      guarantee is lost; what waits is the flag's own guarantee above.
-      The PR that accepts the flag lists the exception in `docs/TRUST.md`
-      and moves the flag out of `docs/DRIVER.md`'s refused list, and in
-      the same change replaces the rejection assertion in
-      `tests/driver/flags.sh` with a test of the temporary acceptance. The
-      exception ends when milestone 11 gives the guarantee.
+    - Dated exception (noted 2026-12-18; decision 62:b of 2026-12-17,
+      #236): until milestone 11, `lean-cc` accepts the flag (`leanc`
+      passes it, at v4.37.0 and v4.38.0-rc1 on x86-64 Linux) and emits
+      no stack probes for it beyond those of its prologues, which grow a
+      frame in probed steps of at most `guardSize`, 4096 bytes
+      (docs/TRUST.md, *The finite stack*).
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not
     enforce CET.
   - `-D_FORTIFY_SOURCE`: through the object-size builtins above.
 - **Debug information:**
-  - `-g` emits line information, plus CFI through the asm library's frame
-    blocks, so that `gdb` and `backtrace()` unwind through every frame.
+  - `-g` emits line information. CFI is already emitted at every level,
+    for every function within the backend's CFI limits (issue #247,
+    docs/TRUST.md, *Call frame information*), so that `gdb` and
+    `backtrace()` unwind through those frames (`backtrace()` in a link
+    whose FDEs it can find, normally through the linker's `.eh_frame_hdr`,
+    docs/TRUST.md).
   - In a later slice, DWARF variable locations: location lists for
     parameters and locals. A proved validator checks that each location
     entry describes a register or stack slot holding the variable's value
@@ -808,7 +802,12 @@ Autoconf, CMake and Meson builds. It supports:
 - C, assembly, object and archive inputs in link order.
 
 Flags that don't affect semantics are accepted and ignored. Anything that
-would change semantics is rejected.
+would change semantics is rejected. The layout requests
+`-ffunction-sections` and `-fdata-sections` are accepted though, under
+GCC, they can change observations that depend on placement (C17
+6.5.9p6); `lean-cc` keeps its layout for them (docs/DRIVER.md). And
+`-fstack-clash-protection` is accepted before milestone 11 under the
+dated exception of *Hardening options* (decision 62:b).
 
 ## Testing
 
@@ -1024,10 +1023,11 @@ Read another repository's status with
   consumers`, adapt to it in that same kind of separate PR.
 
 **Kraken.**
-- `lean-verified-asm` and `lean-verified-c-compiler` build against the
-  `kim-em/kraken` branch that *Ground rules* names, which the human prepares
-  outside this process. If that branch doesn't exist yet or doesn't build,
+- `lean-verified-asm` and `lean-verified-c-compiler` build against
+  `kim-em/kraken` at the commit pinned in each repository's
+  `lake-manifest.json`. If that pin doesn't exist yet or doesn't build,
   treat Kraken as a dependency that isn't ready, as above.
+  (2026-12-18: corrected per ledger 81.)
 - After that, Kraken is the `lean-verified-asm` agent's responsibility (see
   its *Working with Kraken*).
 
@@ -1179,6 +1179,12 @@ Csmith seeds with zero disagreements.
      are its two-thread TLS and atomics programs (its milestone 9), its VLA
      programs (its milestone 10) and its inline-asm programs (its
      milestone 13);
+     Note (2026-12-18): concurrency has its own compiler entry (decision
+     44), so the TLS slice here delivers the TLS lowering and its
+     sequential checks. The two-thread TLS programs move to milestone 10's
+     exit tests, through that entry, which is the first verified admission
+     of a `_Thread_local` unit. The atomics, VLA and inline-asm exit tests
+     stay here.
    - complex numbers (`float _Complex`, `double _Complex`):
      - their lowering to two parts and their operations. Multiplication
        and division are lowered to proved, self-contained code, with no

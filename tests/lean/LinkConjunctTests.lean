@@ -15,9 +15,10 @@ import Driver.CLinkCheck
   `__vcc_env_ret`.
 * `Main.Apart` reads its first piece as the one earlier in the link's
   list, which the linker's stable sort places first at equal bases: an
-  empty `.text` piece then an empty `.rodata` piece at one base are
+  empty `.rodata` piece then an empty `.data` piece at one base are
   apart in that order, not in the other, as `Link.Linked.wfErrors`'
-  `layout` check reads them.
+  `layout` check reads them; empty `.text` and `.rodata` pieces, of one
+  rank (`SecKind.rank`, issue #244), are apart in either order.
 * The foreign labels that survive resolution (`Main.keptLabels`): of a
   weak foreign `helper` and a strong one, only the strong one's label,
   so `ForeignFor.labelsNodup` allows the pair, as `Link.link` does.
@@ -46,7 +47,7 @@ namespace VerifiedCC.Tests.LinkConjunct
 
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.Main
 
-instance (units : List (Opts × CFrontend.Ast.Program)) (l : Label) : Decidable (Reserved units l) := by
+instance (units : List (Opts × LeanCFrontend.Ast.Program)) (l : Label) : Decidable (Reserved units l) := by
   unfold Reserved; infer_instance
 
 instance (p q : Link.Piece) : Decidable (Apart p q) := by
@@ -60,10 +61,13 @@ instance (p q : Link.Piece) : Decidable (Apart p q) := by
 
 def emptyAt (k : Link.SecKind) : Link.Piece := { foreign := true, kind := k, base := 0x1000, dirs := [] }
 
+#guard decide (Apart (emptyAt .rodata) (emptyAt .data)) == true
+#guard decide (Apart (emptyAt .data) (emptyAt .rodata)) == false
 #guard decide (Apart (emptyAt .text) (emptyAt .rodata)) == true
-#guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == false
+#guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == true
 
 def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component where
+  relro := []
   foreign := true
   pieces := [{ foreign := true, kind := .text, base, dirs := [⟨.label "helper", 0⟩] }]
   defs := [{ name := "helper", weak, arity := some arity }]
@@ -74,20 +78,28 @@ def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component wh
 
 def src : String := "void g(void);\nvoid helper(void) { g(); }\n"
 
-def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base }
+def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 /-- A weak `helper`, which the unit's preempts; `g`; and the
 environment's return label. -/
 def env : List Link.Component :=
   [helperComp true 0x402000,
-   { foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
+
+/-- The area of a section kind: one per kind, though `.text` and
+`.rodata` share a rank (`SecKind.rank`), so that no two pieces of this
+file's fixtures get one base (they have fewer objects than `basesFor`'s
+stride allows; with 17 or more, `.text` of the last and `.rodata` of the
+first could meet). -/
+def kindSlot : Link.SecKind → Nat
+  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
 
 /-- Each section of object `i` at its own base, in the area of its kind
 (`.text` from `0x400000`, `.rodata`, `.data` and `.bss` each `0x100000`
 higher). -/
 def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
-  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * s.kind.rank + 0x10000 * i
+  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * kindSlot s.kind + 0x10000 * i
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem preempted_by_unit : True := by
@@ -110,7 +122,7 @@ theorem preempted_by_unit : True := by
 return label. -/
 def pair : List Link.Component :=
   [helperComp true 0x1000 7, helperComp false 0x2000,
-   { foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
 theorem none_defined : definedNames [] = [] := by decide
@@ -180,7 +192,7 @@ theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret
 equivalent to a bounded form, which is decidable. -/
 
 section decide
-variable {units : List (Opts × CFrontend.Ast.Program)} {foreign : List Link.Component}
+variable {units : List (Opts × LeanCFrontend.Ast.Program)} {foreign : List Link.Component}
 
 theorem idx_ex {α : Type} {l : List α} {P : Nat → α → Prop} :
     (∃ (j : Nat) (c : α), l[j]? = some c ∧ P j c) ↔ ∃ x ∈ l.zipIdx, P x.2 x.1 := by
@@ -250,7 +262,7 @@ theorem isBlank_iff (d : Link.SDir) : d.directive = .byteArray ByteArray.empty �
   cases dir <;> simp [isBlank]
 
 /-- `ForeignFor`, bounded. -/
-def ForeignForB (units : List (Opts × CFrontend.Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
+def ForeignForB (units : List (Opts × LeanCFrontend.Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
     Prop :=
   (∀ c ∈ foreign, c.foreign = true) ∧
   (∀ n ∈ foreignSyms units, ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = n) ∧
@@ -322,25 +334,25 @@ def src2 : String := "int counter;\nstatic int s;\nint h(void) { s = 1; return s
 
 /-- `w` in foreign `.data`; the return label in foreign `.text`. -/
 def env2 : List Link.Component :=
-  [{ foreign := true, pieces := [Link.opaquePiece .data 0x680000 4 [("w", 0)]],
+  [{ relro := [], foreign := true, pieces := [Link.opaquePiece .data 0x680000 4 [("w", 0)]],
      defs := [{ name := "w", func := false, size := 4 }] },
-   { foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
      defs := [{ name := "__vcc_env_ret" }] }]
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem two_units : True := by
   run_tac do
-    let parse (s : String) : Lean.Elab.Tactic.TacticM CFrontend.Ast.Program :=
+    let parse (s : String) : Lean.Elab.Tactic.TacticM LeanCFrontend.Ast.Program :=
       match IR.Lc.LowerTests.parse s with
       | .ok p => pure p
       | .error e => throw (.error .missing s!"{e}")
     let p1 ← parse src1
     let p2 ← parse src2
-    let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1", profile := VerifiedCC.C.Profile.base }, p1), ({ unitTag := "u2", profile := VerifiedCC.C.Profile.base }, p2)]
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f", "counter"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
     -- The source premise: the units link as C units (`wfCore_sound`).
-    expectEq (Driver.CLinkCheck.wfCore (srcOf CFrontend.Target.x86_64_linux units)) true
+    expectEq (Driver.CLinkCheck.wfCore (srcOf LeanCFrontend.Target.x86_64_linux units)) true
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
@@ -355,7 +367,7 @@ theorem two_units : True := by
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
       let roW : Link.Component :=
-        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], []⟩
+        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) "__vcc_env_ret")) false
       expectEq (decide (Placed objs bases env2)) true
       match Link.link (placedComps objs bases ++ env2) "__vcc_env_ret" with
@@ -372,7 +384,7 @@ theorem preempted_premises : True := by
     let p ← match IR.Lc.LowerTests.parse src with
       | .ok p => pure p
       | .error e => throw (.error .missing s!"{e}")
-    let units : List (Opts × CFrontend.Ast.Program) := [(opts, p)]
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
     match compileObj opts p with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok o =>

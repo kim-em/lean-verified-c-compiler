@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsStructAbi
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -45,14 +45,14 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsStructAbiFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTestsStructAbi (uwComp uvComp)
 open VerifiedCC.C.SemTestsStructs (ptComp)
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -110,7 +110,7 @@ entry `i` of the call's value, no lvalue. -/
 def callerShape (i : Nat) (b : FunctionBody) : Option (List (List (Nat × Nat)) × Bool) :=
   match b.body with
   | .block _ ss => match ss.toList with
-    | [.init _ steps, .ret (some (.mk (.member (.mk (.call _ args _) ct .rvalue _) i' 1) xt .rvalue _))] =>
+    | [.init _ steps, .ret (some (.mk (.member (.mk (.call _ args _ _) ct .rvalue _) i' 1) xt .rvalue _))] =>
       (steps.toList.mapM storePath).map fun ps =>
         (ps, i' == i && isComp i ct && isInt xt && args.size == 1 && args.all (argShapeOf i))
     | _ => none
@@ -123,7 +123,7 @@ def wholeInitShape (i : Nat) (b : FunctionBody) : Bool :=
   match b.body with
   | .block _ ss => match ss.toList with
     | .init _ steps :: _ => match steps.toList with
-      | [.store path (.mk (.call _ _ _) vt .rvalue _)] => path.isEmpty && isComp i vt && wholeInit steps
+      | [.store path (.mk (.call _ _ _ _) vt .rvalue _)] => path.isEmpty && isComp i vt && wholeInit steps
       | _ => false
     | _ => false
   | _ => false

@@ -181,8 +181,8 @@ theorem Rest.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     · rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
     · exact Rest.congrR hV hN hr (fun y hy => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy]))
         (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hcok])) (fun r hr _ => hρ r hr))
-  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
-    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
       (Pend.congrR hV hN hp (fun y hy => hM y (by simp [hy])))
     rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
 
@@ -192,8 +192,8 @@ theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     (h : Pend E M stk ctl) (hM : ∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
-    refine .pending hok hcs hra hsp hw
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
+    refine .pending hok hcs hra hsp
       (actHomes_congrR hV hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) (fun _ _ => rfl) hh) ?_
     exact Rest.congrR hV hN hr (fun y hy => hM y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
@@ -271,7 +271,9 @@ the environment's live allocations outside the units' symbols), for live
 allocations holding none (`HeapRO`), so a store the source permits does
 not fault. From the link (`storeWritable_of`: the loader keeps the stack
 out of the read-only data, the link our modifiable objects,
-`Link.LinkError.readOnlyObject`). -/
+`link_writable_not_readOnly`: out of the `.rodata` hull by
+`Link.LinkError.readOnlyObject`, out of the kept `PT_GNU_RELRO` ranges by
+`Link.Linked.relroKept`). -/
 def StoreWritable (E : ECtx) : Prop :=
   ∀ h y, HeapRO E.I h → E.I.base.ReadOnlyAt y → Mx.writable E.P E.FL h y = false
 

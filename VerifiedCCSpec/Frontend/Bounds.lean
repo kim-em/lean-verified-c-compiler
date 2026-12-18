@@ -38,7 +38,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Frontend.Bounds
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
 /-- The largest number of parameters of the first slice. -/
@@ -58,17 +58,19 @@ def checkExpr : Expr → Array Rejection
 
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => #[]
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => checkExpr e
+  | .atomicLoad e _ _ => checkExpr e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       checkExpr a ++ checkExpr b
-  | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ =>
+  | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ _ _
+  | .vmPtrCompoundAssign c a b _ =>
       checkExpr c ++ checkExpr a ++ checkExpr b
-  | .call fn args fty => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
+  | .call fn args fty _ => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
   | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 
@@ -95,7 +97,7 @@ def checkStmt : Stmt → Array Rejection
   | .while c b | .doWhile b c | .switch c b => checkExpr c ++ checkStmt b
   | .for c s b _ => (c.map checkExpr).getD #[] ++ (s.map checkExpr).getD #[] ++ checkStmt b
   | .case _ _ s | .default s | .label _ s => checkStmt s
-  | .ret (some e) => checkExpr e
+  | .ret (some e) | .computedGoto e => checkExpr e
   | .vlaBound _ e | .vlaAlloc _ e _ => checkExpr e
   | .vlaExit _ j => checkStmt j
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
@@ -120,7 +122,7 @@ def itemLen : DataItem → Nat
   | .float32 _ => 4
   | .float64 _ => 8
   | .float80 _ | .float128 _ => 16
-  | .addr _ _ => 8
+  | .addr _ _ | .labelAddr _ _ => 8
 
 /-- An object the unit defines, or declares and uses (as `Lower.unit`
 keeps it), that is too large: its type's size, or its initialiser's
@@ -190,8 +192,8 @@ function the unit defines, or declares and uses, and no call in it, has
 more than six parameters, no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more, and every global's
 alignment is a positive power of two (`Bounds.alignPow2`). -/
-def Bounds (p : CFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true
+def Bounds (p : LeanCFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true
 
-instance (p : CFrontend.Ast.Program) : Decidable (Bounds p) := inferInstanceAs (Decidable (_ = true))
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Bounds p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

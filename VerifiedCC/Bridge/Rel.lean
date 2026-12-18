@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.Basic
+import VerifiedCC.C.MemRep
 
 /-!
 # The memory bridge: relating block memory to flat memory
@@ -79,6 +80,8 @@ def ValRel (n : Nat) : Val → BitVec n → Prop
   | .void, _ => True
   | .f32 b, w => w = BitVec.ofNat n b.toNat
   | .f64 b, w => w = BitVec.ofNat n b.toNat
+  | .c32 a b, w => w = ofBytes n (C.bytesOfInt 4 a.toNat ++ C.bytesOfInt 4 b.toNat)
+  | .c64 a b, w => w = ofBytes n (C.bytesOfInt 8 a.toNat ++ C.bytesOfInt 8 b.toNat)
   -- No structure or union value is held in a register (the intake has none).
   | .agg _, _ => False
 
@@ -157,7 +160,7 @@ theorem valRel (h : MemExt ta ta' m m') {n : Nat} {v : Val} {w : BitVec n} (hv :
     ValRel ta' m' n v w := by
   cases v with
   | undef | void => trivial
-  | int | f32 | f64 => exact hv
+  | int | f32 | f64 | c32 | c64 => exact hv
   | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
   | mixed bs => exact ⟨hv.1, fun i hi => h.byteRel (hv.2 i hi)⟩
   | agg _ => exact hv
@@ -234,6 +237,12 @@ theorem MemInv.congr {ta : TA} {m m' : Mem} {f : FMem} (hI : MemInv ta m f)
 
 theorem MemInv.commit {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (p : Ptr) (c : Bool) :
     MemInv ta (m.commit p c) f := hI.congr (by simp) (by simp) (by simp) (by simp)
+
+theorem MemInv.zeroPick {ta : TA} {m m' : Mem} {f : FMem} (hI : MemInv ta m f) {ok p b}
+    (h : Mem.ZeroPick m ok p b m') : MemInv ta m' f := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact hI
+  · exact hI.commit q c
 
 theorem MemInv.commitAdd {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (p : Ptr) (k : Int) :
     MemInv ta (m.commitAdd p k) f := hI.congr (by simp) (by simp) (by simp) (by simp)
@@ -331,8 +340,9 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' h1 h2 => ?_, fun c hc => ?_⟩
   · obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
     simp only [taTot, ha, Option.getD_some]
-    exact ⟨h8, hpos, hlt, fun a' hadd => by
-      have := hI.revealed b blk a' hb hadd; rw [ha] at this; cases this; rfl⟩
+    have hrev : ∀ a', blk.addr = some a' → a = a' := fun a' hadd => by
+      have := hI.revealed b blk a' hb hadd; rw [ha] at this; cases this; rfl
+    exact ⟨h8, hpos, Block.fits_of_le h8 hpos hlt hrev, hrev⟩
   · obtain ⟨a, ha, -⟩ := hI.placed b blk hb
     obtain ⟨a', ha', -⟩ := hI.placed b' blk' hb'
     simp only [taTot, ha, ha', Option.getD_some]
@@ -340,12 +350,28 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
   · obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hI.cons c hc
     rw [h₁.locOf, h₂.locOf]; exact h₃
 
+/-- The target addresses are a consistent placement (`hI.consistent`)
+and bounded (`hI.placed`), so they are a placement that counts
+(`Mem.Placement`). -/
+theorem placement (hI : MemInv ta m f) : Mem.Placement m (taTot ta) :=
+  Mem.placement_of_bounded hI.consistent fun b blk hb => by
+    obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]; exact hlt
+
+/-- The target addresses are a bounded consistent placement of a memory
+related to a target memory. That is enough for `Mem.KeepsBound` from
+any predecessor `m₀`. -/
+theorem keepsBound (hI : MemInv ta m f) {m₀ : Mem} : Mem.KeepsBound m₀ m :=
+  Mem.keepsBound_of_bounded ⟨taTot ta, hI.consistent, fun b blk hb => by
+    obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]; exact hlt⟩
+
 /-- The source can reveal a live block at its target address. -/
 theorem validAddr (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.ValidAddr m b blk a := by
   obtain ⟨a', ha', h8, hpos, hlt⟩ := hI.placed b blk hb
   rw [ha] at ha'; cases ha'
-  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_, taTot ta, hI.consistent, by simp [taTot, ha]⟩
+  refine ⟨h8, hpos, hlt, fun b' blk' a' hne hb' hadd hov => ?_, taTot ta, hI.placement, by simp [taTot, ha]⟩
   have hta' := hI.revealed b' blk' a' hb' hadd
   have hd := (hI.aliveIff b blk hb).1 hal
   exact hI.disjoint b b' blk blk' a a' (Ne.symm hne) hb hb' ha hta' (by

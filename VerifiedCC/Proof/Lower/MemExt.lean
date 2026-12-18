@@ -25,7 +25,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.C.Mem
 
-open CFrontend
+open LeanCFrontend
 
 /-- The memory `m` with the external definitions `d`. -/
 def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem := { m with extDefs := d }
@@ -62,17 +62,17 @@ theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.
 variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
-theorem alloc_ext (m : Mem) (n al k o) :
-    ((m.alloc n al k o).1.withExt d, (m.alloc n al k o).2) = (m.withExt d).alloc n al k o := rfl
+theorem alloc_ext (m : Mem) (n al v k o) :
+    ((m.alloc n al v k o).1.withExt d, (m.alloc n al v k o).2) = (m.withExt d).alloc n al v k o := rfl
 theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).free b blk := rfl
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
   unfold commit; split
   · rename_i i
-    by_cases hc : m.ambChoice i = none
-    · have : (m.withExt d).ambChoice i = none := hc
+    by_cases hc : m.choiceOf i = none
+    · have : (m.withExt d).choiceOf i = none := hc
       simp only [hc, this, ↓reduceIte]; rfl
-    · have : (m.withExt d).ambChoice i ≠ none := hc
+    · have : (m.withExt d).choiceOf i ≠ none := hc
       simp only [hc, this, ↓reduceIte]
   · rfl
 
@@ -85,6 +85,9 @@ theorem freeAll_ext : ∀ (bs : List BlockId) (m : Mem), (m.freeAll bs).withExt 
     · exact freeAll_ext bs m
 
 theorem norm_ext (m : Mem) (p : Ptr) : (m.withExt d).norm p = m.norm p := rfl
+
+/-- A snapshot of the memory does not depend on `extDefs`. -/
+theorem SnapOK.ext {m : Mem} {s : Snapshot} (h : m.SnapOK s) : (m.withExt d).SnapOK s := h
 
 theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt d) b (m'.withExt d) a := by
   cases h with
@@ -129,7 +132,7 @@ theorem EnvOps.ext {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : EnvOps A (m.
   | nil => exact .nil
   | read h1 _ ih => exact .read (h1.ext d) ih
   | write h1 h2 _ ih => exact .write h1 h2 ih
-  | alloc h1 h2 h3 h4 _ ih => exact .alloc h1 h2 h3 h4 ih
+  | alloc h1 h2 h3 h4 h5 _ ih => exact .alloc h1 h2 h3 h4 h5 ih
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
@@ -141,7 +144,7 @@ theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A 
   | writeBad h1 => exact .writeBad h1
   | write h1 h2 _ ih => exact .write h1 h2 ih
   | allocBad h1 => exact .allocBad h1
-  | alloc h1 h2 h3 h4 _ ih => exact .alloc h1 h2 h3 h4 ih
+  | alloc h1 h2 h3 h4 h5 _ ih => exact .alloc h1 h2 h3 h4 h5 ih
   | freeBad h1 => exact .freeBad h1
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
@@ -171,6 +174,26 @@ theorem ZeroArg.ext {m : Mem} {p b} (h : ZeroArg m p b) : ZeroArg (m.withExt d) 
   | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
   | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
 
+theorem ZeroArg.ext_iff {m : Mem} {p b} : ZeroArg (m.withExt d) p b ↔ ZeroArg m p b := by
+  refine ⟨fun h => ?_, ZeroArg.ext d⟩
+  cases h with
+  | blk h1 h2 h3 h4 => exact .blk h1 h2 h3 h4
+  | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
+  | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
+
+theorem ZeroDst.ext_iff {m : Mem} {p b} : ZeroDst (m.withExt d) p b ↔ ZeroDst m p b := by
+  simp only [ZeroDst, ZeroArg.ext_iff, withExt_blocks]
+
+/-- A zero-length check's pick, under the extended definitions: the same
+pick, for a validity predicate that agrees on every pointer. -/
+theorem ZeroPick.ext {m m' : Mem} {ok ok' : Ptr → BlockId → Prop} (hok : ∀ q b, ok' q b ↔ ok q b) {p b}
+    (h : ZeroPick m ok p b m') : ZeroPick (m.withExt d) ok' p b (m'.withExt d) := by
+  cases h with
+  | blk h1 => exact .blk ((hok _ _).2 h1)
+  | both h1 h2 h3 => exact .both ((hok _ _).2 h1) ((hok _ _).2 h2) h3
+  | lo h1 h2 => rw [commit_ext]; exact .lo ((hok _ _).2 h1) (fun h => h2 ((hok _ _).1 h))
+  | hi h1 h2 => rw [commit_ext]; exact .hi (fun h => h1 ((hok _ _).1 h)) ((hok _ _).2 h2)
+
 theorem Store.ext {m m' : Mem} {c al p v b off} (h : Store m c al p v b off m') :
     Store (m.withExt d) c al p v b off (m'.withExt d) := by
   cases h with
@@ -191,9 +214,9 @@ namespace VerifiedCC.C
 
 open VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
-theorem OfAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
+theorem OfAbi.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
     OfAbi T cs es (m.withExt d) t a (m'.withExt d) v := by
   induction h with
   | int h1 h2 h3 => exact .int h1 h2 h3
@@ -205,7 +228,7 @@ theorem OfAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi
   | agg h1 => exact .agg h1
   | enum h1 hc _ ih => exact .enum h1 hc ih
 
-theorem OfAbiList.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) :
+theorem OfAbiList.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) :
     OfAbiList T cs es (m.withExt d) ts as (m'.withExt d) vs := by
   induction h with
   | nil => exact .nil
@@ -216,7 +239,7 @@ theorem AbiBytes.ext {m : Mem} {bs vs} (h : AbiBytes m bs vs) : AbiBytes (m.with
   | nil => exact .nil
   | cons h1 _ ih => exact .cons h1 ih
 
-theorem ToAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
+theorem ToAbi.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
     ToAbi T cs es (m.withExt d) t v (m'.withExt d) a := by
   induction h with
   | int h1 => exact .int h1
@@ -226,7 +249,7 @@ theorem ToAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi
   | agg hn h0 h1 h2 => exact .agg hn h0 (h1.ext d) (h2.ext d)
   | enum h1 hc _ ih => exact .enum h1 hc ih
 
-theorem ToAbiList.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) :
+theorem ToAbiList.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) :
     ToAbiList T cs es (m.withExt d) vs (m'.withExt d) as := by
   induction h with
   | nil => exact .nil
@@ -238,7 +261,7 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
 theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAbi (m.withExt d) t a (m'.withExt d) v := by
   cases h with

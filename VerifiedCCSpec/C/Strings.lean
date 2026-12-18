@@ -23,7 +23,7 @@ in the startup memory; `Red.stringLit` (`Expr.lean`) designates them;
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The width in bytes of a code unit of element type `k` (the
 frontend's `Target` record). -/
@@ -41,13 +41,15 @@ element type's alignment (the alignment of an array type is its
 element type's), holding the code units, terminating null included;
 read-only (6.4.5p7: modifying the array is undefined, though its type
 `char[N]` is not `const`-qualified); a unit's own object (it has no
-linkage, and only its unit can name it). -/
+linkage, and only its unit can name it); with no volatile bytes. -/
 structure StrBlock (T : Target) (d : StringData) (blk : Block) : Prop where
   size : blk.size = d.units.size * unitSize T d.elem
   align : blk.align = (T.intLayout d.elem).align
   contents : ∀ i, blk.contents i = (unitBytes (unitSize T d.elem) d.units.toList).getD i .undef
   kind : blk.kind = .object false
   owner : blk.owner = .unit
+  /-- A literal's array is not `volatile` (C11 6.4.5p6). -/
+  volatile : blk.volatile = []
 
 /-- The bytes that `char s[n] = "..."` (or a wide array from a wide
 literal) writes into the array (C11 6.7.9p14, p15, p21; the frontend's `InitStep.string units count`): the first

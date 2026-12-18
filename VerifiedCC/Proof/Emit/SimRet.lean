@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimBr
+import VerifiedCC.Target.AbiClassify
 
 /-!
 # Returns
@@ -15,13 +16,14 @@ import VerifiedCC.Proof.Emit.SimBr
   chooses the result's upper bits as the code will zero-extend them and
   the dead frame's bytes as the machine's.
 * **To the environment** (`retOut`): the return address is the call in's
-  (`Rest.env`), where the boundary intercepts it and the open process
-  returns with the same value (`RetW`).
+  (`Rest.env`), where the open process returns (`Open.Step.retOut`, the
+  only step at the call in's return address, `Open.InnerRet`). Its
+  machine event `.retOut d` matches the source's `retOut` (`RetAt`): the
+  result's low bits in `rax` (`retAt_of_rax`), or, for a `ret none` of a
+  non-`void` function, the bits the source chooses (`retOutMissing`).
 
 The source's memory is mapped on a running activation's frame where the
-machine's is (`retMapped`: both map the whole stack). Hypothesis:
-`RetNotExt` (the environment's return addresses are no foreign
-function's address, where `Open` would also let the `ret` be a call out).
+machine's is (`retMapped`: both map the whole stack).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -36,9 +38,9 @@ open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 Verifi
 
 section Generic
 
-variable {τ σ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {M : τ → σ → Prop}
+variable {τ σ α ε : Type} {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε} {M : τ → σ → Prop}
 
-theorem Ev.mono {s : σ} : ∀ {n m : Nat} {t : τ}, n ≤ m → Ev T S M s n t → Ev T S M s m t
+theorem Ev.mono {s : σ} : ∀ {n m : Nat} {t : τ}, n ≤ m → Ev EM T S M s n t → Ev EM T S M s m t
   | 0, _, _, _, h => h.elim
   | n + 1, m, t, hnm, ⟨h1, h2, h3⟩ => by
     obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
@@ -52,18 +54,19 @@ end Generic
 
 /-- A run to states that are `Ev` (of a later source step) is `Ev`. -/
 theorem ev_of_oreach' {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
-    {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ} {Q : MachineState → Prop} {k : Nat}
-    (hQ : ∀ t, Q t → Ev (Open.lts I) S M s₀ k (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Ev (Open.lts I) S M s₀ (n + k) (.run t ctl h)
-  | _, _, .done hq => (hQ _ hq).mono (by omega)
+    {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
+    {s₀ : σ} {Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l [])
+    (hQ : ∀ t, Q t → Ev EM (Open.lts I) S M s₀ k (.run t ctl h)) :
+    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Ev EM (Open.lts I) S M s₀ (n + k) (.run t ctl h)
+  | _, _, .done hq' => (hQ _ hq').mono (by omega)
   | _, t, .step (n := n) h₁ h₂ h₃ => by
     rw [show n + 1 + k = (n + k) + 1 by omega]
     refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hs => ?_⟩
-    · obtain ⟨t', ht'⟩ := h₃; exact ⟨none, t', ht'⟩
-    · obtain ⟨rfl, ht'⟩ := h₁ l t' hs
+    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
+    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨rfl, .inl trivial⟩
-      · exact .inr ⟨rfl, .inr (ev_of_oreach' hQ (h₂ s' hs))⟩
+      · exact .inr ⟨hq hl, .inl trivial⟩
+      · exact .inr ⟨hq hl, .inr (ev_of_oreach' hq hQ (h₂ l s' hs))⟩
 
 /-! ## The epilogue's code -/
 
@@ -114,13 +117,6 @@ theorem retMapped (E : ECtx) : RetMapped E := by
   have htop : x < E.I.base.top := by have := hin.2.2.1; omega
   rw [hMA.mapped x hlo htop, hi.1.2.1 x hlo htop]
 
-/-- The environment's return addresses (in foreign code) are no foreign
-function's address: there the boundary intercepts a call out, so a `ret`
-to such an address could also be a call (`Open.Step.extCall`). A
-hypothesis on `Open` (lane G2). -/
-def RetNotExt (E : ECtx) : Prop :=
-  ∀ ra, Open.ForeignRet E.I ra → ∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (Int64.ofBitVec ra)
-
 /-- The result into `rax`, before the epilogue. -/
 def retLd (c : SCtx) : Option (Bits × Mx.VReg) → Code
   | some (_, v) => c.ldV .rax v
@@ -155,6 +151,10 @@ theorem seq_retL {I : Image} {F : Fault → Prop} {J : MachineState → Prop} {p
 
 /-! ## `ret` -/
 
+/-- An `Mx` width is a width of an INTEGER value (`retAt_of_rax`). -/
+theorem bits_n_abi (w : Bits) : w.n = 8 ∨ w.n = 16 ∨ w.n = 32 ∨ w.n = 64 := by
+  cases w <;> simp [Bits.n]
+
 theorem bits_n_inj {w w' : Bits} (h : w.n = w'.n) : w = w' := by
   cases w <;> cases w' <;> first | rfl | (simp [Bits.n] at h)
 
@@ -167,10 +167,11 @@ def retRegs (ρ : Mx.Regs) (rax : BitVec 64) : Option (Bits × Mx.VReg) → Mx.R
 /-- The result a source return passes, as the code leaves it in `rax`. -/
 theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
     (hrax : ∀ w r, v = some (w, r) → rax = aregs r) :
-    ∀ ret : Option (Bits × Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax ret) ret
+    ∀ ret : Option (Bits × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret
       (v.map fun (w, r) => .mk w.n (Mx.low w (aregs r)))
   | none => rfl
-  | some (w, r) => by
+  | some (_, none) => rfl
+  | some (w, some r) => by
     refine ⟨Val.zext w rax, rfl, fun xx hxx => ?_⟩
     cases v with
     | none => cases hxx
@@ -215,7 +216,7 @@ theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → 
     · exact hMA.mapped x h1 h2
 
 /-- **`ret` at the terminator's body position.** -/
-theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
+theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
     (hhp : a.heap = h) (hdf : s.data.df = false)
@@ -371,7 +372,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       unfold Bridge.Flat.frameBase Mx.Act.sp; have := hcin.2.1; omega
     have hlt : a.base < 2 ^ 64 := by
       rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
-    refine Or.inr (ev_of_seqJump hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
+    refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
     have hk' : k' < bb.body.length := by
@@ -379,7 +380,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       · rcases Nat.lt_or_ge k' bb.body.length with h | h
         · exact h
         · rw [List.getElem?_eq_none h] at h'; cases h'
-    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) ret, heap := a.heap } is t stk'
+    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret), heap := a.heap } is t stk'
       (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs v _ (hrax d hd5) ret)), ?_⟩
@@ -390,23 +391,23 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
     · show (d.regs.get64 .rsp).toNat = c'.sp
       rw [hrsp' d hd4 hlt, hbase, hcsp]
-    · intro w r hret; subst hret; simp [retRegs, Mx.Regs.set]
+    · intro w r hret; rw [hret]; simp [retRegs, Mx.Regs.set]
     · intro v' hv' hne
       refine homeIn_congr (ρ := callerView E a s.data.regs.get64 s.data.dmem) (M := s.data.dmem)
         (fun S hS => hd3 S ((hP.valid.of hcok).regs v' hv' S hS)) (fun _ _ _ _ => by rw [hd1]) ?_
-      have hrv : retRegs c'.regs (d.regs.get64 .rax) ret v' = c'.regs v' := by
-        cases ret with
+      have hrv : retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v' = c'.regs v' := by
+        cases hq : Mx.Instr.retReg ret with
         | none => rfl
-        | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) rfl).symm]
-      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) ret v')
+        | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) (by rw [hq]; rfl)).symm]
+      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v')
       rw [hrv]; exact hh v' hv'
     · apply Rest.withRegsHeap
       exact hr.congr hP.valid (fun y _ => by rw [hd1])
         (callerView_congr (fun y _ => by rw [hd1]) fun r hr' _ => hd3 r hr')
-  | @env _ _ stk0 ctl' sv ra' w hok' hra' hni hsv hsp' hout hw' hfr hbo hp =>
+  | @env _ _ stk0 ctl' sv ra' hok' hra' hni hsv hsp' hout hfr hbo hp =>
     have hra0 := hraEq ra' hra'
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
-    refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) ?_
+    refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) (fun h => ECtx.quiet h) ?_
       (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
     have hdrsp : (d.regs.get64 .rsp).toNat = a.base := hrsp' d hd4 hlt
@@ -426,55 +427,51 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal (w.map .int) d)]
-        (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) := by
+    have hwa : WaitAgree E (Mx.stkReserved stk) a.outSP d.dmem (retMem a s.data.dmem m) := by
+      rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _
+    have hsn := hwa.snapAt hlo
+    -- the source's return, whose value `rax` holds (`RetAt`)
+    obtain ⟨v', hsrc, hret⟩ : ∃ v', Plus E.src (.run a [] (.ret v) stk m) [.retOut v' (byte d.dmem)]
+        (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) ∧ Abi.RetAt v' d := by
       cases hv : v with
       | some p =>
         obtain ⟨w', r'⟩ := p
-        have hW := hw'.2 l b w' r' hb (by rw [hterm, hv])
-        have hlab : Open.retVal (w.map .int) d =
-            (some (w', r')).map fun (w, r) => C.AbiVal.mk w.n (Mx.low w (a.regs r)) := by
-          rw [Open.retVal_int, hW]
-          show some (Open.abiOf w'.n d.regs.rax.toBitVec) = some (C.AbiVal.mk w'.n (Mx.low w' (a.regs r')))
-          rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]; rfl
-        rw [hlab]
-        exact plus_one (L := E.src) (l := some _)
-          (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+        refine ⟨_, plus_one (L := E.src) (l := some _)
+          (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn), ?_⟩
+        refine AbiClassify.retAt_of_rax (bits_n_abi w') ?_
+        show d.regs.rax.toBitVec.toNat % 2 ^ w'.n = (Mx.low w' (a.regs r')).toNat
+        rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]
+        simp [Mx.low, BitVec.toNat_setWidth]
       | none =>
         cases hsig : a.fn.sig.ret with
         | none =>
-          have : Open.retVal (w.map .int) d = none := by rw [Open.retVal_int, hw'.1, hsig]; rfl
-          rw [this]
-          exact plus_one (L := E.src) (l := some (.retOut none))
-            (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+          exact ⟨none, plus_one (L := E.src) (l := some (.retOut none _))
+            (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn),
+            trivial⟩
         | some t0 =>
-          have : Open.retVal (w.map .int) d = some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)) := by
-            rw [Open.retVal_int, hw'.1, hsig]; rfl
-          rw [this]
-          exact plus_one (L := E.src) (l := some _)
-            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+          refine ⟨some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)), plus_one (L := E.src) (l := some _)
+            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn), ?_⟩
+          refine AbiClassify.retAt_of_rax (bits_n_abi _) ?_
+          simp [BitVec.toNat_setWidth]
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
-      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _, hout, hhp⟩
+      ⟨by rw [hd1]; exact hp, hwa, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
-    have hint : Open.Intercepted E.I (.env sv ra' (w.map .int) :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
-      .inr ⟨sv, ra', w.map .int, ctl', rfl, hpcra⟩
+    have hin : Open.InnerRet (.env sv ra' :: ctl') (Int64.ofBitVec (ofBytes bs)) := ⟨sv, ra', ctl', rfl, hpcra⟩
     cases hst with
-    | exec hn => exact absurd hint hn
-    | vol hn => exact absurd hint hn
-    | guard hn => exact absurd hint hn
-    | trap hn => exact absurd hint hn
-    | hwFault hn => exact absurd hint hn
-    | unimpl hn => exact absurd hint hn
-    | extCall hg _ ha =>
-      exact absurd ha (by rw [← hra0]; exact hRX ra' hfr _ _ hg)
-    | retOut => exact .inl ⟨_, hsrc, hwm⟩
+    | exec _ hn => exact absurd hin hn
+    | guard _ hn => exact absurd hin hn
+    | trap _ hn => exact absurd hin hn
+    | hwFault _ hn => exact absurd hin hn
+    | unimpl _ hn => exact absurd hin hn
+    | callOut _ hn => exact absurd hin hn
+    | retOut => exact .inl ⟨[.retOut v' (byte d.dmem)], _, Abi.EvMatch.one ⟨hret, rfl⟩, hsrc, hwm⟩
 
 
 /-- **The `ret` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/
-theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
+theorem emitSim_ret {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     (hEC : ∀ v, EntryContSim E (.ret v)) :
     ∀ s ctl h a v stk m,
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
@@ -484,7 +481,7 @@ theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_ret_body hP hRX hhp hdf hMA hi hb hterm.symm hbody).toI
+    exact (simAt_ret_body hP hlo hhp hdf hMA hi hb hterm.symm hbody).toI
   · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

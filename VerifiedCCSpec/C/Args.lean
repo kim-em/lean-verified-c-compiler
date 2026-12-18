@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # The program's arguments: `int main(int argc, char *argv[])`
@@ -34,7 +34,7 @@ docs/C-SEMANTICS.md, *The program's arguments*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The arguments of the program, `argv[0]` first: each string as its
 bytes, without the terminating null character. `argc` is the length of
@@ -55,11 +55,12 @@ def ProgArgs.OK (args : ProgArgs) : Prop := args.length < 2 ^ 31 ∧ ∀ s ∈ a
 program at startup, at the address `a` it chose: a live, writable object
 of `size` bytes and alignment `align` holding `contents`, owned by the
 environment (static storage, never freed, `Owner.env`), shared with it
-and exposed (the environment placed it and knows its address). Every
-field is given explicitly. -/
+and exposed (the environment placed it and knows its address), with no
+volatile bytes (the arguments are not volatile objects, C17
+5.1.2.2.1p2). Every field is given explicitly. -/
 def Mem.allocArg (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) : Mem × BlockId :=
   let blk : Block := { size, align, contents, alive := true, addr := some a, exposed := true, born := m.clock,
-                       died := none, shared := true, kind := .object true, owner := .env }
+                       died := none, volatile := [], shared := true, kind := .object true, owner := .env }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- The bytes of the object holding the argument string `s`: its
@@ -84,11 +85,7 @@ inductive ArgStrs : Mem → ProgArgs → Mem → List BlockId → Prop
 
 /-- **The memory at program startup with the arguments `args` in place**:
 `m` (the startup memory, `InitMem`), then the objects of the strings
-(`ArgStrs`) and the array `argv`, of `argc + 1` pointers of eight bytes,
-aligned for them (`char *`), whose block is `argv`. The addresses are the
-environment's choice, any for which the memory has a consistent placement
-(`Mem.Consistent`: nonzero, aligned, below the bound of the address
-space, disjoint, and consistent with every recorded comparison). Each
+(`ArgStrs`) and the array `argv` (see the constructor; issue #309). Each
 string is an object of its own, so reading past its null character is
 undefined although the host may store the strings contiguously (a model
 choice: the standard says nothing of their layout, so a program cannot
@@ -96,6 +93,7 @@ rely on any). -/
 inductive ArgsMem (m : Mem) (args : ProgArgs) : Mem → BlockId → Prop
   | mk {m₁ bs a} : ArgStrs m args m₁ bs →
       (∃ pl, Mem.Consistent (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 pl) →
+      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →
       ArgsMem m args (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1
         (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).2
 

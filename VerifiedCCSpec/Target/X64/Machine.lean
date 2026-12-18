@@ -149,8 +149,10 @@ structure Image where
   stackLo : Nat
   top : Nat
   /-- Read-only data, `[lo, hi)` for each `(lo, hi)` (milestone 3: the
-  linked image's `.rodata`, `Link.Linked.toImage`): its mapped bytes may
-  be read and never written. A single unit has none (the default). -/
+  linked image's `.rodata` hull, and, since D5 of
+  docs/design/CODE-MODELS.md, the `PT_GNU_RELRO` ranges the link keeps,
+  `Link.Linked.toImage`): `perms` admits reads of its mapped bytes and
+  refuses writes. A single unit has none (the default). -/
   readOnly : List (Nat × Nat) := []
 
 def Image.addr (I : Image) (l : Label) : Option Int64 := I.exe.labels.label? l
@@ -186,7 +188,7 @@ def Image.SpanWritable (I : Image) (span : Std.Rco Kraken.AddressBound) : Prop :
 Execute permission is `Image.canExec`. A read of a span is permitted
 exactly when every byte of the span is mapped in `m`; a write exactly when
 every byte is mapped and none is read-only (`Image.readOnly`, the linked
-image's `.rodata`; milestone 3). The code is not mapped (`Loaded.code`,
+image's `.rodata` hull and kept `PT_GNU_RELRO` ranges; milestone 3, D5). The code is not mapped (`Loaded.code`,
 and no step maps a byte), so every read or write of a byte of the code is
 refused, as is every access touching the guard or any other unmapped byte,
 and every write touching read-only data. A step's permissions are those of
@@ -368,19 +370,21 @@ externals of at most six arguments at distinct addresses
 other than `envRet`'s, no exported function at an intercepted address;
 every external has an address, so does `envRet` if a function is
 exported, and every exported function's label is at a fetchable
-instruction); and the executable starts in the code and its whole
-extent, its start address plus the sum of its directives' sizes, lies in
-the canonical lower half without wrapping (`extent`; twenty-fourth review:
-an oversized directive could otherwise wrap a later instruction round onto
-an intercepted address, where Kraken's `directivesAtAddress`, which
-returns only the first group of directives at an address, hides it from
-`Boundary.stub`). The executable may run past `codeHi`: a linked
-program's executable is its code followed by the labels and data
-directives of its data sections (`Link.Linked.exe`), which give the data
-labels their addresses and are never fetched (`Fetch` asks for the code
-range; their bytes are data memory). Until PR 10's first review `extent`
-bounded the whole executable by `codeHi`, which no linked program with
-data satisfies. Every label the
+instruction); and the executable's end, its start address plus
+the sum of its directives' sizes, is at most `2 ^ 47`, so every byte it
+occupies has an address in the canonical lower half, no directive's
+address wraps, and only a zero-sized directive at the end (a label, say,
+or empty data) may be at `2 ^ 47` itself (`extent`; twenty-fourth review: an oversized directive
+could otherwise wrap a later instruction round onto an intercepted
+address, which Kraken's `directivesAtAddress` hides from `Boundary.stub`).
+The executable may extend past the code range on either side: a linked
+program's executable is its pieces in address order (`Link.Linked.exe`);
+only an instruction does work when fetched (`Fetch` asks, of the group
+of directives at `pc`, for an instruction of positive size, every
+instruction of positive size, every other directive inert, and every
+directive's extent inside the code range; data bytes are data memory). Until PR 10's first review `extent` bounded it by `codeHi`; until
+issue #244 it also asked `codeLo ≤` its start, which no lld link with
+`.rodata` below `.text` satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
 review); and the code, the stack and every mapped byte lie in the
 canonical lower half `[0, 2 ^ 47)` (`canonical`, `Canonical`;
@@ -398,8 +402,7 @@ structure Loaded (I : Image) (s₀ : MachineState) : Prop where
   codeSep : I.codeHi ≤ I.guardLo ∨ I.top ≤ I.codeLo
   order : I.guardLo ≤ I.stackLo ∧ I.stackLo ≤ I.top
   boundary : Boundary I
-  extent : I.codeLo ≤ I.exe.startAddr.toBitVec.toNat ∧
-    I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47
+  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47
   labels : LabelsResolve I
   canonical : Canonical I s₀.data.dmem
   /-- Read-only data lies outside the guard and the stack (so the stack is

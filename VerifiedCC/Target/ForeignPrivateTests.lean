@@ -42,6 +42,7 @@ def callNextI : Instr := .regular .W64 .W64 (.call (.rel (.sub (.label "next") .
 
 /-- Our unit: `main: call next; ret`. -/
 def unitM : Component where
+  relro := []
   foreign := false
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
@@ -50,6 +51,7 @@ def unitM : Component where
 
 /-- The GCC object: `next` in its `.text`, its own `count` in its `.data`. -/
 def libN : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401010 16 [("next", 0), (LinkTests.envRetL, 8)],
     opaquePiece .data 0x403000 4 [("count", 0)]]
@@ -58,14 +60,13 @@ def libN : Component where
 
 def cL : Linked := match link [unitM, libN] LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => true | .error _ => false) = true := by
   decide +kernel
 
-/-- The interface of our unit: it calls `next`, the environment may call
-`main`; it declares no object. -/
-def cF : Open.Iface := { ext := [("next", ⟨[], some (.int 32)⟩)], entries := [⟨"main", "main", ⟨[], some (.int 32)⟩⟩] }
+/-- The interface of our unit: it calls `next`; it declares no object. -/
+def cF : Open.Iface := { extNames := ["next"], objs := [], objAligns := [], vols := [] }
 
 /-- The same, had our unit declared `int count;`. -/
 def cFdecl : Open.Iface := { cF with objs := [("count", 4, 4)] }
@@ -99,10 +100,10 @@ def nextRet (s : MachineState) (v : BitVec 8) : MachineData :=
 /-- **The return of `next`, after incrementing its own `count` (its first
 byte `v` here), with no listed operation, is a step of the open target
 semantics.** -/
-theorem next_writes_count (s : MachineState) (ra : BitVec 64) (w : Option Open.AbiSlot) (ctl : List Open.Ctl) (v : BitVec 8)
+theorem next_writes_count (s : MachineState) (ra : BitVec 64) (dest : Open.Dest) (ctl : List Open.Ctl) (v : BitVec 8)
     (hv : byte s.data.dmem 0x403000 = some v) :
-    Open.Step cI (.wait s (.ext "next" (Saved.of s.data.regs) ra w :: ctl) [])
-      (some (.extRet (Open.retVal w s.data) []))
+    Open.Step cI (.wait s (.ext (Saved.of s.data.regs) ra dest :: ctl) [])
+      (some (.extRet (nextRet s v) []))
       (.run ⟨nextRet s v, Int64.ofBitVec ra⟩ ctl []) := by
   have hp := count_private 0 (by decide)
   refine Open.Step.extRet (d' := nextRet s v)
@@ -128,7 +129,7 @@ def nextFrame : Frame := .pending "next" [] [] intTy (.hole []) .discard .stop S
 the source has no object there. -/
 theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
     (some (.extRet (some (.mk 32 1)) [.write 0x403000 1])) .envWrong :=
-  .envBad (.inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h))
+  .envBad ⟨rfl, .inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h)⟩
 
 /-- **The return with no listed operation is no violation**: it steps on,
 and no step on it is `envWrong`. -/
@@ -143,8 +144,9 @@ theorem unlisted_not_envBad :
   cases h with
   | extRet => nofun
   | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
+  | envPlaceUB => nofun
   | envBad hv =>
-    rcases hv with hb | ⟨m₁, hm, hv⟩
+    rcases hv with ⟨-, hb | ⟨m₁, hm, hv⟩⟩
     · cases hb
     · cases hm
       rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩

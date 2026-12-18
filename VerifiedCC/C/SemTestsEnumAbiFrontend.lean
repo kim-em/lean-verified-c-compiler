@@ -23,7 +23,7 @@ entry. The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsEnumAbiFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTestsSmallGapsFrontend (parse)
 
 /-- The compatible types of the program's enum entries, in order. -/
@@ -93,8 +93,8 @@ itself a call of enumerated type `enum e`, with no conversion between
 def callOfCallShape (e : Nat) (src : String) : Except String Bool := do
   let ss ← SemTestsSmallGapsFrontend.stmtsOf "" src
   match ss with
-  | .expr (.mk (.call _ args _) _ _ _) :: _ => match args.toList with
-    | [.mk (.call _ _ _) aty _ _] => return aty.ty == .enum e
+  | .expr (.mk (.call _ args _ _) _ _ _) :: _ => match args.toList with
+    | [.mk (.call _ _ _ _) aty _ _] => return aty.ty == .enum e
     | _ => return false
   | _ => return false
 

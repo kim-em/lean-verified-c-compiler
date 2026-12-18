@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # The zero initialisation of a subobject
 
-The start of a zero initialisation (`ZeroH`): C zero-initialises the
+The start of a zero initialisation (`ZeroSubH`): C zero-initialises the
 subobject in one step (`C.Step.initZero`, every byte `.int 0`), and the
 lowered code (the subobject's address, `OffR`, then one store or the
 loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
@@ -31,16 +31,17 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
 * a run of zero initialisations of adjacent subobjects lowered as one
   loop (`LowIs.zrun`): C's step of each (`zero_cstep`), which together
   zero the run's bytes (`zrun_cstar`), then the loop (`zeroRunH`);
-* `zeroH_of_obj`: `ZeroH` from the fact that the block of the object is
-  an object (not a function's block); `zeroH`: from `Inv.objs`;
-  `stmtFacts_stmt_of_call`: `StmtFacts.stmt` from the calls' step lemmas.
+* `zeroH_of_obj`: `ZeroSubH` (a single zero step's start) from the fact
+  that the block of the object is an object (not a function's block).
+  The assembled `zeroH` (from `InvAt.objs`) and `stmtFacts_stmt_of_call`
+  (`StmtFacts.stmt` from the calls' step lemmas) are in InitString.lean.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Memory facts -/
@@ -426,22 +427,22 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
 its loop reach C's memory after `C.Step.initZero` or `C.Step.initAgg`,
 from every state that runs it before the code `L` and the boundary
 `B`. -/
-theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
+theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
     {off n co base n₁ es kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
     (hz : ZeroL base es kk n₁ cs n₂)
-    (hs : G.slot s = some b) (hm : MemEq mC mL) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
+    (hs : G.slot s = some b) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
     (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size) :
-    ∃ F, ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
+    ∃ F, ∀ ρ mL, MemEq mC mL → ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
       (co ++ cs ++ L, B) ρ mL := by
-  have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
   -- the code after the address, from temporaries `ρ'` in which the base has its value
-  obtain ⟨F, hcount⟩ : ∃ F, ∀ ρ', base.eval G ρ' = some (.ptr (.blk b off)) → ReadsBelow n₁ base →
+  obtain ⟨F, hcount⟩ : ∃ F, ∀ mL, MemEq mC mL → ∀ ρ', base.eval G ρ' = some (.ptr (.blk b off)) → ReadsBelow n₁ base →
       ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
         (cs ++ L, B) ρ' mL := by
     cases hz with
     | @one _ w hw =>
       -- one store
-      refine ⟨0, fun ρ' hbase hr => ?_⟩
+      refine ⟨0, fun mL hm ρ' hbase hr => ?_⟩
+      have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
       obtain ⟨hch, henc⟩ := zero_chunk_encode hw
       have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off)
           (.int (constVal false (BitVec.ofInt w.n 0))) b off
@@ -460,7 +461,7 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
       refine .done hc ?_ (by omega)
       rw [Nat.one_mul]; exact memEq_update hm _ _
     | @mk _ _ w hw _ =>
-      refine ⟨kk * (stSize (zeroBody base es kk w ⟨n₁⟩ ⟨n₁ + 1⟩) + 1), fun ρ' hbase hr => ?_⟩
+      refine ⟨kk * (stSize (zeroBody base es kk w ⟨n₁⟩ ⟨n₁ + 1⟩) + 1), fun mL hm ρ' hbase hr => ?_⟩
       have hm0 : MemEq (zmem mC b blk off (0 * es)) mL := by
         simp only [zmem, Nat.zero_mul, List.replicate_zero, setBytes_nil, update_same hb]; exact hm
       have hv : (constOf .b64 true 0).eval G ρ' = some (.int 0) := by
@@ -473,11 +474,12 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
       refine zgood_iter (o₀ := off) (mC₀ := mC) hw hr ⟨s, hs⟩ hb hal hob hsz hle kk 0 _ _ (by omega)
         (by simp [Cfg.Temps.set]) ?_ hm0
       rw [← eval_agree (agree_set (Nat.le_refl n₁) _) _ hr]; exact hbase
-  refine ⟨F, ?_⟩
+  refine ⟨F, fun ρ mL hm => ?_⟩
+  have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
   rw [List.append_assoc]
   cases ho with
   | zero =>
-    exact hcount ρ (by simp [Expr.eval, hs]) (by intro p hp; simp [Expr.temps] at hp)
+    exact hcount mL hm ρ (by simp [Expr.eval, hs]) (by intro p hp; simp [Expr.temps] at hp)
   | @pos _ _ hoff =>
     have hsm : off < 2 ^ 63 := by have : C.Mem.addrBound = 2 ^ 47 := rfl; omega
     have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hs]
@@ -491,20 +493,30 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
     rw [eval_constOf_off hsm] at hk'; cases hk'
     cases ptrAdd_det hpa hpa'
     rw [commitAdd_blk]
-    exact hcount _ eval_temp_set (.temp (Nat.lt_succ_self _))
+    exact hcount mL hm _ eval_temp_set (.temp (Nat.lt_succ_self _))
+
+theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
+    {off n co base n₁ es kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
+    (hz : ZeroL base es kk n₁ cs n₂)
+    (hs : G.slot s = some b) (hm : MemEq mC mL) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
+    (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size) :
+    ∃ F, ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
+      (co ++ cs ++ L, B) ρ mL := by
+  obtain ⟨F, hF⟩ := zgood_zero_u (L := L) (B := B) ho hz hs hb hal hob hsz hle
+  exact ⟨F, hF ρ mL hm⟩
 
 end
 
 /-! ### The start of a zero initialisation -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
-/-- **`ZeroH`**, given that the blocks of a state's scopes are objects
+/-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
-theorem zeroH_of_obj (hS : Setting ps us)
-    (hobj : ∀ {b ty path rest k a stk m}, Inv ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
+theorem zeroH_of_obj (hS : SettingAt fl ps us)
+    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
       ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true) :
-    ZeroSubH ps us E := by
+    ZeroSubHAt fl ps us E := by
   intro log a' X P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -526,7 +538,7 @@ theorem zeroH_of_obj (hS : Setting ps us)
   rw [hty] at hsz
   obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀]; exact hsz)
   rw [hT₀, hC₀] at hn
-  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk' x hx
+  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk' x hx
   rw [hbx] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
@@ -541,9 +553,9 @@ theorem zeroH_of_obj (hS : Setting ps us)
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
 object's block, alive and an object, holds the subobject, which the step
 zeroes. -/
-theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk es}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : Inv ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
+theorem zero_cstep (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk es}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hinv : InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
     (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
     (hz : ZeroSize X.E.T X.E.P.composites sty kk es) :
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * es ≤ blk.size ∧
@@ -569,7 +581,7 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   rw [hty] at hsz
   obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀]; exact hsz)
   rw [hT₀, hC₀] at hn
-  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk' x hx
+  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk' x hx
   rw [hbx] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
@@ -580,9 +592,9 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
-theorem zrun_cstar (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
-    ∀ {off es zs K m blk}, ZRun X ty off es zs K → Inv ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
+theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
+    ∀ {off es zs K m blk}, ZRun X ty off es zs K → InvAt fl ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
       m.blocks b = some blk → off ≤ blk.size →
       off + K * es ≤ blk.size ∧
       Star (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m, log) []
@@ -595,7 +607,7 @@ theorem zrun_cstar (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   | off, es, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
     obtain ⟨blk₀, hb₀, -, -, hle₀, hst⟩ := zero_cstep (log := log) (rest := zs ++ rest) hS hA hX hinv hsub hz
     rw [hb] at hb₀; cases hb₀
-    have hinv₁ := Inv.cstep hS.units hS.objs hst hinv
+    have hinv₁ := InvAt.cstep hS.units hS.objs hst hinv
     have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
         some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
     obtain ⟨hle', hstar⟩ := zrun_cstar hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -615,10 +627,10 @@ theorem zrun_cstar (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
 /-- **The start of a run of zero initialisations** (`ZeroRunH`): C's
 steps of the run (`zrun_cstar`), and the lowered loop of all its
 elements to the same memory (`zgood_zero`). -/
-theorem zeroRunH (hS : Setting ps us) : ZeroRunH ps us E := by
+theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
   intro log a' X P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
   obtain ⟨blk, hblk, hal, hob, hle₀, hst⟩ := zero_cstep (log := log) hS hA hX hinv hsub hz
-  have hinv₁ := Inv.cstep hS.units hS.objs hst hinv
+  have hinv₁ := InvAt.cstep hS.units hS.objs hst hinv
   have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
       some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
   obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
@@ -636,7 +648,7 @@ theorem zeroRunH (hS : Setting ps us) : ZeroRunH ps us E := by
       (.stmt .null (.initRest b ty rest k) a stk
         (m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * es) (.int 0)))), log) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s := (_, log)) (s' := (_, log)) (l := none) ⟨hst, by simp⟩ hstar
-  refine ⟨_, hpl, Inv.star hS.units hS.objs hpl.star hinv, fun code B S K hc => ?_⟩
+  refine ⟨_, hpl, InvAt.star hS.units hS.objs hpl.star hinv, fun code B S K hc => ?_⟩
   obtain ⟨hmo, -⟩ := hinv.sinv
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzl hb hm hblk hal hob
     (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega)
@@ -645,7 +657,7 @@ theorem zeroRunH (hS : Setting ps us) : ZeroRunH ps us E := by
 /-- **The start of the initialisation of a structure or union**
 (`ZeroAggH`): C zeroes its block, of the object's size, and the lowered
 zeroing of the whole object runs to the same memory. -/
-theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
+theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
   intro log a' X P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂ hA hX hV hslot hb hlv hinv hco hm hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -659,7 +671,7 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
     subst hty₁; exact VerifiedCC.Proof.Progress.wholeInit_false hco hsteps
   obtain ⟨lv', blk, hlv'', hblk, hsz⟩ := hact.bound x b hb
   rw [hlv'] at hlv''; cases hlv''
-  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk x hx
+  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk x hx
   rw [hb] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
@@ -670,18 +682,5 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
     (block_size_le hmo.1 hblk) (by omega)
   rw [← hnn] at hF
   exact ⟨_, hF S K hc⟩
-
-/-- **The start of a zero initialisation** (`ZeroH`): the object's block
-is a block of a scope, so an object (`Inv.objs`). -/
-theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
-  ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS⟩
-
-/-- **`StmtFacts.stmt`**, from the step lemmas of calls alone. -/
-theorem stmtFacts_stmt_of_call (F : ExprFacts)
-    (hcall : ∀ {ps us}, Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
-    ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
-      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtFacts_stmt F hcall fun hS => zeroH hS
 
 end VerifiedCC.Proof.Lower

@@ -50,3 +50,4 @@ p36_switch_no_match          c11:none   none   outside-overlap     1 | Specified
 p37_switch_into_scope        c11:none   none   outside-overlap     1 | Specified(4)
 p38_switch_promoted_cases    c11:none   none   outside-overlap     1 | Specified(2)
 p39_switch_past_init         c11:none   none   outside-overlap     1 | Unspecified('signed int')
+p40_void_roundtrip           c11:none   none   outside-overlap     1 | Specified(7)

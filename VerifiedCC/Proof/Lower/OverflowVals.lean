@@ -30,7 +30,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open VerifiedCC.IR VerifiedCC.Compile CFrontend.Ast
+open VerifiedCC.IR VerifiedCC.Compile LeanCFrontend.Ast
 
 /-- `2 ^ 64`. -/
 abbrev M64 : Int := 18446744073709551616

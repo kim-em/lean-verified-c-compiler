@@ -25,11 +25,11 @@ open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.Proof.Emit
 /-! ## The source's names -/
 
 section names
-variable {units : List (Opts × CFrontend.Ast.Program)}
+variable {units : List (Opts × LeanCFrontend.Ast.Program)}
 
 theorem mem_definedNames {n : Label} :
-    n ∈ definedNames units ↔ ∃ s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
-      ((srcOf CFrontend.Target.x86_64_linux units).objDefs s ≠ [] ∨ (srcOf CFrontend.Target.x86_64_linux units).funDefs s ≠ []) := by
+    n ∈ definedNames units ↔ ∃ s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
+      ((srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s ≠ [] ∨ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s ≠ []) := by
   unfold definedNames
   rw [List.mem_map]
   constructor
@@ -45,8 +45,8 @@ theorem mem_definedNames {n : Label} :
     exact ⟨hu, hd⟩
 
 theorem mem_foreignSyms {n : Label} :
-    n ∈ foreignSyms units ↔ ∃ s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
-      (srcOf CFrontend.Target.x86_64_linux units).objDefs s = [] ∧ (srcOf CFrontend.Target.x86_64_linux units).funDefs s = [] := by
+    n ∈ foreignSyms units ↔ ∃ s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
+      (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs s = [] ∧ (srcOf LeanCFrontend.Target.x86_64_linux units).funDefs s = [] := by
   unfold foreignSyms
   rw [List.mem_map]
   constructor
@@ -258,7 +258,7 @@ def contentOk (p : Link.Piece) : Bool :=
 
 /-- **What the link asks of our components**: what the compiled objects
 of linked C units satisfy (`Main/Links.lean`). -/
-structure OursOk (units : List (Opts × CFrontend.Ast.Program)) (ours : List Link.Component) : Prop where
+structure OursOk (units : List (Opts × LeanCFrontend.Ast.Program)) (ours : List Link.Component) : Prop where
   notForeign : ∀ c ∈ ours, c.foreign = false
   strong : ∀ c ∈ ours, ∀ d ∈ c.defs, d.weak = false
   defLabel : ∀ c ∈ ours, ∀ d ∈ c.defs, d.name ∈ c.labels
@@ -328,7 +328,7 @@ theorem mem_append_idx {α : Type} {xs ys : List α} {i : Nat} {c : α} (h : (xs
 /-! ## The link -/
 
 section link
-variable {units : List (Opts × CFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
+variable {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
 
 /-- A component of the link that is not foreign is one of ours. -/
 theorem idx_cases (hF : ForeignFor units foreign envRet) {i : Nat} {c : Link.Component}
@@ -797,7 +797,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     · rfl
     · rw [hb]; rfl
 
-/-- **Our modifiable objects are after the read-only data**: at a
+/-- **Our modifiable objects are after the `.rodata` hull**: at a
 `.data` or `.bss` piece of the link. -/
 theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
@@ -850,7 +850,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
   simp only [Option.map_some, Option.some.injEq] at hpl
   rw [hpl]
   have hqk : q.kind = .data ∨ q.kind = .bss := hk
-  -- Every read-only piece ends before `q`.
+  -- Every `.rodata` piece ends before `q`.
   unfold Link.Linked.hull
   split
   · exact Nat.zero_le _
@@ -900,7 +900,7 @@ theorem externs_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRe
 
 end link
 
-theorem link_ok {units : List (Opts × CFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
+theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
     (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     (hhi : ∀ p ∈ (ours ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47)
     (hap : ((ours ++ foreign).flatMap (·.pieces)).Pairwise Apart) :

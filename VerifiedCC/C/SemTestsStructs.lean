@@ -41,7 +41,7 @@ with an incomplete structure at entry 1 and
 
 namespace VerifiedCC.C.SemTestsStructs
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 
 def charTy : QualType := .mk (.int .char) {} none
@@ -170,7 +170,7 @@ of block 1), whose choice is not made yet. -/
 def ptBlk : Block := blk0 16 8 (.object true) .unit none false
 
 def ambMem : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def ambP : Ptr := .amb 0 1 0
 
@@ -219,7 +219,7 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
     have e₂ : memberOf (X.L.comps X.act.unit) 0 0 = some { name := some "c", type := charTy, offset := 0, align := 1 } :=
       rfl
     rw [e₂] at hm; cases hm
-    have hn : ambMem.norm ambP = ambP := by simp [Mem.norm, ambMem, Mem.aliveB, ambP, ptBlk, blk0]
+    have hn : ambMem.norm ambP = ambP := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, ambP, ptBlk, blk0]
     rw [hn] at hp
     cases hp with
     | ambUp _ _ h₀ => exact absurd h₀ (by decide)
@@ -229,12 +229,12 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
     cases h' with
     | ptrAdd _ hpa =>
       have hn' : (ambMem.commitAdd ambP ((16 : Nat) : Int)).norm (.amb 0 1 0) = .blk 1 0 := by
-        simp [Mem.norm, Mem.commitAdd, Mem.commit, ambMem, ambP]
+        simp [Mem.norm, Mem.choiceOf, Mem.commitAdd, Mem.commit, ambMem, ambP]
       rw [hn'] at hpa
       cases hpa with
       | blk _ _ _ _ h₁ _ => simp at h₁
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-    | _ => simp_all [subOne]
+    | _ => simp_all [subOne, vmStride]
 
 /-- Without a member access, `p - 1` with `struct pt *p` ambiguous is
 defined: it picks the object before `p` (one past its end, minus one

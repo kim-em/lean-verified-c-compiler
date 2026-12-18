@@ -8,9 +8,8 @@ import VerifiedCC.Proof.Lower.ExprDecomp
 /-!
 # A call head, and C catching up on its operands
 
-* `Own.callHead`: the only head (`Own`) whose own code starts with a call
-  instruction is a call node whose operands' code has all run
-  (`Own.call`).
+* `OwnAt.callHead`: the only head (`OwnAt`) whose own code starts with a
+  call instruction is a call node whose operands' code has all run.
 * `MCalleeAt.catchUp`, `MArgsAt.catchUp`: C evaluates the call's code-less
   operands, in memory it leaves unchanged, to the values of the lowered
   callee and arguments (or goes wrong); the operands then match as
@@ -23,11 +22,11 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool}
 
 /-- The code of an overflow-checking builtin starts with a `set` or its store. -/
 theorem setsFrom_append_head {n : Nat} {es : List AExpr} {st : St} {tail : List St} {i : Instr} {tl : List St}
@@ -40,22 +39,22 @@ theorem setsFrom_append_head {n : Nat} {es : List AExpr} {st : St} {tail : List 
     obtain ⟨rfl, -⟩ := h; exact .inl rfl
 
 /-- **The head whose own code starts with a call is a call node.** -/
-theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
+theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
-    ∃ fn args fty ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty) ty (kf :: ks) ∧
-      i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCallee X G ρ m kf n₀ [] callee n₁ ∧
-      MArgs X G ρ m ks n₁ [] vs n₂ ∧ sigOf? X.T fty = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
-      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs := by
+    ∃ fn args fty gen ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty gen) ty (kf :: ks) ∧
+      i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCalleeAt X G ρ m fl kf n₀ [] callee n₁ ∧
+      MArgsAt X G ρ m fl ks n₁ [] vs n₂ ∧ sigOf? X.T fty fl = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
+      ArgsTy fl args.toList vs := by
   cases ho
   case call =>
     simp only [List.cons_append, List.nil_append, List.cons.injEq, Lc.Stmt.instr.injEq] at he
     obtain ⟨rfl, -⟩ := he
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl, rfl, rfl, ‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
   case cond hc =>
     exfalso
     cases hc
     all_goals first
-      | (obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+      | (obtain ⟨_, h⟩ := condR_head ‹CondRAt fl _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
          simp at h)
       | simp at he
   case ptrConv hp =>
@@ -77,17 +76,20 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     simp at he; obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
   case logRight =>
     exfalso
-    cases ‹TruthR _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
+    cases ‹TruthRAt _ _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
   case logNot =>
     exfalso
-    obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+    obtain ⟨_, h⟩ := condR_head ‹CondRAt fl _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
     simp at h
     obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
   case toBool =>
     exfalso
-    obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+    obtain ⟨_, h⟩ := condR_head ‹CondRAt fl _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
     simp at h
     obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
+  case fltConv =>
+    exfalso
+    cases ‹FltConvR _ _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
   all_goals
     exfalso
     first

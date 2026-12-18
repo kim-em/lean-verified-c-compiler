@@ -11,7 +11,7 @@ import VerifiedCC.Bridge.Layout
 Milestone 3 (`docs/design/COMPILER-ARCH.md`, *Assignment and emission*).
 The frame layout of a function under an assignment, the prologue, the
 epilogue and the System V call sequence, as Kraken directives. They move
-to the asm library's proved frames and calls (kim-em/lean-x86-64-asm
+to the asm library's proved frames and calls (kim-em/lean-verified-asm
 milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`;
 everything that knows the frame's shape is in this file, so the switch is
 local.
@@ -45,9 +45,12 @@ semantics treats it as reserved).
   bits of their widths zero-extended.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
   `ret`.
-* Call: each argument's 64 bits into its register, `call f`, the result
-  from `rax`, zero-extended from its width, into its home. Only
-  caller-saved registers are written, so the callee-saved ones survive.
+* Call: each argument's 64 bits into its register, an 8- or 16-bit one
+  then extended to 32 bits by its signedness (`argExt`), for a call through a register the target into `r10`,
+  `%al := 0` (`alZero`), `call f`, the result from `rax`, zero-extended
+  from its width, into its home. Before the call only caller-saved
+  registers are written, so the callee-saved ones survive the callee
+  (psABI §3.2.1); the result's store after it may write any home.
 
 Every displacement and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
@@ -291,15 +294,29 @@ def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
   | some (w, v) => zext w .rax ++ c.stV v .rax
   | none => []
 
+/-- `xor eax, eax`: `%al := 0` before a call. For a call that may reach
+a variadic function, `%al` is an upper bound on the number of vector
+registers the arguments use, at most 8 (psABI §3.5.7). The call does not
+say whether its callee is variadic, so every call sets it (decision 50,
+docs/design/ABI-MATCH.md, Q2): no argument is in a vector register yet
+(emission refuses floating signatures), so `0`. `rax` is caller-saved,
+holds no ordinary argument value in this slice (its low byte, this
+count, is the only part of it with an argument-passing role, and only
+for a call that may reach a variadic function or is made without a
+prototype, psABI §§3.2.3, 3.5.7; `0` is right for both), and
+holds no virtual register (`allocatable`). -/
+def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .rax)))
+
 /-- A System V call through the address in `f`: the arguments as for
 `callSeq`, then `f` into `r10` (caller-saved, not an argument register),
-`call r10`. -/
+`%al := 0` (`alZero`), `call r10`. -/
 def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ c.ldV .r10 f ++ [i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+  argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
 
-/-- A System V call of `target`: the arguments (`argMoves`), `call`, the
-result zero-extended from its width into its home. -/
+/-- A System V call of `target`: the arguments (`argMoves`), `%al := 0`
+(`alZero`), `call`, the result zero-extended from its width into its
+home. -/
 def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ [i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
+  argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
 
 end VerifiedCC.Backend.X64

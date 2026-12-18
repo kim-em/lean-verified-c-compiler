@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Remainders folded by the frontend
@@ -60,7 +60,7 @@ for its headers' sake.
 
 namespace Driver.FoldedRem
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 mutual
 /-- The positions of the remainder nodes of an expression. -/
@@ -72,17 +72,19 @@ def exprRems : Ast.Expr → List SrcPos
 
 def nodeRems : ExprNode → List SrcPos
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprRems e
+  | .atomicLoad e _ _ => exprRems e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprRems a ++ exprRems b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprRems a ++ exprRems b ++ exprRems c
-  | .call f args _ => exprRems f ++ exprArrRems args
+  | .call f args _ _ => exprRems f ++ exprArrRems args
   | .builtin _ args _ _ => exprArrRems args
   | .compoundLit _ steps => stepArrRems steps
   | .stmtExpr _ body v => stmtArrRems body ++ optRems v
@@ -116,7 +118,7 @@ def stmtRems : Stmt → List SrcPos
   | .for c st b _ => optRems c ++ optRems st ++ stmtRems b
   | .case _ _ b | .default b | .label _ b => stmtRems b
   | .ret e => optRems e
-  | .vlaBound _ e | .vlaAlloc _ e _ => exprRems e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => exprRems e
   | .vlaExit _ j => stmtRems j
   | .asm _ outs ins => exprArrRems outs ++ exprArrRems ins
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []

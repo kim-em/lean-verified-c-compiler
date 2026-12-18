@@ -23,15 +23,24 @@ pass one, as `vprintf` takes it. An outbound call may be variadic
 (`printf`). An inbound one cannot, since a variadic definition is no call
 target (`CallInTarget`).
 
-Until PR C, nothing uses these predicates. Then the C semantics'
-environment rules make a call in to a definition that is not `DefCovered`
-a violation, and the compiler refuses a call out of a type that is not
-`SigCovered .outbound`.
+The C semantics' environment rules (`EnvViolation`) make a call in to a
+definition the environment may call (`CallInTarget`) that is not
+`DefCovered` a violation with its own event (`Event.callInUncovered`);
+where `CallInTarget` fails, a call in is the no-target violation
+instead, with any arguments (`CallInShape`), if its operations are
+admissible (a read that disagrees with memory before any violation makes
+any response impossible, `EnvViolation`). They also read the shapes of the values the
+environment passes (`AbiShape`, `tyShape`): a response whose values do
+not have the shapes of the callee's parameters or the pending call's
+result is impossible, not a violation, so that the source cannot choose
+an ill-shaped response that the ABI relation would match to any machine
+state (section 4, the shape rule). The compiler refuses a call out of a
+type that is not `SigCovered .outbound` (PR C2).
 -/
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The direction of a call across the boundary. -/
 inductive Dir where
@@ -40,6 +49,48 @@ inductive Dir where
   /-- Our code calls the environment. -/
   | outbound
   deriving DecidableEq, Repr
+
+/-- The shape of an ABI value: its class and width in bits (INTEGER,
+`int`; SSE, `sse`), or a structure or union's byte count (`agg`). -/
+inductive AbiShape where
+  | int (w : Nat)
+  | sse (w : Nat)
+  | agg (n : Nat)
+  deriving DecidableEq, Repr
+
+/-- The shape of an ABI value. An argument the environment did not pass
+(`AbiVal.unread`) has the shape of the slot it stands for. -/
+def AbiVal.shape : AbiVal → AbiShape
+  | .mk w _ => .int w
+  | .sse w _ => .sse w
+  | .agg bs => .agg bs.length
+  | .unread isSse w => if isSse then .sse w else .int w
+
+/-- The shape of the ABI value of type `t`, with the unit's tables `cs`
+and `es`, if it has one: the one `OfAbi` reads. An integer type of
+`abiInt`, of its width, `_Bool`, of 8 bits, and a pointer, of 64 bits,
+are INTEGER; a `float` or `double` is SSE of its format's width (`abiFmt`;
+`long double` has none); a structure or union is its size in bytes; a
+complete enumerated type is its compatible integer type (`ToAbi.enum`).
+Other types (`void`, arrays, functions, `long double`, atomic types,
+which the callers strip with `CType.nonAtomic`) have none. -/
+def tyShape (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) : Option AbiShape :=
+  let int (k : IntKind) : Option AbiShape :=
+    if k = .bool then some (.int 8) else if k.isBits then none else (abiWidth T (.int k)).map .int
+  match t with
+  | .int k => int k
+  | .pointer _ => some (.int 64)
+  | .float k =>
+    match abiFmt T k with
+    | some .f32 => some (.sse 32)
+    | some .f64 => some (.sse 64)
+    | none => none
+  | .composite c => (objSize T cs (.composite c)).map .agg
+  | .enum e =>
+    match es[e]? with
+    | some info => if info.complete then int info.compatible else none
+    | none => none
+  | _ => none
 
 /-- An integer type with an INTEGER ABI value (`abiWidth`). A bit-field
 width type (`IntKind.bits`) is none: no ABI value is read as one
@@ -66,7 +117,7 @@ def abiScalar (T : Target) (es : Array EnumInfo) (t : CType) : Bool :=
 /-- The type `__va_list_tag *`, which a `va_list` parameter has after
 adjustment (C17 6.7.6.3p7; psABI §3.5.7): a pointer to the built-in
 `va_list` structure, composite 0, which the frontend creates before any
-declaration (`CFrontend.Elab.initState`) with the tag `__va_list_tag`. A
+declaration (`LeanCFrontend.Elab.initState`) with the tag `__va_list_tag`. A
 structure the program declares with that tag is another composite, and a
 pointer to it is an ordinary parameter. -/
 def isVaListParam (cs : Array Composite) : CType → Bool

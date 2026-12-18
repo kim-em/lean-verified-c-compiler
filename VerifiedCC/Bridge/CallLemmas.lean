@@ -569,19 +569,19 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
     obtain ⟨o, ho, h1, h2, hal0, h16, hoal⟩ := slot_off hfl hd
     have hdm := (slotDecl_mem hd).1
     have hclear := occ_clear hfl (by omega) hocc hd ho (hfresh s (.inl rfl))
-    have hIa := hI.allocAt (kind := .object d.writable) (owner := .unit) (hpos d hdm)
+    have hIa := hI.allocAt (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) (hpos d hdm)
       (mod_sub hB h16 hoal) (by omega) (by omega) hclear
       (fun i hi => hmap _ (by omega) (by omega))
-    have hea := hI.memExt_alloc (B - o) d.size d.align (.object d.writable) .unit
-    have hnb : (m.alloc d.size d.align (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align (.object d.writable) .unit) := by
+    have hea := hI.memExt_alloc (B - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
+    have hnb : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
       simp [alloc_blocks]
-    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (.object d.writable)).1 (.blk m.next 0) (B - o) :=
+    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (B - o) :=
       ⟨_, B - o, hnb, by simp [extTa], Nat.zero_le _, rfl⟩
-    have hst' : (m.alloc d.size d.align (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
+    have hst' : (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
     obtain ⟨f₁, hw₁, hI₁, he₁⟩ := hIa.init_n (chunk_ne_bool t) (width_eq t) hp (hw.ext hea).1 hst'
     obtain ⟨-, blk₀, bs₀, hb₀, hm₂⟩ := init_blk hst'
     rw [hnb] at hb₀; cases hb₀
-    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀) else m.blocks b := by
+    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align d.volatile (.object d.writable) .unit) 0 bs₀) else m.blocks b := by
       intro b; rw [hm₂ b]
       by_cases hbn : b = m.next
       · simp [hbn]
@@ -619,7 +619,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
           by_cases hgs : g = s
           · subst hgs
             simp only [↓reduceIte, alloc_id, Option.some.injEq] at hg; subst hg
-            exact ⟨Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀, B - o, by rw [hm₂']; simp,
+            exact ⟨Mem.setBytes (newBlock m d.size d.align d.volatile (.object d.writable) .unit) 0 bs₀, B - o, by rw [hm₂']; simp,
               by simp [extTa], by simp [slotAddrAt, ho]⟩
           · simp only [hgs, ↓reduceIte] at hg
             exact (haddr.ext hext) g b hg)
@@ -639,7 +639,7 @@ theorem bind_sim {fn : Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn) (hB :
       rw [hm₂'] at this; simp at this
     · intro b hb
       rcases List.mem_cons.1 hb with rfl | hb
-      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (.object d.writable) .unit) 0 bs₀, hsσ, hd,
+      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align d.volatile (.object d.writable) .unit) 0 bs₀, hsσ, hd,
           hold' _ _ (by rw [hm₂']; simp), rfl, rfl, rfl⟩
       · obtain ⟨h0, h⟩ := hL b hb
         refine ⟨?_, h⟩

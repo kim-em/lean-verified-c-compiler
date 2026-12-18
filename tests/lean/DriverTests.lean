@@ -9,8 +9,12 @@ import Driver.Build
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
+import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
+import VerifiedCCSpec.C.LinkAttrs
+import Lean.Data.Json
+import LeanCFrontend.Elaborate
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -58,7 +62,10 @@ private def msg (args : List String) : String :=
 #guard rejected ["-fwrapv", "x.c"]
 #guard rejected ["-funsigned-char", "x.c"]
 #guard rejected ["-shared", "x.c"]
-#guard rejected ["-fPIC", "x.c"]
+-- `-fpic` and `-fPIC` are accepted (milestone 6's PIC compile side);
+-- `-shared` is still refused.
+#guard !rejected ["-fPIC", "x.c"]
+#guard !rejected ["-fpic", "x.c"]
 #guard rejected ["-O9", "x.c"]
 #guard rejected ["-std=c++17", "x.c"]
 #guard rejected ["-x", "fortran", "x.f"]
@@ -149,6 +156,14 @@ private def feOk (args : List String) : Bool :=
   | none => false
 
 #guard ["__has_builtin", "__has_feature", "__has_extension"].all frontendFeatureMacros.contains
+
+-- The dialect messages list C99, which the frontend takes: `-ansi`'s, and
+-- that of a dialect the frontend lacks reaching `frontendOptions` directly
+-- (a record's), past the command-line parser.
+#guard ((msg ["-ansi", "x.c"]).splitOn "the C99, C11, C17 and C18 dialects").length == 2
+#guard ((ok ["x.c"]).map fun o => match frontendOptions { o with std := some "c89" } with
+  | .error e => e == "lean-cc: '-std=c89' is not supported with C input: lean-cc implements the C99 and C17 editions of C (the C99, C11, C17 and C18 dialects and their GNU forms)"
+  | .ok _ => false) == some true
 #guard frontendFeatureMacros.contains "__lean_cfront_has_builtin___builtin_expect"
 #guard !feOk ["-D__has_builtin(x)=0", "x.c"]
 #guard !feOk ["-D", "__has_feature(x)=1", "x.c"]
@@ -167,7 +182,7 @@ asks of its placement (`ImageCheck.placements`). -/
 `.data` object. -/
 def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
-  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base } p with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
     | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
     | .error _ => none
   | .error _ => none
@@ -198,6 +213,19 @@ theorem ifaceOfC_objs : True := by
   run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
   trivial
 
+/-- The declared foreign functions of `unused-decl.c`'s source: none, since
+`unused` is only declared (`C.usedSyms`). tests/link-image.sh links the
+unit, where `unused` has no address, and the image check passes. -/
+def unusedDeclExt : IO (Option (List String)) := do
+  let src ← IO.FS.readFile "tests/link-image/unused-decl.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("unused-decl.c", p)]).extNames
+    | .error _ => none
+
+theorem ifaceOfC_extNames_unused : True := by
+  run_tac do expectEq (← unusedDeclExt) (some [])
+  trivial
+
 /-! Milestone 3, lane F: C input through the verified pipeline in the
 driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 
@@ -205,7 +233,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base .nonPic false p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -218,9 +246,12 @@ theorem tag_sanitized : True := by
   run_tac expectEq (CUnit.sanitizeTag "") "u_"
   run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
   run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
-  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+  -- The stem `__vcc` (or one sanitized to it) with the hash appended does
+  -- not give the reserved prefix: the whole tag is sanitized.
+  run_tac expectEq ((CUnit.tagOf "src/__vcc.c").startsWith "u___vcc_") true
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c", "__vcc.c", "?_vcc.c"].map fun f =>
     let t := CUnit.tagOf f
-    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true, true, true]
   run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
@@ -241,7 +272,7 @@ theorem unique_tag : True := by
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
-    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -257,7 +288,7 @@ parenthesised, returning a pointer, through a file- or block-scope
 `typedef`, or through `typeof`; none for objects, pointers to functions,
 arrays or object `typedef`s. -/
 def forDeclCount (src : String) : Nat :=
-  (forDeclFunctions (CFrontend.Syntax.parseText CFrontend.Dialect.default "t.c" src).1).size
+  (forDeclFunctions (LeanCFrontend.Syntax.parseText LeanCFrontend.Dialect.default "t.c" src).1).size
 
 theorem for_decl_functions : True := by
   run_tac expectEq ([
@@ -274,9 +305,9 @@ theorem for_decl_functions : True := by
   trivial
 
 /-- The foreign functions of the units, with their contracts' arities
-(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+(`CUnit.foreignOf`, from `ImageCheck.protosOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/
-def foreignUnits : List CFrontend.Ast.Program :=
+def foreignUnits : List LeanCFrontend.Ast.Program :=
   ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",
              "int bump(int x) { return x + 1; }"].filterMap fun s =>
     (VerifiedCC.IR.Lc.LowerTests.parse s).toOption
@@ -436,7 +467,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base .nonPic false p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -474,7 +505,7 @@ def frontendArgCases : List Bool :=
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
-  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size - (pieMacros 2).size)
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size - (pieMacros 2 0).size)
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
@@ -488,7 +519,7 @@ declaring `int a[4]` does not link with one defining `int a[1]`, and does
 with one defining `int a[4]`. -/
 
 /-- The unit `src`, its objects made declarations. -/
-def declsOnly (src : String) : Option CFrontend.Ast.Program :=
+def declsOnly (src : String) : Option LeanCFrontend.Ast.Program :=
   (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p =>
     { p with globals := p.globals.map ({ · with status := .declaration }) }
 
@@ -526,47 +557,48 @@ theorem init_lengths_linear : True := by
 name (`stagedLinkProblem`), with `maps` a directory: a map named by a
 directory or with `%`, the linker's dependency file and
 `--force-exe-suffix` are refused; a map named by a file, or written to
-standard output, is not. -/
-def stagedProblems : List Bool :=
+standard output, is not, nor one a later map supersedes. -/
+def stagedProblems : List (Option Bool) :=
   [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
    ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
    ["-Wl,--force-exe-suffix", "a.c"],
-   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
+   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"],
+   -- Superseded by a later map, which ld writes alone (#385, a5).
+   ["-Wl,-Map=maps", "-Wl,-Map=last.map", "a.c"], ["-Wl,-Map,%.map", "-Wl,-Map=last.map", "a.c"]].map fun args =>
     match ok args with
-    | some o => (stagedLinkProblem o (· == "maps")).isSome
-    | none => false
+    | some o => some (stagedLinkProblem o (· == "maps")).isSome
+    | none => none
 
 theorem staged_link_derived : True := by
-  run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
+  run_tac expectEq stagedProblems [some true, some true, some true, some true, some true, some false, some false, some false,
+    some false, some false]
   trivial
 
-/-- The writes of a staged link's plan that are compared with the final
-output (`namedWrites`, before gcc's own plan is added): the dependency
-file of `-MD -MF app` (its copy to its place) and the time report of
-`--time-report=app` are among them. -/
-def namedFor (args : List String) : Option (List String) := do
-  let o ← ok args
-  let p ← (planBuild o hostCpp "/scratch" (some ".app.lean-cc-1.tmp")).toOption
-  pure (namedWrites o p)
-
-theorem staged_writes_named : True := by
-  run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
+/-- `checkStagedLink` looks up only the user's effective map, never a
+superseded one or the driver's private map (#442's first and sixth
+reviews: a lookup can wait on an unavailable automount). -/
+theorem staged_link_lookup : True := by
+  run_tac do
+    let some o := ok ["-Wl,-Map=old/m.map", "-Wl,-Map=new.map", "a.c", "-Wl,-Map=/p/link.map"]
+      | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) ["new.map"]
+    -- The private map alone: nothing is looked up.
+    let some o := ok ["a.c", "-Wl,-Map=/p/link.map"] | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) []
   trivial
 
-/-- A scratch directory (`mktemp -d`, the user's, mode 0700), in a stable
-root (`stagingRoot`: `TMPDIR` if stable, else `/tmp`; issue #65: a test
-of the staging needs its fixtures under a stable ancestor), of the
-user's effective group and not set-group-ID (issue #65: fixtures in it
-start from the user's group, whatever `TMPDIR`'s). The tests that need
-an unstable directory make it in there. -/
+/-- A scratch directory (`freshTempDir`: the user's, mode 0700, in
+`TMPDIR` or `/tmp`), of the user's effective group and not set-group-ID
+(issue #65: fixtures in it start from the user's group, whatever
+`TMPDIR`'s). -/
 def scratchDir (tag : String) : IO String := do
-  let root ← match ← stagingRoot (← IO.getEnv "TMPDIR") with
-    | .ok r => pure r
-    | .error why => throw (IO.userError s!"no stable root for the test fixtures: {why}")
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, s!"lean-cc-{tag}.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
+  let d ← match ← freshTempDir s!"lean-cc-{tag}." with
+    | .ok d => pure d
+    | .error e => throw (IO.userError e)
   let gid := (← IO.Process.output { cmd := "id", args := #["-g"] }).stdout.trimAscii.toString
   discard <| IO.Process.output { cmd := "chgrp", args := #[gid, "--", d] }
   discard <| IO.Process.output { cmd := "chmod", args := #["g-s", "--", d] }
@@ -580,7 +612,7 @@ def leanCcEntries (dir : String) : IO (List String) := do
 independent of the output's name, reserved and private. For an output
 named by 244 bytes (a valid name, too long for a suffix), with a scratch
 directory as the staging root (PR #43's third review: the staging is in
-a stable root, not the output's directory), where an earlier staging
+`TMPDIR`, not the output's directory), where an earlier staging
 name is taken: whether the staged file's directory is a new directory of
 the root, of mode 0700, named `.lean-cc-…`; whether the staged file
 exists (created exclusively) and is empty; whether the path is shorter
@@ -612,17 +644,13 @@ theorem staging_name_short : True := by
   trivial
 
 /-- PR #43's first and third reviews: the staging's cleanup removes only
-what it made, and nothing through a replaced entry. With a scratch
+what it made. With a scratch
 directory as the staging root: (1) a staging cleaned up leaves nothing;
 (2) an intact staging directory holding an unrelated `sentinel` too: the
 cleanup removes `image` and keeps the sentinel and the directory (no
-recursive removal); (3) a staging whose directory entry is replaced by a
-symbolic link to another directory `v` holding a file `image` (and its
-own directory moved away): `ours` is false, the cleanup leaves `v/image`
-and the moved directory's image, and publishing refuses, writing no
-output; (4) a relative output directory whose name starts with a space,
+recursive removal); (3) a relative output directory whose name starts with a space,
 made exclusively (`mktemp -d`) and removed only if empty (`rmdir`): the
-image is published there; (5) a reservation that fails leaves no staging
+image is published there; (4) a reservation that fails leaves no staging
 directory. -/
 def stagingCleanup : IO (List Bool) := do
   let d ← scratchDir "clean"
@@ -635,16 +663,7 @@ def stagingCleanup : IO (List Bool) := do
     g.cleanup
     let sentinel := !(← System.FilePath.pathExists g.path) && (← System.FilePath.pathExists (g.dir ++ "/sentinel"))
     IO.FS.removeFile (g.dir ++ "/sentinel"); IO.FS.removeDir g.dir
-    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
     IO.FS.createDirAll (d ++ "/v")
-    IO.FS.writeFile (d ++ "/v/image") "victim"
-    IO.FS.rename g.dir (d ++ "/moved")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/v", g.dir] }
-    let ours ← g.ours
-    g.cleanup
-    let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
-    let refused ← try g.publish; pure false catch _ => pure true
-    let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
     let mk ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", ".", " lean-cc-test-XXXXXX"] }
     let lead ← if mk.exitCode != 0 then pure false else do
       let made := String.ofList mk.stdout.toList.dropLast
@@ -663,112 +682,74 @@ def stagingCleanup : IO (List Bool) := do
     let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")) (tmpdir := some (d ++ "/v")); pure false
       catch _ => pure true
     let noLeft := (← leanCcEntries (d ++ "/v")).isEmpty
-    return [clean, sentinel, !ours, kept, refused, noOut, lead, failed, noLeft]
+    return [clean, sentinel, lead, failed, noLeft]
   finally
     IO.FS.removeDirAll d
 
 theorem staging_cleanup : True := by
-  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true]
   trivial
 
-/-- An entry's metadata, for the rule's cases. -/
-def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, gid := 1000, mode }
-
-/-- Directories kept stable for user 1000: its own, root's, sticky ones. -/
-def stableOk : List EntryInfo := [ei 1000 0o40755, ei 0 0o40755, ei 0 0o41777, ei 1000 0o41777, ei 1000 0o40700]
-
-/-- Not kept stable: another user's, group- or other-writable and not
-sticky, another user's sticky one, a symbolic link, a file. -/
-def stableBad : List EntryInfo :=
-  [ei 1001 0o40755, ei 1000 0o40775, ei 1000 0o40757, ei 1001 0o41777, ei 1000 0o120777, ei 1000 0o100644]
-
-/-- Staging directories: 0700 and 2700 private; 0750, 0701, another
-user's, a file not. -/
-def privateCases : List EntryInfo :=
-  [ei 1000 0o40700, ei 1000 0o42700, ei 1000 0o40750, ei 1000 0o40701, ei 1001 0o40700, ei 1000 0o100700]
-
-/-- PR #43's second review: a directory no other user can rename or
-remove entries of (`unstableReason`, for the effective user 1000): a
-directory of the user's or root's, not writable by group or others, or
-sticky; not another user's, not a group- or other-writable one that is
-not sticky, not a symbolic link or a file. The staging directory itself
-is the user's, mode 0700 (a set-group-ID bit allowed). `stat`'s numeric
-line (`%f` is hexadecimal), and the directories a real path passes. -/
-theorem staging_stable_rule : True := by
-  run_tac expectEq (stableOk.map (unstableReason 1000 · |>.isNone)) [true, true, true, true, true]
-  run_tac expectEq (stableBad.map (unstableReason 1000 · |>.isNone)) [false, false, false, false, false, false]
-  run_tac expectEq (privateCases.map (privateStaging 1000)) [true, true, false, false, false, false]
+/-- `stat`'s numeric line (`%f` is hexadecimal), read by `parseEntryInfo`. -/
+theorem entry_info_parse : True := by
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 Verzeichnis") none
-  run_tac expectEq (dirChain "/a/b c/d") ["/", "/a", "/a/b c", "/a/b c/d"]
-  run_tac expectEq (dirChain "/") ["/"]
   trivial
 
-/-- PR #43's second and third reviews: which directories are stable
-(`stableDir`), and the staging root (`stagingRoot`). In a scratch
-directory (the user's, 0700): `w` (0777) is not stable, `s` (1777) is,
-`p/c` (0755 under `p`, 0777) is not, `l` (a symbolic link to `w`) is
-not; the root is `TMPDIR` when it is stable (`s`, also through `ls`, a
-symbolic link to it: judged by its real path), and `/tmp` when it is
-not (`w`, `p/c`), if `/tmp` is stable. -/
-def stagingStable : IO (List Bool) := do
-  let d ← scratchDir "stable"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  let isOk : Except String String → Bool := fun | .ok _ => true | .error _ => false
-  try
-    for x in ["w", "s", "p", "p/c"] do IO.FS.createDirAll (d ++ "/" ++ x)
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s"); chmod "0777" (d ++ "/p"); chmod "0755" (d ++ "/p/c")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/w", d ++ "/l"] }
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
-    let real := (← IO.FS.realPath d).toString
-    let tmpOk := isOk (← stableDir "/tmp")
-    let root (t : String) : IO (Option String) := do
-      match ← stagingRoot (some t) with | .ok r => pure (some r) | .error _ => pure none
-    return [!isOk (← stableDir (d ++ "/w")), isOk (← stableDir (d ++ "/s")), !isOk (← stableDir (d ++ "/p/c")),
-      !isOk (← stableDir (d ++ "/l")), (← root (d ++ "/s")) == some (real ++ "/s"),
-      !tmpOk || (← root (d ++ "/w")) == some (← IO.FS.realPath "/tmp").toString,
-      !tmpOk || (← root (d ++ "/p/c")) == some (← IO.FS.realPath "/tmp").toString,
-      (← root (d ++ "/ls")) == some (real ++ "/s")]
-  finally
-    chmod "0700" (d ++ "/w"); chmod "0700" (d ++ "/p")
-    IO.FS.removeDirAll d
-
-theorem staging_stable : True := by
-  run_tac do expectEq (← stagingStable) [true, true, true, true, true, true, true, true]
-  trivial
-
-/-- PR #43's third review (follow-up): the build's scratch directory is
-made in the stable root too (`mkTempDir`): in `TMPDIR` when it is stable
-(`s`, 1777), in `/tmp` when it is not (`w`, 0777), if `/tmp` is stable. -/
-def scratchRoot : IO (List Bool) := do
+/-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
+directory of mode 0700 in the `TMPDIR` given, two calls giving two
+directories; a `TMPDIR` whose real path is no directory (one that does
+not exist, lies below a regular file, or cannot be looked up, its parent
+not searchable) is passed over for `/tmp`, as on main; in one that
+cannot be written, none is made, and the build is refused. -/
+def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
   try
-    IO.FS.createDirAll (d ++ "/w"); IO.FS.createDirAll (d ++ "/s")
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s")
     let real := (← IO.FS.realPath d).toString
     let parentOf (p : String) : Option String := (System.FilePath.mk p).parent.map (·.toString)
-    let inS ← mkTempDir (tmpdir := some (d ++ "/s"))
-    let okS := parentOf inS == some (real ++ "/s")
-    IO.FS.removeDir inS
-    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
-    let inW ← mkTempDir (tmpdir := some (d ++ "/w"))
-    let okW := !tmpOk || parentOf inW == some (← IO.FS.realPath "/tmp").toString
-    IO.FS.removeDir inW
-    return [okS, okW, (← System.FilePath.readDir (d ++ "/w")).isEmpty]
+    let a ← mkTempDir (tmpdir := some d)
+    let b ← mkTempDir (tmpdir := some d)
+    let mode := ((← entryInfo a).map (·.mode &&& 0o7777)).getD 0
+    let ok := a != b && parentOf ((← IO.FS.realPath a).toString) == some real && mode == 0o700
+    let fb ← mkTempDir (tmpdir := some (d ++ "/none"))
+    let fellBack := parentOf fb == some (← IO.FS.realPath "/tmp").toString && !(← System.FilePath.pathExists (d ++ "/none"))
+    IO.FS.removeDirAll fb
+    -- Below a regular file (`ENOTDIR`): no directory, so passed over too
+    -- (#378's sixth review).
+    IO.FS.writeFile (d ++ "/reg") "x"
+    let fr ← mkTempDir (tmpdir := some (d ++ "/reg/c"))
+    let fellBackReg := parentOf fr == some (← IO.FS.realPath "/tmp").toString && (← IO.FS.readFile (d ++ "/reg")) == "x"
+    IO.FS.removeDirAll fr
+    IO.FS.createDirAll (d ++ "/ro")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
+    -- A directory made anyway (a regression) is removed, wherever it is.
+    let madeAnyway (x : String) : IO Bool := do
+      try IO.FS.removeDirAll x catch _ => pure ()
+      pure false
+    let refused ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/ro"))) catch _ => pure true
+    discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
+    -- One below a parent that cannot be searched cannot be resolved:
+    -- passed over too, as on main (#378's checkpoint before round 16).
+    IO.FS.createDirAll (d ++ "/hid/c")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
+    let fh ← try mkTempDir (tmpdir := some (d ++ "/hid/c"))
+      finally discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
+    let fellBackHid := parentOf fh == some (← IO.FS.realPath "/tmp").toString && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty
+    IO.FS.removeDirAll fh
+    return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
+      fellBackHid]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
-theorem scratch_root : True := by
-  run_tac do expectEq (← scratchRoot) [true, true, true]
+theorem scratch_temp : True := by
+  run_tac do expectEq (← scratchTemp) [true, true, true, true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
-the staged file of mode 0751: (1) an output directory writable by others
-(0777) is refused before anything is staged (nothing in `d`'s staging
-root, nothing in it); (2) an output directory named through a symbolic
-link (`ls → s`, 1777) is used by its real path; (3) the checked bytes
+the staged file of mode 0751: (1) an output directory that does not
+exist is refused before anything is staged (nothing in `d`'s staging
+root); (2) an output directory named through a symbolic link (`ls → s`,
+1777) is used by its real path; (3) the checked bytes
 and mode are published, the staged file itself left in the staging (a
 copy: another inode), nothing else left in the output's directory; (4)
 fresh names taken by a symbolic link to `victim` and by a FIFO are
@@ -785,11 +766,7 @@ output has the bits a link by GNU ld there gets (0600 as created, with
 the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
-nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), nothing is published
-and the private directory is left, with the copy in it: it cannot be
-identified, so it is not removed (issue #82; PR #74's first review
-removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
+nothing is published (issue #65). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -815,9 +792,8 @@ def stagingPublish : IO (List Bool) := do
     pure (do match ← r.get with | n :: t => r.set t; pure n | [] => freshName, r)
   try
     let real := (← IO.FS.realPath d).toString
-    IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
-    let refused ← try discard <| stagingPath (d ++ "/w/app") (tmpdir := some d); pure false catch _ => pure true
-    let one := refused && (← leanCcEntries d).isEmpty && (← System.FilePath.readDir (d ++ "/w")).isEmpty
+    let refused ← try discard <| stagingPath (d ++ "/none/app") (tmpdir := some d); pure false catch _ => pure true
+    let one := refused && (← leanCcEntries d).isEmpty
     IO.FS.createDirAll (d ++ "/s"); chmod "1777" (d ++ "/s")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
     let g ← stage (d ++ "/ls/app")
@@ -878,25 +854,12 @@ def stagingPublish : IO (List Bool) := do
       catch _ => pure true
     g.cleanup
     let eight := failed && (← ls (d ++ "/m")) == []
-    IO.FS.createDirAll (d ++ "/st")
-    let g ← stage (d ++ "/st/app")
-    let broken ← IO.mkRef false
-    let info (p : String) : IO (Option EntryInfo) := do
-      if ← broken.get then throw (IO.userError "stat: not found")
-      if p.endsWith ("/" ++ stagedName) && !p.startsWith g.dir then broken.set true; throw (IO.userError "stat: not found")
-      entryInfo p
-    let failed ← try g.publish (info := info); pure false catch _ => pure true
-    g.cleanup
-    let left ← ls (d ++ "/st")
-    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
-      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
-    return [one, two, three, four, five, six, seven, eight, nine]
+    return [one, two, three, four, five, six, seven, eight]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true]
   trivial
 
 /-- Issue #65: the mode GNU ld gives its output: as created, with the
@@ -932,9 +895,8 @@ theorem staging_resolved : True := by
 
 /-- PR #74's first review: the output is classified on the path as
 resolved (`outputTarget`), not as spelled. `ls → n`, where `n/app` is a
-link to `/dev/null`, is resolved; then `ls` is pointed at `a` (no `app`
-there): the output is the pinned `n/app`, discarded. And the other way:
-`ls → a` resolved, then pointed at `n`: published, at `a/app`. -/
+link to `/dev/null`: the output is `n/app`, discarded; `ls → a` (no
+`app` there): published, at `a/app`. -/
 def outputTargets : IO (List Bool) := do
   let d ← scratchDir "target"
   try
@@ -945,74 +907,15 @@ def outputTargets : IO (List Bool) := do
       discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/" ++ t, d ++ "/ls"] }
     let real := (← IO.FS.realPath d).toString
     point "n"
-    let (_, t1, m1) ← outputTarget (d ++ "/ls/app") (afterResolve := point "a")
+    let (_, t1, m1) ← outputTarget (d ++ "/ls/app")
     point "a"
-    let (_, t2, m2) ← outputTarget (d ++ "/ls/app") (afterResolve := point "n")
+    let (_, t2, m2) ← outputTarget (d ++ "/ls/app")
     return [t1 == real ++ "/n/app" && m1 == .discard, t2 == real ++ "/a/app" && m2 == .file]
   finally
     IO.FS.removeDirAll d
 
 theorem output_target_pinned : True := by
   run_tac do expectEq (← outputTargets) [true, true]
-  trivial
-
-/-- PR #74's first review: the time report is not written where it names
-the output as `build` resolved it (`Timing.output`), through a link
-too, and is written elsewhere or when no output was recorded. -/
-def reportAllowed : IO (List Bool) := do
-  let d ← scratchDir "report"
-  try
-    IO.FS.writeFile (d ++ "/app") ""
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let t : Timing := { output := some (d ++ "/app") }
-    return [← timeReportAllowed (d ++ "/app") t, ← timeReportAllowed (d ++ "/r") t,
-      ← timeReportAllowed (d ++ "/report.json") t, ← timeReportAllowed (d ++ "/app") {}]
-  finally
-    IO.FS.removeDirAll d
-
-theorem time_report_aliases_resolved : True := by
-  run_tac do expectEq (← reportAllowed) [false, false, true, true]
-  trivial
-
-/-! PR 21's seventh review: the alias check of every auxiliary write
-resolves symbolic links, dangling ones included (`samePath`). -/
-
-/-- In a scratch directory, with no `app` yet: `t → app`, a chain
-`u → v → app`, `w → other`, a loop `l1 → l2 → l1`; whether each names
-`app` (`none`: refused). -/
-def danglingAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    for (l, t) in [("t", "app"), ("u", "v"), ("v", "app"), ("w", "other"), ("l1", "l2"), ("l2", "l1")] do
-      discard <| IO.Process.output { cmd := "ln", args := #["-s", t, d ++ "/" ++ l] }
-    let app := d ++ "/app"
-    let q (p : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) app catch _ => pure none
-    return [← q "t", ← q "u", ← q "w", ← q "l1", ← (try some <$> samePath app (d ++ "/t") catch _ => pure none)]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_dangling : True := by
-  run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
-  trivial
-
-/-- PR 21's eighth review: a dangling link `s → "app "` names `app `
-(the trailing space is the target's, not `readlink`'s terminator), not
-`app`. -/
-def spaceAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", "app ", d ++ "/s"] }
-    let q (p o : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) (d ++ "/" ++ o) catch _ => pure none
-    return [← q "s" "app ", ← q "s" "app"]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_trailing_space : True := by
-  run_tac do expectEq (← spaceAliases) [some true, some false]
   trivial
 
 /-! PR 21's seventh review: the freestanding startup's call reaches the
@@ -1054,16 +957,16 @@ preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
 before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
 is not the option. (The driver's own `frontendMacros` are left out.) -/
-def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+def feMacros (args : List String) : Option (Array LeanCFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions o).toOption.map
-    (·.macros.filter fun m => !frontendMacros.contains m && !(pieMacros 2).contains m)
+    (·.macros.filter fun m => !frontendMacros.contains m && !(pieMacros 2 0).contains m)
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
 of a profile macro (`profileMacroNames`), joined or separate, is refused
 (Codex review of PR 147, round 2: the host's `stdc-predef.h` would
 derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
-def allMacros (args : List String) (hostPie : Bool := true) : Option (Array CFrontend.MacroOption) :=
+def allMacros (args : List String) (hostPie : Bool := true) : Option (Array LeanCFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions { o with hostPieLevel := if hostPie then 2 else 0 }).toOption.map (·.macros)
 
 def macroRefused (args : List String) : Option Bool :=
@@ -1074,25 +977,46 @@ def refusedCases : List String :=
 
 theorem profile_macros : True := by
   run_tac expectEq frontendMacros #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
-  run_tac expectEq (allMacros ["-DA", "x.c"]) (some ((frontendMacros ++ pieMacros 2).push (.define "A")))
+  run_tac expectEq (allMacros ["-DA", "x.c"]) (some ((frontendMacros ++ pieMacros 2 0).push (.define "A")))
   run_tac expectEq (refusedCases.map fun a => macroRefused [a, "x.c"]) (refusedCases.map fun _ => some true)
   run_tac expectEq (macroRefused ["-D", "__STDC_NO_VLA__=0", "x.c"]) (some true)
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
   trivial
 
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
-`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`, and
-undefined under `-fno-pie` or `-fno-pic`; the last flag wins. With none
+`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
+`-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four
+are undefined under the `-fno-` forms; the last of the eight flags wins. With none
 of these they are the host gcc's default (`Options.hostPieLevel`): 2 if it
 makes PIEs by default, else undefined. -/
 theorem pie_macros : True := by
-  run_tac expectEq (pieMacros 2) #[.define "__pic__=2", .define "__PIC__=2", .define "__pie__=2", .define "__PIE__=2"]
+  run_tac expectEq (pieMacros 2 0) #[.define "__pic__=2", .define "__PIC__=2", .define "__pie__=2", .define "__PIE__=2"]
   run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"], ["-fno-pic", "x.c"],
       ["-fno-pie", "-fpie", "x.c"]].map fun a => (allMacros a).map fun ms => ms.filter fun m => !frontendMacros.contains m)
-    [some (pieMacros 2), some (pieMacros 2), some (pieMacros 1), some #[], some #[], some (pieMacros 1)])
+    [some (pieMacros 2 0), some (pieMacros 2 0), some (pieMacros 1 0), some #[], some #[], some (pieMacros 1 0)])
   run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"]].map fun a =>
       (allMacros a false).map fun ms => ms.filter fun m => !frontendMacros.contains m)
-    [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
+    [some #[], some (pieMacros 2 0), some (pieMacros 1 0), some #[]])
+  -- PIC without PIE (`-fpic`, `-fPIC`): `__pic__` and `__PIC__` only. The
+  -- eight flags are one family, the last winning, as in gcc.
+  run_tac expectEq (pieMacros 0 2) #[.define "__pic__=2", .define "__PIC__=2"]
+  run_tac expectEq (pieMacros 0 1) #[.define "__pic__=1", .define "__PIC__=1"]
+  run_tac (expectEq ([["-fPIC", "x.c"], ["-fpic", "x.c"], ["-fPIE", "-fpic", "x.c"], ["-fpie", "-fPIC", "x.c"],
+      ["-fPIC", "-fpie", "x.c"], ["-fpic", "-fPIE", "x.c"], ["-fPIC", "-fno-pie", "x.c"], ["-fPIC", "-fno-pic", "x.c"],
+      ["-fno-pie", "-fPIC", "x.c"], ["-fPIC", "-fpic", "x.c"]].map fun a =>
+      (allMacros a).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    [some (pieMacros 0 2), some (pieMacros 0 1), some (pieMacros 0 1), some (pieMacros 0 2),
+     some (pieMacros 1 0), some (pieMacros 2 0), some #[], some #[], some (pieMacros 0 2), some (pieMacros 0 1)])
+  -- The uppercase cancellations, in the frontend as in the host pass:
+  -- no macros, both levels 0, the `nonPic` model, under either default.
+  run_tac (expectEq ([true, false].flatMap fun host => [["-fPIC", "-fno-PIC", "x.c"], ["-fPIE", "-fno-PIE", "x.c"],
+      ["-fpic", "-fno-PIC", "x.c"], ["-fPIC", "-fno-PIE", "x.c"]].map fun a =>
+      (allMacros a host).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    (List.replicate 8 (some #[])))
+  run_tac (expectEq ([["-fPIC", "-fno-PIC", "x.c"], ["-fPIE", "-fno-PIE", "x.c"], ["-fpic", "-fno-PIC", "x.c"],
+      ["-fPIC", "-fno-PIE", "x.c"]].map fun a =>
+      (ok a).map fun o => (o.pieLevel, o.picLevel, CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic))
+    [some (0, 0, true), some (0, 0, true), some (0, 0, true), some (0, 0, true)])
   trivial
 
 /-- Macro names as gcc reads them: after white space and comments, a
@@ -1115,6 +1039,10 @@ theorem macro_names : True := by
   run_tac expectEq (macroOperandName "__PIE__\\u00A0") ""
   run_tac expectEq (macroOperandName "LOCAL\\u0024") "LOCAL\\u0024"
   run_tac expectEq (undefOperands ["-I", "-Ux", "-UY", "-U", "Z"]) ["Y", "Z"]
+  -- A newline or carriage return in a `-D` or `-U` operand, joined or
+  -- separate (the coordinator, on #187's twenty-fourth review).
+  run_tac (expectEq ([["-DA=1\r+2"], ["-D", "A\nB"], ["-U", "A\r"], ["-I", "-DA\nB"], ["-DA=1", "-UB"], ["-Xpreprocessor", "-DA\nB"], ["-UA\r", "-DB\n"]].map lineBreakOperand?)
+    [some ("-D", "A=1\r+2"), some ("-D", "A\nB"), some ("-U", "A\r"), none, none, none, some ("-U", "A\r")])
   -- Not a digit nor a mark of Annex D.2 first (#187's seventeenth review).
   run_tac expectEq (macroOperandName "\\u0301foo") ""
   -- An unterminated comment, outside literals and `//` comments
@@ -1134,103 +1062,46 @@ theorem macro_names : True := by
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
-objects. The options probe's arguments (`pieLevelArgs`, which only
-check that the bare baseline's level is unchanged; #187's twelfth
-review) are the preprocessing step's, without file-reading or forwarded
-words (a `-D` or `-U` of a PIE macro is kept; #187's eighteenth review), each option with
-its operand, and with `-std=` as the frontend's host preprocessor spells
-it (#187's sixth and seventh reviews); without the code-generation flags
-for `pieLevelOf`'s second try. -/
+objects. Its dump is read by value (`pieLevelIn`): the four PIE macros
+all 1, all 2 or none; any other combination (`__PIC__` without
+`__PIE__`, a level that differs between them) is refused. In a dump
+(`pieDefsIn`), a function-like definition is no level, and a longer name
+is not the macro (#378's first review). -/
 theorem pie_probes : True := by
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
       (ok a).map (·.needsPieLevel))
     [some true, some false, some false, some false, some false, some false, some true, some false, some false])
-  run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
-      "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
-      "-Iinc", "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-o", "-", "-std=c2x"])))
-  run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__",
-      "-D", "__PIE__X", "-imacros", "/dev/null", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-D", "/**/__PIE__=1", "-D\x0c__pic__", "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "/**/__PIE__=1", "-D\x0c__pic__",
-      "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA", "-o", "-"])))
-  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-", "-std=gnu17"]))
-  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
-  -- (#187's eleventh review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null", "-o", "-"])))
-  -- As the alias scan: its `-M`, not the user's dependency options
-  -- (#187's thirteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The driver's own target, and no dependency option out of a
-  -- dependency mode (#187's fifteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-MP", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-"])))
-  -- The step's output options, not the scan's (#187's sixteenth review).
-  run_tac (expectEq ((ok ["-c", "-H", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The reference run: the frontend's PIE macros, the level and then
-  -- the user's `-D` and `-U` of them, in order, all to the preprocessor
-  -- (#187's eighteenth to twentieth reviews).
-  run_tac (expectEq (pieUserArgs ["-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "-DA", "-D", " __PIC__ =1"])
-    ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
-  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
-    (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
-      (#["-Xpreprocessor", ·]) ++ #["-Xpreprocessor", "-std=c17"])))
-  run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
-  -- The first rule of a dependency file, not `-MP`'s phony ones, and a
-  -- dump's definitions one line each (#187's twenty-second review).
-  run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
-    "x: /dev/null \\\n /i/stdc-predef.h")
-  run_tac (expectEq (["A", "B", "C"].map (dumpVal ["#define AB 0", "#define A 1/* x", " z */ + 2", "", "#define B(x) x", ""]))
-    [some " 1/* x\n z */ + 2", some "(x) x", none])
-  -- A rule's prerequisites after its first unescaped colon, and C23's
-  -- digit separator no character literal (#187's twenty-third review).
-  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
-      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
-      "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
-    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
-  -- A `.` begins a number after an identifier too; a C23 `-U` line's
-  -- separators; Annex D.2 at an identifier's start; Make's delimiters
-  -- matched (#187's twenty-seventh review).
+  run_tac (expectEq ([[some " 2", some " 2", some " 2", some " 2"], [some " 1", some " 1", some " 1", some " 1"],
+      [none, none, none, none], [none, none, some " 2", some " 2"], [some " 2", some " 1", some " 2", some " 2"],
+      [some " 2", some " 2", some " 2", some " 2L"]].map pieLevelIn)
+    [some 2, some 1, some 0, none, none, none])
+  run_tac (expectEq ([
+      "#define __pie__ 2\n#define __PIE__ 2\n#define __pic__ 2\n#define __PIC__ 2\n",
+      "#define __x86_64__ 1\n",
+      "#define __PIE__(x) 1\n",
+      "#define __PIE__X 1\n#define __pic__1 1\n",
+      -- Defined with an empty replacement list (`-D__PIE__=`): defined,
+      -- so no level, not absent (C17 6.10.3p9; #378's thirteenth review).
+      "#define __pie__ \n#define __PIE__ \n#define __pic__ \n#define __PIC__ \n"].map (pieLevelIn ∘ pieDefsIn))
+    [some 2, some 0, none, some 0, none])
+  run_tac expectEq (pieDefsIn "#define __PIE__(x) 1\n") [none, some "(x) 1", none, none]
+  trivial
+
+/-- Annex D, comments and C23 separators in macro lines (#187's
+twenty-seventh to twenty-ninth reviews). -/
+theorem macro_line_lexing : True := by
   run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
   run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
     [true, false, false, false])
-  run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
-  -- A one-character Make reference, an exponent's sign in a number, and
-  -- UTF-8 at an identifier's start (#187's twenty-eighth review).
-  run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
     [false, true, false, false])
-  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
-    [true, false, false, false, false, true, false, true, false, true, false])
-  -- `\$(` opens a Make reference; the nondigit after a C23 separator
-  -- is no exponent; a trailing UTF-8 character outside Annex D is a
-  -- token of its own; the reference run gets the step probe's `-CC`
-  -- (#187's twenty-ninth review).
-  run_tac expectEq (probePrereqs "\\$(if yes,app.o,: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq ([openComment true "LOCAL 1'e+'a*/' /* x", openComment true "LOCAL 1'ee+'a*/' /* x",
       openComment false "LOCAL 1'e+'a*/' /* x"]) [true, false, false])
   run_tac (expectEq (["LOCAL \u00A0", "LOCAL\u00A0", "LOCAL \u0301"].map (badUcn false)) [false, false, true])
-  run_tac (expectEq ((ok ["-E", "-CC", "x.c"]).map fun o => (pieRefArgs o 0, pieRefArgs o 0 true))
-    (some (#["-Xpreprocessor", "-undef", "-Xpreprocessor", "-CC"], #["-Xpreprocessor", "-undef"])))
-  -- The scan's `-MG` (#187's seventeenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
+  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
+    [true, false, false, false, false, true, false, true, false, true, false])
   trivial
 
 theorem pthread_reentrant : True := by
@@ -1249,7 +1120,7 @@ checks of the quotient (C17 6.5.5p6; `Driver.FoldedRem`). -/
 keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
 def foldedRemLines (src : String) : Option (List Nat) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
+  | .ok p => some ((FoldedRem.foldedRemsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map (·.line))
   | .error _ => none
 
 /-- An array bound, a static initialiser and the operand of `sizeof` are
@@ -1271,6 +1142,25 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) { return sizeof (x % 3); }") (some [1])
   trivial
 
+/-- The remainders of the frontend's VLA nodes, evaluated at run time,
+are kept and found (`nodeRems`: `vmPtrCompoundAssign`, `vmPtrIncDec`,
+`vlaBoundExpr`), so a later VLA refusal is not preempted by a claim that
+they were folded (C17 6.5.5p6, 6.5.3.4p2); a folded one beside them is
+still found. -/
+theorem folded_rems_vla : True := by
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0; p += i % 2; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i, int (**pp)[n]) { pp[i % 2]++; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "unsigned long f(int i) { return sizeof (int[1 + (i % 2)]); }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0;\n long a[1 + (7 % 3)]; p += i % 2; return 0; }") (some [2])
+  trivial
+
+/-- The remainder in a computed goto's operand (lean-c-frontend#283),
+evaluated at run time, is kept and found (`stmtRems`), so the intake's
+`slice.computed-goto` is not preempted by a claim that it was folded. -/
+theorem folded_rems_computed_goto : True := by
+  run_tac expectEq (foldedRemLines "void f(int n) { goto *(\"ab\" + n % 2); }") (some [])
+  trivial
+
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
 one of a system header's macro expanded into user code (GCC flags those
 tokens as in a system header, `# 2 "m.c" 3`), one in a system header
@@ -1288,13 +1178,14 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
-/-! PR #69, Codex round 1: the frontend drops a GNU `case` range it finds
-empty before converting its endpoints (kim-em/lean-c-frontend#92), so
-every one is refused (`Driver.CaseRange`). -/
+/-! PR #69, Codex round 1: the frontend dropped a GNU `case` range it
+found empty before converting its endpoints (kim-em/lean-c-frontend#92,
+fixed in 9a423d8), so every one is refused (`Driver.CaseRange`), still,
+as a restriction (issue #72). -/
 
 /-- The lines of the `case` tokens of `src` whose label is a GNU range. -/
 def caseRangeLines (src : String) : List Nat :=
-  (CaseRange.caseRangesIn ({} : CFrontend.Options).dialect "test.c" src).map (·.line)
+  (CaseRange.caseRangesIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.line)
 
 /-- A range is found, also with a conditional expression, a cast or a
 parenthesised `...`-free operand in its label; a plain `case`, a
@@ -1306,15 +1197,71 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
+`[slice.placement-attribute]`). -/
+
+/-- The lines and names of the refused placement attributes of `src`,
+lexed as gnu17 (`c23 = false`) or gnu23. -/
+def placementLines (src : String) (c23 : Bool := false) : List (Nat × String) :=
+  let d : LeanCFrontend.Dialect := if c23 then { std := .c23, gnu := true } else .default
+  (PlacementAttr.placementAttrsIn d "test.c" src).map fun (p, n, _) => (p.line, n)
+
+/-- `noinit`, `persistent` and `retain` are found in a GNU group, in any
+spelling, among other attributes, and in a group nested in an argument,
+in source order; in C23, under `gnu::` or `__gnu__::` only. An argument
+or an identifier spelling a name, another attribute, and a C23 entry
+without the `gnu` namespace are not refused. -/
+theorem placement_attrs : True := by
+  run_tac expectEq (placementLines "int x __attribute__((noinit));\nint y __attribute((__persistent__)) = 1;\n__attribute__((unused, retain)) int f(void) { return 0; }") [(1, "noinit"), (2, "persistent"), (3, "retain")]
+  run_tac expectEq (placementLines "int z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))),\n  retain));") [(1, "noinit"), (2, "retain")]
+  run_tac expectEq (placementLines "int retain(int noinit) { return noinit; }\nint x __attribute__((aligned(sizeof (retain)), section(\".s\"), used));\nint a[2]; int b = a[a[0]];") []
+  run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
+  trivial
+
+/-- A pragma that the parser lifts out of the token stream (one GCC
+ignores wherever it appears) does not hide a group: between the opener's
+tokens, after a comma, or around C23's `::`. -/
+theorem placement_attrs_pragmas : True := by
+  run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__(\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
+  run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
+  run_tac expectEq (placementLines "int *\n#pragma bogus\n__attribute__((section(\".bank\"))) x;") [(3, "section")]
+  -- Braces and brackets in an earlier entry's arguments are balanced (a compound literal).
+  run_tac expectEq (placementLines "int x __attribute__((review_unknown(sizeof((int[2]){0})), retain));") [(1, "retain")]
+  run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
+  trivial
+
+/-- After a pointer declarator's `*` (and its qualifiers and other
+groups; after any `*` of several), `section`, `used`, `common`, `nocommon`, `weak`, `alias`,
+`visibility`, `tls_model` and `gnu_inline` are refused too; elsewhere
+the placement scan leaves them to the existing checks on their
+elaborated effects (`[slice.attribute]`, `[slice.global]`,
+`[slice.function]`), and it refuses
+neither `aligned` nor the function hints after `*`. -/
+theorem placement_attrs_pointer : True := by
+  run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
+  run_tac expectEq (placementLines "int * __attribute__((aligned(sizeof(int[2])))) __attribute__((section(\".bank\"))) a0;\nint * __attribute__(()) __attribute__((section(\".bank\"))) a1;\nint * __attribute__((nocommon)) a;\nint * restrict __attribute__((section(\".b\"))) b;\nint * _Atomic __attribute__((used)) c;\nint * __attribute__((section(\".b\"))) *d;\nint ** __attribute__((section(\".b\"))) e;") [(1, "section"), (2, "section"), (3, "nocommon"), (4, "section"), (5, "used"), (6, "section"), (7, "section")]
+  run_tac expectEq (placementLines "int * __attribute__((weak)) a;\nint *y; int * __attribute__((alias(\"y\"))) b;\nint * __attribute__((visibility(\"hidden\"), tls_model(\"local-exec\"))) c;\ninline int * __attribute__((gnu_inline, noinline, always_inline, noreturn)) d(void);\nint *e __attribute__((weak));") [(1, "weak"), (2, "alias"), (3, "visibility"), (3, "tls_model"), (4, "gnu_inline")]
+  trivial
+
+/-- Inside the arguments of a C23 attribute the parser keeps as tokens
+(not under `gnu`, not `deprecated` or `nodiscard`; GCC ignores an
+unknown vendor attribute with its arguments), nothing is refused, with or without a namespace; inside the parsed
+arguments of a `gnu::` one a nested group is, and an opaque entry after
+`deprecated(...)` hides nothing outside its own arguments. -/
+theorem placement_attrs_opaque_args : True := by
+  run_tac expectEq (placementLines "[[vendor::note(__attribute__((noinit)), [[gnu::retain]])]] int x;\n[[note(__attribute__((retain)))]] int y;" (c23 := true)) []
+  run_tac expectEq (placementLines "[[gnu::aligned(sizeof (int __attribute__((noinit))))]] int x;\n[[deprecated(\"m\"), vendor::n([[gnu::retain]])]] int y;\nint z [[gnu::retain]];" (c23 := true)) [(1, "noinit"), (3, "retain")]
+  trivial
+
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
-def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=
-  let (tu, _, sys) := CFrontend.Syntax.parseTextFull fo.dialect "m.c" src
-  (CFrontend.Elab.elaborate fo sys tu).2
+def firstPass (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
+  let (tu, pds, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  pds ++ (LeanCFrontend.Elab.elaborate fo sys tu).2
 
 /-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
 2 incomplete (an error the first pass did not report). -/
-def ovf (fo : CFrontend.Options) (src : String) : Nat :=
+def ovf (fo : LeanCFrontend.Options) (src : String) : Nat :=
   match Overflow.overflowIn fo "m.c" src (firstPass fo src) with
   | .clean => 0
   | .overflow _ => 1
@@ -1333,28 +1280,71 @@ theorem overflow_anywhere : True := by
   trivial
 
 /-- Strict C17. -/
-def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } }
+def strictC17 : LeanCFrontend.Options := { dialect := { std := .c17, gnu := false } }
 
-/-- `sizeof (void)` and an overflow in a header marked as a system header. -/
+/-- `sizeof (void)` and an overflow in `sysh.h`, entered as a user header
+(its entering marker has no flag 3, so a later marker's flag 3 does not
+make it a system header). -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- `sizeof (void)` in a header entered as a system header (`1 3`). -/
+def realSysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- A `void` function returning a `void` expression, in a header entered
+as a system header. -/
+def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
+
+/-- `sizeof` of a function type in a real system header. -/
+def sysFnSizeSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint fsz = sizeof(void(void));\n# 2 \"m.c\" 2\nint main(void) { return fsz - 1; }\n"
+
+/-- A nonempty static initialiser of a flexible array member in a real
+system header. -/
+def sysFlexSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nstruct S { int n; int a[]; };\nstruct S s = {1, {2}};\n# 2 \"m.c\" 2\nint main(void) { return s.n - 1; }\n"
+
+/-- `sizeof (void)` and an overflow, both in a real system header: the
+second pass finds both, and reports the overflow. -/
+def sysVoidOvfSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint x = 2147483647 + 1;\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
 /-- `sizeof (void)` and an overflow in user code. -/
 def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
 
 /-- PR #53, review 4: the check fails closed. An error of the second pass
 that the first did not report (here, given no first-pass diagnostics) makes
-the check incomplete; one the first pass reported does not. The pinned
-frontend's first pass has no leniency with system headers that the second
-lacks under strict C17 (it refuses `sizeof (void)` in a header marked as a
-system header too; its only system-header exemptions are those of profile
-classes the driver does not reject), so a real unit no longer reaches the
-incomplete case, and the check is kept as a guard. -/
+the check incomplete; one the first pass reported does not. A real unit
+reaches the incomplete case: under strict C17 the pinned frontend's first
+pass allows, in a system header, GNU extensions that ISO C makes
+constraint violations (`gnuOk`), which the second pass, with no system
+headers, refuses, when only the system header allows them (no
+`__extension__` region). Four of them: `sizeof (void)` (C17 6.5.3.4p1;
+`expr.sizeof-incomplete`) and a `void` function's `return g();` with a
+`void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`),
+`sizeof` of a function type (`expr.sizeof-function`) and a nonempty static
+initialiser of a flexible array member (`init.flexible-member`). The first
+pass parses and elaborates each with no error. An overflow the second pass
+also finds is reported first (`sysVoidOvfSrc`: `.overflow`, not
+`.incomplete`). In a user header (`sysVoidSrc`) the first pass refuses
+`sizeof (void)` too. -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
   run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
     | .incomplete _ => true | _ => false) true
   run_tac expectEq (ovf strictC17 userVoidSrc) 0
+  run_tac expectEq ((firstPass strictC17 realSysVoidSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" realSysVoidSrc (firstPass strictC17 realSysVoidSrc) with
+    | .incomplete d => d.id == "expr.sizeof-incomplete" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidRetSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPass strictC17 sysVoidRetSrc) with
+    | .incomplete d => d.id == "stmt.return-value" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFnSizeSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFnSizeSrc (firstPass strictC17 sysFnSizeSrc) with
+    | .incomplete d => d.id == "expr.sizeof-function" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFlexSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFlexSrc (firstPass strictC17 sysFlexSrc) with
+    | .incomplete d => d.id == "init.flexible-member" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidOvfSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidOvfSrc (firstPass strictC17 sysVoidOvfSrc) with
+    | .overflow d => d.id == "const.overflow" | _ => false) true
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -1364,17 +1354,17 @@ without checking its arithmetic (`Driver.BoolInit`). -/
 `src` that could form a pointer (`BoolInit.boolInitPtrsIn`). -/
 def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((BoolInit.boolInitPtrsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+  | .ok p => some ((BoolInit.boolInitPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
       fun q => (q.line, q.col))
   | .error _ => none
 
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
-def boolInitColsIn (d : CFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
-  let opts : CFrontend.Options := { dialect := d }
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "test.c" src
+def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  let (p, ds) := LeanCFrontend.Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then none else
   some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
 
@@ -1439,23 +1429,23 @@ theorem folded_rems_comp : True := by
   trivial
 
 /-- The tokens of `src` (lexed as the driver does). -/
-def lexToks (src : String) : List CFrontend.Syntax.Token :=
-  (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
+def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
+  (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
-theorem intInitBad_eq (ts : List CFrontend.Syntax.Token) (sd m : Nat) :
+theorem intInitBad_eq (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
     BoolInit.intInitBad ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) ts sd m) :=
   rfl
 
 /-- `boolInitBad` is `boolInitBadBy` with no counting. -/
-theorem boolInitBad_eq (ts : List CFrontend.Syntax.Token) :
+theorem boolInitBad_eq (ts : List LeanCFrontend.Syntax.Token) :
     BoolInit.boolInitBad ts = Id.run (BoolInit.boolInitBadBy (pure ()) ts) :=
   rfl
 
 /-- The `_Bool` scan is the first token outside the allowlist, as
 `List.find?` gives it. -/
-theorem boolScan_find (l : List CFrontend.Syntax.Token) :
+theorem boolScan_find (l : List LeanCFrontend.Syntax.Token) :
     Id.run (BoolInit.boolScanBy (pure ()) l) = (l.find? fun t => !BoolInit.boolOk t.kind).map (·.pos) := by
   induction l with
   | nil => rfl
@@ -1464,11 +1454,11 @@ theorem boolScan_find (l : List CFrontend.Syntax.Token) :
     cases h : BoolInit.boolOk t.kind <;> simp_all [Id.run] <;> rfl
 
 /-- The scan of `ts` (from the start, mode 0), counting its steps. -/
-def countedScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+def countedScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
   (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) ts 0 0).run 0 |>.run
 
 /-- The `_Bool` scan of `ts`, counting its steps. -/
-def countedBoolScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+def countedBoolScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
   (BoolInit.boolInitBadBy (M := StateM Nat) (modify (· + 1)) ts).run 0 |>.run
 
 /-- PR #53, review 3: the scan of a static initialiser visits each token
@@ -1486,7 +1476,7 @@ theorem bool_init_linear : True := by
   run_tac do
     -- The steps are exactly the tokens up to the `_Bool` keyword, which is
     -- found: no more (work redone), and no fewer (a tick skipped).
-    let upToBool (ts : List CFrontend.Syntax.Token) := ts.findIdx (·.kind == .kw .bool) + 1
+    let upToBool (ts : List LeanCFrontend.Syntax.Token) := ts.findIdx (·.kind == .kw .bool) + 1
     for n in (List.range 16).map (2 * · + 2) do
       let ts := lexToks (String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
       let (r, c) := countedScan ts
@@ -1600,14 +1590,14 @@ effective alignment. Elsewhere (an object's) it is not, nor is GCC's
 
 /-- The positions (lines) `alignedMemberAt` reports in `src`, of the
 dialect `d`, with `sys` the system header. -/
-def alignedLines (src : String) (d : CFrontend.Dialect := .default) (sys : String := "") : List Nat :=
-  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+def alignedLines (src : String) (d : LeanCFrontend.Dialect := .default) (sys : String := "") : List Nat :=
+  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   (Driver.alignedMemberAt (· == sys) tu).toList.map (·.1.line)
 
 /-- The reasons `alignedMemberAt` gives in `src`, and the messages of its
 rejections, in order. -/
-def alignedWhy (src : String) (d : CFrontend.Dialect := .default) : List (Driver.AlignHit × String) :=
-  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+def alignedWhy (src : String) (d : LeanCFrontend.Dialect := .default) : List (Driver.AlignHit × String) :=
+  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   ((Driver.alignedMemberAt (fun _ => false) tu).toList.map (·.2)).zip
     ((Driver.alignedMemberRejections (fun _ => false) tu).toList.map (·.message))
 
@@ -1657,10 +1647,10 @@ theorem aligned_brace_reason : True := by
 of units elaborated by the frontend, each with its own composite table. -/
 
 /-- Elaborate preprocessed text (as `t.c`), or `none` on an error. -/
-def elabUnit? (src : String) : Option CFrontend.Ast.Program :=
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull .default "t.c" src
+def elabUnit? (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull .default "t.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds') := CFrontend.Elab.elaborate {} sys tu
+  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
 /-- Whether the units link (`some true`), as `CLinkCheck.problem` decides,
@@ -1746,10 +1736,10 @@ theorem link_align_specifiers : True := by
   trivial
 
 /-- `elabUnit?` in the dialect `d`. -/
-def elabUnitIn? (d : CFrontend.Dialect) (src : String) : Option CFrontend.Ast.Program :=
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "t.c" src
+def elabUnitIn? (d : LeanCFrontend.Dialect) (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds') := CFrontend.Elab.elaborate { dialect := d } sys tu
+  let (p, ds') := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
   if ds'.any (·.severity == .error) then none else some p
 
 /-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`),
@@ -1780,7 +1770,7 @@ one. -/
 theorem core_problem_target : True := by
   run_tac do
     let some p := elabUnit? "int main(void) { return 0; }" | throwError "the unit does not elaborate"
-    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+    let L0 : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
     let L : VerifiedCC.C.Linked := { L0 with target := { L0.target with name := "t9" } }
     expectEq (CLinkCheck.coreProblem L) (some "a unit was not elaborated for t9")
   trivial
@@ -1808,7 +1798,7 @@ theorem link_enum_unused : True := by
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
@@ -1826,9 +1816,9 @@ the compiler's slice has no thread-local storage), and `problem` says
 so rather than reporting a disagreement. -/
 theorem unused_tls_decl_links : True := by
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
     CLinkCheck.problem)) (some (some
     "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
@@ -1842,24 +1832,151 @@ theorem unused_tls_decl_links : True := by
     "the declarations of 'x' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"))
   trivial
 
+/-- **Visibility attributes** (#245, `C.Linked.WF`, `SymbolAttrs.visOnly`):
+`default` and `hidden` link; `protected` and `internal` do not; a hidden
+declaration of a symbol no unit defines is refused when its unit refers
+to it, by a call or by an address in an initialiser (`WF.visDef`), and
+passes source link admission (`wfCore`) once another unit defines it (a
+tentative definition too; with a default definition, a surviving hidden
+reference then fails the image check, `ImageCheck.hiddenByReference`); an
+unused hidden declaration does not count, also when another unit's
+default declaration refers to the name. -/
+def wfOf? (srcs : List String) : Option Bool :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+
+def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
+def hidObj : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int hx;"
+
+theorem visibility_links : True := by
+  run_tac expectEq (links? ["__attribute__((visibility(\"hidden\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some true)
+  run_tac expectEq (links? ["__attribute__((visibility(\"default\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some true)
+  run_tac expectEq (links? ["__attribute__((visibility(\"hidden\"))) int v = 3; int main(void) { return v; }"]) (some true)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"protected\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"internal\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }"]) (some false)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return 0; }"]) (some true)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }", "int g(void) { return 2; }"]) (some true)
+  run_tac expectEq (wfOf? [hidDecl, s!"{declKw} int g(void); int main(void) \{ return g(); }"]) (some true)
+  run_tac expectEq (wfOf? [hidObj ++ " int *p = &hx; int main(void) { return 0; }"]) (some false)
+  run_tac expectEq (wfOf? [hidObj ++ " int *p = &hx; int main(void) { return 0; }", "int hx;"]) (some true)
+  run_tac expectEq (wfOf? [hidObj ++ " int main(void) { return hx; }"]) (some false)
+  run_tac expectEq (((([hidDecl ++ " int main(void) { return g(); }"].mapM elabUnit?).map CLinkCheck.problem).map
+    fun p => p.map (·.startsWith "'g' is declared with hidden visibility and referred to, but no C unit compiled here defines it"))) (some (some true))
+  -- Weak, section and alias attributes stay outside `visOnly`.
+  run_tac expectEq (wfOf? ["int f(void) { return 1; } __attribute__((visibility(\"hidden\"), alias(\"f\"))) int g(void); int main(void) { return g(); }"]) (some false)
+  run_tac expectEq (wfOf? ["__attribute__((weak)) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"hidden\"), section(\".text.x\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  trivial
+
+/-- The lines of the visibility attributes `Driver.VisAttr` refuses in
+`src`. -/
+def visAttrLines (src : String) : List Nat :=
+  (VisAttr.visAttrsIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.line)
+
+private def visConflictSrcs : List String := [
+  "int __attribute__((visibility(\"protected\"), visibility(\"hidden\"))) f(void) { return 1; }",
+  "__attribute__((visibility(\"hidden\"))) int f(void);\n__attribute__((visibility(\"default\"))) int f(void) { return 1; }",
+  "__attribute__((visibility(\"default\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;",
+  "__attribute__((visibility(\"protected\"))) int unused(void);\nint main(void) { return 0; }",
+  "__attribute__((visibility(\"hidden\"))) int f(void);\nint f(void);\n__attribute__((visibility(\"hidden\"))) int f(void) { return 1; }",
+  "int x __attribute__((visibility((\"hidden\"))));\nint x __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) struct S { int x; } a;\nstruct S a __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) int a[1] = {0}, b;\nint b __attribute__((visibility(\"default\")));",
+  "int x __asm__(\"y\") __attribute__((visibility(\"hidden\")));\nint x __attribute__((visibility(\"default\")));",
+  "#define V \"hidden\"\nint a __attribute__((visibility(V)));\nint b __attribute__((visibility(1)));",
+  "int visibility(const char *s) { return *s; }\nint main(void) { return visibility(\"a\"); }",
+  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"default\"))) int b;",
+  -- Round 4: type positions, list entries only, GNU namespace only, bare and call arguments.
+  "int (__attribute__((visibility(\"hidden\"))) x);\nint *__attribute__((visibility(\"hidden\"))) p;\nint * const __attribute__((visibility(\"hidden\"))) q;",
+  "int f(int a __attribute__((visibility(\"hidden\"))));\nint (*g)(void) __attribute__((visibility(\"hidden\")));\nint h(void) { return (int __attribute__((visibility(\"hidden\"))))0; }",
+  "int visibility(int);\nint x __attribute__((aligned(sizeof(visibility(0)))));\n__attribute__((visibility(\"hidden\"))) int y;",
+  "int main(void) { label: __attribute__((visibility)); return 0; }\nint g(void) { l2: __attribute__((visibility((\"hid\")(\"den\")))); return 0; }",
+  "__attribute__((aligned(4), visibility(\"hidden\"))) int b;\nint c __attribute__((visibility(\"hidden\")));",
+  -- Round 5: pragmas the parser lifts are looked through; one it keeps inside a specifier is refused.
+  "int x __attribute__((\n#pragma clang diagnostic push\nvisibility(\"default\")));\nint x __attribute__((visibility(\"hidden\"))) = 1;",
+  "int x __attribute__((\n#pragma GCC diagnostic push\nvisibility(\"hidden\")));",
+  "int x __attribute__((visibility(\n#pragma clang diagnostic push\n\"hidden\")));",
+  -- Nested in another attribute's argument, a tag's, a typedef's, block scope: refused.
+  "int x __attribute__((aligned(sizeof(int __attribute__((visibility(\"hidden\")))))));",
+  "struct __attribute__((visibility(\"hidden\"))) S { int m; };\nstruct T { int m; } __attribute__((visibility(\"hidden\")));\ntypedef int U __attribute__((visibility(\"hidden\")));\n__attribute__((visibility(\"hidden\"))) typedef int V;",
+  "int f(void) { static int y __attribute__((visibility(\"hidden\"))); return y; }\nstruct S __attribute__((visibility(\"hidden\"))) *p;",
+  -- After a function body, a tag's declaration and an initialiser: admitted.
+  "int f(void) { return 1; }\n__attribute__((visibility(\"hidden\"))) int g(void);\nstruct S { int m; };\nstruct S s __attribute__((visibility(\"hidden\")));\nint a[1] = {0}, b __attribute__((visibility(\"hidden\")));",
+  -- Round 6: an explicit hidden in a unit with an assembler label, on
+  -- that declaration or another, is refused; default, or an asm statement, passes.
+  "int v __asm__(\"real\") __attribute__((visibility(\"hidden\")));\nint r(void) { return v; }",
+  "__attribute__((visibility(\"hidden\"))) int v;\nint w __asm__(\"other\");",
+  "int v __asm__(\"real\") __attribute__((visibility(\"default\")));\nint f(void) { __asm__(\"nop\"); return 0; }",
+  "__attribute__((visibility(\"hidden\"))) int g(void);\nint f(void) { __asm__(\"nop\"); return 0; }"]
+
+/-- C23 sources (`[[...]]` opens an attribute only under C23). -/
+private def visC23Srcs : List String := [
+  "[[gnu::visibility(\"hidden\")]] int a;\n[[gnu::visibility(\"default\")]] int b;",
+  "int [[gnu::visibility(\"hidden\")]] x;\nint y [[gnu::visibility(\"hidden\")]];\nint z(int a [[gnu::visibility(\"hidden\")]]);",
+  "[[vendor::visibility(\"internal\")]] int a;\n[[visibility(\"internal\")]] int b;\n[[vendor::hint(visibility(0))]] int c;\n[[gnu::visibility(\"hidden\")]] int d;",
+  "[[gnu::aligned(4), __gnu__::__visibility__((\"hidden\"))]] int a;\n__attribute__((visibility(\"hidden\"))) int b;\nstruct S { int m; };\n[[gnu::visibility(\"hidden\")]] int c;",
+  "[[gnu::visibility]] int a;\n[[gnu::visibility(\"hidden\" + 0)]] int b;",
+  -- Round 5: a GNU and a C23 specifier adjacent, either order; a C23 one after a tag's braces.
+  "__attribute__((aligned(4))) [[gnu::visibility(\"hidden\")]] int x;\n[[gnu::visibility(\"hidden\")]] __attribute__((aligned(4))) int y;\nenum E { A } [[gnu::visibility(\"hidden\")]];",
+  -- Pragmas: lifted ones looked through (a conflict found, a string argument read); at a declaration's start, with __extension__, admitted.
+  "[[\n#pragma clang diagnostic push\ngnu::visibility(\"default\")]] int x;\n[[gnu::visibility(\"hidden\")]] int y;",
+  "[[gnu::visibility(\n#pragma clang diagnostic push\n\"hidden\")]] int q;\n__extension__ [[gnu::visibility(\"hidden\")]] int z;\n#pragma GCC diagnostic push\n[[gnu::visibility(\"hidden\")]] int w;",
+  -- Nested, typedef, block scope: refused.
+  "[[gnu::aligned(sizeof(int [[gnu::visibility(\"hidden\")]]))]] int a;\n[[gnu::visibility(\"hidden\")]] typedef int T;\nint f(void) { [[gnu::visibility(\"hidden\")]] static int y; return y; }"]
+
+/-- **`Driver.VisAttr`** (#245): the frontend keeps a symbol's last
+visibility, GCC its first, so the driver admits one explicit visibility
+per unit, default or hidden, in a position where GCC and the frontend
+both give it to the declared entity. Refused, at the attribute:
+protected (alone or before hidden), a second visibility (on a
+redeclaration, spelt `__visibility__` with concatenated strings, with a
+parenthesised argument, after a structure's or an initialiser's braces,
+on an assembler-named redeclaration, in C23 `[[gnu::...]]` attributes),
+an argument that is no string (here the source is not preprocessed, so
+`V` is an identifier), no argument, a call of a string, and the type
+positions (a parenthesised declarator, after a `*`, through a
+qualifier, C23 after the specifiers or the declarator, a parameter's).
+Passing: one visibility repeated, a function named `visibility` called
+with a string or inside another attribute's argument, other
+namespaces' C23 attributes, several entries in one list, and `default`
+throughout (as Lean's generated C). Round 5 (an allowlist of positions,
+over the tokens the parser reads): lifted pragmas looked through,
+inside a specifier and in an argument, a kept one refused; refused
+nested in another attribute, on a tag, a typedef, in a block, after a
+tag's braces, a GNU and a C23 specifier side by side; admitted after a
+function body, a tag's declaration, an initialiser, `__extension__` and
+a pragma at a declaration's start. -/
+theorem visibility_attr_guard : True := by
+  run_tac (expectEq (visConflictSrcs.map visAttrLines)
+    [[1], [2], [3], [1], [], [2], [2], [2], [2, 1], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], [], [4], [1], [], [1], [1, 2, 3, 4], [1, 2], [], [1], [1], [], []])
+  run_tac (expectEq (visC23Srcs.map fun src =>
+      (VisAttr.visAttrsIn { std := .c23, gnu := false } "test.c" src).map (·.line))
+    [[2], [1, 2, 3], [], [], [1, 2], [1, 2, 3], [4], [], [1, 2, 3]])
+  -- Round 15: the concatenated spelling is `hidden` (C17 5.1.1.2p1,
+  -- phase 6): with an ordinary hidden, no conflict.
+  run_tac (expectEq (visAttrLines
+    "__attribute__((visibility(\"hidden\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;") [])
+  trivial
+
 /-- A unit as a `Linked` program may give it (the frontend refuses the
 source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
 whose typed initialiser names `t` and whose flattened form is the byte
 `1`, with no relocation. -/
-def tlsRefUnit (tl : Bool) : CFrontend.Ast.Program :=
-  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
-  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
-  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
-  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
-  let bInit : CFrontend.Ast.GlobalInit :=
+def tlsRefUnit (tl : Bool) : LeanCFrontend.Ast.Program :=
+  let intTy : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+  let boolTy : LeanCFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
+  let bInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
-  { (default : CFrontend.Ast.Program) with
+  { (default : LeanCFrontend.Ast.Program) with
     target := "x86_64-linux",
     globals := #[
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "t", symbol := "t", linkage := .external, status := .declaration, type := intTy,
         align := 4, threadLocal := tl },
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy,
         align := 1, init := some bInit }] }
 
@@ -1868,30 +1985,30 @@ symbol of the program that the slice refuses (`symOK`). With
 `flatOnly`, `b` is an `int *` whose flattened initialiser is a
 relocation to `t` and whose typed form is a constant naming nothing (an
 AST the frontend does not produce: `tlsNoAddr` alone fails). -/
-def tlsRefDefUnit (flatOnly : Bool) : CFrontend.Ast.Program :=
-  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
-  let ptrTy : CFrontend.Ast.QualType := .mk (.pointer intTy) {} none
-  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
-  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
-  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
-  let tG : CFrontend.Ast.GlobalVar :=
-    { (default : CFrontend.Ast.GlobalVar) with
+def tlsRefDefUnit (flatOnly : Bool) : LeanCFrontend.Ast.Program :=
+  let intTy : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+  let ptrTy : LeanCFrontend.Ast.QualType := .mk (.pointer intTy) {} none
+  let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let boolTy : LeanCFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
+  let tG : LeanCFrontend.Ast.GlobalVar :=
+    { (default : LeanCFrontend.Ast.GlobalVar) with
       name := "t", symbol := "t", linkage := .external, status := .tentative, type := intTy,
       align := 4, threadLocal := true }
-  let pInit : CFrontend.Ast.GlobalInit :=
+  let pInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
-  let bInit : CFrontend.Ast.GlobalInit :=
+  let bInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
-  let bG : CFrontend.Ast.GlobalVar :=
+  let bG : LeanCFrontend.Ast.GlobalVar :=
     if flatOnly then
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := ptrTy, align := 8,
         init := some pInit }
     else
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy, align := 1,
         init := some bInit }
-  { (default : CFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
+  { (default : LeanCFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
 
 /-- **The link check refuses a typed initialiser naming a thread-local
 object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
@@ -1899,8 +2016,8 @@ object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
 `symOK` never sees it; with `t` not thread-local, the same unit links.
 `problem` names the initialised object and the thread-local name. -/
 theorem typed_tls_ref_refused : True := by
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
     "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
@@ -1913,6 +2030,31 @@ theorem typed_tls_ref_refused : True := by
     "the initialiser of 'b' takes the address of the thread-local object 't', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)")
   trivial
 
+/-- `tlsRefUnit false` with `t` declared hidden: its only reference is in
+`b`'s typed initialiser (`_Bool b = (_Bool)&t;`, flattened to the byte 1). -/
+def hidTypedUnit : LeanCFrontend.Ast.Program :=
+  let P := tlsRefUnit false
+  { P with globals := P.globals.modify 0 fun g => { g with attrs := { visibility := some .hidden } } }
+
+def hidTypedLinked : VerifiedCC.C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [hidTypedUnit] }
+
+/-- **A typed-only hidden reference** (#245, Codex round 2): `Linked.WF`'s
+`visDef` reads the source's references (`usedSyms`, the flattened
+initialiser's), so it admits the link (`wfCore`), while resolution's
+`visDef` (`Linked.visOK`) reads typed initialisers too and refuses it:
+such a link has no resolution. The driver refuses this typed-reference
+case, an integer object's initialiser that could convert a pointer to
+`_Bool` (`Driver.BoolInit`); a pointer object's initialiser whose
+`_Bool` conversion the frontend folds away retains no typed reference
+(docs/C-SEMANTICS.md). The source of this AST, with `t` declared and not
+defined, is tests/visibility/typed-only.c, which elaborates and which
+the driver refuses there (`Driver.BoolInit`). -/
+theorem visibility_typed_only : True := by
+  run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) true
+  run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
+  trivial
+
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
 caller with ASTs runs it, not through `problem`. Issue #91: two units
 whose `struct in` holds different enumerated types at one index fail
@@ -1922,7 +2064,7 @@ enumerated members pass both. `problem` is `none` exactly when `wfCheck` holds
 (`problem_eq_none`). -/
 def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
 
 theorem link_check_ast : True := by
@@ -1983,14 +2125,14 @@ theorem link_check_multidim : True := by
 /-- A unit with `t` structures (an `int` member each) and `k` defined
 globals, global `i` of structure `i % t`. -/
 def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
-  let c : CFrontend.Ast.Composite := { (default : CFrontend.Ast.Composite) with
+  let c : LeanCFrontend.Ast.Composite := { (default : LeanCFrontend.Ast.Composite) with
     members := #[{ name := some "m", type := .mk (.int .int) {} none, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true }
-  { target := CFrontend.Target.x86_64_linux,
+  { target := LeanCFrontend.Target.x86_64_linux,
     profile := fun _ => VerifiedCC.C.Profile.base,
-    units := [{ (default : CFrontend.Ast.Program) with
+    units := [{ (default : LeanCFrontend.Ast.Program) with
       composites := Array.replicate t c,
-      globals := (List.range k).toArray.map fun i => { (default : CFrontend.Ast.GlobalVar) with
+      globals := (List.range k).toArray.map fun i => { (default : LeanCFrontend.Ast.GlobalVar) with
         name := s!"g{i}", symbol := s!"g{i}", linkage := .external, status := .definition,
         type := .mk (.composite (i % t)) {} none, align := 4 } }] }
 
@@ -2027,17 +2169,18 @@ theorem enum_second_unit : True := by
   run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
   run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
   run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
-    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
+    fun ps => (countedWalks { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
 enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
 over every symbol again. -/
-theorem problem_core_once (progs : List CFrontend.Ast.Program)
-    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
+theorem problem_core_once (progs : List LeanCFrontend.Ast.Program)
+    (h : CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
-      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
+      if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+      else some (CLinkCheck.enumProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
+  simp only [CLinkCheck.wfCore] at h
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
@@ -2152,9 +2295,11 @@ so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
 def compatBfs (ws : List Nat) (rest : String) : String :=
   "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
 /-- A prototype with an atomic parameter, and a K&R definition with the
-same parameter in the unit of `knrAtomic2`: refused (`knrProto`) when
-the promotions could change the type (`_Atomic short`), as the recorded
-incoming type is the atomic type, not the promoted one. -/
+same parameter in the unit of `knrAtomic2`: with `_Atomic short`, which
+the promotions change (the incoming type is `_Atomic int` since
+lean-c-frontend 1c6036c, #143), the frontend refuses that unit, as GCC
+does with `-pedantic-errors` (GCC 11 in GNU17 mode accepts it, and
+`-Wpedantic` warns). -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Of the external function `f` in units `srcs`: whether its
@@ -2163,7 +2308,7 @@ whether its K&R definition's incoming parameters are compatible with
 every prototype (`knrProto`'s comparison, without its atomic guard). -/
 def knrParts? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
     ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
@@ -2230,7 +2375,7 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
 has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
   (srcs.mapM elabUnit?).bind fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     match L.funDecls ⟨none, "get"⟩ with
     | [d, d'] =>
@@ -2418,7 +2563,10 @@ theorem link_compat_c17 : True := by
   -- The function types agree (`long` promotes to itself), the promoted
   -- parameter (`int`) does not.
   run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- The K&R definition's `_Atomic short` parameter comes in as `_Atomic
+  -- int`, its base promoted (lean-c-frontend 1c6036c, #143), which is the
+  -- prototype's type: compatible.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (true, true))
   -- Anonymous structures, reordered, pointing into cycles of coprime
   -- lengths: they link, and the positional pass stops at the pair of
   -- anonymous structures that cannot match (`shallowOK`) rather than
@@ -2426,20 +2574,22 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }", cycleUnion true "union u *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq ((positionalPairs? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }",
     cycleUnion true "union u *get(void) { return 0; }"]).map fun n => decide (n < 200)) (some true)
-  -- The frontend counts `_Atomic short` as unchanged by the promotions
-  -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
-  -- short);` in one unit. The semantics follows GCC's reading, so the
-  -- same declarations in two units do not link (docs/C-SEMANTICS.md,
-  -- *Type compatibility*).
+  -- `int f();` and `int f(_Atomic short);` conflict in one unit: an
+  -- atomic parameter type is self-promoting exactly when its base is, as
+  -- GCC reads it (lean-c-frontend 83f9764, #159), so the frontend refuses
+  -- the unit; the same declarations in two units do not link either
+  -- (docs/C-SEMANTICS.md, *Type compatibility*).
   run_tac expectEq (wfLinks? ["int f(); int f(_Atomic short); int main(void) { return f(1); }",
-    "int f(_Atomic short x) { return x; }"]) (some (true, true))
+    "int f(_Atomic short x) { return x; }"]) none
   run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(1); }",
     "int f(_Atomic short x) { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
-  -- With the prototype in the defining unit, the function types and the
-  -- incoming parameters are compatible: only the atomic guard of
-  -- `knrProto` refuses.
-  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (true, true))
+  -- With the prototype in the defining unit, the K&R definition's
+  -- `_Atomic short`, which comes in as `_Atomic int` (lean-c-frontend
+  -- 1c6036c, #143), conflicts with it: the frontend
+  -- refuses the unit, as GCC does with `-pedantic-errors` (in GNU17 mode
+  -- GCC 11 accepts it; `-Wpedantic` warns).
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
   -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
   -- as recorded, they link.
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
@@ -2448,9 +2598,11 @@ theorem link_compat_c17 : True := by
     "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
   -- No prototype in the defining unit: the definition's type is
   -- unprototyped, and the promotions change `_Atomic short`, so the
-  -- function types are not compatible (6.7.6.3p15), whatever the guard.
+  -- function types are not compatible, whatever the guard;
+  -- nor is the incoming parameter, `_Atomic int` (its base promoted,
+  -- lean-c-frontend 1c6036c, #143), the prototype's `_Atomic short`.
   run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",
-    "int f(x) _Atomic short x; { return x; }"]) (some (false, true))
+    "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   -- Unnamed bit-fields of two enumerated types, in anonymous structures
   -- declared in another order: told apart by their tags (`scalarKey`),
@@ -2541,16 +2693,41 @@ theorem unit_records : True := by
   run_tac expectEq (UnitRecord.decode { sampleRecord with cppArgs := ["x"] }.encode).toOption.isSome true
   run_tac expectEq ((UnitRecord.decode (sampleRecord.encode ++ "extra\x00")).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode { sampleRecord with tag := "" }.encode).toOption.isNone) true
+  -- A relative working directory (read against the caller's, it would
+  -- not name the compile's).
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with cwd := "w" }.encode).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with cwd := "/" }.encode).toOption.isSome) true
   -- The PIE level the compile predefined (#187's first review): 0, 1 or
   -- 2, read back, and nothing else.
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 2 }.encode).toOption.map (·.pie)) (some 2)
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 3 }.encode).toOption.isNone) true
+  -- The code-model kind beside the level (CODE-MODELS.md section 10, PR
+  -- 6): a PIC level without PIE is `pic1` or `pic2`, read back as such.
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 2 }.encode).toOption.map fun r => (r.pie, r.pic)) (some (0, 2))
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 1 }.encode).toOption.map fun r => (r.pie, r.pic)) (some (0, 1))
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 0, pic := 3 }.encode).toOption.isNone) true
+  -- A PIC level beside a PIE level is no code model: written so that it
+  -- is not read back (as the PIE level alone, say).
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 2, pic := 1 }.encode).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 1, pic := 2 }.encode).toOption.isNone) true
+  run_tac expectEq (UnitRecord.codeModelWord 0 2, UnitRecord.codeModelWord 0 1, UnitRecord.codeModelWord 2 0, UnitRecord.codeModelWord 1 0, UnitRecord.codeModelWord 0 0) ("pic2", "pic1", "2", "1", "0")
+  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
+  -- The visibility (#245): `hidden` read back, the default too, and no other word.
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with hidden := true }.encode).toOption.map (·.hidden)) (some true)
+  run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (·.hidden)) (some false)
+  run_tac expectEq ((UnitRecord.decode ({ sampleRecord with hidden := true }.encode.replace "\x00hidden\x00" "\x00protected\x00")).toOption.isNone) true
   -- A record of an older format is named as one, however short (#187's
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-3' (rebuild the objects and archives an older lean-cc compiled)")
-  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1)) (some true)
-  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0)) (some true)
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
+  -- The immediately preceding format, complete (its layout: this one's
+  -- without the visibility field), is named as such before any field is
+  -- read.
+  run_tac (expectEq (match UnitRecord.decode (({ sampleRecord with hidden := true }.encode.replace "vcc-unit-4" "vcc-unit-3").replace "\x00hidden\x00" "\x00") with
+      | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
+  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
+  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((UnitRecord.decode "").toOption.isNone) true
   run_tac (expectEq (UnitRecord.notesOfAsm ("\t.text\nf:\n\tret\n" ++ UnitRecord.noteAsm sampleRecord.encode))
     [sampleRecord.encode])
@@ -2576,8 +2753,10 @@ file with extended section numbering (`e_shnum` 0, `e_shstrndx`
 archive's reference into a regular archive (`/NAMEOFFSET:MEMBEROFFSET`)
 is a nested member; the files of a linker map's input sections are read
 (`mapOwners`, which also keeps spaces in paths and skips output sections
-and fill); and the replay's preprocessor runs in the recorded directory,
-with the dependency-output variables cleared (`replayCppScript`). -/
+and fill); and the replay's preprocessor script clears the dependency-output
+variables and runs the compiler, quoted (`replayCppScript`; that the
+replay runs in the recorded directory is tested end to end, by
+tests/run.sh's separate-link fixtures). -/
 def leBytes (n w : Nat) : List UInt8 := (List.range w).map fun i => (n / 256 ^ i % 256).toUInt8
 
 /-- A relocatable ELF file whose only note section holds the descriptor
@@ -2632,6 +2811,38 @@ def sampleMap : String := "\n".intercalate [
   " .text          0x0000000000401144        0xb dir with space/b.o",
   " .bss           0x0000000000404040 0x123456789a big.o", ""]
 
+/-- A map with unit records' input sections, as GNU ld 2.41 prints them:
+one discarded, one a linker script placed in `".note.vcc.unit backup"`,
+two of one file (a thin archive's member also given directly) in
+`.note.vcc.unit`, and a foreign `.note.vcc.unit backup` input section. -/
+def noteMap : String := "\n".intercalate [
+  "Discarded input sections", "", " .note.vcc.unit",
+  "                0x0000000000000000       0xa8 d.o", "",
+  "Memory Configuration", "",
+  "Linker script and memory map", "", "LOAD a.o",
+  ".note.vcc.unit backup",
+  "                0x0000000000000000       0xac",
+  " *(.note.vcc.unit)",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac t.o",
+  ".note.vcc.unit  0x0000000000000000      0x158",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac a.o",
+  " .note.vcc.unit",
+  "                0x00000000000000ac       0xac a.o",
+  " .note.vcc.unit backup",
+  "                0x0000000000000158       0x18 f.o",
+  " .note.vcc.unit ",
+  "                0x0000000000000170       0x18 s.o",
+  ".note.vcc.unit ",
+  "                0x0000000000000000       0x18",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0x18 o.o", ""]
+
+/-- `noteMap` with the size of a.o's second row out of its column. -/
+def noteMapBad : String :=
+  noteMap.replace "                0x00000000000000ac       0xac a.o" "                0x00000000000000ac      0xac a.o"
+
 /-- The message of an error, or empty. -/
 def errOf {α : Type} : Except String α → String
   | .error e => e
@@ -2647,8 +2858,17 @@ theorem unit_record_readers : True := by
   run_tac expectEq ((UnitRecord.members thinNested).toOption.map (·.map fun m => (m.name, m.nested))) (some [("reg.a", some 94)])
   run_tac (expectEq ((UnitRecord.mapOwners sampleMap).toOption.map (·.toList.mergeSort (· ≤ ·)))
     (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
-  run_tac (expectEq (CUnit.replayCppScript "/w/it's" "gcc")
-    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\ncd -- '/w/it'\\''s' || exit 1\nexec 'gcc' \"$@\"\n")
+  run_tac (expectEq (CUnit.replayCppScript "/usr/bin/it's gcc")
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nexec '/usr/bin/it'\\''s gcc' \"$@\"\n")
+  -- The candidates the Lean runtime's launcher (libuv) tries: an unset
+  -- PATH is libuv's /usr/bin:/bin, an empty entry the current directory
+  -- (#442's third and fifth reviews).
+  run_tac (expectEq (CUnit.hostCCCandidates none "gcc") ["/usr/bin/gcc", "/bin/gcc"])
+  run_tac (expectEq (CUnit.hostCCCandidates (some ":t/b:/x") "gcc") ["./gcc", "t/b/gcc", "/x/gcc"])
+  run_tac (expectEq (CUnit.absPathEntries ":t:/x:~/bin" "/s/caller") "/s/caller:/s/caller/t:/x:~/bin")
+  -- With the caller's PATH made absolute (#442's fourth review).
+  run_tac (expectEq (CUnit.replayCppScript "/g" (some "/w/tools bin:/usr/bin"))
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nPATH='/w/tools bin:/usr/bin'\nexport PATH\nexec '/g' \"$@\"\n")
   -- PR 61's second review. An extended section count is bounded by the
   -- file, and the name table's index by the count, before any header is
   -- read.
@@ -2658,6 +2878,18 @@ theorem unit_record_readers : True := by
   -- column), and a map without input sections, cannot be read.
   run_tac expectEq ((UnitRecord.mapOwners (sampleMap ++ " .text          0x0000000000401106 0x1d x.o\n")).toOption) none
   run_tac expectEq ((UnitRecord.mapOwners "LOAD a.o\n").toOption) none
+  -- The unit records' input sections, each one (#467's tenth review): a
+  -- discarded one, one in an output section named with a space, one under
+  -- `.note.vcc.unit` (twice, of one file), and one of a longer name that
+  -- only starts with it. A long name keeps its trailing space (#467's
+  -- eleventh review): an input section `".note.vcc.unit "` is none of
+  -- them, and an output section of that name is not the records'.
+  run_tac (expectEq (UnitRecord.mapNoteRows noteMap).toOption (some #[
+    { owner := "d.o", out := none }, { owner := "t.o", out := some ".note.vcc.unit backup" },
+    { owner := "a.o", out := some ".note.vcc.unit" }, { owner := "a.o", out := some ".note.vcc.unit" },
+    { owner := "o.o", out := some ".note.vcc.unit " }]))
+  -- A row of them not as ld prints one is an error, not skipped.
+  run_tac expectEq ((UnitRecord.mapNoteRows noteMapBad).toOption) none
   -- Libraries ld cannot link are told from their bytes.
   run_tac expectEq (UnitRecord.elfForTarget (elfWithNote "x" false)) true
   run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 18 3)) false
@@ -2693,15 +2925,6 @@ theorem unit_record_readers : True := by
   -- linker script's shared library among them).
   run_tac (expectEq (UnitRecord.mapLoads "Linker script and memory map\n\nLOAD a.o\nLOAD dir with space/libfs.so\nSTART GROUP\nLOAD /l/libc.so.6\nEND GROUP\n .text 0x0 0x0 LOAD x.o\n")
     #["a.o", "dir with space/libfs.so", "/l/libc.so.6"])
-  -- GCC's dependency escaping read back exactly (`makeWords`). A
-  -- backslash before an escaped space is doubled (`a\ b.h` is written
-  -- `a\\\ b.h`); 2N backslashes before a blank end the word with N;
-  -- `\#` keeps the backslashes before it but one; `$$` is `$`; other
-  -- backslashes are themselves.
-  run_tac expectEq (makeWords "t: a\\\\\\ b.h") ["t:", "a\\ b.h"]
-  run_tac expectEq (makeWords "t: a\\\\ b.h") ["t:", "a\\", "b.h"]
-  run_tac expectEq (makeWords "t: a\\\\\\#b.h c$$$$d \\x\\") ["t:", "a\\\\#b.h", "c$$d", "\\x\\"]
-  run_tac expectEq (makeWords "t: a$ b") ["t:", "a$", "b"]
   -- PR 61's fifth review: GCC's LTO partition objects in its temporary
   -- directory, and nothing else.
   run_tac (expectEq (["/tmp/cc9mp1RK.ltrans0.ltrans.o", "/tmp/ccAb12Cd.ltrans12.ltrans.o", "/tmp/cc9mp1RK.ltrans.ltrans.o",
@@ -2733,7 +2956,7 @@ is refused (`Driver.VolInit`). -/
 refuses in `src`. -/
 def volCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((VolInit.volDesignatorsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+  | .ok p => some ((VolInit.volDesignatorsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
       fun q => (q.line, q.col))
   | .error _ => none
 
@@ -2802,6 +3025,48 @@ def headerIntake (hdr : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The code model `CUnit.compileCSrc` (the `--c-unit` replay's compile)
+selects, as its object's assembly shows it: for a unit whose `main`
+calls the external `helper` it defines, compiled with the driver options
+of `args`, whether `helper` has a local alias and the call targets it
+(`aliased`), does not (`plain`), or the compile fails. -/
+def cSrcModel (args : List String) : IO String := do
+  let d ← scratchDir "csrc"
+  try
+    IO.FS.writeFile (d ++ "/pc.c") "int helper(int v) { return v + 1; }\nint main(void) { return helper(2); }\n"
+    let some o := ok (args ++ [d ++ "/pc.c"]) | return "unparsed"
+    match ← CUnit.compileCSrc (d ++ "/pc.c") o with
+    | .ok (_, ob) =>
+      let ls := (ob.asm.print.splitOn "\n").toArray
+      -- `helper`'s alias: the label just before `helper:`, which
+      -- `main`'s body (from `main:` on) calls.
+      let hi := (ls.findIdx? (· == "helper:"))
+      let alias? := hi.bind fun i => if i > 0 && ls[i-1]!.startsWith ".Lv" && ls[i-1]!.endsWith "_a:" then some (ls[i-1]!.dropEnd 1).toString else none
+      -- `main`'s body: from `main:` to the next global label (or the end).
+      let mainBody := match ls.findIdx? (· == "main:") with
+        | some j =>
+          let rest := ls.extract (j + 1) ls.size
+          rest.extract 0 ((rest.findIdx? fun (l : String) => l.endsWith ":" && !l.startsWith ".") |>.getD rest.size)
+        | none => #[]
+      let anyAlias := ls.any fun l => l.startsWith ".Lv" && l.endsWith "_a:"
+      let anyAliasCall := ls.any fun l => l.startsWith "\tcall .Lv" && l.endsWith "_a"
+      return match alias? with
+        | some a => if mainBody.any (· == s!"\tcall {a}") then "aliased" else "mixed"
+        | none => if !anyAlias && !anyAliasCall && mainBody.any (· == "\tcall helper") then "plain" else "mixed"
+    | .error e => return s!"error: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- `--c-unit`'s compile is under the code model of its options: `pic`
+(aliases) at both PIC levels, not under `-fPIE` or `-fno-pie` (Codex
+round 4 on PR #470). -/
+theorem csrc_code_model : True := by
+  run_tac do expectEq (← cSrcModel ["-fPIC"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fpic"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fPIE"]) "plain"
+  run_tac do expectEq (← cSrcModel ["-fno-pie"]) "plain"
+  trivial
+
 /-- An unused static object of a system header, from C source (Codex's
 second review of PR #135): with `__attribute__((used))` it is kept by
 `Slice.prune` and refused for its attribute; without, the unit is
@@ -2830,8 +3095,95 @@ theorem vol_designators_pruned : True := by
   run_tac do expectEq (← volHeaderIntake false "__attribute__((section(\".text.vh\"))) ") "designator"
   trivial
 
+/-- The intake's result for a unit including a header marked as a system
+header with the text `hdr` (as `headerIntake`) and whose `main` returns
+`ret`: `ok`, `pruned` (`Driver.prunedHiddenRef`), `emitted`
+(`Driver.prunedEmittedRef`), `callTarget`
+(`Driver.hiddenCallTarget`), or another refusal. -/
+def hiddenHeaderIntake (hdr ret : String) : IO String := do
+  let d ← scratchDir "hvis"
+  try
+    IO.FS.writeFile (d ++ "/h.h") s!"# 1 \"h.h\" 3\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/m.c") s!"#include \"h.h\"\nint main(void) \{ return {ret}; }\n"
+    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e =>
+      return if e.contains "an unused definition of a system header refers to" then "pruned"
+        else if e.contains "an unused definition of a system header that GCC at -O0 emits" then "emitted"
+        else if e.contains "is outside the verified subset: it is a name of the C library" then "callTarget"
+        else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
+
+/-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
+hidden function declaration referred to only by an unused definition of
+a system header (a function's body, an object's initialiser) is refused,
+since GCC at `-O0` emits the definition and its hidden undefined symbol
+(`Driver.prunedHiddenRef`), also when `main` refers to it too (round
+10); not hidden, or referred to by no pruned definition, it passes that
+check; and any external reference of a pruned definition GCC emits,
+hidden or not, is refused next (`Driver.prunedEmittedRef`, round 11). A hidden declaration of a name GCC may call on its own
+(`memset`, a reserved `__` name) is refused (`Driver.hiddenCallTarget`);
+the same name without the attribute is accepted. -/
+theorem visibility_pruned_ref : True := by
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "0") "pruned"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int (*uncalled)(void) = hf;") "0") "pruned"
+  -- Referred to by `main` too: still refused (round 10: a kept reference
+  -- can be one emission discards, `(void)hf`).
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "hf()") "pruned"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "((void)hf, 0)") "pruned"
+  -- No pruned definition refers to it: accepted.
+  run_tac do expectEq (← hiddenHeaderIntake hfHidden "hf()") "ok"
+  -- Round 11: any external reference of a pruned definition GCC -O0
+  -- emits (a static function that is not inline, a static object) is
+  -- refused (`Driver.prunedEmittedRef`), hidden or not; a static inline
+  -- one, which GCC does not emit unused, and an internal reference, are
+  -- accepted.
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int uncalled(void) { return hf(); }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int (*uncalled)(void) = hf;" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "int hf(void) { return 1; }\nstatic int uncalled(void) { return hf(); }") "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic inline int uncalled(void) { return hf(); }" "0") "ok"
+  -- Round 12: a static inline helper reached from an emitted root.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int dead(void) { return bridge(); }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int bridge(void) { return hf(); }\nstatic int (*dead)(void) = bridge;" "0") "emitted"
+  -- Round 14: a body defined before its first inline declaration is a
+  -- root; the inline declaration first, and a block-scope static of an
+  -- unused static inline function, are not.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { return hf(); }\nstatic inline int dead(void);" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void);\nstatic inline int dead(void) { return hf(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "emitted"
+  -- Round 15: the ownership edge alone (the owner never names its
+  -- static; GCC 11 at -O0 emits `p.0` with `.quad hf`), and the mirror of
+  -- the early-inline case, an inline declaration before a plain `static`
+  -- definition (GCC emits neither `dead` nor its call).
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { static int (*p)(void) = hf; return 0; }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void);\nstatic int dead(void) { return hf(); }" "0") "ok"
+  -- An internal function with a library name and an ignored hidden
+  -- attribute is not refused by name.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "static __attribute__((visibility(\"hidden\"))) int fopen(void) { return 3; }" "fopen()") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake "static int z;\nstatic int *uncalled = &z;" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "__attribute__((visibility(\"hidden\"))) void *memset(void *, int, unsigned long);" "0") "callTarget"
+  run_tac do expectEq (← hiddenHeaderIntake "__attribute__((visibility(\"hidden\"))) int __vh(void);" "__vh()") "callTarget"
+  run_tac do expectEq (← hiddenHeaderIntake "void *memset(void *, int, unsigned long);" "0") "ok"
+  trivial
+
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
-61): a staged link by its staged file; one in place by its output's
+61): a staged link by its staged file, unless the linker was asked a
+query (a link staged for publication reserves the file before ld runs, so
+it exists either way; #385, a4); one in place by its output's
 stamp, except at `/dev/null`, whose stamp does not change, where it is
 written unless the linker was asked a query (Codex round 1 on PR #128:
 `-pie -Wl,--version -o /dev/null`), or another option after which ld
@@ -2840,6 +3192,8 @@ writes nothing (`linkerNoOutput`; round 2: `--print-sysroot`,
 theorem link_produced : True := by
   run_tac expectEq (linkProduced true false false true none none) true
   run_tac expectEq (linkProduced true false false false none none) false
+  -- A staged query: the reserved file exists, but ld wrote nothing (#385, a4).
+  run_tac expectEq (linkProduced true false true true none none) false
   run_tac expectEq (linkProduced false true false true (some "s") none) true
   run_tac expectEq (linkProduced false true true true (some "s") none) false
   run_tac expectEq (linkProduced false false false true (some "s") (some "s")) false
@@ -2897,30 +3251,6 @@ theorem scan_options : True := by
   run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
       ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
     [some true, some true, some true, some false, some true, some false, some false, some false])
-  trivial
-
-/-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
-runs, and after it fails, the reads are not known, so no time report is
-written; after it returns, its files are reads and the reads are known
-again (as they were before). -/
-def recordScanCases : IO (List Bool) := do
-  let ref ← IO.mkRef ({} : Timing)
-  let scanFails : IO (List String) := throw (IO.userError "refused")
-  let failed ← try
-      discard <| recordScan ref (fun (fs : List String) => fs) scanFails
-      pure false
-    catch _ => pure true
-  let afterFail := (← ref.get).readsKnown
-  let ref2 ← IO.mkRef ({} : Timing)
-  let fs ← recordScan ref2 (fun (fs : List String) => fs) (pure ["m.o", "libf.a"])
-  let t2 ← ref2.get
-  let ref3 ← IO.mkRef ({ readsKnown := false } : Timing)
-  discard <| recordScan ref3 (fun (fs : List String) => fs) (pure ["m.o"])
-  return [failed && !afterFail, fs == ["m.o", "libf.a"] && t2.readsKnown && t2.reads.toList == ["m.o", "libf.a"],
-    !(← ref3.get).readsKnown]
-
-theorem record_scan : True := by
-  run_tac do expectEq (← recordScanCases) [true, true, true]
   trivial
 
 /-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
@@ -2982,11 +3312,11 @@ def compatibleCases : IO (List (Option Bool)) := do
     let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
     if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
     IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
-    return [← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s32.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin.a"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/hash.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/a64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so") (littleEndian := true),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin1.a")]
+    return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
+      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a"),
+      ← UnitRecord.compatible (d ++ "/hash.so"), ← UnitRecord.compatible (d ++ "/a64.so"),
+      ← UnitRecord.compatible (d ++ "/el.so"), ← UnitRecord.compatible (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible (d ++ "/thin1.a")]
   finally IO.FS.removeDirAll d
 
 theorem compatible_cases : True := by
@@ -3022,26 +3352,6 @@ theorem gcc_temp_dir : True := by
   run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
   trivial
 
-/-- Every file the pre-scan reads is one of its `files`, selected or
-skipped (Codex round 2 on PR #128): for `-L sa -L sb -lf`, `sa/libf.so`,
-a linker script of a 32-bit `OUTPUT_FORMAT` that the search reads and
-skips, as well as `sb/libf.so`, which it selects. -/
-def prescanReadsCases : IO (List Bool) := do
-  let d ← scratchDir "prescan"
-  try
-    IO.FS.createDirAll (d ++ "/sa"); IO.FS.createDirAll (d ++ "/sb")
-    IO.FS.writeFile (d ++ "/sa/libf.so") "OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
-    IO.FS.writeFile (d ++ "/sb/libf.so") "GROUP ( libnone.so )\n"
-    let some o := ok ["-L" ++ d ++ "/sa", "-L" ++ d ++ "/sb", "-lf", "-o", d ++ "/app"]
-      | throw (IO.userError "the options do not parse")
-    let pre ← UnitRecord.prescan o false
-    return [pre.files.contains (d ++ "/sa/libf.so"), pre.files.contains (d ++ "/sb/libf.so")]
-  finally IO.FS.removeDirAll d
-
-theorem prescan_reads : True := by
-  run_tac do expectEq (← prescanReadsCases) [true, true]
-  trivial
-
 /-- What the pre-scan refuses rather than models, for a link with
 records (Codex rounds 2 to 4 on PR #128): the linker's `-Y` path, a
 sysroot spelled otherwise than `--sysroot=DIR` and a default script of
@@ -3073,7 +3383,7 @@ def refusalCases : IO (List Bool) := do
       w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
       w "files.ld" "INPUT ( INCLUDE )\nGROUP ( INSERT AFTER )\n"
       discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/s/fifo.ld"] }
-      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
+      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy (d ++ "/s/" ++ n)).isSome
       let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
       pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
         (← UnitRecord.linkerOverride [d ++ "/b"]) == some (d ++ "/b/real-ld"),
@@ -3104,26 +3414,23 @@ theorem prescan_refusals : True := by
   run_tac do expectEq (← refusalCases) (List.replicate 32 true)
   trivial
 
-/-- Issue #82: the output is pinned and classified before its directory
-must be stable, and only a published output needs one. In a directory
-other users can write (0777, not sticky), a link to `/dev/null` is
-discarded, not refused, and a new name there is refused; the pinned path
-is recorded before it is classified, so a FIFO, which `publishMode`
-refuses, is still recorded (for the time report's check). -/
+/-- Issue #82 and #324: the output's directory is not checked for other
+users (DRIVER.md, limits). In a directory other users can write (0777,
+not sticky), a link to `/dev/null` is classified as discarded and a new
+name there as a file to publish; a FIFO is refused (`publishMode`). The
+publication itself is run.sh's (issue #82). -/
 def outputTargetUnstable : IO (List Bool) := do
   let d ← scratchDir "unstable"
   try
     IO.FS.createDirAll (d ++ "/open")
-    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    let ch ← IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
     discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
     let (_, _, m) ← outputTarget (d ++ "/open/app")
-    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    let (_, _, mn) ← outputTarget (d ++ "/open/new")
     discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
-    let rec_ ← IO.mkRef (none : Option String)
-    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo"); pure false
       catch _ => pure true
-    let real := (← IO.FS.realPath d).toString
-    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+    return [ch.exitCode == 0 && m == .discard, mn == .file, fifoRefused]
   finally
     IO.FS.removeDirAll d
 
@@ -3131,69 +3438,828 @@ theorem output_target_unstable : True := by
   run_tac do expectEq (← outputTargetUnstable) [true, true, true]
   trivial
 
-/-- Issue #82: the time report is appended through the file opened, and
-only if that file is none of the forbidden ones (`writeTiming`'s
-`forbidden`): through a link to the output it is not written and the
-output is unchanged; to its own file it is written; through a dangling
-link elsewhere it is written there (the target created, PR 21's eighth
-review); through a dangling link to a forbidden file that does not exist
-(the output of a failed build) it is not written, and that file is not
-created. Codex round 1 on PR #143: a line longer than an argument may be
-(128 KiB) is written, given on the script's input; and with a forbidden
-file whose identity cannot be read (in a directory this process may not
-search; not when this process may search it anyway, as root may), the
-report is not written. Round 2: forbidden names longer in all than a
-process's arguments may be (800 of 4000 bytes) are compared, given in a
-file; eight invocations appending at once to one report each write a
-whole line; a new report named as the output with a trailing newline is
-not taken for it. -/
-def timingThroughHandle : IO (List Bool) := do
+/-- The time report (`writeTiming`): appended to its file; through a
+dangling link it is written there (the target created, PR 21's eighth
+review); a line longer than an argument may be (128 KiB), of ASCII or
+of multibyte characters, is written whole;
+eight invocations appending at once to one report each write a whole
+line (Codex round 2 on PR #143); a report in a directory that does not
+exist is not written, and says why. -/
+def timingAppends : IO (List Bool) := do
   let d ← scratchDir "timing"
   try
-    IO.FS.writeFile (d ++ "/app") "image"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
-    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
-    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
-    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    writeTiming (d ++ "/t.json") ["x"] {}
+    writeTiming (d ++ "/t.json") ["y"] {}
+    let two := ((← IO.FS.readFile (d ++ "/t.json")).splitOn "\n").filter (· != "")
+    let written := two.length == 2 && two.all (·.startsWith "{\"args\":[\"")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
-    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    writeTiming (d ++ "/dang") ["x"] {}
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
-    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
     let big := "".pushn 'a' 200000
-    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
-    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
-    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
-    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
-    let denied := (← IO.Process.output { cmd := "stat", args := #[d ++ "/nox/f"] }).exitCode != 0
-    let before ← IO.FS.readFile (d ++ "/t.json")
-    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
-    let after6 ← IO.FS.readFile (d ++ "/t.json")
-    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
-    let comp := "".pushn 'c' 249
-    let long := (List.range 800).map fun i => d ++ "/gone" ++ toString i ++ String.join (List.replicate 16 ("/" ++ comp))
-    let w7 ← writeTiming (d ++ "/many.json") ["x"] {} (forbidden := long ++ [d ++ "/app"])
-    let manyWritten := (← IO.FS.readFile (d ++ "/many.json")).startsWith "{\"args\":[\"x\"]"
+    -- And one of multibyte characters (more bytes than characters, so a
+    -- count of characters would cut the line short; #378's sixth review):
+    -- each decoded in full, the line ended by its newline.
+    let wide := "".pushn 'a' 100000 ++ "".pushn 'é' 60000
+    writeTiming (d ++ "/big.json") [big] {}
+    writeTiming (d ++ "/wide.json") [wide] {}
+    let decodes (f : String) (a : String) : IO Bool := do
+      let s ← IO.FS.readFile f
+      let one := s.endsWith "\n" && (s.splitOn "\n").length == 2
+      pure <| one && match Lean.Json.parse s.trimAscii.toString with
+        | .ok j => (j.getObjValAs? (List String) "args").toOption == some [a]
+        | .error _ => false
+    let bigWritten := (← decodes (d ++ "/big.json") big) && (← decodes (d ++ "/wide.json") wide)
     let tasks ← (List.range 8).mapM fun i =>
-      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {} (forbidden := [d ++ "/app"]))
-    let mut allNone := true
+      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {})
+    let mut allOk := true
     for tk in tasks do
       match ← IO.wait tk with
-      | .ok none => pure ()
-      | _ => allNone := false
+      | .ok _ => pure ()
+      | .error _ => allOk := false
     let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
-    let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
-    let w8 ← writeTiming (d ++ "/app\n") ["x"] {} (forbidden := [d ++ "/app"])
-    let nl := w8.isNone && (← System.FilePath.pathExists (d ++ "/app\n")) && (← IO.FS.readFile (d ++ "/app")) == "image"
-    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
-      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
-      !denied || (w6 == some "whether the file opened is the output or one the build reads cannot be told" && after6 == before),
-      w7.isNone && manyWritten, allNone && whole, nl]
+    -- Each line a whole JSON record, of its own invocation: the eight
+    -- argument lists, each once, in full.
+    let argsOf (l : String) : Option (List String) := do
+      let .ok j := Lean.Json.parse l | none
+      let .ok a := j.getObjValAs? (List String) "args" | none
+      let .ok (_ : Nat) := j.getObjValAs? Nat "peak_rss_kb" | none
+      some a
+    let want := (List.range 8).map fun i => some [toString i, "".pushn 'z' 100000]
+    let whole := ls.length == 8 && want.all fun w => (ls.map argsOf).count w == 1
+    let refused ← try writeTiming (d ++ "/none/t.json") ["x"] {}; pure false
+      catch e => pure ((toString e).length > 0)
+    -- A record larger than a pipe's buffer, to a report that cannot be
+    -- opened: the shell's diagnostic, not a broken pipe, and no hang
+    -- (#378's first review); and a name too long to open, the same.
+    let cause ← try writeTiming (d ++ "/none/t.json") [big] {}; pure ""
+      catch e => pure (toString e)
+    -- A name of 70,000 bytes: the shell's diagnostic (about as long) is
+    -- more than a pipe holds, so a writer that read it only after its
+    -- write would wait forever; bounded at 60 s here.
+    let tk ← IO.asTask (try writeTiming (d ++ "/" ++ "".pushn 'n' 70000) [big] {}; pure ""
+      catch e => pure (toString e))
+    let mut waited := 0
+    while !(← IO.hasFinished tk) && waited < 600 do
+      IO.sleep 100; waited := waited + 1
+    let long := if ← IO.hasFinished tk then (match tk.get with | .ok m => m | .error _ => "") else "hung"
+    return [written, created, bigWritten, allOk && whole,
+      refused && !(← System.FilePath.pathExists (d ++ "/none")),
+      -- bash's or dash's wording (Ubuntu's `sh` is dash; #378's second review)
+      (cause.splitOn "No such file or directory").length > 1 || (cause.splitOn "nonexistent").length > 1,
+      (long.splitOn "too long").length > 1]
   finally
-    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
     IO.FS.removeDirAll d
 
-theorem timing_through_handle : True := by
-  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
+theorem timing_appends : True := by
+  run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
+
+/-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
+example values and test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
+
+#guard Driver.Sha256.hashString "" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+#guard Driver.Sha256.hashString "abc" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#guard Driver.Sha256.hashString "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" =
+  "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+-- 55, 56 and 64 bytes: the padding's boundary cases.
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 55 'a')) =
+  "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 56 'a')) =
+  "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 64 'a')) =
+  "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+
+-- `--check-ast-record=` refuses what is not a record of its format.
+#guard (match Driver.AstRecord.checkWith "[]" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'format'" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- A repeated member, nested, is refused by `checkWith` before the format
+-- and producer are checked (the CLI reads the files first).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":3,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
+-- The version by value: `3.0` is `3` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":3.0}" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
+-- The proof identity leaves out the producer, the intake inputs and the object
+-- (and `config` beyond the tag, the profile, the code model of the PIE and PIC levels and the
+-- effective visibility, `hiddenDefault`), and the order of the
+-- profile's members.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}},\"object\":1}"
+    let b ← LeanCFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"std\":\"c17\",\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}},\"object\":2}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- The tag is a theorem input: another tag, the same unit and profile, is
+-- another identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- The edition is a theorem input: the same unit and tag under C99 and
+-- under C17 are other identities.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c99\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- A profile this lean-cc does not know has no identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The code model is a theorem input: PIE level 0 (`nonPic`) and 1 (`pie`)
+-- are other identities, 1 and 2 (both `pie`) the same one.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":2,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
+-- PIC level 2 (`-fPIC`, `pic`) is another identity than PIE level 2 and
+-- than level 0, and, for a fixed document, tag and profile, PIC levels 1
+-- and 2 are the same one; a PIC level with
+-- a PIE level, or a missing one, gives no identity.
+#guard (do
+    let mk (cg : String) := LeanCFrontend.Json.parse ("{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":" ++ cg ++ "}}")
+    let pic2 ← mk "{\"pie\":0,\"pic\":2,\"visibility\":\"default\"}"
+    let pic1 ← mk "{\"pie\":0,\"pic\":1,\"visibility\":\"default\"}"
+    let pie2 ← mk "{\"pie\":2,\"pic\":0,\"visibility\":\"default\"}"
+    let non ← mk "{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}"
+    let both ← mk "{\"pie\":2,\"pic\":2}"
+    let none_ ← mk "{\"pie\":0}"
+    return (← Driver.AstRecord.sameIdentity pic2 pic1) && !(← Driver.AstRecord.sameIdentity pic2 pie2)
+      && !(← Driver.AstRecord.sameIdentity pic2 non)
+      && ((Driver.AstRecord.identity pic2).toOption.map (·.splitOn "\"codeModel\":\"pic\"" |>.length)) == some 2
+      && (Driver.AstRecord.identity both).toOption.isNone && (Driver.AstRecord.identity none_).toOption.isNone
+    : Except String Bool).toOption == some true
+-- The identity's spelling of the code model, at levels 0 and 1.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\",\"hiddenDefault\":false}}"
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\",\"hiddenDefault\":false}}"
+-- A record with no PIE level, a fractional, negative, null, string or
+-- Boolean one, or one above 2 has no identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":3,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":\"1\",\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":true,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The level's numeric spellings 1, 1.0 and 10e-1 give one identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.0,\"pic\":0,\"visibility\":\"default\"}}}"
+    let c ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":10e-1,\"pic\":0,\"visibility\":\"default\"}}}"
+    return (← Driver.AstRecord.sameIdentity a b) && (← Driver.AstRecord.sameIdentity a c) : Except String Bool).toOption == some true
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":-1,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":null,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5,\"pic\":0,\"visibility\":\"default\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The visibility is a theorem input (`Opts.hiddenDefault`, #245): hidden
+-- and default are other identities; a visibility other than the two, or
+-- none, has no identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"default\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"hidden\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"hidden\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.map (·.endsWith "\"hiddenDefault\":true}}") == some true
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0,\"visibility\":\"protected\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1,\"pic\":0}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The record's identity takes its AST component from `unit.document`'s
+-- encoding, alongside the selected compilation options (`identity`,
+-- `checkWith`), so it names one program only if the codec is lossless on
+-- the program (#480, item 1). The pinned codec keeps the width of a
+-- `bits` integer kind outside the type table (lean-c-frontend#276): the
+-- reproduction from #293's review, an enumeration whose compatible type
+-- is a 40-bit bit-field's (C23's fixed underlying type), reads back as
+-- itself, compared structurally, and not as `unsigned long`, whose
+-- program has another encoding.
+def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate { dialect := (LeanCFrontend.Dialect.parse? "gnu23").getD default }
+    "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nextern enum E x;\nint f(void) { return 7; }\n"
+    "bits.c").toOption.map (·.program)
+#guard (bitsEnumProg.map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
+#guard (bitsEnumProg.bind fun p => (do
+    let d ← LeanCFrontend.Ast.JsonCodec.encodeChecked p
+    let q ← (LeanCFrontend.Ast.JsonCodec.decodeString d).mapError (·.msg)
+    return (q == p, q.enums.toList.map (·.compatible)) : Except String _).toOption)
+  == some (true, [.bits false 40])
+#guard (bitsEnumProg.bind fun p => (do
+    let q := { p with enums := p.enums.map fun e => { e with compatible := .ulong } }
+    return (← LeanCFrontend.Ast.JsonCodec.encodeChecked p) != (← LeanCFrontend.Ast.JsonCodec.encodeChecked q)
+      : Except String _).toOption) == some true
+-- A record's writer refuses a code model other than its PIE and PIC
+-- levels' (`AstRecord.toJson`), and takes theirs.
+def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
+  let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
+  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
+  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false⟩
+  let cg : Driver.Codegen := {}
+  -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
+  return Driver.AstRecord.Source.mk "" "" ik d o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
+#guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
+#guard (match (recSource .pic 2).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
+#guard (match (recSource .pie 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The profile's edition must be the note's dialect's: a C99 note with
+-- the C17 profile, and a C17 note (no dialect) with the C99 profile, are
+-- refused; matching ones are written.
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with std := "c99" } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode
+    { s with note := { s.note with std := "gnu99" }, opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.ok _) => true | _ => false)
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with | some (.ok _) => true | _ => false)
+-- `.pie` at level 0 is refused too.
+#guard (match (recSource .pie 0).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
+-- The model before the note: both wrong at a valid level gets the model's diagnostic.
+#guard (match (recSource .nonPic 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
+-- The range before the note: level 3 with a level-2 note gets the level's diagnostic.
+#guard (match (recSource .pie 3).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 2 } }) with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The range before the model: level 3 with `.nonPic` gets the level's diagnostic.
+#guard (match (recSource .nonPic 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- and a unit record of another PIE level.
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
+  | some (.error e) => e == "the unit record's PIE or PIC level is not the compile's" | _ => false)
+#guard (match (recSource .pie 2).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
+        == some ("2", "2", 2)
+  | _ => false)
+-- The visibility: the options', the note's and the settings' must agree,
+-- and the settings' is default or hidden (#245).
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with visibility := .protected } }) with
+  | some (.error e) => e == "the unit's visibility is not default or hidden" | _ => false)
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with visibility := .internal } }) with
+  | some (.error e) => e == "the unit's visibility is not default or hidden" | _ => false)
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with opts := { s.opts with hiddenDefault := true } }) with
+  | some (.error e) => e == "the unit's visibility is not the one of its code-generation settings" | _ => false)
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with hidden := true } }) with
+  | some (.error e) => e == "the unit's visibility is not the one of its code-generation settings" | _ => false)
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with
+    opts := { s.opts with hiddenDefault := true }, note := { s.note with hidden := true },
+    codegen := { s.codegen with visibility := .hidden } }) with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      return (← Driver.AstRecord.identity j).endsWith "\"hiddenDefault\":true}}" : Except String Bool).toOption == some true
+  | _ => false)
+-- The source writer runs the round trip (`Frozen.roundTrip`, #480) on
+-- both programs, each by its own diagnostic: the elaborated program over
+-- the type-tree bound (4096 pointer levels, 4097 nodes) ...
+def deepProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate {} ("int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
+    "deep.c").toOption.map (·.program)
+def recDeep : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with elaborated := p } }
+#guard (match recDeep.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the elaborated program has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- ... and, the elaborated program within it, the unit over it.
+def recDeepUnit : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with unit := p } }
+#guard (match recDeepUnit.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the unit has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- The writer refuses a unit document other than the unit's canonical
+-- encoding (here another unit's).
+def recOtherDoc : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked q).toOption
+  return { s with unitDocument := d }
+#guard (match recOtherDoc.map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit document is not the unit's canonical encoding" | _ => false)
+-- `.nonPic` at level 0 is written too.
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"nonPic\"").length) : Except String _).toOption
+        == some ("0", "0", 2)
+  | _ => false)
+-- `.pic` at PIC level 2 (`-fPIC`) is written, with both levels.
+#guard (match (recSource .pic 0 2).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pic"]
+      let sp ← Driver.AstRecord.field j ["source", "pic"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pic\"").length) : Except String _).toOption
+        == some ("2", "2", 2)
+  | _ => false)
+-- A PIC level with a PIE level, or above 2, is refused; so is a PIC
+-- compile whose note has another PIC level.
+#guard (match (recSource .pie 2 1).map Driver.AstRecord.encode with
+  | some (.error e) => e == "a nonzero PIC level needs PIE level 0" | _ => false)
+#guard (match (recSource .pic 0 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIC level is not 0, 1 or 2" | _ => false)
+#guard (match (recSource .pic 0 1).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pic := 2 } }) with
+  | some (.error e) => e == "the unit record's PIE or PIC level is not the compile's" | _ => false)
+#guard (match (recSource .pie 0 1).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
+-- The driver's code model of each PIE and PIC level.
+#guard Driver.CUnit.codeModelOf 0 0 == .nonPic && Driver.CUnit.codeModelOf 1 0 == .pie && Driver.CUnit.codeModelOf 2 0 == .pie
+#guard Driver.CUnit.codeModelOf 0 1 == .pic && Driver.CUnit.codeModelOf 0 2 == .pic
+-- `Sha256.word` past the end of its bytes reads zeros (no panic).
+#guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
+#guard Driver.Sha256.word ByteArray.empty 0 == 0
+
+/-! ### The edition (`-std=`, docs/DRIVER.md, *Dialect*)
+
+`knownStd` is the parser's spellings; each C99, C11, C17 or C18 one
+selects its edition in the profile (`Codegen.profile`,
+`Options.withStd`), C17 without `-std=`; the C23
+modes are refused with C input on every path that reads a dialect
+(`cEdition`: `frontendOptions`, the unit record's replay, `-E`, `-M`,
+`-MM`, a forwarded dialect), and passed through with assembly to
+preprocess. -/
+
+private def editionAt (args : List String) : Option VerifiedCC.C.Std :=
+  (ok args).map (·.codegen.profile.std)
+
+#guard editionAt ["x.c"] == some .c17
+#guard ["c99", "gnu99", "iso9899:1999"].all fun s => editionAt [s!"-std={s}", "x.c"] == some .c99
+#guard ["c11", "c17", "c18", "gnu11", "gnu17", "gnu18", "iso9899:2011", "iso9899:2017", "iso9899:2018"].all
+  fun s => editionAt [s!"-std={s}", "x.c"] == some .c17
+-- Every spelling the parser takes is one of the three kinds, and the
+-- C23 ones are exactly those with no edition.
+#guard knownStd.all fun s => (editionOf (some s)).isNone == c23Std.contains s
+-- The last `-std=` wins, and the profile's other fields are kept.
+#guard editionAt ["-std=c99", "-std=gnu17", "x.c"] == some .c17
+#guard editionAt ["-std=gnu17", "-std=c99", "x.c"] == some .c99
+#guard (ok ["-std=c99", "-fstrict-aliasing", "-ffinite-loops", "x.c"]).map (·.codegen.profile) ==
+  some (VerifiedCC.C.Profile.ofStd .c99)
+#guard (ok ["-fstrict-aliasing", "-std=c99", "x.c"]).map (·.codegen.profile) == some (VerifiedCC.C.Profile.ofStd .c99)
+#guard VerifiedCC.C.Profile.ofStd .c99 != VerifiedCC.C.Profile.base
+
+private def feErr (args : List String) : String :=
+  match parse args with
+  | .error e => s!"parse: {e}"
+  | .ok o => match frontendOptions o with | .error e => e | .ok _ => ""
+
+private def ppErr (args : List String) : String :=
+  match parse args with
+  | .error e => s!"parse: {e}"
+  | .ok o => match planPreprocess o hostCpp with | .error e => e | .ok _ => ""
+
+private def c23Msg (w : String) : String :=
+  s!"lean-cc: '{w}' is not supported with C input: lean-cc implements the C99 and C17 editions of C (a C11 or C18 mode is C17), not C23"
+
+-- Compilation (`frontendOptions`), each C23 spelling.
+#guard c23Std.all fun s => feErr [s!"-std={s}", "-c", "x.c"] == c23Msg s!"-std={s}"
+#guard ["c99", "gnu11", "c17", "gnu18", "iso9899:2018"].all fun s => feErr [s!"-std={s}", "-c", "x.c"] == ""
+-- A later dialect of an edition undoes an earlier C23 one, as in a GCC
+-- that recognises both spellings (GCC 11 refuses `-std=c23` itself, and
+-- takes `-std=c2x -std=c17`).
+#guard feErr ["-std=c23", "-std=c17", "-c", "x.c"] == ""
+#guard feErr ["-std=c2x", "-std=c17", "-c", "x.c"] == ""
+#guard feErr ["-std=c17", "-std=c23", "-c", "x.c"] == c23Msg "-std=c23"
+-- `-E`, `-M` and `-MM` of C, and of preprocessed C.
+#guard ppErr ["-std=gnu2x", "-E", "x.c"] == c23Msg "-std=gnu2x"
+#guard ppErr ["-std=c23", "-M", "x.c"] == c23Msg "-std=c23"
+#guard ppErr ["-std=gnu23", "-MM", "x.c"] == c23Msg "-std=gnu23"
+#guard ppErr ["-std=c2x", "-E", "x.i"] == c23Msg "-std=c2x"
+#guard ppErr ["-std=c2x", "-E", "-x", "c", "-"] == c23Msg "-std=c2x"
+#guard ppErr ["-std=c99", "-E", "x.c"] == ""
+-- A dialect forwarded to the preprocessor, named as given.
+#guard ppErr ["-Wp,-std=c23", "-E", "x.c"] == c23Msg "-Wp,-std=c23"
+#guard ppErr ["-Wp,-DX,-std=gnu2x", "-M", "x.c"] == c23Msg "-Wp,-DX,-std=gnu2x"
+#guard ppErr ["-Xpreprocessor", "-std=c2x", "-MM", "x.c"] == c23Msg "-Xpreprocessor -std=c2x"
+#guard ppErr ["-std=c17", "-Xpreprocessor", "-std=c23", "-E", "x.c"] == c23Msg "-Xpreprocessor -std=c23"
+#guard (ppErr ["-Xpreprocessor", "-std=c89", "-E", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -std=c89' is not supported with C input"
+#guard ppErr ["-Wp,-std=gnu99", "-E", "x.c"] == ""
+-- A compile of C refuses the forwarded dialect as C23 (before refusing
+-- the forwarding itself).
+#guard feErr ["-Wp,-std=c23", "-c", "x.c"] == c23Msg "-Wp,-std=c23"
+-- A dialect-like operand of a forwarded option is no dialect: GCC takes
+-- `-std=c23` as `-MT`'s target here.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "x.c"] == ""
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "x.c"] == ""
+#guard feErr ["-Wp,-MT,-std=c23", "-c", "x.c"] ==
+  "lean-cc: '-Wp,-MT,-std=c23' is not supported with C input yet (lean-c-frontend does not take it)"
+-- With the same word as an operand and as a dialect, the refusal names
+-- the option that gave the dialect, not the one that gave the operand.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "-Xpreprocessor", "-std=c23", "x.c"] == c23Msg "-Xpreprocessor -std=c23"
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "-Wp,-std=c23", "x.c"] == c23Msg "-Wp,-std=c23"
+-- Assembly to preprocess is the host's: the C23 dialect is passed on.
+private def ppArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
+#guard ppErr ["-std=c23", "-E", "x.S"] == ""
+#guard ppErr ["-Wp,-std=c23", "-E", "x.S"] == ""
+#guard (ppArgs ["-std=c23", "-E", "x.S"]).map (·.map (·.contains "-std=c23")) == some #[true]
+#guard (ppArgs ["-Wp,-std=c23", "-E", "x.S"]).map (·.map (·.contains "-Wp,-std=c23")) == some #[true]
+-- The host's preprocessing of C is given GNU17 when the user gives no
+-- dialect (`defaultCStd`), not when one is given or forwarded, and
+-- assembly gets none.
+#guard (ppArgs ["-E", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-M", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-std=c99" && !a.contains "-std=gnu17") == some #[true]
+#guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-Wp,-std=c99" && !a.contains "-std=gnu17") == some #[true]
+#guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
+-- The same in a compile's own host preprocessing (`planBuild`: the side
+-- pass of `-save-temps` and `-H`), with and without a dialect.
+private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
+-- (the host preprocessing step is the one with `-E`).
+#guard (buildHostArgs ["-c", "-H", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-std=c99", "-c", "-save-temps", "x.c"]).map (fun h =>
+  h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
+-- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
+-- identity is that of `threads.h` in a system include directory, in a C99
+-- dialect only; reported by its spelling.
+private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/include/threads.h"]
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/include/stdio.h", "/usr/include/stdio.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
+  some "/usr/include/threads.h"
+#guard threadsHeaderIn ⟨.c99, true⟩ sysHeaders [("threads.h", "/usr/local/include/threads.h")] == some "threads.h"
+-- Two matching reads: the first by spelling, not by read order, nor by
+-- identity.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/z/threads.h", "/usr/include/threads.h"), ("/a/threads.h", "/usr/local/include/threads.h")] ==
+  some "/a/threads.h"
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/local/include/threads.h", "/usr/local/include/threads.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
+  some "/usr/include/threads.h"
+#guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
+  threadsHeaderIn d sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+-- Another file, whatever its name.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/home/u/inc/threads.h", "/home/u/inc/threads.h"), ("/usr/include/sys/threads.h", "/usr/include/sys/threads.h"),
+   ("threads.h", "/home/u/threads.h")] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders [] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ [] [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+
+/-- Identities resolve spellings (`threadsSysHeaders`, `fileIdentity`;
+Codex's third review of PR #500): in a scratch directory with a system directory `sys` holding
+`threads.h`, a symbolic link `alias` to it and a user directory `user`
+with its own `threads.h`, whether each case is refused. -/
+def threadsIdentity : IO (List Bool) := do
+  let d ← scratchDir "thrid"
+  try
+    IO.FS.createDirAll (d ++ "/sys"); IO.FS.createDirAll (d ++ "/user"); IO.FS.createDirAll (d ++ "/empty")
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "sys", d ++ "/alias"] }
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let r (sys : Array String) (fs : List String) : IO Bool := do
+      let sh ← threadsSysHeaders c99 sys
+      let ids ← fs.mapM fun f => return (f, (← fileIdentity f).getD f)
+      return (threadsHeaderIn c99 sh ids).isSome
+    return [← r #[d ++ "/sys"] [d ++ "/sys/./threads.h"],
+      ← r #[d ++ "/sys/"] [d ++ "/user/../sys/threads.h"],
+      ← r #[d ++ "/alias"] [d ++ "/sys/threads.h"],
+      ← r #[d ++ "/sys"] [d ++ "/alias/threads.h"],
+      ← r #[d ++ "/empty", d ++ "/sys"] [d ++ "/user/threads.h"],
+      ← r #[d ++ "/empty"] [d ++ "/sys/threads.h"],
+      (← threadsSysHeaders ⟨.c17, false⟩ #[d ++ "/sys"]).length > 0]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_identity : True := by
+  run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
+  trivial
+
+/-- The read hook (`threadsReadHook`) and the pass around it
+(`withThreadsCheck`; Codex's fourth to sixth reviews of PR #500), in a
+scratch directory with a system directory `sys` and a user directory
+`user`, each with a `threads.h`, a probed directory `sys2` whose
+`threads.h` links to `sys`'s, a second probed directory `sys3` with its
+own `threads.h`, and a symbolic link `alias.h`: whether every link was
+made; whether the check refuses (1) the alias to the user header, read
+unchanged; (2) the alias retargeted from the system header to the user
+one during its read, and (3) the reverse; (4) whether a lookup after
+the read of (2) names the user header (so that (2) tells the snapshot
+from a late lookup); (5) whether a read that returns none is pushed;
+(6) whether a pass that retargets the probed `sys2/threads.h` to the
+user header before reading the system one is refused (the probed
+identities taken before the pass), (7) a fresh lookup then naming the
+user header; (8) whether a read of the second probed header is
+refused. -/
+def threadsHook : IO (List Bool) := do
+  let d ← scratchDir "thrhk"
+  try
+    for sub in ["/sys", "/user", "/sys2", "/sys3"] do IO.FS.createDirAll (d ++ sub)
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    IO.FS.writeFile (d ++ "/sys3/threads.h") "int thr_sys3;\n"
+    let lnOk ← IO.mkRef true
+    let ln (t l : String) : IO Unit := do
+      let o ← IO.Process.output { cmd := "ln", args := #["-sfn", t, l] }
+      if o.exitCode != 0 then lnOk.set false
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let alias := d ++ "/alias.h"
+    let user := (← fileIdentity (d ++ "/user/threads.h")).getD ""
+    ln (d ++ "/sys/threads.h") (d ++ "/sys2/threads.h")
+    let sys ← threadsSysHeaders c99 #[d ++ "/sys2", d ++ "/sys3"]
+    let readThen (after? : Option String) (p : String) : IO (Option ByteArray) := do
+      let c ← IO.FS.readBinFile p
+      if let some t := after? then ln t alias
+      pure (some c)
+    let run (before : String) (after? : Option String) : IO Bool := do
+      ln before alias
+      let ids ← IO.mkRef #[]
+      discard <| threadsReadHook sys ids (readThen after?) alias
+      return (threadsHeaderIn c99 sys (← ids.get).toList).isSome
+    let r1 ← run (d ++ "/user/threads.h") none
+    let r2 ← run (d ++ "/sys/threads.h") (some (d ++ "/user/threads.h"))
+    let late := (← fileIdentity alias) == some user
+    let r3 ← run (d ++ "/user/threads.h") (some (d ++ "/sys/threads.h"))
+    let ids ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids (fun _ => pure none) (d ++ "/sys/threads.h")
+    let pushed := !(← ids.get).isEmpty
+    let fresh ← IO.mkRef false
+    let (_, h?) ← withThreadsCheck c99 #[d ++ "/sys2"] fun hook => do
+      ln (d ++ "/user/threads.h") (d ++ "/sys2/threads.h")
+      fresh.set ((← fileIdentity (d ++ "/sys2/threads.h")) == some user)
+      hook (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys/threads.h")
+    let ids3 ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids3 (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys3/threads.h")
+    let second := (threadsHeaderIn c99 sys (← ids3.get).toList).isSome
+    return [← lnOk.get, r1, r2, r3, late, pushed, h?.isSome, ← fresh.get, second]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_hook : True := by
+  run_tac do expectEq (← threadsHook) [true, false, true, true, true, false, true, true, true]
+  trivial
+
+/-- The intake under the host preprocessor (`--cpp=external`), which
+reports no files read, of an include-free unit, with no dependency
+variable (the environment given is empty) and a host compiler that
+does not exist (`hostCC`): in a C99 dialect refused before any probe
+(`threadsUnknownRefusal`); in C17 the probe of that compiler fails.
+With a host compiler that runs `gcc` with the dependency variables
+unset, accepted in C17. -/
+def externalThreads (dl : LeanCFrontend.Dialect) (realCc : Bool) : IO String := do
+  let d ← scratchDir "thrx"
+  try
+    let f := d ++ "/m.c"
+    IO.FS.writeFile f "int main(void) { return 0; }\n"
+    let cc := d ++ "/cc"
+    IO.FS.writeFile cc "#!/bin/sh\nexec env -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES gcc \"$@\"\n"
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", cc] }
+    let hostCC := if realCc then cc else d ++ "/no-such-cc"
+    match ← frontendSlice { dialect := dl, cpp := .external, hostCC } f (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e == threadsUnknownRefusal f then "unknown"
+        else if e.contains "probe failed" then "probe" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The external C99 refusal comes before the refusals of a macro prefix
+map and of a dependency variable (`frontendSliceFull`'s first check). -/
+def externalThreadsFirst : IO (Bool × Bool) := do
+  let fo : LeanCFrontend.Options := { dialect := ⟨.c99, false⟩, cpp := .external, hostCC := "/nonexistent/cc" }
+  let f := "/nonexistent/m.c"
+  let a ← frontendSliceFull fo f (fun _ => pure none) ["-fmacro-prefix-map=a=b"]
+  let b ← frontendSliceFull fo f (fun v => pure (if v == "DEPENDENCIES_OUTPUT" then some "x.d" else none))
+  let isU (r : Except String Intake) := match r with | .error e => e == threadsUnknownRefusal f | .ok _ => false
+  return (isU a, isU b)
+
+theorem external_threads : True := by
+  run_tac do expectEq (← externalThreadsFirst) (true, true)
+  run_tac do expectEq (← externalThreads ⟨.c99, false⟩ false) "unknown"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ false) "probe"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"
+  trivial
+
+/-- The intake's built-in preprocessor host (`intakeCppHost`) keeps the
+directory of the frontend's own headers off the disk, as the frontend's
+`runEnvIO` does (`Env.onDiskIO`, lean-c-frontend#243). In a materialised
+directory holding a placed file, neither the placed file nor a bundled
+header is read from the disk, by the directory's own name or through a
+symbolic link, `./` or `..`. The bundled header is still answered by its
+own name, from memory (its bundled bytes, with the file on the disk changed), and a file outside the directory is read.
+Without the guard, every one of these disk spellings is read. The
+result lists the spellings the host gets wrong. -/
+def intakeHostDiskGuard : IO (List String) := do
+  let base ← IO.FS.createTempDir
+  try
+    let dir := base / "include"
+    let .ok _ ← LeanCFrontend.Headers.materialiseIn dir | return ["materialise"]
+    IO.FS.writeFile (dir / "site-length.h") "int placed;\n"
+    IO.FS.writeFile (base / "other.h") "int other;\n"
+    IO.FS.createDirAll (base / "x")
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir.toString, (base / "alias").toString] }
+    if ln.exitCode != 0 then return ["ln -s"]
+    let env : LeanCFrontend.Env := { frontendIncludeDir := dir.toString }
+    let host := intakeCppHost env
+    let mut bad : List String := []
+    -- The bundled bytes, not the disk's, by the directory's own name: the
+    -- file on the disk is changed after the materialisation.
+    let some bundled := LeanCFrontend.Headers.headers.lookup "stddef.h" | return ["no bundled stddef.h"]
+    IO.FS.writeFile (dir / "stddef.h") "#define CHANGED 1\n"
+    if ((← host.readFile (dir / "stddef.h").toString).map (·.data)) != some bundled.toUTF8.data then
+      bad := bad ++ ["stddef.h not the bundled bytes"]
+    for d in [dir.toString, (base / "alias").toString, (base / "." / "include").toString,
+        (base / "x" / ".." / "include").toString] do
+      for h in ["site-length.h", "stddef.h"] do
+        let p := s!"{d}/{h}"
+        -- The bundled header by the directory's own name is the lookup's.
+        unless d == dir.toString && h == "stddef.h" do
+          if (← host.readFile p).isSome || (← host.fileExists p) then bad := bad ++ [p]
+    if (← host.readFile (dir / "stddef.h").toString).isNone then bad := bad ++ ["bundled stddef.h lost"]
+    if (← host.readFile (base / "other.h").toString).isNone then bad := bad ++ ["other.h not read"]
+    return bad
+  finally
+    IO.FS.removeDirAll base
+
+theorem intake_host_disk_guard : True := by
+  run_tac do expectEq (← intakeHostDiskGuard) []
+  trivial
+
+/-- `frontendSliceFull` uses the guarded host: through a symbolic link to
+the probed header cache, `__has_include` of the bundled `<stddef.h>` is
+false, and by the cache's own name it is true. Each unit has an `#error`
+on the wrong answer, so both are accepted. With the unguarded host the
+link's file is found on the disk and the first is refused. The result is
+(by the link, by the own name), each whether the unit is accepted. The
+cache directory must be absolute (an absolute `XDG_CACHE_HOME` or
+`HOME`). -/
+def intakeSliceDiskGuard : IO (Option (Bool × Bool)) := do
+  let fo : LeanCFrontend.Options := {}
+  let .ok checked ← LeanCFrontend.ExternalCpp.probeChecked fo | return none
+  -- The cache's spelling on the search list (`InternalCpp.envOf`).
+  let dir := (← LeanCFrontend.InternalCpp.envOf checked.env fo).frontendIncludeDir
+  if dir.isEmpty then return none
+  unless dir.startsWith "/" do throw (IO.userError s!"the cache directory '{dir}' is not absolute")
+  let d ← scratchDir "cachealias"
+  try
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir, d ++ "/alias"] }
+    if ln.exitCode != 0 then return none
+    let accepted (h : String) (found : Bool) : IO Bool := do
+      let f := d ++ "/m.c"
+      let cond := if found then "!" else ""
+      IO.FS.writeFile f s!"#if {cond}__has_include(\"{h}\")\n#error wrong answer\n#endif\nint main(void) \{ return 0; }\n"
+      return (← frontendSliceFull fo f (fun _ => pure none)) matches .ok _
+    return some (← accepted (d ++ "/alias/stddef.h") false, ← accepted (dir ++ "/stddef.h") true)
+  finally
+    IO.FS.removeDirAll d
+
+theorem intake_slice_disk_guard : True := by
+  run_tac do expectEq (← intakeSliceDiskGuard) (some (true, true))
+  trivial
+
+-- Through the options of each accepted spelling (`frontendOptions`), and
+-- the default: refused exactly when `editionOf` gives C99.
+private def threadsRefusedAt (args : List String) : Option Bool :=
+  match parse args with
+  | .error _ => none
+  | .ok o => match frontendOptions o with
+    | .error _ => none
+    | .ok fo => some (threadsHeaderIn fo.dialect sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")]).isSome
+#guard (knownStd.filter (!c23Std.contains ·)).all fun s =>
+  threadsRefusedAt [s!"-std={s}", "-c", "x.c"] == some (editionOf (some s) == some .c99)
+#guard threadsRefusedAt ["-c", "x.c"] == some false
+#guard (knownStd.filter fun s => editionOf (some s) == some .c99).length == 3
+-- The profile a compile helper uses is the dialect's, whatever the
+-- options' codegen profile (`Options.cProfile`).
+#guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99
+#guard ({ std := some "gnu17" } : Options).cProfile == VerifiedCC.C.Profile.base
+#guard ({ codegen := { profile := VerifiedCC.C.Profile.ofStd .c99 } } : Options).cProfile == VerifiedCC.C.Profile.base
+#guard (match parse ["-std=c2x", "-c", "x.S"] with
+  | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.any fun | .host _ _ a _ => a.contains "-std=c2x" | _ => false)
+  | .error _ => none) == some true
+-- With C and assembly, the C input is refused.
+#guard ppErr ["-std=c23", "-E", "x.S", "y.c"] == c23Msg "-std=c23"
+
+-- The replay of a unit record: its dialect selects its profile's
+-- edition (`CUnit.replayDriverOptions`), and a C23 one is refused.
+#guard (CUnit.replayDriverOptions sampleRecord).codegen.profile == VerifiedCC.C.Profile.ofStd .c99
+#guard (CUnit.replayDriverOptions { sampleRecord with std := "" }).codegen.profile == VerifiedCC.C.Profile.base
+#guard (CUnit.replayDriverOptions { sampleRecord with std := "gnu11" }).codegen.profile == VerifiedCC.C.Profile.base
+#guard (match CUnit.replayOptions { sampleRecord with std := "c23", cppArgs := [] } with
+  | .error e => e == c23Msg "-std=c23" | .ok _ => false)
+#guard (match CUnit.replayOptions { sampleRecord with std := "c89", cppArgs := [] } with
+  | .error e => e.startsWith "lean-cc: '-std=c89' is not supported with C input" | .ok _ => false)
+
+-- An AST record's profile names its edition, read back as written.
+#guard [VerifiedCC.C.Std.c99, .c17].all fun e =>
+  Driver.AstRecord.profileOf? (Driver.AstRecord.profileJson (VerifiedCC.C.Profile.ofStd e)) == some (VerifiedCC.C.Profile.ofStd e)
+#guard Driver.AstRecord.profileOf? (.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"),
+  ("fpContract", .str "off"), ("loops", .str "preserved"), ("overflow", .str "undefined")]) == none
+
+/-! ## The dependency file of compiled C (`Driver/DepFile.lean`, issue #540)
+
+The expected texts are the host gcc 11's, for the same targets and files
+(`gcc -ffreestanding -c -MD -MP -MT 'ta rg$t#:x' -MQ 'q a$r#:\ y%' -MT b`
+of a unit that includes them, in this order). -/
+
+open Driver.DepFile in
+#guard munge "sp ace/h.h" == "sp\\ ace/h.h" && munge "d$r" == "d$$r" && munge "h#sh" == "h\\#sh" &&
+  munge "co:lon%" == "co:lon%" && munge "b\\sl" == "b\\sl" && munge "bs\\ .h" == "bs\\\\\\ .h" &&
+  munge "bs2\\\\ .h" == "bs2\\\\\\\\\\ .h" && munge "tab\th" == "tab\\\th"
+open Driver.DepFile in
+#guard stripDot "./x.c" == "x.c" && stripDot ".//./x.c" == "x.c" && stripDot "../x.c" == "../x.c" && stripDot "/a/./b" == "/a/./b"
+open Driver.DepFile in
+#guard rule (orderTargets #[("ta rg$t#:x", false), ("q a$r#:\\ y%", true), ("b", false)])
+    #["x.c", "sp ace/h.h", "d$r/h.h", "h#sh/h.h", "co:lon/h.h", "b\\sl/h.h", "tab\th.h", "bs\\ .h", "bs2\\\\ .h",
+      "pct%.h", "./sp ace/../d$r/h.h", String.ofList (List.replicate 107 'a') ++ ".h"] true ==
+  "ta rg$t#:x b q\\ a$$r\\#:\\\\\\ y%: x.c sp\\ ace/h.h d$$r/h.h h\\#sh/h.h \\\n" ++
+  " co:lon/h.h b\\sl/h.h tab\\\th.h bs\\\\\\ .h bs2\\\\\\\\\\ .h pct%.h \\\n" ++
+  " sp\\ ace/../d$$r/h.h \\\n" ++
+  " " ++ String.ofList (List.replicate 107 'a') ++ ".h\n" ++
+  "sp\\ ace/h.h:\nd$$r/h.h:\nh\\#sh/h.h:\nco:lon/h.h:\nb\\sl/h.h:\ntab\\\th.h:\nbs\\\\\\ .h:\nbs2\\\\\\\\\\ .h:\n" ++
+  "pct%.h:\nsp\\ ace/../d$$r/h.h:\n" ++ String.ofList (List.replicate 107 'a') ++ ".h:\n"
+-- Targets that do not fit on one line (`-MT T -MT U -MQ T`, 40 letters each).
+open Driver.DepFile in
+#guard let t := String.ofList (List.replicate 40 'T'); let u := String.ofList (List.replicate 40 'U')
+  rule (orderTargets #[(t, false), (u, false), (t, true)]) #["s.c"] false ==
+    t ++ " \\\n " ++ u ++ " \\\n " ++ t ++ ": s.c\n"
+-- GCC's target order: each -MT in the place of the first quoted target,
+-- which moves to the end (observed with gcc 11: `-MQ a -MT b -MQ c -MT d`
+-- writes `b d a c`, `-MT x -MQ p -MQ q` `x q p`, `-MT x -MQ p -MQ q -MQ r`
+-- `x q r p`, `-MT x -MT y -MQ p -MQ q -MQ r` `x y r p q`, `-MT x -MT y -MT z
+-- -MQ p -MQ q` `x y z q p`, `-MT x -MT y -MQ p -MQ q -MQ r -MQ s -MQ t`
+-- `x y r s t p q`); a leading `./` dropped.
+open Driver.DepFile in
+#guard let names (ts : Array (String × Bool)) := (orderTargets ts).toList.map (·.1)
+  names #[("x", false), ("p", true), ("q", true)] == ["x", "q", "p"] &&
+  names #[("x", false), ("p", true), ("q", true), ("r", true)] == ["x", "q", "r", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true)] == ["x", "y", "r", "p", "q"] &&
+  names #[("x", false), ("y", false), ("z", false), ("p", true), ("q", true)] == ["x", "y", "z", "q", "p"] &&
+  names #[("p", true), ("q", true), ("x", false)] == ["x", "q", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true), ("s", true), ("t", true)] ==
+    ["x", "y", "r", "s", "t", "p", "q"] &&
+  (orderTargets #[("x", false), ("p", true), ("q", true)]).toList.map (·.2) == [false, true, true]
+open Driver.DepFile in
+#guard rule (orderTargets #[("a", true), ("b", false), ("c", true), ("d", false)]) #["s.c"] false == "b d a c: s.c\n" &&
+  rule (orderTargets #[("./t.o", false), ("./u.o", true)]) #["./s.c"] false == "t.o u.o: s.c\n"
+-- The dependencies: the main file, then each read once, in order, as the
+-- rule writes it (h.h and ./h.h one, the main file read again as ./x.c
+-- none), with -MP's rules.
+open Driver.DepFile in
+#guard deps "x.c" #["a.h", "/s/b.h", "a.h", "x.c", "e.bin"] == #["x.c", "a.h", "/s/b.h", "e.bin"] &&
+  deps "x.c" #["h.h", "./h.h", "./x.c"] == #["x.c", "h.h"] &&
+  rule #[("x.o", false)] (deps "x.c" #["h.h", "./h.h"]) true == "x.o: x.c h.h\nh.h:\n"
+-- The wrap threshold, against GCC 11: a target of 68 bytes keeps `s.c` on
+-- its line (column 72), one of 69 wraps before it.
+open Driver.DepFile in
+#guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
+  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n" &&
+  -- counted in bytes: 34 two-byte letters are 68 bytes, one more byte 69;
+  -- a first target longer than the line stays on it.
+  rule #[("".pushn 'é' 34, false)] #["s.c"] false == "".pushn 'é' 34 ++ ": s.c\n" &&
+  rule #[("".pushn 'é' 34 ++ "a", false)] #["s.c"] false == "".pushn 'é' 34 ++ "a: \\\n s.c\n" &&
+  rule #[("".pushn 'a' 80, false)] #["s.c"] false == "".pushn 'a' 80 ++ ": \\\n s.c\n"
+-- The host preprocessor is given -M and -MD for -MM and -MMD (system
+-- headers listed too), in -Wp, and -Xpreprocessor as well, read across
+-- them as the preprocessor reads them: an operand spelled -MM (an
+-- -include file, a -MT target, split across -Wp, groups or
+-- -Xpreprocessor words) is left as it is.
+#guard (ok ["-MMD", "-MM", "-MT", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-MD", "-M", "-MT", "-MM"]
+#guard (ok ["-E", "-Wp,-MMD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Wp,-MD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-M"]
+#guard (ok ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-MM", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "-M"]

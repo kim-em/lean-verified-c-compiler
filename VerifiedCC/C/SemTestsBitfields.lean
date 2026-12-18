@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -38,7 +38,7 @@ The frontend checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsBitfields
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 
 /-! ### The layout -/
@@ -120,7 +120,7 @@ def gccS1w : List Nat := [69, 6, 0, 0, 0, 0, 0, 0, 120, 1, 0, 0, 0, 0, 0, 0]
 /-! ### The frontend's layouts and startup bytes, against GCC -/
 
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -543,6 +543,25 @@ theorem bf_compound_wraps :
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide)⟩
 
+/-- **`s.b <<= 31` with `b` holding 1 stores 0 and yields 0**
+(`Red.bfCompound`): `1 << 31` in the computation type `int` is GCC's
+`INT_MIN` (c17-137, undefined in C17 6.5.7p4), converted back to
+`unsigned` (2147483648) and stored in 5 bits; the assignment has the
+type of `s.b` (6.5.16p3). The byte held 11 (`a` 3, `b` 1): after the
+store `b` reads 0 and `a` still reads 3. -/
+theorem bf_compound_shl_sign :
+    Red X (.op (.compoundAssign .shl (.signed 32) (fE 0 1 uintTy) (.mk (.intConst 31) intTy .rvalue default) intTy .intPromotion .assign false)
+          uintTy [bfL 0 1 uintTy (.blk 0 0), .val (.int 31) []])
+        (memB [11]) (.val (.int 0) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [11] bfB 2147483648 [0]) ∧
+      Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfB 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 0) ∧
+      Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfA 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 3) :=
+  ⟨Red.bfCompound (bty := uintTy) (blk := blkB [11]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl rfl
+    ⟨noConflict_nil, by decide⟩
+    (bfRead_ints rfl rfl (by decide)) (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
+   bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
+
 /-! ### Floating compound assignment (`Red.bfFCompound`) -/
 
 def dblTy : QualType := .mk (.float .double) {} none
@@ -638,6 +657,7 @@ theorem bf_fcompound_range_ub :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 theorem exposeFrags_ints_det {m m' : Mem} : ∀ bs : List AByte, allInts bs = true → Mem.ExposeFrags m bs m' → m' = m
   | [], _, h => by cases h; rfl
@@ -693,11 +713,14 @@ theorem bf_fcompound_range_no_step :
           exact absurd hw (by decide)
         | fltToFlt _ _ _ hd => cases hd
         | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+        | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToInt _ hs => cases hs
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw' => cases hs; exact absurd hw' (by decide)
     | fltToWide _ hs => cases hs
+    | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h
+    | cplxToWide _ h => cases h
 
 /-- The frontend's `0.5`, a `double` constant. -/
 def halfE : Ast.Expr := .mk (.floatConst (.binary64 0x3FE0000000000000)) dblTy .rvalue default
@@ -772,6 +795,7 @@ theorem bf_fcompound_snan :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `s.a = <r>` with `r` the conversion of a `double` to `unsigned`. -/
 def fltR : Ast.Expr := ex (.conv .assign (ex (.var (.local "x")) (.mk (.float .double) {} none)) false false) uintTy
@@ -1102,8 +1126,8 @@ holding a bit-field (more in `SemTestsBitFoot`). -/
 
 /-- A character store to byte `j` of block 0, and a character read,
 through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
-def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true⟩
-def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
+def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true, .plain⟩
+def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true, .plain⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
@@ -1268,11 +1292,120 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
   · intro h
     cases h with
     | initZeroBF => exact ⟨_, rfl⟩
+    | initZeroBFUB hbf _ _ hn =>
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+      exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim
     | initZero hsub => rw [ha] at hsub; cases hsub
     | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
     | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
+/-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309) -/
+
+/-- A `struct S1` object whose byte 0 is a fragment of a pointer to block 2. -/
+def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0 }
+
+/-- A revealed block filling `[1, 2 ^ 47)`. -/
+def fillBlk : Block :=
+  { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+    exposed := true, born := 0, died := none, volatile := [] }
+
+/-- A live one-byte object, not revealed. -/
+def tgtBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, volatile := [] }
+
+def memFr : Mem :=
+  { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- In `memFr`, block 2 cannot be revealed (the reveal cause of
+`bf_zero_place_ub` and `SemTestsCompLitBF.lit_bf_zero_place_ub`). -/
+theorem memFr_no_reveal : ¬ ∃ m₁ base, memFr.Reveal 2 m₁ base := by
+  rintro ⟨m₁, base, hr⟩
+  cases hr with
+  | known hb _ ha => simp [memFr, tgtBlk] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [memFr] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have := hd 1 fillBlk 1 (by decide) rfl rfl trivial
+    simp [fillBlk, tgtBlk, Mem.addrBound] at h1 this
+    omega
+
+/-- The zero of `a` cannot be written (see `Mem.BFWrite` and
+`memFr_no_reveal`). -/
+theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | mk hb hx _ _ =>
+    simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+    rw [hk] at hx
+    cases hx with
+    | fragLive _ hp _ =>
+      simp only [Mem.norm] at hp
+      cases hp with
+      | blk _ _ he =>
+        cases he with
+        | mk hr _ => exact memFr_no_reveal ⟨_, _, hr⟩
+    | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
+    | other h => exact h _ _ rfl
+
+/-- `FragsInBlock` of the kept byte. -/
+theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
+    memFr.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blk bfA 0)) := by
+  intro blk hb p i hm _
+  simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+  rw [hk, List.mem_singleton] at hm
+  cases hm
+  exact ⟨tgtBlk, rfl, by decide⟩
+
+/-- **`Step.initZeroBFUB`'s witness**, in `memFr` (restriction 1 (b),
+issue #309). -/
+theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
+  .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite
+
+/-- **The zero step of `a` in `memB [7]` is not `.wrong`** (see
+`Step.initZeroBFUB`). -/
+theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ _ hn =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
+
 def outerTy : QualType := .mk (.composite 2) {} none
+
+/-- `blkFr` with its fragment two bytes into block 2. -/
+def blkOob : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 2) 0 else .int 0 }
+
+def memOob : Mem :=
+  { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- No `FragsInBlock` of `memOob`'s kept byte. -/
+theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by
+  intro h
+  have hk : bfKept bfA 0 (Mem.bfBytes blkOob bfA 0) = [.frag (.blk 2 2) 0] := by rfl
+  obtain ⟨blk, hb, hle⟩ := h (.blk 2 2) 0 (by rw [hk]; exact List.mem_singleton_self _) ⟨tgtBlk, rfl, rfl⟩
+  simp [memOob] at hb; subst hb; simp [tgtBlk] at hle
+
+/-- **The zero step of `a` in `memOob` is not `.wrong`** (see
+`Step.initZeroBFUB`; mutant `rf-initzerobf-inblock`). -/
+theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ hfr _ =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact memOob_frags (hfr blkOob rfl)
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
 /-- A `struct Outer` object holding the bytes `bs` (then zeros). -/
 def blkO (bs : List Nat) : Block :=
@@ -1408,6 +1541,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
     ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   have hnc : ¬ ExprConflict uAssign := by
     rintro ⟨n, ty, kids, r', e', hp, hk⟩
+    replace hk := hk.of_unseq
     have none : ∀ ks : List RExpr, (∀ k ∈ ks, k.touched = []) → ¬ KidsConflict ks := by
       rintro ks h ⟨_, _, ki, _, -, hi, -, x, hx, -⟩
       rw [h ki (List.mem_of_getElem? hi)] at hx; simp at hx

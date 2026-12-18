@@ -1,0 +1,89 @@
+# Optimisations
+
+PLAN.md (*The compiler*, *Optimisations*) asks for every optimisation to
+be recorded here, with its expected benefit before it is implemented and
+its measured benefit afterwards. The design, with each optimisation's
+place in the pipeline and its proof approach, is
+`docs/design/OPT.md`. The numbering (M for the middle-end track, B for
+the back end) is that design's, section 3; S marks optional rules that
+shipped before it.
+
+## How benefits are measured
+
+* **Micro suite** (`bench/micro/`, from PR 1). These are six programs
+  inside the current intake. Per program it reports user-space
+  instructions and cycles (`perf stat`), the median wall time of five
+  runs after a warm-up, and `.text` bytes, for `lean-cc -O0` and `lean-cc -O1` against
+  `gcc -O0` and `gcc -O1`. Each resulting executable must exit
+  successfully and reproduce the `gcc -O0` executable's output before its
+  measurements count. Instruction counts
+  are the primary figure on the shared development host, because they
+  barely depend on its load. Wall times there are indicative only.
+* **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
+  `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
+  `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
+  the test corpus*). The script runs at the driver's default level, `-O0`,
+  until PR 1 gives it a level option; every code-changing row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
+  except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
+  and S1's historical row, measured at `-O0` before the compiler acted on
+  the level.
+* **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
+  under the protocol, as each workload enters the intake. None does yet.
+
+Every measured row names its commit, host and whether it is
+protocol-grade; an estimate is an exploratory run or a reasoned guess.
+Nothing below is protocol-grade yet.
+
+## The base line
+
+commit `892236cc0` (after milestone 7's PR 7c, before SSA.md's PR 6c, #292, added the optional selection rules; PR 1 re-measures this base line on its own base commit),
+`lean-cc -O1` against `gcc -O1` (GCC 11.5.0). The host is the shared
+development host (AMD EPYC 9R14, 192 CPUs, load average 45–95,
+unpinned), so this is **not protocol-grade**. The programs are those PR 1
+commits as `bench/micro/`.
+
+| Program | `gcc -O0` time / `gcc -O1` | `lean-cc -O1` time / `gcc -O1` | `lean-cc -O1` instructions, with direct branches substituted / `gcc -O1` |
+|---|---|---|---|
+| `fib` | 1.12× | 3.63× | 5.1× |
+| `sieve` | 1.47× | 5.72× | 14.9× |
+| `matmul` | 2.26× | 10.82× | 20.4× |
+| `collatz` | 1.46× | 8.55× | 11.3× |
+| `interp` | 1.36× | 12.05× | 12.5× |
+| `isort` | 3.48× | 18.79× | 15.1× |
+| geometric mean | 1.72× | **8.70×** | |
+
+Compile time on five generated programs (seeds 1–5 of `gen_slice.py`,
+`+loops,+switch,+goto`, same host, also not protocol-grade): 1.7 s
+start-up (a `lean-cc --version` proxy), then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
+-c`.
+
+## The record
+
+Every enabled optimisation owes PLAN.md's concurrent refinement
+(milestone 10); the last column names only obligations beyond it.
+
+| # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation beyond concurrent refinement |
+|---|---|---|---|---|---|---|---|
+| S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (`lean-cc` at `add90634` against `786efb64`, shared host, not protocol-grade); `compileUnit` 6.04 s → 6.28 s (+3.9 %, not separable from the host's noise) (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
+| M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
+| B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, in a separate run, dropping the 32-bit `movq; movl %eax, %eax; movq` pattern (identity conversions and same-width copies whose operand and result share a register) took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
+| B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31× (one-off measurement; revision unrecorded, raw results not kept). The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
+| B3 | Compare-and-branch: a comparison substituted into its branch and its flags feeding the branch directly, a `jcc` where B2 selects the direct form | `Cfg` pass (the substitution, its own link) and a selection case (terminator lowering) | 2b | planned | 9 % less time, after B2 (before B2 it branches through the present `cmov` sequence). Estimate: with direct branches, removing `setcc`, the copies and the compare with zero, so that the existing `jcc` uses the comparison's flags, took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
+| M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M3 and M5–M7 | — | none |
+| M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate, a proxy that also keeps dead and repeated accesses: `gcc -O1` with every local `volatile` takes 1.59× as long as `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
+| M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
+| M4b | Dead code elimination | `Cfg` pass | 6 | planned | small to medium after M3: fewer instructions | — | none (pure temporaries only) |
+| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 (M9 is a later interaction, remeasured in its PR) | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and `docs/design/OPT.md` section 6) |
+| B4a | Multiplication by powers of two | optional rules | 8 | planned | small | — | none |
+| B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
+| B4c | 64-bit division and remainder by constants | optional rules, and an `Mx` operation whose emission is proved in `Emit.correct` | 8 | planned | as B4b, for 64-bit code | — | none |
+| B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
+| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated pure arithmetic (pointer instructions are outside the first scope) | — | none until it covers loads |
+| M7a | Loop-invariant code motion of pure expressions (no loads) | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | none (pure expressions only; hoisting loads would be a separate optimisation with its own obligation) |
+| M7b | Induction-variable simplification | `Cfg` pass | 11 | planned | medium on array loops | — | none (no access is moved) |
+| B6a | Caller-saved registers for values not live across calls | allocator, emission (inside their existing links) | 12 | planned | medium: fewer saves | — | none |
+| B6b | Rematerialisation | allocator (inside its existing link) | 12 | planned | small to medium: fewer spills | — | none |
+| B6c | Live-range splitting | allocator (inside its existing link) | 12 | planned | small to medium: fewer spills | — | none |
+| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 13 | planned | small, after M3 | — | open: enabled with threads only given a proof that no other thread or its contracts can observe the removed bytes |
+| M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 14 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
+| B7 | Tail calls | selection, `Mx` call form, allocation, emission (inside their existing links) | 15 | planned | low | — | open: reusing the frame changes stack addresses a callee can publish to another thread; disabled in the concurrent pipeline until the relation is proved to survive that |

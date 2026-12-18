@@ -1,4 +1,4 @@
-/* In the slice since the CFrontend repin (original work, Apache-2.0): the
+/* In the slice since the LeanCFrontend repin (original work, Apache-2.0): the
    typed overflow builtins (__builtin_sadd_overflow and the others), which
    lean-c-frontend elaborates to the generic form, so they are
    Red.overflow at the operand types GCC gives them; and an overflow

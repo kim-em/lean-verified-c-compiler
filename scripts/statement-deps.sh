@@ -34,7 +34,7 @@ cleanup() {
   rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
 }
 trap cleanup EXIT
-LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
+LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: self-test (SHA-256, literal constants, inductive fields)" >&2; exit 2; }
@@ -111,6 +111,7 @@ st() { # description, expect (same|differs), source A, source B
   local a b
   for v in A B; do
     if [ $v = A ]; then printf '%s\n' "$3" > "$probe"; else printf '%s\n' "$4" > "$probe"; fi
+    # (Every probe build here is without the artifact cache: a throwaway build, whose outputs nobody reuses.)
     LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe '$1' $v did not build"; status=1; return; }
     printf 'probeThm probeCompile\n' > "$scratch/elide"
     lake env lean --run scripts/StatementDeps.lean "$scratch/$v" VerifiedCC.StatementDepsProbe \

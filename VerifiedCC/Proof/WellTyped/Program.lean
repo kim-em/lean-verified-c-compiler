@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.CStep.Size
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # `Typed` from `WellTyped`: the unit's facts
@@ -33,7 +33,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne object_size)
 open VerifiedCC.Proof.Lower.SliceRefs
 

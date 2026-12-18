@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -44,12 +44,12 @@ so a failure is an error inside the test.
 namespace VerifiedCC.C.SemTestsFloatFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -78,7 +78,7 @@ partial def shape (e : Ast.Expr) : String :=
   | .conv .lvalue x _ _ => s!"lv({shape x})"
   | .conv .usualArith x _ _ => s!"ua({shape x}):{tyName e.ty.ty}"
   | .conv k x _ _ => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
-  | .call _ args _ => s!"call({", ".intercalate (args.toList.map shape)})"
+  | .call _ args _ _ => s!"call({", ".intercalate (args.toList.map shape)})"
   | .arith op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | .cmp op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | _ => "?"

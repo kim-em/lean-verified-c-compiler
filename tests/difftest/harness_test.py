@@ -8,6 +8,8 @@ one PASS/FAIL line per test and exits non-zero if any fails.
 Usage: python3 -I harness_test.py
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -15,6 +17,7 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -36,6 +39,12 @@ def t(name, cond):
         fails += 1
 
 
+def write(p, text):
+    with open(p, "w") as f:
+        f.write(text)
+    return p
+
+
 def script(d, name, body):
     p = os.path.join(d, name)
     with open(p, "w") as f:
@@ -55,6 +64,8 @@ def driver_cases():
                   "completed: the program depends on the leniency the frontend gives system "
                   "headers, and elaborated without it, it is rejected (y [e]); "
                   "outside the verified subset")
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
     PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
     WARN = "warning: ignoring #pragma foo [pragma.unknown]"
 
@@ -72,6 +83,10 @@ def driver_cases():
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
+        ([f"lean-cc: {P}: {THR}", SUM], "out", "the refusal of <threads.h> in a C99 unit is a rejection"),
+        ([f"{P}:1:2: warning: thr-warn [cpp.warning]", f"lean-cc: {P}: {THR}", SUM], "out",
+         "the <threads.h> refusal after the frontend's warnings is a rejection"),
+        ([f"lean-cc: {P}: {THR}; more", SUM], "error", "the <threads.h> refusal with text appended is no rejection"),
         ([f"{P}:1:1: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "out",
          "a subset refusal after the frontend's warnings is a rejection"),
         ([f"{P}:1:9: warning: cannot run until input is ready [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],
@@ -293,6 +308,19 @@ def run(d):
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, f"chk-{want}-{len(body)}-{abs(hash(what))}", body)
         t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
+    THR2 = THR.replace("/usr/include/threads.h", "/opt/a\u2028b/threads.h")
+    chk = script(d, "chk-exempt-thr", 'printf \'%s\\n\' "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 f'printf \'%s\\n\' "lean-cc: $2: {THR2}" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: an exempt diagnostic does not hide the <threads.h> refusal",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "out")
+    chk = script(d, "chk-exempt-only", 'printf \'%s\\n\' "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: $2: rejected by lean-c-frontend" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: the exempt diagnostic alone is in (the control)",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "in")
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
 
@@ -545,6 +573,105 @@ def run(d):
       raises(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d)))
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
+    # --- A +voidptr case is reduced only under the real slice check: the
+    #     lexical check admits `*(int *)&x`, an identity cast the intake
+    #     refuses (#221).
+    cfgv = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d)
+    cdv = os.path.join(d, "case-voidptr")
+    os.makedirs(cdv, exist_ok=True)
+    with open(os.path.join(cdv, "meta.json"), "w") as f:
+        json.dump({"config": cfgv.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    idc = wfile("idcast.c", "int x;\nint main(void) { return *(int *)&x; }\n")
+    t("lexical slice check: an identity pointer cast is admitted under +voidptr (why the next holds)",
+      difftest.membership(idc, cfgv)[0] == "in")
+    t("reducer: a +voidptr case under the lexical check has no interestingness test",
+      cfgv.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cdv, "meta.json"), d)))
+    # Likewise +strinit: `goto L; char a[] = "x"; L: ...` passes the
+    # allowance, and the intake refuses it (slice.jump-init).
+    cfgs = difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d)
+    cds = os.path.join(d, "case-strinit")
+    os.makedirs(cds, exist_ok=True)
+    with open(os.path.join(cds, "meta.json"), "w") as f:
+        json.dump({"config": cfgs.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a +strinit case under the lexical check has no interestingness test, and configuring a real check "
+      "lifts the restriction",
+      difftest.membership(wfile("jumpinit.c", "int main(void) { goto L; char a[] = \"x\"; L: return 0; }\n"), cfgs)[0] == "in"
+      and cfgs.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
+      and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
+                          slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    def reduce_status(case):
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e):
+            r = difftest.cmd_reduce(type("A", (), {"case": case, "reducer": None})())
+        return r, e.getvalue()
+    rs, rerr = reduce_status(cds)
+    t("reducer: difftest.py reduce refuses a lexical +strinit case with status 2, no traceback",
+      rs == 2 and "not reduced" in rerr)
+    cfgvr = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d,
+                            slice_argv=["lean-cc"])
+    t("reducer: a +voidptr case under the real slice check is reducible", cfgvr.lexical_unreducible() is None)
+    cdr = os.path.join(d, "case-voidptr-real")
+    os.makedirs(cdr, exist_ok=True)
+    with open(os.path.join(cdr, "meta.json"), "w") as f:
+        json.dump({"config": cfgvr.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
+      callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
+    # Under a configured real check, membership asks that check, not the
+    # lexical one, also for +voidptr (a stub check refuses the identity
+    # cast the lexical check admits).
+    saved_sc = harness.slice_check
+    try:
+        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        t("membership: a +voidptr candidate under the real check is judged by it",
+          difftest.membership(idc, cfgvr)[0] == "out")
+    finally:
+        harness.slice_check = saved_sc
+    # The saved case's test hands each candidate to classify with the saved
+    # real check (a stub classify records the checker it is given).
+    seen = []
+    saved_classify = difftest.classify
+    try:
+        difftest.classify = lambda path, cfg, work, want=None: (
+            seen.append(list(cfg.slice_argv or [])) or
+            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+        chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
+        rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
+        t("reducer: the saved +voidptr case's test passes the saved real check to classify",
+          chk(idc) is False and chk(rt) is True and seen == [["lean-cc"], ["lean-cc"]])
+    finally:
+        difftest.classify = saved_classify
+    # `run --reduce` under the lexical check skips the reduction of a
+    # +voidptr failure (a stub reducer records any call) and still writes
+    # its summary.
+    import argparse
+    calls = []
+    saved = (difftest.run_seed, difftest.reduce_with, difftest.Config.runtime_objs)
+    try:
+        difftest.run_seed = lambda seed, cfg, out_dir, keep: (seed, {"class": "cut-compile-fail", "why": "x"},
+                                                              os.path.join(d, "case-stub"))
+        difftest.reduce_with = lambda case, reducer: calls.append(case) or case
+        difftest.Config.runtime_objs = lambda self: []
+        outr = os.path.join(d, "run-voidptr")
+        args = argparse.Namespace(seeds="0:1", features="+voidptr", out=outr, sanitize="off", slice="off",
+                                  slice_check=None, cc="gcc", size="small", timeout=1.0, interp=None,
+                                  no_deliver=True, jobs=1, keep=False, reduce=True, reduce_max=3,
+                                  reducer="builtin")
+        runlog = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(runlog):
+                rc = difftest.cmd_run(args)
+        except SystemExit as e:
+            rc = e.code
+        with open(os.path.join(outr, "summary.json")) as f:
+            summ = json.load(f)
+        t("run --reduce: a lexical +voidptr failure is not reduced, the run fails, and the summary is written",
+          rc == 1 and calls == [] and summ["reduced"] == [] and summ["failed_seeds"] == [0]
+          and summ["slice_check"] == "lexical" and "seed 0 not reduced" in runlog.getvalue())
+    finally:
+        difftest.run_seed, difftest.reduce_with, difftest.Config.runtime_objs = saved
+
     # --- The reducer's interestingness script quotes its paths.
     meta = os.path.join(d, "a dir; with $pace", "meta.json")
     line = [ln for ln in reducer.interestingness_script(meta).splitlines() if ln.startswith("exec ")][0]
@@ -633,6 +760,37 @@ def run(d):
       and re.search(nested_decl, "  int (*fp7)(int, int) = f0;", re.M) is None)
     t("generator: +goto,-nested declares nothing in a nested block but counters",
       not any(re.search(nested_decl, x, re.M) for x in gtn))
+    # The void-pointer round trips (#221) declare their pointers in a block
+    # of their own only with nested declarations.
+    gvn = [gen_slice.generate(s, gen_slice.parse_features("+voidptr,-nested"), "large") for s in range(20)]
+    gvy = [gen_slice.generate(s, gen_slice.parse_features("+voidptr"), "large") for s in range(20)]
+    vp_decl = r"(?:^|[{;])\s*void\s*\*\s*\w+\s*[=;]"
+    back = r"\bint\s*\*\s*\w+\s*=\s*vp\d+\s*;"
+    t("generator: the void-pointer declaration pattern sees any spacing and line",
+      re.search(vp_decl, "  {\n    void *vp3 = &x;", re.M) is not None
+      and re.search(vp_decl, "    { void*vp3=&x;", re.M) is not None
+      and re.search(vp_decl, "    x = *(int *)(void *)&g;", re.M) is None
+      and re.search(vp_decl, "    void *vp3;", re.M) is not None
+      and re.search(back, "int *q = vp3;") is not None and re.search(back, "int *p9 = x2;") is None)
+    t("generator: +voidptr,-nested declares no void-pointer locals, nor converts one back implicitly"
+      " (and +voidptr does both, and both convert through void *)",
+      not any(re.search(vp_decl, x, re.M) for x in gvn) and not any(re.search(back, x) for x in gvn)
+      and any(re.search(vp_decl, x, re.M) for x in gvy) and any(re.search(back, x) for x in gvy)
+      and any("(void *)&" in x for x in gvn))
+    t("generator: +voidptr stores through a converted pointer, with and without nested declarations",
+      any(re.search(r"^\s*\*\(int \*\)\(void \*\)&\w+ = ", x, re.M) for x in gvn)
+      and any(re.search(r"\*\(int \*\)vp\d+ = ", x) for x in gvy))
+    # The feature combination the real-intake and differential sweeps of
+    # quick.sh submit (+voidptr,+loops,+switch) keeps its conversions.
+    gvc = {z: [gen_slice.generate(s, gen_slice.parse_features("+voidptr,+loops,+switch"), z) for s in range(20)]
+           for z in ("small", "medium", "large")}
+    t("generator: +voidptr,+loops,+switch programs convert through void * (small, medium and large)",
+      sum("(void *)" in x for x in gvc["small"]) >= 5
+      and all("(void *)" in x for z in ("medium", "large") for x in gvc[z]))
+    t("generator: +voidptr,-nested reads through a converted pointer",
+      any(re.search(r"^\s*\w+ = \*\(int \*\)\(void \*\)&\w+;", x, re.M) for x in gvn))
+    t("generator: with nested declarations, a void-pointer local, its conversion back and its use share a block of their own",
+      any(re.search(r"^\s*\{ void \*(vp\d+) = &\w+; int \*(ip\d+) = \1; \w+ = \*\2; \}$", x, re.M) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]
@@ -667,6 +825,344 @@ def run(d):
       and len(re.findall(r"__builtin_", big[0])) == gen_slice.BITS_CAP)
     t("difftest: +bits allows the builtins in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
+    strs = [gen_slice.generate(s, gen_slice.parse_features("+strinit"), "medium") for s in range(40)]
+
+    def lit_units(text):
+        # The code units of a run of generated literals, counted
+        # independently of check_slice: one per character, octal escape
+        # (three digits) or hex escape (two).
+        return sum(len(re.findall(r'\\[0-7]{3}|\\x[0-9a-fA-F]{2}|[^\\]', m)) for m in re.findall(r'"([^"]*)"', text))
+
+    decls = [(m.group(1), m.group(2), m.group(3), lit_units(m.group(4)))
+             for x in strs for m in re.finditer(r"^\s*(?:static )?((?:unsigned )?char) (s[0-9]+)\[([0-9]*)\] = (.*);$", x, re.M)]
+    def bound_kind(n, u):
+        return "[]" if n == "" else "null dropped" if int(n) == u else "null fits exactly" if int(n) == u + 1 \
+            else "zero fill"
+    # Each (element type, bound kind) pair, counted separately.
+    kinds = {(ty, k): sum(1 for t2, _, n, u in decls if t2 == ty and bound_kind(n, u) == k)
+             for ty in ("char", "unsigned char") for k in ("[]", "null dropped", "null fits exactly", "zero fill")}
+    for what, pat in (("a hex escape", r"\\x[0-9a-f]{2}\"\""), ("an octal escape", r"\\[0-7]{3}"),
+                      ("sizeof of a literal", r"sizeof \""), ("a read of an initialised array", r"s[0-9]+\[dt_idx\(")):
+        n = sum(1 for x in strs if re.search(pat, x))
+        t(f"generator: {what} occurs with +strinit ({n} of {len(strs)})", n >= len(strs) // 4)
+    t(f"generator: +strinit declares char and unsigned char arrays, each with each bound kind ({kinds})",
+      all(v >= 1 for v in kinds.values())
+      and all(n == "" or int(n) >= u for _, _, n, u in decls))
+    t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
+    t("lexical slice check: --allow strinit admits the +strinit programs, and the check without it refuses them",
+      all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
+    # The fallback matches the generator's forms token by token and refuses
+    # the rest, lean-cc's acceptances included (docs/TESTING.md).
+    t("lexical slice check: --allow strinit takes the generator's forms",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[] = \"ok\";\n", "char a[2] = \"ok\";\n", "unsigned char a[9] = \"\\377\\x41\"\"z\";\n",
+          "static char a[] = \"\";\n", "int f(void) { char a[3] = \"a\" \"b\"; return a[0]; }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1); }\n",
+          "int g(int a, int b); int f(void) { int a[2] = {g(sizeof \"ab\", 1), 2}; return a[0]; }\n")))
+    t("lexical slice check: --allow strinit counts each escape as one unit and sums the units of adjacent literals",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[2] = \"\\377\" \"\\x41\";\n", "char a[3] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\x41\";\n"))
+      and all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[1] = \"\\377\" \"\\x41\";\n", "char a[2] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\101b\";\n")))
+    # The hex escape's boundary: exactly two digits, then the literal's end
+    # (`"\x041"` is one escape in C, 6.4.4.4, outside the generator's form).
+    t("lexical slice check: --allow strinit takes a two-digit final hex escape and refuses a three-digit one",
+      not check_slice.check("char a[] = \"\\x41\"\"F\";\n", ("strinit",))
+      and bool(check_slice.check("char a[] = \"\\x041\";\n", ("strinit",))))
+    t("lexical slice check: --allow strinit refuses every other use of a literal, char, unsigned and sizeof",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[1] = \"ok\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\x4\";\n", "char a[] = \"\\n\";\n",
+          "char a[0] = \"\";\n", "char a[10000] = \"x\";\n", "char a[01] = \"x\";\n", "char a[] = {\"x\"};\n",
+          "char a[] = \"x\", b;\n", "char *a = \"x\";\n", "signed char a[] = \"x\";\n", "extern char a[] = \"x\";\n",
+          "char a[] = L\"x\";\n", "char a[] = u8\"x\";\n", "char a[] = (\"x\");\n", "char a[] = 'x';\n",
+          "int f(void) { static char a[] = \"x\"; return a[0]; }\n",
+          "int f(void) { for (char a[] = \"x\";;) break; return 0; }\n",
+          "int f(void) { return \"hi\"[0]; }\n", "int f(void) { return sizeof \"ab\"; }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\"[0], 1); }\n",
+          "int g(int a); int f(void) { return g(sizeof \"ab\"); }\n",
+          "int g(int a, int b, int c); int f(void) { return g(1, sizeof \"ab\", 2); }\n",
+          "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
+          "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
+          "int g(int a, int b) { return a + b; }\nint *p = (int[]){0 && g(sizeof \"x\", 1)};\n",
+          "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
+    t("lexical slice check: a compound literal's braces at file scope are no function body, also under ints",
+      bool(check_slice.check("int g(int a, int b) { return a + b; }\nint n = sizeof (int[]){0 && g(sizeof \"x\", 1)};\n",
+                             ("ints", "strinit"))))
+    # The allowances are independent: ints alone admits no literal, and
+    # both together admit the strinit forms.
+    sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
+    t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
+      bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
+    # Headers beyond the generator's give no function body (valid C, so
+    # counted: the sizeof form there is refused).
+    g2 = "int g(int a, int b); "
+    t("lexical slice check: --allow strinit takes sizeof LIT only after the generator's whole headers",
+      all(bool(check_slice.check(x, ("ints", "const", "strinit"))) for x in (
+          g2 + "unsigned int f(void) { return g(sizeof \"ab\", 1); }\n",
+          g2 + "long int *f(long int *p) { g(sizeof \"ab\", 1); return p; }\n",
+          g2 + "const int f(void) { return g(sizeof \"ab\", 1); }\n"))
+      and not check_slice.check("static int f(void) { return 0; }\n" + g2
+                                + "int *h(int *p) { g(sizeof \"ab\", 1); return p; }\n", ("strinit",)))
+    # Under ints, `signed` is allowed and the literal check refuses the
+    # array; under const, `const` is allowed and the `char` keyword and
+    # literal checks refuse it (`strinit_ok` takes no `const char`).
+    t("lexical slice check: strinit refuses signed char and const char arrays with ints and const allowed",
+      bool(check_slice.check("signed char a[] = \"x\";\n", ("ints", "strinit")))
+      and not check_slice.check("signed char a[2];\n", ("ints", "strinit"))
+      and bool(check_slice.check("const char a[] = \"x\";\n", ("const", "strinit")))
+      and not check_slice.check("const int a = 1;\n", ("const", "strinit")))
+    # A line splice (C17 5.1.1.2p1, a backslash then a newline; gcc also
+    # splices with spaces or tabs between them) would hide a token from gcc
+    # that the physical-line tokenizer sees: such a unit gets no strinit
+    # allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a line splice",
+      all(bool(check_slice.check(x, al)) for x, al in (
+          ("int main(void) { // open \\\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n", ("strinit",)),
+          ("const // t \\ \n;\nchar a[] = \"x\";\n", ("const", "strinit")),
+          ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
+          ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)),
+          ("char a[] = \"x\"; // t \\\r", ("strinit",)))))
+    # gcc splices a backslash, a NUL and a newline: any NUL withholds the
+    # allowance (PLAIN_BYTES).
+    t("lexical slice check: --allow strinit takes nothing from a unit with a NUL byte",
+      bool(check_slice.check("int main(void) { // c \\\x00\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n",
+                             ("strinit",))))
+    # The sizeof form's function header has the generator's parameter
+    # lists only: not `()` (no prototype) nor GNU forward declarations.
+    t("lexical slice check: the sizeof form needs a header with the generator's parameters",
+      all(bool(check_slice.check("int g(int a, int b) { return a + b; }\n" + x, ("strinit",))) for x in (
+          "int main() { return g(sizeof \"x\", 1) != 3; }\n",
+          "int f(int n; int a[n], int n) { return g(sizeof \"x\", 1); }\n"))
+      and not check_slice.check("int g(int a, int b) { return a + b; }\n"
+                                "static int *h(int x0, int *x1) { return x1 + g(sizeof \"x\", x0); }\n", ("strinit",)))
+    # The byte allowlist (PLAIN_BYTES): printable ASCII, newline and tab
+    # only; any other byte withholds the allowance, wherever it is.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a byte outside printable ASCII, newline and tab",
+      all(bool(check_slice.check("char a[] = \"x\"; // c" + b + "\n", ("strinit",)))
+          for b in ("\r", "\x00", "\f", "\v", "\x7f", "\x01", "\u00e9"))
+      and bool(check_slice.check("char a[] = \"x\" // c\r, b[2]\n;\n", ("strinit",)))
+      and not check_slice.check("char a[] = \"x\";\t// c\n", ("strinit",)))
+    # The header allowlist (headers_ok): every file-scope function declarator is
+    # one the generator writes; a prototype with an unnamed parameter, an
+    # old-style or grouped declarator, or another return type, is not.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a header the generator does not write",
+      all(bool(check_slice.check(x + "char a[] = \"x\";\n", ("strinit",))) for x in (
+          "int h(int);\n", "int h();\n", "int (h)(void);\n", "int h(x) int x; { return x; }\n",
+          "int *h(int *p, int);\n"))
+      and not check_slice.check("int h(int x, int *p);\nstatic void k(void);\nint *m(int *const q, const int r);\n"
+                                "char a[] = \"x\";\n", ("strinit", "const")))
+    # A nested definition (GNU C) would take main's header: refused, the
+    # unit given no strinit allowance (not refused for the unrelated
+    # forms: a block, a control statement, a call).
+    t("lexical slice check: --allow strinit takes nothing from a unit with a nested function definition",
+      bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { unsigned int h(void) "
+                             "{ return g(sizeof \"ab\", 1); } return h() != 4; }\n", ("ints", "strinit")))
+      and bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int h(x) int x; "
+                                 "{ return g(sizeof \"ab\", x); } return h(1) != 4; }\n", ("strinit",)))
+      and all(bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int a[2] = {0, 1}; "
+                                     + x + " return 0; }\n", ("strinit",))) for x in (
+          "int (f(void)) { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
+          "int (f(x)) int x; { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
+          "int (*f(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int (*f(x))[2] int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int *(h(void)) { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
+          "int *(h(x)) int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
+          "int *(*h(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return 0; }",
+          "int h(void) { return g(sizeof \"x\", 1); }", "int h() { return g(sizeof \"x\", 1); }"))
+      and not check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int n = 1; "
+                                "if (n) { n = g(sizeof \"ab\", n); } while (n > 9) { n--; } { n++; } "
+                                "return g(n, 0) != 4; }\n", ("strinit",)))
+    # nested_def's specifiers are its own: the base check's cast test
+    # (DECL_KEYWORDS) still refuses a storage class after `int`.
+    t("lexical slice check: the base check still refuses `int extern (f)(void)` as a cast",
+      [m for _, m in check_slice.check("int extern (f)(void); int f(void) { return 0; } "
+                                       "int main(void) { return f(); }\n", ())] == ["cast"])
+    # The header allowlist's other parts: a declarator after an
+    # initialiser at file scope, a function declaration in a body, and
+    # parameter or return spellings the generator does not write.
+    P = "char s[] = \"x\"; int main(void) { return s[0] != 120; }\n"
+    t("lexical slice check: --allow strinit takes nothing from a unit with a header spelling the generator does not write",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int n = 0, f(int);\n" + P, ("strinit",)), ("int n[1] = {0}, f(int);\n" + P, ("strinit",)),
+          ("int main(void) { int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int (f)(void); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { extern int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n = 0, f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int f(_Bool b) { return b; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(const char b) { return b; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(int *restrict p) { return *p; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(const int *const p) { return *p; }\n" + P, ("ints", "const", "strinit")),
+          ("char f(void) { return 0; }\n" + P, ("ints", "strinit")),
+          ("int main(void) { L: int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { switch (1) { default: int f(int); } char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n[1] = {0}, f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n = ({ int f(int); 0; }); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int g(int a, int b, int c, int d, int e, int f, int h, int i, int j) { return a; }\n" + P, ("strinit",)),
+          ("static char f(void) { return 0; }\n" + P, ("ints", "strinit")),
+          ("static char f(int *p) { return 0; }\n" + P, ("ints", "strinit")),
+          ("static int f(unsigned long n, const int *restrict p);\n" + P, ("const", "ints", "strinit"))))
+      and not check_slice.check("static char f(int x, unsigned long y) { return x; }\n"
+                                "static int dt_csum(const int *restrict a, const int *restrict b) { return *a + *b; }\n"
+                                "int dt_mix8(int a, int b, int c, int d, int e, int f, int g, int h);\n"
+                                "char s[] = \"x\"; int main(void) { int a = 1, b = (a + 2); int c[2] = {a, b}; "
+                                "return s[0] != 120 + c[0]; }\n", ("ints", "const", "strinit")))
+    # The generator writes its narrow-integer and const helpers only as
+    # definitions: a prototype of those shapes gets no allowance.
+    t("lexical slice check: --allow strinit takes nothing from a prototype of a definition-only helper shape",
+      all(bool(check_slice.check(x + P, ("ints", "const", "strinit"))) for x in (
+          "static char f(int x);\n", "static int f(char x);\n", "static int f(const int *p);\n",
+          "static int f(const int *restrict a, const int *restrict b);\n"))
+      and not check_slice.check("static char f(int x) { return x; }\nstatic int g(char x) { return x; }\n"
+                                "static int h(const int *p) { return *p; }\n" + P, ("ints", "const", "strinit")))
+    # An earlier visible declaration with a known bound would give a
+    # file-scope `NAME[]` that bound (C17 6.2.7p3, p4); the fallback conservatively withholds the
+    # allowance for any other declarator of the name (a later one, a
+    # block-scope one, one after a compound literal), see
+    # `check_slice.declarators`. Uses in calls and initialisers, and
+    # parameter names, do not count.
+    M = " int main(void) { return a[0]; }\n"
+    t("lexical slice check: --allow strinit takes nothing from a file-scope NAME[] with a second declarator "
+      "check_slice.declarators recognises",
+      all(bool(check_slice.check(x + M, ("ints", "strinit"))) for x in (
+          'char a[8]; char a[] = "ab";', 'extern char a[8]; char a[] = "ab";',
+          'static char a[8]; static char a[] = "ab";', 'unsigned char a[8]; unsigned char a[] = "ab";',
+          'extern unsigned char a[1]; unsigned char a[] = "ab";', 'char x, a[8]; char a[] = "ab";',
+          'int b[1] = {0}; char x = 0, a[8]; char a[] = "ab";', 'char a[] = "ab"; char a[8];',
+          'char (a)[8]; char a[] = "ab";', 'int f(void) { extern char a[8]; return 0; } char a[] = "ab";',
+          'int f(void) { extern char x, a[8]; return 0; } char a[] = "ab";',
+          'char a[] = "ab"; int f(void) { extern char b[sizeof (int){0}], a[]; return 0; }',
+          'char a[] = "ab"; int f(void) { int t = sizeof (int){0}, a = 1; return t + a; }'))
+      and not check_slice.check('char a[] = "ab"; int g(int x, int y) { return x; } int main(void) { '
+                                'int n = g(1, a[0]); int m[2] = {n, a[1]}; return g(n, a[1]) * (a[0]); }\n',
+                                ("ints", "strinit"))
+      and not check_slice.check('char a[3] = "ab"; char a[3];' + M, ("ints", "strinit"))
+      and not check_slice.check('int g(int a, int b); char a[] = "ab";' + M, ("ints", "strinit")))
+    # GNU type spellings that are not `__` keywords start a declaration
+    # too (see `block_fn_decl` and `declarators`): a block prototype so
+    # spelled withholds the allowance from the unit, and a shadow of an
+    # unsized file-scope array from that array.
+    t("lexical slice check: --allow strinit takes nothing from a _FloatN block prototype, nor an unsized "
+      "file-scope array from a _FloatN shadow",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int main(void) { _Float32 helper(int x); char s[] = \"x\"; return s[0] != 120; }\n",
+          "char a[] = \"x\"; int main(void) { _Float64x a = 0; return a != 0; }\n")))
+    # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
+    # `??/` is a backslash, so it splices the comment's line and hides the
+    # `}` after it. Any trigraph withholds the allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a trigraph",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[] = \"x\"; // ??/\n",
+          "int main(void) { // ??/\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n")))
+    # A digraph brace (C17 6.4.6p3) would misplace the function bodies:
+    # a unit with any digraph gets no strinit allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a digraph",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int main(void) <% ; static char s[] = \"x\"; return s[0] != 120; %>\n",
+          "int g(int a, int b) { return a + b; %> int a[] = {0 && g(sizeof \"x\", 1)};\n")))
+    # Explicit null units count; the largest bound; the keyword refusals
+    # each without a literal.
+    t("lexical slice check: --allow strinit counts explicit null units, takes a four-digit bound, and refuses "
+      "sizeof and unsigned elsewhere",
+      not check_slice.check("char a[1] = \"\\000\";\nchar b[9999] = \"\\000\";\n", ("strinit",))
+      and bool(check_slice.check("char a[1] = \"\\000\\x00\";\n", ("strinit",)))
+      and bool(check_slice.check("int f(void) { return sizeof 0; }\n", ("strinit",)))
+      and bool(check_slice.check("unsigned n = 0;\n", ("strinit",))))
+    # CPU time, not wall-clock: a descheduled process does not fail it.
+    t("lexical slice check: a large run of adjacent literals and many declarations (smoke test, CPU time)",
+      (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
+       and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))
+       and time.process_time() - t0 < 10)(time.process_time()))
+
+    def want_of(n):
+        return list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
+
+    def str_obs_ok(x):
+        # Every string array's observations are exactly its expected
+        # elements, nowhere else: a local's right after its declaration, a
+        # global's in the final run of observations before `return`.
+        lines = x.splitlines()
+        ret = lines.index("  return dt_finish();")
+        k = ret
+        while k > 0 and re.match(r"^  dt_out\(", lines[k - 1]):
+            k -= 1
+        for i, ln in enumerate(lines):
+            m = re.match(r"^( *)(?:static )?(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = (.*);$", ln)
+            if not m:
+                continue
+            n = int(m.group(3)) if m.group(3) else lit_units(m.group(4)) + 1
+            want = [f"{m.group(1) or '  '}dt_out({m.group(2)}[{j}]);" for j in want_of(n)]
+            # The constant-subscript reads (generated expressions read
+            # through `dt_idx`).
+            reads = [j for j, l2 in enumerate(lines) if re.match(rf"^\s*dt_out\({m.group(2)}\[[0-9]+\]\);$", l2)]
+            if m.group(1):
+                if [lines[j] for j in reads] != want or reads != list(range(i + 1, i + 1 + len(want))):
+                    return False
+            elif [lines[j] for j in reads] != want or not all(k <= j < ret for j in reads):
+                return False
+        return True
+    t("generator: +strinit gives each selected element of every string array (units, null, zero fill) one dedicated "
+      "constant-subscript observation, a local's right after its declaration and a global's at the end of main",
+      all(str_obs_ok(x) for x in strs)
+      and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40
+      and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5
+      and sum(len(re.findall(r"^(?:unsigned )?char s", x, re.M)) for x in strs) > 5)
+    # The generator's string arrays have at most 16 elements: the
+    # first-and-last-eight branch is tested directly.
+    t("generator: observed takes every element up to 16, else the first and last eight",
+      all(gen_slice.Gen.observed(None, type("V", (), {"size": n})()) == want_of(n) for n in range(1, 40))
+      and gen_slice.Gen.observed(None, type("V", (), {"size": 17})()) == [0, 1, 2, 3, 4, 5, 6, 7] + list(range(9, 17)))
+    noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
+    t("generator: -arrays,+strinit still defines dt_idx for string subscripts, and gcc accepts the programs",
+      all(re.search(r"\bs[0-9]+\[dt_idx\(", x) and "static int dt_idx(int i, int n) {" in x for x in noarr)
+      and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", *harness.REF_WERROR, write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
+              for k, x in enumerate(noarr)))
+    t("difftest: +strinit allows string literals in the lexical check",
+      difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d).lexical_allow() == ("strinit",))
+    # A program the lexical fallback refuses under +strinit, though gcc
+    # compiles it: out of the slice in a run, never a reduction target.
+    cfgs = difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d, deliver=False)
+    lsrc = write(os.path.join(d, "lexstr.c"), "char *p = \"x\";\nint main(void) { return p[0] != 120; }\n")
+    t("classify: under +strinit the lexical fallback's refusal is out-of-slice, and uninteresting to the reducer",
+      difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr"))["class"] == "out-of-slice"
+      and difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr2"), want="disagree")["class"] == "out-of-slice")
+    # The generated run's membership forwards the feature's allowance: a
+    # +strinit program is in the slice under the lexical check with
+    # +strinit, out of it without.
+    gsrc = write(os.path.join(d, "genstr.c"), next(x for x in strs if '"' in x.split("*/", 1)[1]))
+    cfgd = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d, deliver=False)
+    t("membership: the lexical check takes a +strinit program under +strinit and refuses it under the default features",
+      difftest.membership(gsrc, cfgs)[0] == "in" and difftest.membership(gsrc, cfgd)[0] == "out")
+    def quiet(f, *a):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return f(*a)
+    # Both file readers keep the file's line endings for the byte
+    # allowlist: CRLF and a lone CR withhold the allowance, LF does not.
+    crs = {e: open(os.path.join(d, f"le{len(e)}{ord(e[-1])}.c"), "w", newline="") for e in ("\n", "\r\n", "\r")}
+    for e, fh in crs.items():
+        fh.write("char s[] = \"x\";" + e + "int main(void) { return s[0] != 120; }" + e)
+        fh.close()
+    t("membership and the CLI: a CRLF or CR file gets no strinit allowance, an LF file does",
+      [difftest.membership(fh.name, cfgs)[0] for fh in crs.values()] == ["in", "out", "out"]
+      and [quiet(check_slice.main, ["--allow", "strinit", fh.name]) for fh in crs.values()] == [0, 1, 1])
+    # A byte that is not UTF-8 (Latin-1 `é` in a comment): the CLI
+    # refuses the allowance and goes on to the next file, no traceback.
+    lat = os.path.join(d, "latin1.c")
+    with open(lat, "wb") as fh:
+        fh.write(b"char a[] = \"x\"; // caf\xe9\nint main(void) { return a[0] != 120; }\n")
+    nxt = os.path.join(d, "after-latin1.c")
+    with open(nxt, "w") as fh:
+        fh.write("long n;\n")
+    cli_out = io.StringIO()
+    with contextlib.redirect_stdout(cli_out):
+        cli_rc = check_slice.main(["--allow", "strinit", lat, nxt])
+    t("CLI: an undecodable byte withholds the strinit allowance and the check goes on to the next file",
+      cli_rc == 1 and f"{lat}:" in cli_out.getvalue() and f"{nxt}:" in cli_out.getvalue())
+    by, ni = difftest.corpus_tally([{"corpus": "dir", "class": "not-in-slice"}, {"corpus": "dir", "class": "agree"},
+                                    {"corpus": "dir", "class": "not-in-slice"},
+                                    {"corpus": "frontend", "class": "agree"}, {"corpus": "frontend", "class": "slice-check-error"}])
+    t("corpus: exclusions are counted per corpus, a zero count included",
+      ni == {"dir": 2, "frontend": 0}
+      and by == {"dir": {"candidates": 3, "in_slice": 1}, "frontend": {"candidates": 2, "in_slice": 1}})
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

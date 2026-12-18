@@ -51,7 +51,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
 which `lower` and the driver's `-fsyntax-only` both call, accepts
 exactly the units of `TotalIntakeStatement` (`Intake ∧ Bounds ∧
 Names`). -/
-theorem sourceCheck_ok_iff (p : CFrontend.Ast.Program) :
+theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     sourceCheck p = .ok () ↔ Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p := by
   constructor
   · intro h
@@ -64,5 +64,23 @@ theorem sourceCheck_ok_iff (p : CFrontend.Ast.Program) :
     unfold sourceRejections
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append]
     exact ⟨⟨h1, h2⟩, hn⟩
+
+/-- **A compiled unit passed the intake**: `compileObj` lowers first, and
+the lowering refuses a unit `sourceCheck` does not accept, so a unit
+that compiles satisfies the totality premise, among it `Intake`, the
+premise of Theorem 2' (`NoStuckStatement`). docs/LVCC-COMPILE.md cites it:
+the unit a `lean-cc -c` object was compiled from passed the intake. -/
+theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
+    (h : compileObj o p = .ok obj) : sourceCheck p = .ok () := by
+  unfold compileObj compileUnit compileWith lower at h
+  cases hs : sourceCheck p with
+  | ok u => cases u; rfl
+  | error e => simp [hs] at h; cases h
+
+/-- A unit that compiles satisfies `Intake`, `Bounds` and `Names`
+(`sourceCheck_of_compileObj`, `sourceCheck_ok_iff`). -/
+theorem intake_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
+    (h : compileObj o p = .ok obj) : Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p :=
+  (sourceCheck_ok_iff p).1 (sourceCheck_of_compileObj h)
 
 end VerifiedCC.Main

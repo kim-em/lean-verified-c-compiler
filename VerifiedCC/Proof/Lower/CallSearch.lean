@@ -9,31 +9,34 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 /-!
 # The call-node search
 
-`callSearch : CallSearch`, and so `ExprFacts.call` for the expression
-match (`exprMatch_call`). At a call instruction heading the operand
+`callSearch : CallSearchAt fl`, and so `ExprFactsAt.call` for the
+expression match at the flag (`exprMatch_call`). At a call instruction heading the operand
 match's code:
 
 * the match decomposes at its head (`MRAt.decomp`), which is the call node
-  (`Own.callHead`), C having unfolded and evaluated what it needs to
+  (`OwnAt.callHead`), C having unfolded and evaluated what it needs to
   reach it, in memory it leaves unchanged;
 * C catches up on the call's code-less operands (`MCalleeAt.catchUp`,
   `MArgsAt.catchUp`) to the values of the lowered callee and arguments,
   or goes wrong; with conflicting accesses it goes wrong too;
-* the caught-up expression is still a match (`MCtx`), so it has no hole
+* the caught-up expression is still a match (`MCtxAt`), so it has no hole
   and the call node is its only ready call node (`MRAt.good`);
 * the arguments' lowered types are their types at the ABI boundary
-  (`ValOk`, `Typed.argList`), the values fit them (`TyOK`), and the
+  (`AbiTyRAt fl`, from `ArgsTy`: `ValOk`, and at `true` also `FltOk`,
+  with `Typed.argList`), the operands' values are the lowered ones
+  (`ValR`), an integer one in its lowered type's range (`ArgFits`, which
+  constrains integer values only), and the
   call's destination has its lowered result type (`CallRes`);
 * filling the call's hole with a value fitting the destination is
   replacing the call node by it (`plug_hole`); that value, in the
-  destination temporary, matches the code after the call (`MCtx`).
+  destination temporary, matches the code after the call (`MCtxAt`).
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-! ### Values and types of the operands -/
@@ -84,15 +87,41 @@ theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
 /-- A slice type lowers to its lowered type at the ABI boundary. -/
 theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
+  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   simp only [QualType.ty] at hq
   subst hq
-  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   · exact slice_not_fun hτ' f hf
 
-theorem argList_abi {Y : Typed.Ctx} :
+/-- At the flag too. -/
+theorem abiTyRAt_of_slice {fl : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+    AbiTyRAt fl Target.x86_64_linux q.ty (sty τ) := by
+  have h0 := abiTyR_of_slice h
+  cases fl with
+  | false => exact h0
+  | true => exact ⟨by rw [styOf?_true (slice_not_float h)]; exact h0.1, h0.2⟩
+
+/-- A `float` or `double` of the floats slice (`flt?`) lowers at `true`
+to its floating type at the ABI boundary. -/
+theorem abiTyR_of_flt {q : QualType} {k : FloatKind} {t : Sty} (h : Slice.QualType.flt? q = some k)
+    (ht : styOf? Target.x86_64_linux q.ty true = some t) : AbiTyRAt true Target.x86_64_linux q.ty t := by
+  have hq := flt?_ty h
+  refine ⟨ht, fun q' hq' => absurd (hq.symm.trans hq') (by simp), ?_⟩
+  rw [hq] at ht ⊢
+  cases k with
+  | longDouble =>
+    obtain ⟨t₀, qs, w⟩ := q
+    simp only [QualType.ty] at hq; subst hq
+    simp [Slice.QualType.flt?] at h
+  | _ =>
+    simp only [styOf?, Option.map_eq_some_iff] at ht
+    obtain ⟨f, hf, -⟩ := ht
+    simp [C.noAbiTy, C.abiFmt, hf]
+
+theorem argList_abi_false {Y : Typed.Ctx} :
     ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs = true →
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) es vs →
       Pw (AbiTyR Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
@@ -105,19 +134,65 @@ theorem argList_abi {Y : Typed.Ctx} :
       rw [← hτ, ← he]; rfl
     obtain ⟨v', hv', hvt⟩ := hv τ hτe
     cases hv'
-    refine .cons ?_ (argList_abi h hs)
+    refine .cons ?_ (argList_abi_false h hs)
     show AbiTyR _ e.ty.ty v.1
     rw [hvt]
     exact abiTyR_of_slice hτe
   | _ :: _, [], _, h, _ => by simp [Typed.argList] at h
 
-theorem call_argList {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
-    Typed.argList Y args.toList fty.params = true := by
-  rcases h with h | h | h
-  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
-    exact h.1.2
-  · simp [Typed.lvalue] at h
-  · simp [Typed.callee] at h
+theorem argList_abi_true {Y : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs true = true →
+      ArgsTy true es vs → Pw (AbiTyRAt true Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
+  | [], _, [], _, .nil => .nil
+  | e :: es, q :: qs, v :: vs, h, .cons ⟨hv, hf⟩ hs => by
+    simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
+    obtain ⟨⟨⟨-, hsv⟩, hq⟩, h⟩ := h
+    simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq] at hsv
+    obtain ⟨hsl, hfl⟩ := hsv
+    refine .cons ?_ (argList_abi_true h hs)
+    rcases hq with hq | hq
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
+      have hτe : Slice.QualType.slice? e.ty = some τ := by rw [hsl]; exact hτ
+      obtain ⟨v', hv', hvt⟩ := hv τ hτe
+      cases hv'
+      show AbiTyRAt true _ e.ty.ty v.1
+      rw [hvt]
+      exact abiTyRAt_of_slice hτe
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
+      have hke : Slice.QualType.flt? e.ty = some k := by
+        rw [hk] at hfl
+        cases he : Slice.QualType.flt? e.ty with
+        | none => rw [he] at hfl; simp at hfl
+        | some k' => rw [he] at hfl; cases k <;> cases k' <;> first | rfl | simp at hfl <;> contradiction
+      obtain ⟨v', hv', hvt⟩ := hf k hke
+      cases hv'
+      exact abiTyR_of_flt hke hvt
+  | _ :: _, [], _, h, _ => by simp [Typed.argList] at h
+
+/-- **The arguments' lowered types are their types at the ABI boundary**,
+at the flag `fl`. -/
+theorem argList_abi {fl : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}
+    (h : Typed.argList Y es qs fl = true) (hv : ArgsTy fl es vs) :
+    Pw (AbiTyRAt fl Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1)) := by
+  cases fl with
+  | false => exact argList_abi_false h hv
+  | true => exact argList_abi_true h hv
+
+theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
+    (h : SrcTAt Y fl (.mk (.call fn args fty gen) ty c l)) : Typed.argList Y args.toList fty.params fl = true := by
+  cases fl with
+  | false =>
+    rcases h with h | h | h
+    · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
+      exact h.1.2
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+  | true =>
+    rcases h with h | h | h
+    · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
+      exact h.1.2
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
 
 @[simp] theorem setDst_ctx (a : Lc.Act) (us : List Lc.Unit) (dst : Option ATemp) (v : C.Val) :
     (a.setDst dst v).ctx us = a.ctx us := by
@@ -137,8 +212,8 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
-theorem callSearch : CallSearch := by
-  intro ps us hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
+theorem callSearch {fl : Bool} : CallSearchAt fl := by
+  intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
@@ -148,13 +223,13 @@ theorem callSearch : CallSearch := by
   · exact .inl hw.bad
   rotate_left
   · cases ho; simp at hcode
-  obtain ⟨fn, cargs, fty, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
-    Own.callHead ho hcode.symm rfl
+  obtain ⟨fn, cargs, fty, gen, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
+    OwnAt.callHead ho hcode.symm rfl
   simp only [Instr.call.injEq] at hi
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hi
   simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at hcode
   subst hcode
-  have hmid := isCtx_mid (.call fn cargs fty) ty [] ks
+  have hmid := isCtx_mid (.call fn cargs fty gen) ty [] ks
   obtain ⟨hn₀₁, -, hrf⟩ := MCalleeAt.bounds hcal
   have hn₁₂ := (MArgsAt.bounds hargs).1
   rcases MCalleeAt.catchUp hAt hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
@@ -162,21 +237,21 @@ theorem callSearch : CallSearch := by
   rotate_left
   · exact .inl ((((hwf.ctx hmid).ctx hK₁).pre hs).bad)
   rcases MArgsAt.catchUp hAt hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
-    (.call fn cargs fty) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
+    (.call fn cargs fty gen) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
   · exact .inl (((((hwa.ctx hK₁).pre ((hsf.ctx hmid).ctx hK₁)).pre hs)).bad)
   -- The caught-up call node.
-  let h' : C.RExpr := .op (.call fn cargs fty) ty (.val vp fpf :: ks')
+  let h' : C.RExpr := .op (.call fn cargs fty gen) ty (.val vp fpf :: ks')
   have hsall : RStar (srcL ps) a e m (K₁ h') m :=
     hs.trans (((hsf.ctx hmid).trans (by simpa using hsa)).ctx hK₁)
-  have hmh : MR X.E (a'.ctx us) a'.temps m h' n₀ [.instr (.call dst f sig args)] r₀ n₀' := by
-    have hcal' : MCallee X.E (a'.ctx us) a'.temps m (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
+  have hmh : MRAt X.E (a'.ctx us) a'.temps m fl h' n₀ [.instr (.call dst f sig args)] r₀ n₀' := by
+    have hcal' : MCalleeAt X.E (a'.ctx us) a'.temps m fl (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
     have hargs' := hmargs a'.temps m (AgreeBelow.refl _)
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · simpa using MRAt.callVoid hcal' hargs' (.inl rfl) hsig hret hvo
     · simpa using MRAt.callVal hcal' hargs' (.inl rfl) hsig hret hvo
   have hme := hmc _ _ _ _ hmh (AgreeBelow.refl _)
   have hgood := (MRAt.good hme).1
-  have hready : ReadyCall h' := ⟨fn, cargs, fty, ty, _, rfl, fun k hk => by
+  have hready : ReadyCall h' := ⟨fn, cargs, fty, gen, ty, _, rfl, fun k hk => by
     rcases List.mem_cons.1 hk with rfl | hk
     · rfl
     · exact valsOf_done hvals k hk⟩
@@ -185,16 +260,16 @@ theorem callSearch : CallSearch := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcT _ (.mk (.call fn cargs fty) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ fl (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
-  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
+  refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
     argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, ?_, hV, ?_⟩
-  · intro fn' cargs' fty' ty' kids' x e'' hp hd
-    obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, rfl, hd⟩
+  · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
+    obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1
-    obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := h1
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩ := h1
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rcases hres with ⟨hret, rfl, -, -⟩ | ⟨t, hret, rfl, -, -⟩ <;> simp [DstTy, hret]
   · intro P' hP'
     rw [hA.prog] at hP'
@@ -217,13 +292,13 @@ theorem callSearch : CallSearch := by
         (AgreeBelow.set _ (by simp; omega) v)
       simpa [MRP, Lc.Act.setDst] using this
 
-/-- **`ExprFacts.call` for the expression match.** -/
-theorem exprMatch_call {ps us} (hS : Setting ps us)
+/-- **`ExprFactsAt.call` for the expression match at the flag.** -/
+theorem exprMatch_call {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
-    (hms : MS (exprMatch us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : Inv ps (.expr e c k a stk m)) :
-    CallReady (exprMatch us) ps us E log dst f sig args K a' m' e c k a stk m ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
+    (hinv : InvAt fl ps (.expr e c k a stk m)) :
+    CallReadyAt fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv
 
 end VerifiedCC.Proof.Lower

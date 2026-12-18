@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCompoundCallTactics
 
 /-!
 # Regression tests of the C semantics: compound assignment after a call
@@ -74,7 +75,7 @@ checks that each test rejects its mutation (docs/design/MUTATIONS.md,
 
 namespace VerifiedCC.C.SemTestsCompoundCall
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 -- The trace before a step: the tests hold after any.
@@ -93,7 +94,7 @@ theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
 theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
   intro pl hc
-  have h := (hc.1 b blk hb).1
+  have h := (hc.1.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
 
@@ -122,16 +123,16 @@ def memI (v : BitVec 8) : Mem :=
   mem1 { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 
 /-- The accesses of `i++` on the `int` at block 0. -/
-def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]
+def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- They, settled by the call they are an argument of. -/
-def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩]
+def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]
 
 /-- The write of `x = 4` (or `x = 7`) to the `int` at block 0. -/
-def wrFp : Footprint := [⟨true, 0, 0, 4, false, false, false⟩]
+def wrFp : Footprint := [⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- That write, settled by a call. -/
-def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true, false⟩]
+def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true, false, .plain⟩]
 
 /-- The compound assignment `x += y` with the right operand evaluated,
 `fp` its footprint. -/
@@ -140,35 +141,6 @@ def compR (y : Int) (fp : Footprint) : RExpr := .op compNode intTy [.loc (.blk 0
 /-- The `int` at block 0 of `m` is `n`. -/
 def HoldsI (m : Mem) (n : Int) : Prop :=
   ∃ m'', m.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int n)
-
-/-- The step of `x += y` with `x` at `v`, its right operand's footprint
-`fp`, when the operands do not conflict: it stores and yields the sum
-(for numerals `v`, `y`, a concrete `fp` and the sum `r`). -/
-macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
-  refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32)
-    (m₁ := (memI $v).commit (.blk 0 0) true) (m₂ := (memI $v).commit (.blk 0 0) true)
-    (m₃ := (memI $v).commit (.blk 0 0) true) rfl rfl
-    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl rfl rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-    (.int (ints := [$r, 0, 0, 0]) (exposeInts _ [$r, 0, 0, 0]) rfl)⟩))
-
-/-- `compoundStep` in a memory other than `memI v`, whose `int` at
-block 0 is still `v` (the memory left by a builtin's store). -/
-macro "compoundStepAt" v:term:max r:term:max : tactic => `(tactic| (
-  refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32) rfl rfl
-    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl rfl rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-    (.int (ints := [$r, 0, 0, 0]) (exposeInts _ [$r, 0, 0, 0]) rfl)⟩))
 
 /-- `i += id(i++)` with `i` at 5 (C17 6.5.2.2p10, 6.5.16.2p3): the
 increment is made before `id` is called, which returns 5; the compound
@@ -227,7 +199,7 @@ the call, settled only by the comma, and stays unsequenced with the
 read of `x` (C17 6.5p2): undefined. A call in the right operand exempts
 only the accesses it settled. -/
 theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -236,6 +208,7 @@ theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -247,7 +220,7 @@ the call, the second, after the call, only by the comma, and it stays
 unsequenced with the read of `x` (C17 6.5p2): undefined. The exemption
 is of the accesses the call settled, not of their object. -/
 theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -256,6 +229,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -264,7 +238,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
 
 /-- The write of `x = 3`, settled by a sequence point (the first operand
 of `,`, `&&`, `||` or `?:`), but not by a call. -/
-def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false, false⟩]
+def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false, false, .plain⟩]
 
 /-- `_ && _`, `_ || _` and `_ ? _ : _`. -/
 def andNode : ExprNode := .logAnd (ex (.intConst 0)) (ex (.intConst 0))
@@ -382,6 +356,7 @@ theorem compound_seq_write_ub (y : Int) (m' : Mem) (r' : RExpr) : ¬ Red ctxA (c
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -406,6 +381,7 @@ theorem sibling_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -469,7 +445,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
 conflict. -/
 theorem noConflict_le1 (e : RExpr) (h : e.touched.length ≤ 1) : ¬ ExprConflict e := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
-  have h1 := touched_two_le kids i j ki kj hij hi hj
+  have h1 := touched_two_le kids i j ki kj hij (unseqKids_getElem? hi) (unseqKids_getElem? hj)
   have h2 := plug_touched_le hp
   have := List.length_pos_of_mem hx
   have := List.length_pos_of_mem hy
@@ -616,8 +592,8 @@ theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
     (noConflict_le1 _ (by decide))
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
-    (.memcpyZero ?_ rfl (.blk rfl (by decide) (by decide) (by decide)) (.blk rfl (by decide) (by decide) (by decide))
-      rfl (by decide)),
+    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by decide⟩)
+      (.blk (.blk rfl (by decide) (by decide) (by decide)))),
     .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with
@@ -740,7 +716,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
       | defer _ _ hi => cases hi
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | compoundRead _ _ _ _ hcf =>
-        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode] at hcf
+        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode, vmKids] at hcf
     · cases hr
     · cases hr
     · unfold PlugRed at hp
@@ -760,6 +736,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
+  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
   | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
@@ -805,7 +782,7 @@ increment in the argument, which the call orders only before its body
 (C17 6.5p2, 6.5.2.2p10): undefined, although the call settled the
 increment. -/
 theorem lhs_read_call_write_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 5) incFpCall]) m r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false, .plain⟩], .val (.int 5) incFpCall]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -822,14 +799,14 @@ def ptrMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
       else if b = 1 then some (blk0 16 4 (.object true) .unit none false) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is
 settled by the comma only, so it is unsequenced with the read of `p`
 (C17 6.5p2): no step, although the same redex with the write settled by
 a call steps (`ptr_call_compound_ok`). -/
 theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) ptrMem
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) ptrMem
       r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -846,7 +823,7 @@ theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
 assignment comes before the call, and the compound assignment after it,
 so `p` becomes `&a[1]` (`Red.ptrCompound`). -/
 theorem ptr_call_compound_ok :
-    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false⟩]]) ptrMem
+    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false, .plain⟩]]) ptrMem
       (.val (.ptr (.blk 1 4)) fp) m' := by
   refine ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (m₁ := ptrMem.commit (.blk 0 0) true)
     (q := .blk 1 0) (q' := .blk 1 4) rfl rfl

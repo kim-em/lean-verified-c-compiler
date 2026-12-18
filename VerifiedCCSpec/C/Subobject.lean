@@ -16,7 +16,7 @@ literal (`Red.litStart` and the rules after it, `VerifiedCCSpec/C/Expr.lean`).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The offset and type of the subobject at `path` of an object of type
 `ty`, with the unit's composite table `cs`: an element of an array

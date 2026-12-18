@@ -5,29 +5,42 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.PlacementAttr
 import Driver.Overflow
-import CFrontend.Frontend
-import CFrontend.Check.Checker
-import CFrontend.Syntax.Print
-import CFrontend.Syntax.Lexer
+import LeanCFrontend.Frontend
+import LeanCFrontend.Check.Checker
+import LeanCFrontend.Syntax.Print
+import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Target.ImageCheck
+import VerifiedCCSpec.C.LinkAttrs
 
 /-!
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`CFrontend.elaborateFile`, with the host `gcc` as its external
-preprocessor), and the elaborated program is then checked against the
+(`frontendSlice`: with the built-in preprocessor, the frontend's
+`InternalCpp.runCore` with a read hook for the `<threads.h>` check
+(`withThreadsCheck`), with the host's (`--cpp=external`), `preprocessFile`,
+a C99 unit refused before it; then `Syntax.parseTextFull`, then the driver's refusal of a C99 unit that
+read the system `<threads.h>` (`threadsHeaderIn`) and its scan of the
+preprocessed text for a GNU case range, `[slice.case-range]`, both
+before elaboration, then `Elab.elaborate`, after which the driver's other checks run on the
+syntax tree and the elaborated program; with its built-in
+preprocessor, its default;
+the host `gcc` is the frontend's probe of the host compiler, and does the
+driver's explicit preprocessing, `-E`, `-M` and `-MM`), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
 decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
 bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
 `Typed` and `Scoped`; exactly the accepted set of
 `Main.TotalIntakeStatement`, `Main.sourceCheck_ok_iff`), so that
 `-fsyntax-only` accepts exactly what compilation does not reject. Before that, the
-frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
+frontend's own checker (`LeanCFrontend.Check.checkWellTyped`, the `WellTyped`
 judgement that `lean-cfront` runs on every output) must accept it.
 
 A constant expression whose signed arithmetic overflows (the frontend's
@@ -64,20 +77,30 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
-options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
-out by the host preprocessor in a step of their own (`Driver/Build.lean`),
-the frontend still reading the C source; with `-fsyntax-only`, which
-writes nothing, the dependency options and `-save-temps` are refused
+file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
+preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
+`-save-temps`' `.i` and `-H`'s include tree come from the host
+preprocessor, in a side pass of their own (`Driver/Build.lean`), the
+frontend still reading the C source; with `-fsyntax-only`, which writes
+nothing, the dependency options and `-save-temps` are refused
 (`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
 `register` (C17 6.8.5p3). The frontend rejects an explicit other storage
-class, but it elaborates a function declarator there
-(`for (int f(void); 0;)`) to nothing, so the elaborated loop no longer
-shows it. `lean-cc` rejects it from the syntax tree, before elaboration
-(`forDeclFunctions`, `[stmt.for-decl]`). It does the same for a declarator
-whose type may be a function type through a `typedef` name (by name,
-whatever its scope) or `typeof`.
+class, and a clause 1 that declares no object at all
+(`for (int f(void); 0;)`, through a `typedef` name or `typeof` too:
+`[stmt.for-decl]`, "declares no object"). But it elaborates a function
+declarator beside an object (`for (int x = 0, g(void); ...)`) to the
+object alone, so the elaborated loop no longer shows it. After an
+elaboration without errors, `lean-cc` checks the syntax tree the
+frontend kept and rejects every function declarator of a clause 1 in
+the statements its walk reaches (`forDeclFunctions`, `[stmt.for-decl]`;
+it does not descend into expressions, so a `for` inside a statement
+expression is not checked, issue #316): directly, or whose type may be
+a function type through a `typedef` name (by name, whatever its scope)
+or `typeof`. With the pinned frontend this check decides the mixed
+declarations; a clause 1 of functions only never reaches it, the
+frontend having rejected it already.
 
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
@@ -86,13 +109,14 @@ system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 change the host compiler's own predefined macros (`-O…`, ...) do not
 reach the frontend, whose predefined macros are its own
 (`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
-`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
-and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
+the code-model flags select `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__` (`pieMacros`: all four under PIE, `__pic__` and `__PIC__`
+alone under `-fpic` or `-fPIC`), which the frontend leaves undefined.
 -/
 
 namespace Driver
 
-open CFrontend
+open LeanCFrontend
 
 /-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
 a `-U` argument, as gcc reads it (`macroOperandName`: `-U ' /**/N'`
@@ -104,7 +128,7 @@ def macroName (arg : String) : String :=
   if n.isEmpty then String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(') else n
 
 /-- The macros that the frontend's force-included header
-(`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
+(`LeanCFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
 undefines: `__has_builtin`, `__has_extension`, `__has_feature` and the
 `__lean_cfront_has_builtin_…` table. The frontend processes the
 command line's `-D` and `-U` before that header, so it would silently
@@ -149,10 +173,15 @@ and the conditional features of C17 6.10.8.3), which the frontend's
 profile and `frontendMacros` set and the host preprocessing pass sets
 the same way (`profileCppArgs`), and the standard macros glibc's
 `stdc-predef.h` derives from them. A user's `-D` or `-U` of one is
-refused: the host's implicit `stdc-predef.h` would derive
-`__STDC_IEC_559__` from an overridden `__GCC_IEC_559`, which the
-frontend (without that implicit include) would not, so the dependency
-file would follow another branch than the compiled program. -/
+refused when compiling, as the driver reserves these names to keep the
+profile's definitions and omissions (`-U__STDC_IEC_559__` too).
+Where the host's side pass runs (`-save-temps`' `.i`, `-H`'s list), an
+override could also make it follow another branch than the compiled
+program: for a source that does not include `stdc-predef.h` itself
+(through `<features.h>`, say), the host's implicit include would derive
+`__STDC_IEC_559__` from `-D__GCC_IEC_559=2`, which the frontend (without
+that implicit include) would not. (The dependency file of compiled C
+lists the frontend's own reads, issue #540.) -/
 def profileMacroNames : List String :=
   ["__GCC_IEC_559", "__GCC_IEC_559_COMPLEX", "__STDC_IEC_559__", "__STDC_IEC_559_COMPLEX__",
     "__STDC_IEC_60559_BFP__", "__STDC_IEC_60559_COMPLEX__", "__STDC_NO_VLA__", "__STDC_NO_ATOMICS__",
@@ -174,7 +203,7 @@ def pthreadIn : List String → Bool
 `pthread` holds: `_REENTRANT` defined (to `1`) before every macro of the
 command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
 `cpp_options`, which come before `%{D*&U*&A*}`). -/
-def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
+def pthreadFirst (pthread : Bool) (f : LeanCFrontend.Options) : LeanCFrontend.Options :=
   if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
 
 /-- lean-c-frontend's profile for C input. Without Annex F (no
@@ -189,14 +218,14 @@ profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
 preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : CFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
 (C17 6.10.8.3): the slice has no thread-local storage (`slice.global`),
 so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
-def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+def frontendMacros : Array LeanCFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
 /-- The refusal of a `-U` whose operand names no macro, as gcc refuses
 it ("macro names must be identifiers"; an invalid universal character
@@ -204,15 +233,38 @@ name, `-U '__PIE__\u00A0'`; #187's fifteenth review). -/
 def badUndef (v : String) : String :=
   s!"lean-cc: -U '{v}': macro names must be identifiers (lean-c-frontend would undefine another name than gcc reads)"
 
-/-- The operands of the `-U` options in `args`. -/
-def undefOperands : List String → List String
-  | "-U" :: v :: rest => v :: undefOperands rest
-  -- Another option's separate operand (`-I -Ux`, a directory) is not one.
+/-- The operands of the `flags` options (`-D`, `-U`) in `args`, each with
+its option, joined (`-Dx`) or separate (`-D x`), in command-line order. -/
+def macroOperandsOf (flags : List String) : List String → List (String × String)
   | a :: v :: rest =>
-    if cppJoinable.contains a || cppSeparate.contains a then undefOperands rest
-    else if a.startsWith "-U" then (dropS a 2) :: undefOperands (v :: rest) else undefOperands (v :: rest)
-  | [a] => if a.startsWith "-U" then [dropS a 2] else []
+    if flags.contains a then (a, v) :: macroOperandsOf flags rest
+    -- Another option's separate operand (`-I -Ux`, a directory), or a
+    -- word forwarded by `-Xpreprocessor`, is not one.
+    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then macroOperandsOf flags rest
+    else match flags.find? (fun f => a.startsWith f) with
+      | some f => (f, dropS a 2) :: macroOperandsOf flags (v :: rest)
+      | none => macroOperandsOf flags (v :: rest)
+  | [a] => match flags.find? (fun f => a.startsWith f) with
+    | some f => [(f, dropS a 2)]
+    | none => []
   | [] => []
+
+/-- The operands of the `flag` options (`-D` or `-U`) in `args`. -/
+def macroOperands (flag : String) (args : List String) : List String :=
+  (macroOperandsOf [flag] args).map (·.2)
+
+/-- The operands of the `-U` options in `args`. -/
+def undefOperands : List String → List String := macroOperands "-U"
+
+/-- The first `-D` or `-U` operand, in command-line order, with a newline
+or carriage return, with its option, which lean-cc refuses with C input:
+gcc's preprocessor reads the operand as lines, so that the rest after the
+break is usually a line of its own (though it stays part of a comment
+that the break falls in), while lean-c-frontend reads the whole operand,
+so that the two can define or undefine different macros, or the same
+macro differently (the coordinator, on #187's twenty-fourth review). -/
+def lineBreakOperand? (args : List String) : Option (String × String) :=
+  (macroOperandsOf ["-D", "-U"] args).find? fun (_, v) => v.contains '\n' || v.contains '\r'
 
 /-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
 `-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
@@ -226,21 +278,58 @@ def undefName (v : String) : String :=
 
 /-- The code model's macros, as GCC predefines them (lean-c-frontend
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
-`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
-`-fno-pie` (0). Without any of these the level is the host gcc's
-compile default (`Options.hostPieLevel`), so
-the host preprocessing pass, which gets the user's flags and gcc's own
-default, agrees. -/
-def pieMacros (level : Nat) : Array CFrontend.MacroOption :=
-  if level == 0 then #[] else
+`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); for `-fpic` (PIC
+level `pic` 1) or `-fPIC` (2) without PIE, `__pic__` and `__PIC__` only,
+each `pic`; none when the last of the eight code-model flags is one of
+the four cancellations (`-fno-pie`, `-fno-PIE`, `-fno-pic`,
+`-fno-PIC`: level 0). With no code-model flag the level is
+the host gcc's compile default (`Options.hostPieLevel`), so the host
+preprocessing pass, which gets the user's flags and gcc's own default,
+agrees. -/
+def pieMacros (level pic : Nat) : Array LeanCFrontend.MacroOption :=
+  if level != 0 then
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
+  else if pic != 0 then #["__pic__", "__PIC__"].map fun m => .define s!"{m}={pic}"
+  else #[]
 
-def frontendOptions (o : Options) : Except String CFrontend.Options := do
+/-- The edition of C (`VerifiedCC.C.Std`) the options `o` compile C input
+under (`editionOf` of `-std=`), or the refusal of the dialect when it is
+none (a C23 mode, `c23Std`; `dialectRefusal`). A dialect forwarded to the preprocessor
+(`-Wp,-std=…`, `-Xpreprocessor -std=…`) is refused unless it is a C99 or
+C17 mode too: the host's preprocessor of `-E`, `-M` and `-MM` reads it,
+and a compile refuses forwarding with C input (`frontendOptions`). Every
+path that reads C input asks it (`frontendOptions`, and through it the
+separate-link replay, `CUnit.replayOptions`; `planPreprocess`); assembly
+with preprocessing does not, and its preprocessor is the host's. -/
+def cEdition (o : Options) : Except String VerifiedCC.C.Std := do
+  -- The forwarded words as the preprocessor reads them, with their
+  -- operands (`parseCppForwarded`): in `-Wp,-MT,-std=c23` the dialect-like
+  -- word is `-MT`'s target, not a dialect.
+  -- The origin blamed is that of the parsed occurrence, found by its
+  -- position among the forwarded words (each `Arg` records the words it
+  -- read), not by its text: in `-Wp,-MT,-std=c23 -Xpreprocessor -std=c23`
+  -- the first `-std=c23` is `-MT`'s target and the second the dialect.
+  let mut i := 0
+  for a in (parseCppForwarded o.cppFwd.toList).toOption.getD [] do
+    if let some w := a.name? then
+      if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
+        let src := match o.cppFwd[i]? with
+          | some (w', s) => if w' == w then s else w
+          | none => w
+        throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
+    i := i + (match a with | .opt _ _ ws => ws.length | .operand _ => 1)
+  match editionOf o.std with
+  | some e => pure e
+  | none => throw (dialectRefusal (o.std.getD ""))
+
+def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
+  discard <| cEdition o
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
       | some d => pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
+      -- Every dialect with an edition is one the frontend parses.
+      | none => throw (dialectRefusal s)
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
@@ -255,11 +344,14 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
+  if let some (f, v) := lineBreakOperand? o.cppArgs.toList then
+    throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor reads the operand as lines and lean-c-frontend does not, so the two can read it differently)"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
     throw (badUndef v)
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
-  -- C23's digit separators by the dialect (#187's twenty-seventh review).
+  -- C23's digit separators by the dialect (#187's twenty-seventh review;
+  -- no C23 mode reaches here today, `cEdition`).
   let c23 := match dialect.std with | .c23 => true | _ => false
   if let some v := (undefOperands o.cppArgs.toList).find? (openComment c23) then
     throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
@@ -270,7 +362,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
-  let rec go : List String → CFrontend.Options → Except String CFrontend.Options
+  let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
       -- `-pthread` is GCC's `-D_REENTRANT` at preprocessing (its Linux
@@ -292,7 +384,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (undefName (dropS a 2))) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let macros := frontendMacros ++ pieMacros o.pieLevel
+  let macros := frontendMacros ++ pieMacros o.pieLevel o.picLevel
   let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
@@ -321,7 +413,7 @@ def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
     s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)"
 
 section ForDecl
-open CFrontend.Syntax
+open LeanCFrontend.Syntax
 
 /-- What a declarator makes of the identifier it declares, from the
 derivation nearest to the name: `0` nothing (the type is the specifiers'),
@@ -333,7 +425,7 @@ def declKind : Declarator → Nat
 where
   directKind : DirectDecl → Nat
     | .name .. | .abstract => 0
-    | .paren _ d => declKind d
+    | .paren _ _ d => declKind d
     | .array _ inner .. => let k := directKind inner; if k == 0 then 1 else k
     | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k
 
@@ -370,7 +462,7 @@ where
   directName? : DirectDecl → Option String
     | .name _ n _ => some n
     | .abstract => none
-    | .paren _ d => declName? d
+    | .paren _ _ d => declName? d
     | .array _ inner .. | .func _ inner .. => directName? inner
 
 /-- The `for` clause-1 declarators of the statement that may declare a
@@ -533,6 +625,29 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
+that the frontend discards, of those listed in
+`PlacementAttr.placementAttrs` (anywhere) and `PlacementAttr.pointerAttrs`
+(after a pointer declarator's `*`, some of them refused conservatively,
+where GCC ignores them too). -/
+def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
+    { id := "slice.placement-attribute", loc := some pos,
+      message := s!"the attribute '{n}' is outside the slice: {why}" }
+
+/-- The rejections of the feature queries on the attributes that
+`PlacementAttr` refuses (`PlacementAttr.queryRefused`), once each per
+distinct query (the built-in preprocessor caches each query's answer,
+`none` included, `Engine.query`, so the host records each distinct query
+once): a set refused conservatively, because the built-in
+preprocessor answers some of its queries differently from GCC, though
+it answers others as GCC does. -/
+def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).map fun (q, n) =>
+    { id := "slice.placement-attribute", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', one the driver refuses (a placement attribute anywhere, a symbol attribute after a pointer declarator's '*'), and the driver refuses every __has_attribute, __has_cpp_attribute or __has_c_attribute query on such an attribute, unscoped or under gnu:: or __gnu__::, that lean-c-frontend's preprocessor evaluates except a plain __has_attribute that lean-c-frontend answers 1, because lean-c-frontend's preprocessor answers some of these queries differently from GCC (depending on GCC's version and dialect; it answers __has_attribute(noinit) with 0, GCC 11.5 and 14 with 1), so a unit could select different code from GCC's" }
+
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
 `__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
@@ -561,19 +676,266 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- The system `<threads.h>` that a C99 unit reads, if any: the first (by
+its spelling) of `files` (each a file whose contents the built-in
+preprocessor read while preprocessing the unit's primary input, not
+counting the initial load of that input, `readMain`, though a later read
+of the same file, by `-include` say, counts; with its identity, `fileIdentity`, taken
+just before and just after the read, a second entry when the two differ
+(`threadsReadHook`); one that does not resolve stands for itself, by
+its spelling) whose identity is among `sysHeaders` (those of `threads.h`
+in the host's system include directories, the probed `#include <...>`
+search list, probed with `CPATH` and `C_INCLUDE_PATH` cleared, which so
+contribute no entries to it, though a directory the probe lists anyway,
+`/usr/include` named in `CPATH` too, say, is still one of them:
+`threadsSysHeaders`), which lean-cc refuses (decision 70(b);
+docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
+thread support library (C11 7.26), which C99 does not have, so C99
+supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
+*Edition-indexed library clauses*). Asked of the file read, however it
+was included and spelled (`#include <threads.h>`, a wrapper header,
+`-include`, an absolute or relative path, through a symbolic link) and
+whatever conditional inclusion then keeps of it; a file whose identity
+is that of no probed `threads.h` (a user's own `threads.h`, through
+`-I` or beside the source) is not refused, whatever its contents say of
+themselves (`#pragma GCC system_header`, `#line`), and one whose
+identity is that of a probed one is, wherever it was found. -/
+def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysHeaders : List String)
+    (files : List (String × String)) : Option String :=
+  if d.std != .c99 then none else
+  ((files.mergeSort (·.1 ≤ ·.1)).find? fun f => sysHeaders.contains f.2).map (·.1)
+
+/-- The identity of the file `p` names, from this process's working
+directory: its canonical absolute path (`IO.FS.realPath`: symbolic links,
+`.` and `..` resolved), or `none` if it does not resolve. -/
+def fileIdentity (p : String) : IO (Option String) := do
+  try return some (← IO.FS.realPath p).toString catch _ => return none
+
+/-- The identities (`fileIdentity`) of `threads.h` in the system include
+directories `sysDirs`, for `threadsHeaderIn`; a directory without one
+gives none. Taken in a C99 dialect only, before the unit is
+preprocessed. -/
+def threadsSysHeaders (d : LeanCFrontend.Dialect) (sysDirs : Array String) : IO (List String) := do
+  if d.std != .c99 then return []
+  sysDirs.toList.filterMapM fun dir =>
+    fileIdentity (if dir.endsWith "/" then dir ++ "threads.h" else dir ++ "/threads.h")
+
+/-- The built-in preprocessor's `readFile` (`base`) for the
+`<threads.h>` check: when `sysThreads` (the probed headers' identities,
+`threadsSysHeaders`) is not empty, each read that returns contents is
+pushed to `ids` with the identity (`fileIdentity`) of its path as
+observed just before and just after the read, both if they differ (a
+path retargeted between the two counts as either file); a read that
+returns none is not pushed. -/
+def threadsReadHook (sysThreads : List String) (ids : IO.Ref (Array (String × String)))
+    (base : String → IO (Option ByteArray)) (p : String) : IO (Option ByteArray) := do
+  if sysThreads.isEmpty then return ← base p
+  let i0 := (← fileIdentity p).getD p
+  let c ← base p
+  if c.isSome then
+    let i1 := (← fileIdentity p).getD p
+    ids.modify fun a => if i0 == i1 then a.push (p, i0) else (a.push (p, i0)).push (p, i1)
+  pure c
+
+/-- A preprocessing pass `run`, given the read hook to wrap its
+`readFile` with (`threadsReadHook`), checked for `<threads.h>`: the
+probed headers' identities (`threadsSysHeaders`) are taken before the
+pass, the files read during it, and the result is the pass's with the
+system header read, if any (`threadsHeaderIn`). -/
+def withThreadsCheck {α : Type} (d : LeanCFrontend.Dialect) (sysDirs : Array String)
+    (run : ((String → IO (Option ByteArray)) → String → IO (Option ByteArray)) → IO α) :
+    IO (α × Option String) := do
+  let sys ← threadsSysHeaders d sysDirs
+  let ids ← IO.mkRef (#[] : Array (String × String))
+  let a ← run (threadsReadHook sys ids)
+  return (a, threadsHeaderIn d sys (← ids.get).toList)
+
+/-- The refusal of a C99 unit that reads the system header `h`
+(`threadsHeaderIn`). -/
+def threadsRefusal (path h : String) : String :=
+  s!"lean-cc: {path}: <threads.h> ({h}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)"
+
+/-- The refusal of a C99 unit preprocessed by the host
+(`--cpp=external`, for frontend API callers): the intake has no record
+of the files whose contents that pass reads, so whether the unit reads
+the system `<threads.h>` (`threadsHeaderIn`) cannot be told. -/
+def threadsUnknownRefusal (path : String) : String :=
+  s!"lean-cc: {path}: a C99 unit preprocessed by the host preprocessor (--cpp=external) is not supported: the intake has no record of the files that pass reads, so whether the unit reads <threads.h> (C11 7.26, which C99 does not have) cannot be told; use the built-in preprocessor"
+
+/-- The symbols the unit `P` gives an explicit hidden visibility
+attribute (`SymbolAttrs.visibility`, on a declaration or a definition). -/
+def explicitHidden (P : Ast.Program) : Std.HashSet String :=
+  let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
+  P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
+
+/-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
+10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
+not define, that a definition the pruning removes (`Slice.prune`, `q` the
+pruned unit) refers to. The pruning removes an unused definition of a
+system header with internal linkage; GCC at `-O0` may emit it (it does
+for a static function that is not inline, and for a static object), and
+with it the hidden undefined symbol, which makes the linked definition
+hidden, where lean-cc's unit emits none. Refused conservatively, whether
+or not the kept definitions refer to the symbol too: a kept reference
+can be one emission discards (`(void)&x`). A restriction. -/
+def prunedHiddenRef (p q : Ast.Program) : Option String :=
+  let hid := explicitHidden p
+  if hid.isEmpty then none else
+  let defined : Std.HashSet String :=
+    let h := q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+    q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) h
+  let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
+  let keptGlobals : Std.HashSet String :=
+    q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+  -- The references of the definitions the pruning removed (and of the
+  -- other names' bodies removed with their symbol).
+  let removed : List String :=
+    (p.functions.toList.filter fun f => f.body.isSome && !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
+        VerifiedCC.Frontend.Slice.globalRefs
+  removed.find? fun n => hid.contains n && !defined.contains n
+
+/-- **An external reference of a pruned definition GCC emits** (issue
+#245, round 11 of PR #469): a name with external linkage that a
+definition the pruning removes (`Slice.prune`, `q` the pruned unit)
+refers to, when GCC at `-O0` may emit that definition: a static function
+that is not inline (or whose first inline declaration may follow its
+definition), a file-scope static object, and every removed definition
+these reach through internal references (a `static inline` helper one
+calls, a function whose address one holds: round 12 of PR #469). GCC
+does not emit an unused `static inline` function no such root reaches
+(the driver refuses `-fkeep-inline-functions`, which would make it;
+`-fkeep-static-functions` keeps only the roots, counted at every
+optimisation level). GCC's code for it can refer to the
+name (a call through `R_X86_64_PLT32`, which in a position-independent
+executable makes GNU ld localise a hidden definition of it, in this
+unit or another), and under a pragma that optimises it, to a name of
+GCC's choosing (`printf_unlocked` lowered to `puts_unlocked`); lean-cc's
+unit has neither reference, so whether the linked definition is hidden
+could depend on code it does not emit. Refused conservatively, whatever
+the name's visibility (a restriction). -/
+def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
+  let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
+  let keptGlobals : Std.HashSet String :=
+    q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+  -- The unit's names without external linkage, and its literals.
+  let internal : Std.HashSet String :=
+    let h := p.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
+    let h := p.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
+    p.strings.foldl (fun h d => h.insert d.symbol) h
+  -- Each removed definition's references, with those of the other
+  -- names' bodies removed with its symbol (`sharedFunctions`), and
+  -- whether GCC at -O0 emits it unreferenced (a root).
+  let removedFuns := p.functions.toList.filter fun f => f.body.isSome && !keptFuns.contains f.symbol
+  let refsOf (f : Ast.FunctionDecl) : List String :=
+    VerifiedCC.Frontend.Slice.funRefs f ++
+      (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap VerifiedCC.Frontend.Slice.funRefs
+  let removedGlobals := p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol
+  -- A block-scope static object (`LinkAttrs.ownedBy`) is emitted with its
+  -- function, not on its own (round 14 of PR #469): an edge from the
+  -- function, not a root.
+  let ownerOf (g : Ast.GlobalVar) : Option String :=
+    (removedFuns.find? fun f => VerifiedCC.C.ownedBy p f.symbol g).map (·.symbol)
+  let owned : List (String × String) := removedGlobals.filterMap fun g => (ownerOf g).map (·, g.symbol)
+  let nodes : List (String × List String) :=
+    removedFuns.map (fun f => (f.symbol, refsOf f ++ (owned.filter (·.1 == f.symbol)).map (·.2))) ++
+      removedGlobals.map (fun g => (g.symbol, VerifiedCC.Frontend.Slice.globalRefs g))
+  -- Whether GCC saw the function as inline when it read the body: the
+  -- frontend's `isInline` merges every declaration's, so a declaration
+  -- that is not before the definition (in its file) makes it ambiguous,
+  -- counted as a root (GCC emits a body defined before its first inline
+  -- declaration: round 14 of PR #469).
+  let surelyInline (f : Ast.FunctionDecl) : Bool :=
+    f.isInline && match f.declLocs.toList.find? (·.status == .definition) with
+      | some d => f.declLocs.all fun e => e.status == .definition ||
+          (e.loc.file == d.loc.file && e.loc.offset < d.loc.offset)
+      | none => false
+  let roots : List String :=
+    (removedFuns.filter (!surelyInline ·)).map (·.symbol) ++
+      (removedGlobals.filter fun g => (ownerOf g).isNone).map (·.symbol)
+  -- What GCC emits: the roots and every removed definition they reach
+  -- through internal references (a static inline helper a root calls, a
+  -- function whose address a root object holds).
+  let emitted := VerifiedCC.Frontend.Slice.reachable nodes roots ++ roots
+  let refs := nodes.filter (emitted.contains ·.1) |>.flatMap (·.2)
+  -- An emitted body with assembly (`asm` statements' templates, a
+  -- shared name's body included): its references are not C references
+  -- (`stmtRefs` reads an `asm`'s operands only), so it is refused
+  -- whatever it names (round 13 of PR #469: `__asm__("call h")`).
+  let asmOf (f : Ast.FunctionDecl) : List String :=
+    (match f.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []) ++
+      (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap fun g =>
+        match g.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []
+  match (removedFuns.filter fun f => emitted.contains f.symbol && (asmOf f).any (· != "")).head? with
+  | some f => some (.inr f.name)
+  | none => (refs.find? fun n => !internal.contains n).map .inl
+
+/-- **A hidden visibility on a library or reserved name**
+(`ImageCheck.libraryName`: the C17 library's functions, `memset`,
+`memcpy`, ..., the POSIX and glibc functions GCC calls, and the names
+C17 7.1.3 reserves for every use), one GCC may call on its own: the unit `P` gives one
+an explicit hidden attribute (a declaration's too; a definition hidden
+by `-fvisibility=hidden` is `CUnit.hiddenLibrarySymbol`'s). GCC can lower code to a call of such a name (a loop to
+`memset`) and drop a call the source writes, and the undefined symbol
+of a call it makes itself is default whatever the declaration's
+attribute (GCC 11, measured: round 9 of PR #469), so the object's
+visibility would depend on GCC's optimisation. Refused (a restriction). -/
+def hiddenCallTarget (P : Ast.Program) : Option String :=
+  -- Only symbols with external linkage: GCC ignores the attribute of an
+  -- internal one, and C17 7.1.3p1 reserves library names for external
+  -- linkage (round 12 of PR #469).
+  let internal : Std.HashSet String :=
+    let h := P.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
+    P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
+  (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
+
+/-- What the intake of a C file gives (`frontendSliceFull`): the program
+the frontend elaborated, the presumed names of the files of its tokens with
+`sysFile = true` (whose presumed file is a system header by its include
+context; not `sysHeader`, the token's own flag), and the unit without their unused definitions
+(`Slice.prune`), the one checked against the slice and compiled. -/
+structure Intake where
+  elaborated : Ast.Program
+  systemFiles : Std.HashSet String
+  unit : Ast.Program
+  /-- The files whose contents the frontend's built-in preprocessor read
+  (headers, `#embed` resources; not the main file, given as text, nor a
+  file it only found or asked the name or timestamp of), as it named them; `none` with the host preprocessor
+  (`--cpp=external`, for frontend API callers: the record CLI uses the
+  built-in one), which does not report them. -/
+  reads : Option (List String) := none
+
+/-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
+as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
+own headers, and its disk guard (`Env.onDiskIO`, lean-c-frontend#243) keeps
+every other spelling of their directory (a symbolic link, `./`, `..`) off
+the disk. -/
+def intakeCppHost (env : Env) : InternalCpp.Host IO.RealWorld :=
+  InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
+
 /-- Elaborate the C file `path` and check it against the first slice.
-Diagnostics go to standard error. The result is the elaborated program
-when it is in the slice, and an error otherwise. Refused while a
+Diagnostics go to standard error. The result is the intake (`Intake`:
+the elaborated program, the system files, the pruned unit and the files
+read) when the pruned unit passes, and an error otherwise. Refused while a
 variable of `depEnvVars` is set (`depEnvSet`): the frontend's host
 preprocessor would write the dependency file it names, which nothing
 asked for. The driver refuses such a build before any step runs
 (`checkDepEnv`, with its own message); this guard covers every other
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
-another). -/
-def frontendSlice (fo : CFrontend.Options) (path : String)
+another). The result names every stage (`Intake`); `frontendSlice` is its
+unit. -/
+def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
-    IO (Except String Ast.Program) := do
+    IO (Except String Intake) := do
+  -- The intake has no record of the files the host preprocessor reads, so a C99
+  -- unit it would preprocess is refused before it runs (decision 70(b),
+  -- `threadsUnknownRefusal`): neither the unit's tokens' presumed files
+  -- nor GCC's system-header flags tell which files it read.
+  if fo.cpp != .internal && fo.dialect.std == .c99 then return .error (threadsUnknownRefusal path)
   if let some m := macroMaps.head? then
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
@@ -583,25 +945,68 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
-  -- `elaborateFile`, keeping the files that the preprocessor flags as
-  -- system headers, which the intake needs (`Slice.prune`).
-  let fo' : CFrontend.Options := { fo with noWarnings := false }
-  -- `parseFile`, keeping the preprocessed text for the check of folded
-  -- remainders (`FoldedRem.foldedRemsIn`).
-  let (pdiags, text?) ← preprocessFile checked fo' path
-  if let some text := text? then
-    -- A GNU `case` range the frontend found empty before converting its
-    -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
-    -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
-    -- whose diagnostics for the range (a duplicate case, say) it would
-    -- otherwise meet first.
-    if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
-      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
+  let fo' : LeanCFrontend.Options := { fo with noWarnings := false }
+  -- `preprocessFile` (the built-in preprocessor by default), keeping the
+  -- preprocessed text for the case-range scan and the check of folded
+  -- remainders (`FoldedRem.foldedRemsIn`); parsing it (`parseTextFull`)
+  -- gives the system files (`Intake.systemFiles`).
+  -- With the built-in preprocessor, as `preprocessFile` runs it, but
+  -- recording the files it reads (`Intake.reads`: a later write of the
+  -- driver, the AST record, must replace none of them).
+  -- Only the files whose contents it reads (`Host.readFile`: headers,
+  -- `#embed` resources), noted as the ordinary host reads them, once the
+  -- read has given their bytes: a lookup or `__has_include` that only
+  -- asks whether a file exists, or its name or timestamp, opens nothing
+  -- more and is not one, nor is a read that fails.
+  let readsRef ← IO.mkRef (#[] : Array String)
+  -- The feature queries the preprocessor makes, which `Host.query?`
+  -- records without answering any (`PlacementAttr.queryRefused`).
+  let queriesRef ← IO.mkRef (#[] : Array String)
+  -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
+  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
+      match checked.mismatch? fo' with
+      | some d => pure (#[d], none, none, none)
+      | none =>
+        -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
+        -- provenance of the tokens, which the placement-attribute scan uses
+        -- for exact columns, `Driver.PlacementAttr`), with the host's
+        -- `readFile` noting its path.
+        let env ← InternalCpp.envOf checked.env fo'
+        -- With the frontend's disk guard (`intakeCppHost`).
+        let base := intakeCppHost env
+        let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
+          let host : InternalCpp.Host IO.RealWorld :=
+            { base with
+              readFile := fun p => do
+                let b ← hook base.readFile p
+                if b.isSome then readsRef.modify (·.push p)
+                pure b,
+              query? := some fun q => do queriesRef.modify (·.push q); pure none }
+          InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
+            env.preIncludes path (← InternalCpp.readMain path)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
+    else
+      let (ds, t) ← preprocessFile checked fo' path
+      pure (ds, t.map (·, none), none, none)
+  let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
       let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
+  -- `<threads.h>` read by a C99 unit, before elaboration and before the
+  -- case-range refusal (decision 70(b)). The diagnostics so far (the
+  -- preprocessor's and the parser's) are shown first.
+  if let some h := thr? then
+    for d in shownDiagnostics fo.noWarnings r.diagnostics do IO.eprintln d.render
+    return .error (threadsRefusal path h)
+  if let some text := text? then
+    -- GNU `case` ranges are a restriction (`Driver.CaseRange`, issue #72;
+    -- added for kim-em/lean-c-frontend#92, fixed in the pinned frontend):
+    -- every one is refused, before elaboration, whose diagnostics for the
+    -- range (a duplicate case, say) it would otherwise meet first.
+    if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
+      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
@@ -611,7 +1016,11 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
-  -- C17 6.8.5p3, which elaboration erases for function declarators.
+  -- C17 6.8.5p3, which elaboration erases for function declarators. The
+  -- pinned frontend rejects a clause 1 that declares no object itself
+  -- ([stmt.for-decl]); a function declarator beside an object
+  -- (`for (int x = 0, g(void); ...)`) reaches this check (tests/run.sh,
+  -- forfnmix.c; tests/lean/DriverTests.lean, for_decl_functions).
   let fds := match r.tu with
     | some tu => forDeclFunctions tu
     | none => #[]
@@ -648,6 +1057,17 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)"
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons. Every path below that returns a
+  -- unit returns `pa`'s rejections instead when there are any.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
+  -- A visibility the elaborated unit does not show: the frontend keeps
+  -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
+  -- `pa` refuses the unit already (a visibility after a pointer
+  -- declarator's `*` is refused there, with the slice's reasons).
+  if let some pos := if pa.isEmpty then (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? else none then
+    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of one string, at file scope and only where GCC and the frontend both give it to the declared entity: a GNU __attribute__ outside every parenthesis, not after a *, not on a tag (struct, union or enum, its name or its closing brace, qualifiers looked through) and not in a typedef. Refused besides: one nested in another attribute, one in a block, a specifier holding a pragma the parser keeps (#pragma GCC diagnostic), and an explicit hidden in a unit with a possible assembler label (an __asm__ after a declarator, or, counted conservatively, an asm statement after a parenthesis) (GCC 11 emits the undefined symbol of an asm-named declaration, int x __asm__(\"y\") with the storage-class keyword for external linkage and used, default whatever its attribute; refused for the whole unit, definitions included) (GCC keeps a symbol's first visibility, the frontend its last, and the frontend gives some attributes GCC ignores to the entity, so the elaborated unit could differ from GCC's; issue #245, docs/COMPLETENESS.md). To compile it, write each visibility attribute at the start of a file-scope declaration (__attribute__((visibility(\"hidden\"))) int x;; a block declaration's attribute is refused wherever it is written: move the declaration to file scope), or remove one GCC ignores, and give every visibility attribute of the unit the same value. For definitions, keep LEAN_EXPORT's visibility(\"default\") and hide the other definitions with -fvisibility=hidden instead of visibility(\"hidden\"). A hidden declaration of a symbol defined elsewhere cannot be replaced by the flag (an undefined symbol stays default under -fvisibility=hidden): for this check alone it can move to a unit whose explicit visibility is hidden, but a checked link also needs the symbol's definition hidden in its own checked unit, so give the definition the hidden visibility there, or remove the declaration's attribute. (#pragma GCC visibility is refused by the frontend.)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
@@ -655,15 +1075,30 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
+  if let some n := hiddenCallTarget p then
+    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))"
+  if let some n := prunedHiddenRef p q then
+    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)"
+  let emittedRef := prunedEmittedRef p q
+  if let some (.inr fn) := emittedRef then
+    return .error s!"lean-cc: {path}: an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)"
+  if let some (.inl n) := emittedRef then
+    return .error s!"lean-cc: {path}: an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)"
   -- A designator in the initialiser of an automatic object with a volatile
-  -- part: the frontend emits its steps in layout order, not the list's
-  -- (`Driver.VolInit`). Checked of the pruned unit, so that an unused
-  -- definition in a system header (a `static inline` helper) cannot refuse
-  -- a unit that does not use it.
+  -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
+  -- bodies, so that a definition the pruning removes (an unused `static
+  -- inline` helper of a system header) cannot refuse a unit that does not
+  -- use it; one it keeps (`__attribute__((used))`, an explicit section) is
+  -- checked, and a shared-name body (`sharedFunctions`) is not scanned.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
-  -- `WellTyped` is a premise of the theorems for the unit compiled: check
-  -- it of the pruned unit too (removing unused definitions should keep it).
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the pinned GCC's volatile accesses there can differ in order, width and number [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+  -- `WellTyped` is a conjunct of `TotalWTStatement`'s acceptance premise
+  -- (`compile_no_stuck` takes `Intake`: `sourceCheck` decides
+  -- `Intake ∧ Bounds ∧ Names`, and its success supplies the `Intake`
+  -- conjunct;
+  -- `compile_refines` neither): an independent
+  -- validation here, of the pruned unit too (removing unused definitions
+  -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   match VerifiedCC.Compile.sourceCheck q with
@@ -673,7 +1108,17 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
-    if rs.isEmpty then return .ok q else return .error (intakeMessage path (.rejected rs))
+    let rs := rs ++ pa
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
+    else return .error (intakeMessage path (.rejected rs))
+  | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
+
+/-- Elaborate the C file `path` and check it against the first slice
+(`frontendSliceFull`): the unit compiled, or why there is none. -/
+def frontendSlice (fo : LeanCFrontend.Options) (path : String)
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    IO (Except String Ast.Program) :=
+  return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)
 
 end Driver

@@ -8,11 +8,11 @@ import VerifiedCC.Proof.Lower.CodeStmt
 # The targets of a `switch` in a statement and in its lowering
 
 A `switch` jumps to a `case` or `default` label of its body (`C.seek`,
-`Lc.seek`, `selectCase`). In a lowered statement (`LowS`) the jump finds
+`Lc.seek`, `selectCase`). In a lowered statement (`LowSAt`) the jump finds
 the lowering of the label C's jump finds, or neither finds one
 (`lowS_seek`, `lowS_selectCase`): the lowered code of expressions and
 initialisers has no labels (`JFree`), and the frames of the two paths
-correspond (`PathR`): the rest of a compound statement to the `seq` of
+correspond (`PathRAt`): the rest of a compound statement to the `seq` of
 the rest's lowering (none for its last statement), a block to the
 `scope` of its objects' slots, a loop's body to the `loop` and `block`
 (and the `seq` of the test or step after the body) of its lowering.
@@ -22,7 +22,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-! ### Code with no jump and no label -/
 
@@ -139,10 +139,21 @@ end
 theorem zeroL_jf {base : Expr .ptr} {es : Nat} {k n cs n'} (h : ZeroL base es k n cs n') : JFree cs := by
   cases h <;> rfl
 
+theorem strSt_jf {s : SlotId} {off bs n cs n'} (h : StrSt s off bs n cs n') : JFree cs := by
+  induction h with
+  | nil => exact .nil
+  | cons _ _ ho _ ih => exact ((offR_jf ho).append (.instr _)).append ih
+
+theorem strFill_jf {s : SlotId} {o w count N n cs n'} (h : StrFill s o w count N n cs n') : JFree cs := by
+  cases h with
+  | none => exact .nil
+  | some _ ho hz => exact (offR_jf ho).append (zeroL_jf hz)
+
 theorem lowI_jf {fl : Bool} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n st n') : st.jumpFree = true := by
   cases h with
   | store _ _ _ hl ho => exact (((lowR_jf hl).append (offR_jf ho)).append (.instr _)).seqJF
   | zero _ _ ho hz => exact ((offR_jf ho).append (zeroL_jf hz)).seqJF
+  | string _ _ hs hf => exact ((strSt_jf hs).append (strFill_jf hf)).seqJF
 
 theorem lowIs_jf {fl : Bool} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') : JFree sts := by
   induction h with
@@ -205,7 +216,7 @@ theorem setPaths_seqList_jf (B : St) {l : List St} (h : JFree l) : setPaths B (s
   setPaths_id_of_jf B h.seqJF
 
 /-- The lowering of a statement is still one once its `goto`s' paths are
-set (`LowS.goto` takes any path). -/
+set (`LowSAt.goto` takes any path). -/
 theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Nat}
     (h : LowSAt fl X s n S n') : LowSAt fl X s n (setPaths B S) n' := by
   apply LowSAt.rec
@@ -265,46 +276,50 @@ inductive SwJ (lab : String → Option Nat) : C.JumpTo → Lc.JumpTo → Prop
   | label {x : String} {l : Nat} : lab x = some l → (∀ y, lab y = some l → y = x) →
       SwJ lab (.label x) (.label l)
 
-/-- `PathR X fs fs' Y`: the frames `fs` of a path into a C statement
+/-- `PathRAt fl X fs fs' Y`: the frames `fs` of a path into a C statement
 lowered in the context `X`, and the frames `fs'` of the path into its
 lowering, to a target lowered in the context `Y`. -/
-inductive PathR : SCtx → List C.PathFrame → List Lc.PathFrame → SCtx → Prop
-  | nil {X} : PathR X [] [] X
+inductive PathRAt (fl : Bool) : SCtx → List C.PathFrame → List Lc.PathFrame → SCtx → Prop
+  | nil {X} : PathRAt fl X [] [] X
   /-- The rest of a compound statement after its last statement: no
   `seq` in the lowering (`seqList`). -/
-  | last {X fs fs' Y} : PathR X fs fs' Y → PathR X (.seq [] :: fs) fs' Y
+  | last {X fs fs' Y} : PathRAt fl X fs fs' Y → PathRAt fl X (.seq [] :: fs) fs' Y
   /-- The rest of a compound statement, lowered to `st :: sts`. -/
-  | seq {X rest n st sts n₁ fs fs' Y} : LowSL X rest n (st :: sts) n₁ → PathR X fs fs' Y →
-      PathR X (.seq rest :: fs) (.seq (seqList (st :: sts)) :: fs') Y
+  | seq {X rest n st sts n₁ fs fs' Y} : LowSLAt fl X rest n (st :: sts) n₁ → PathRAt fl X fs fs' Y →
+      PathRAt fl X (.seq rest :: fs) (.seq (seqList (st :: sts)) :: fs') Y
   /-- A block: the `scope` of its objects' slots. -/
-  | block {X xs ss fs fs' Y} : xs.map X.E.slotOf = ss.map some → PathR X fs fs' Y →
-      PathR X (.block xs :: fs) (.scope ss :: fs') Y
-  | loopWhile {X c body n test n₁ b n₂ fs fs' Y} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
-      PathR X.loopBody fs fs' Y →
-      PathR X (.loopWhile c body :: fs) (.loop (.seq test (.block b)) :: .block :: fs') Y
-  | loopDo {X body c n b n₁ test n₂ fs fs' Y} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
-      PathR X.loopBody fs fs' Y →
-      PathR X (.loopDo body c :: fs) (.loop (.seq (.block b) test) :: .seq test :: .block :: fs') Y
-  | loopForTest {X c step body n test n₁ b n₂ st n₃ fs fs' Y fi} : TestS X c n test n₁ →
-      LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ → PathR X.loopBody fs fs' Y →
-      PathR X (.loopFor (some c) step body fi :: fs) (.loop (.seq test (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
-  | loopForNone {X step body n b n₂ st n₃ fs fs' Y fi} : LowS X.loopBody body n b n₂ →
-      LowStep X step n₂ st n₃ → PathR X.loopBody fs fs' Y →
-      PathR X (.loopFor none step body fi :: fs) (.loop (.seq .skip (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
+  | block {X xs ss fs fs' Y} : xs.map X.E.slotOf = ss.map some → PathRAt fl X fs fs' Y →
+      PathRAt fl X (.block xs :: fs) (.scope ss :: fs') Y
+  | loopWhile {X c body n test n₁ b n₂ fs fs' Y} : TestSAt fl X c n test n₁ → LowSAt fl X.loopBody body n₁ b n₂ →
+      PathRAt fl X.loopBody fs fs' Y →
+      PathRAt fl X (.loopWhile c body :: fs) (.loop (.seq test (.block b)) :: .block :: fs') Y
+  | loopDo {X body c n b n₁ test n₂ fs fs' Y} : LowSAt fl X.loopBody body n b n₁ → TestSAt fl X c n₁ test n₂ →
+      PathRAt fl X.loopBody fs fs' Y →
+      PathRAt fl X (.loopDo body c :: fs) (.loop (.seq (.block b) test) :: .seq test :: .block :: fs') Y
+  | loopForTest {X c step body n test n₁ b n₂ st n₃ fs fs' Y fi} : TestSAt fl X c n test n₁ →
+      LowSAt fl X.loopBody body n₁ b n₂ → LowStepAt fl X step n₂ st n₃ → PathRAt fl X.loopBody fs fs' Y →
+      PathRAt fl X (.loopFor (some c) step body fi :: fs) (.loop (.seq test (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
+  | loopForNone {X step body n b n₂ st n₃ fs fs' Y fi} : LowSAt fl X.loopBody body n b n₂ →
+      LowStepAt fl X step n₂ st n₃ → PathRAt fl X.loopBody fs fs' Y →
+      PathRAt fl X (.loopFor none step body fi :: fs) (.loop (.seq .skip (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
   /-- A nested `switch`, which only a `goto` enters: its body counts as a
   `block` in `Lc`. -/
-  | switch {X fs fs' Y} : PathR X.switchBody fs fs' Y → PathR X (.endSwitch :: fs) (.block :: fs') Y
+  | switch {X fs fs' Y} : PathRAt fl X.switchBody fs fs' Y → PathRAt fl X (.endSwitch :: fs) (.block :: fs') Y
+
+abbrev PathR := PathRAt false
+
+variable {fl : Bool}
 
 /-- The context of the target has the objects and variables of the
 context of the statement. -/
-theorem PathR.ctx {X fs fs' Y} (h : PathR X fs fs' Y) : Y.E = X.E ∧ Y.vars = X.vars ∧ Y.lab = X.lab := by
+theorem PathRAt.ctx {X fs fs' Y} (h : PathRAt fl X fs fs' Y) : Y.E = X.E ∧ Y.vars = X.vars ∧ Y.lab = X.lab := by
   induction h with
   | nil => exact ⟨rfl, rfl, rfl⟩
   | last _ ih | seq _ _ ih | block _ _ ih | switch _ ih => exact ih
   | loopWhile _ _ _ ih | loopDo _ _ _ ih | loopForTest _ _ _ _ ih | loopForNone _ _ _ ih => exact ih
 
 /-- The `scope`s of the lowered path are those of the C path's blocks. -/
-theorem PathR.scopes {X fs fs' Y} (h : PathR X fs fs' Y) :
+theorem PathRAt.scopes {X fs fs' Y} (h : PathRAt fl X fs fs' Y) :
     ∀ ss, Lc.PathFrame.scope ss ∈ fs' → ∃ xs : List String, xs.map X.E.slotOf = ss.map some := by
   induction h with
   | nil => intro ss h; cases h
@@ -328,18 +343,20 @@ theorem PathR.scopes {X fs fs' Y} (h : PathR X fs fs' Y) :
 
 /-- What C's and `Lc`'s jumps find in a statement and in its lowering:
 neither a target, or both, the lowering of C's, along related paths. -/
-def SeekR (X : SCtx) : Option (List C.PathFrame × Stmt) → Option (List Lc.PathFrame × St) → Prop
+def SeekRAt (fl : Bool) (X : SCtx) : Option (List C.PathFrame × Stmt) → Option (List Lc.PathFrame × St) → Prop
   | none, none => True
-  | some p, some q => ∃ Y n n', PathR X p.1 q.1 Y ∧ LowS Y p.2 n q.2 n'
+  | some p, some q => ∃ Y n n', PathRAt fl X p.1 q.1 Y ∧ LowSAt fl Y p.2 n q.2 n'
   | _, _ => False
 
-theorem SeekR.orElse {X : SCtx} {o₁ o₂ : Option (List C.PathFrame × Stmt)} {o₁' o₂' : Option (List Lc.PathFrame × St)}
-    (h₁ : SeekR X o₁ o₁') (h₂ : SeekR X o₂ o₂') : SeekR X (o₁.orElse fun _ => o₂) (o₁'.orElse fun _ => o₂') := by
-  cases o₁ <;> cases o₁' <;> simp_all [SeekR, Option.orElse]
+abbrev SeekR := SeekRAt false
 
-theorem SeekR.map {X X₁ : SCtx} {f : List C.PathFrame → List C.PathFrame} {g : List Lc.PathFrame → List Lc.PathFrame}
-    (hf : ∀ fs fs' Y, PathR X₁ fs fs' Y → PathR X (f fs) (g fs') Y) :
-    ∀ {o o'}, SeekR X₁ o o' → SeekR X (o.map fun p => (f p.1, p.2)) (o'.map fun p => (g p.1, p.2))
+theorem SeekRAt.orElse {X : SCtx} {o₁ o₂ : Option (List C.PathFrame × Stmt)} {o₁' o₂' : Option (List Lc.PathFrame × St)}
+    (h₁ : SeekRAt fl X o₁ o₁') (h₂ : SeekRAt fl X o₂ o₂') : SeekRAt fl X (o₁.orElse fun _ => o₂) (o₁'.orElse fun _ => o₂') := by
+  cases o₁ <;> cases o₁' <;> simp_all [SeekRAt, Option.orElse]
+
+theorem SeekRAt.map {X X₁ : SCtx} {f : List C.PathFrame → List C.PathFrame} {g : List Lc.PathFrame → List Lc.PathFrame}
+    (hf : ∀ fs fs' Y, PathRAt fl X₁ fs fs' Y → PathRAt fl X (f fs) (g fs') Y) :
+    ∀ {o o'}, SeekRAt fl X₁ o o' → SeekRAt fl X (o.map fun p => (f p.1, p.2)) (o'.map fun p => (g p.1, p.2))
   | none, none, _ => trivial
   | some _, some _, ⟨Y, n, n', hp, hl⟩ => ⟨Y, n, n', hf _ _ _ hp, hl⟩
   | none, some _, h | some _, none, h => h.elim
@@ -393,18 +410,18 @@ theorem c_seekArr {J : C.JumpTo} (body : Array Stmt) : C.seekArr J body = C.seek
 of the target C's jumps find, along related paths, or neither finds
 one. -/
 theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.lab J J') {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Nat}
-    (h : LowS X s n S n') (hX : X.lab = X₀.lab) : SeekR X (C.seek J s) (Lc.seek J' S) := by
+    (h : LowSAt fl X s n S n') (hX : X.lab = X₀.lab) : SeekRAt fl X (C.seek J s) (Lc.seek J' S) := by
   revert hX
-  apply LowS.rec
-    (motive_1 := fun X s _ S _ _ => X.lab = X₀.lab → SeekR X (C.seek J s) (Lc.seek J' S))
+  apply LowSAt.rec
+    (motive_1 := fun X s _ S _ _ => X.lab = X₀.lab → SeekRAt fl X (C.seek J s) (Lc.seek J' S))
     (motive_2 := fun _ _ _ _ _ _ => True)
-    (motive_3 := fun X ss _ sts _ _ => X.lab = X₀.lab → SeekR X (C.seekList J ss) (Lc.seek J' (seqList sts))) (t := h)
+    (motive_3 := fun X ss _ sts _ _ => X.lab = X₀.lab → SeekRAt fl X (C.seekList J ss) (Lc.seek J' (seqList sts))) (t := h)
   case expr =>
     intro X e n code r n₁ hl _
-    rw [seek_jf J' (lowR_jf hl).seqJF]; cases hJ <;> simp [C.seek, SeekR]
+    rw [seek_jf J' (lowR_jf hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
   case init =>
     intro X x steps n s lv sts n₁ _ _ hi _
-    rw [seek_jf J' (lowIs_jf hi).seqJF]; cases hJ <;> simp [C.seek, SeekR]
+    rw [seek_jf J' (lowIs_jf hi).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
   case block =>
     intro X xs body n ss sts n₁ hxs _ ih hX
     simp only [C.seek, c_seekArr, lc_seek_scope]
@@ -432,19 +449,19 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     simp only [C.seek, lc_seek_loop, lc_seek_seq_left (J := J') (a := .skip) rfl,
       lc_seek_seq_right (seek_jf J' (lowStep_jf hs)), lc_seek_block, Option.map_map]
     exact (ih hX).map fun _ _ _ hp => .loopForNone hb hs hp
-  case brk => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekR]
-  case cont => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekR]
+  case brk => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case cont => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case retSome =>
     intro X e n code r n₁ hl _
     rw [lc_seek_seq_left (seek_jf J' (lowR_jf hl).seqJF)]
-    cases hJ <;> simp [C.seek, Lc.seek, SeekR]
-  case retNone => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekR]
-  case null => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekR]
+    cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case retNone => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case null => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case switch =>
     intro X e body n sc v n₁ b n₂ hv _ ih hX
     rw [lc_seek_seq_left (seek_jf J' (swV_jf hv))]
     cases hJ with
-    | case | dflt => simp [C.seek, Lc.seek, SeekR]
+    | case | dflt => simp [C.seek, Lc.seek, SeekRAt]
     | label hx hu =>
       simp only [C.seek, Lc.seek]
       exact (ih hX).map fun _ _ _ hp => .switch hp
@@ -466,10 +483,10 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     split
     · exact ⟨X, _, _, .nil, .label hl ht⟩
     · exact ih hX
-  case goto => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekR]
+  case goto => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case some => intros; trivial
   case none => intros; trivial
-  case nil => intros; cases hJ <;> simp [C.seekList, seqList, Lc.seek, SeekR]
+  case nil => intros; cases hJ <;> simp [C.seekList, seqList, Lc.seek, SeekRAt]
   case cons =>
     intro X s ss n st n₁ sts n₂ hs hss ih ihs hX
     have ih := ih hX
@@ -484,7 +501,7 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
       · exact ih.elim
       · obtain ⟨Y, n, n', hp, hl'⟩ := ih; exact ⟨Y, n, n', .last hp, hl'⟩
     | @cons _ s' ss' _ st' _ sts' _ hs' hss' =>
-      show SeekR X (C.seekList J (s :: s' :: ss')) (Lc.seek J' (.seq st (seqList (st' :: sts'))))
+      show SeekRAt fl X (C.seekList J (s :: s' :: ss')) (Lc.seek J' (.seq st (seqList (st' :: sts'))))
       simp only [C.seekList, Lc.seek]
       rcases hc : C.seek J s with _ | ⟨fs, t⟩ <;> rcases hl : Lc.seek J' st with _ | ⟨fs', t'⟩ <;>
         rw [hc, hl] at ih <;> dsimp only at ih ⊢
@@ -495,8 +512,8 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
 
 /-- **A `switch` on `n`** jumps in the lowered body to the lowering of
 C's target, along related paths, or neither has a target. -/
-theorem lowS_selectCase {X : SCtx} {body : Stmt} {n₀ : Nat} {b : St} {n₁ : Nat} (h : LowS X body n₀ b n₁) (n : Int) :
-    SeekR X (C.selectCase n body) (Lc.selectCase n b) :=
+theorem lowS_selectCase {X : SCtx} {body : Stmt} {n₀ : Nat} {b : St} {n₁ : Nat} (h : LowSAt fl X body n₀ b n₁) (n : Int) :
+    SeekRAt fl X (C.selectCase n body) (Lc.selectCase n b) :=
   (lowS_seek (X₀ := X) (.case n) h rfl).orElse (lowS_seek (X₀ := X) .dflt h rfl)
 
 end VerifiedCC.Proof.Lower

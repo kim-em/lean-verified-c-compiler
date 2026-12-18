@@ -31,7 +31,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit
 
-open CFrontend CFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 
 /-! ### `Names` gives the checker's name conditions -/
@@ -228,7 +228,7 @@ open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf
 variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
 
 theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (middle q)).funcs) :
-    ∃ fn ∈ q.funcs, f = Select.selFunc [] (middleFunc fn) := by
+    ∃ fn ∈ q.funcs, f = Select.selFunc Rules.opt (middleFunc fn) := by
   rw [(select_linearise q).2.2] at hf
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
   exact ⟨fn, hfn, rfl⟩
@@ -237,7 +237,7 @@ theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (middle q)).funcs) :
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
     (hf : f ∈ (select (middle q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc [] (middleFunc fn) ∧
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc Rules.opt (middleFunc fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -367,8 +367,8 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
 theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isEmpty = true) : g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
-  have h1 := h.1.1.1.1.1
-  have h2 := h.1.1.1.1.2
+  have h1 := h.1.1.1.1.1.1.1
+  have h2 := h.1.1.1.1.1.1.2
   unfold Slice.checkObjTy at h1
   unfold Slice.checkAlign at h2
   cases ho : Slice.QualType.object? g.type with
@@ -394,11 +394,12 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isE
              simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
+        | void => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 
 theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
-  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ => rfl
+  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ | .labelAddr _ _ => rfl
 
 /-- The objects of the selected unit that it defines: lowered from object
 definitions of the source, with their initialisers. -/
@@ -511,7 +512,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     cases hb : fd.body with
     | some b =>
       obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
-      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩))
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc Rules.opt (middleFunc fn), ?_, ?_⟩))
       · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
       · exact func_name hfb
     | none =>
@@ -558,7 +559,7 @@ theorem params_of (hq : lower p = .ok q) :
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
   have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
-  have h1 : (Select.selFunc [] (middleFunc fn)).params.length = fn.params.length := by
+  have h1 : (Select.selFunc Rules.opt (middleFunc fn)).params.length = fn.params.length := by
     simp [Select.selFunc]
   have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
   rw [h1, h2, sig_params_length hsig]
@@ -626,7 +627,7 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
 used by it, by its reference, whose type has the call's signature. -/
-theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Mx.VReg)}
+theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
       Lower.sigOf? Target.x86_64_linux d.type = some sig ∧ rs.map (·.w) = sig.params.map Mx.width ∧
@@ -646,7 +647,7 @@ theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : Functio
     {b : FunctionBody} (hb : d.body = some b) :
     ((select (middle q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
-  refine List.any_eq_true.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩
+  refine List.any_eq_true.2 ⟨Select.selFunc Rules.opt (middleFunc fn), ?_, ?_⟩
   · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
   · show (fn.name == _) = true
     rw [func_name hfb]; exact beq_self_eq_true _

@@ -40,7 +40,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower.MatchAtTests
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests
 
 /-- An initialiser of a `double` subobject is one the slice stores only

@@ -53,12 +53,14 @@ from the trace. So a linked program is again one `Image`:
   and the linked-image check, which skips foreign pieces, would never
   have compared it with the image;
 * its code range is the `.text` hull, its read-only data the `.rodata`
-  hull (`Linked.toImage`); the stack is the loader's (`Linked.Stack`).
-  The executable runs past the code range: after `.text` come the
-  labels and data directives of `.rodata`, `.data` and `.bss`, which give
-  the data labels their addresses and are never fetched (`Fetch` asks for
-  the code range). `Loaded.extent` therefore bounds the executable by the
-  canonical lower half (`2^47`), not by `codeHi` (PR 10's first review:
+  hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
+  `Linked.relro`); the stack is the loader's (`Linked.Stack`).
+  The executable is the pieces in address order, so it may extend past
+  the code range on either side (lld puts `.rodata` below `.text`): the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses; only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). `Loaded.extent` therefore bounds the executable only
+  by the canonical lower half (`2^47`), neither by `codeHi` nor by
+  `codeLo` (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, so `LinkLoaded`
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
@@ -78,15 +80,32 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 ## Sections and permissions
 
-`SecKind` is `.text`, `.rodata`, `.data`, `.bss`, in that address order
-(`Linked.wfErrors` checks it; ld's default non-PIC layout). Permissions:
+`SecKind` is `.text`, `.rodata`, `.data`, `.bss`. Their address order
+is `SecKind.rank`'s (`Linked.wfErrors` checks it): `.text` and `.rodata`
+share a rank, so their pieces may come in any order, interleaved too
+(by default GNU ld places `.rodata` after `.text`, lld before it;
+issue #244, ledger 86), then `.data`, then `.bss`. In an image, code
+and read-only data still may not interleave: no non-executable section
+meets the model's code range, the hull of its `.text` pieces, even in
+part (`LinkCheck.codeUnmappedOk`), and, in the full ELF check, no
+writable or executable loadable segment maps memory in the model's
+`.rodata` hull (`ImageCheck.roSegmentProblems`), so code between two
+read-only pieces is refused too, and no non-executable loadable segment
+maps memory in the code range (`segmentProblems`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|
 | `.text` | directives, fetched from `exe` | unmapped (`Loaded.code`) | refused | refused | `Image.canExec` |
 | `.rodata` | labels and data directives | mapped (`InitMem.mapped`) | yes | refused (`Image.readOnly`) | refused |
-| `.data` | labels and data directives | mapped, initial bytes (`InitMem.bytes`) | yes | yes | refused |
-| `.bss` | labels and zero fill | mapped, zero (`InitMem.zero`) | yes | yes | refused |
+| `.data` | labels and data directives | mapped, initial bytes (`InitMem.bytes`) | yes | yes, outside `Image.readOnly` | refused |
+| `.bss` | labels and zero fill | mapped, zero (`InitMem.zero`) | yes | yes, outside `Image.readOnly` | refused |
+
+A kept `PT_GNU_RELRO` range (D5) can cover foreign `.data` or `.bss`
+bytes (the checked executable's own `.dynamic` and GOT), which are then
+read-only too;
+it never covers a byte of a nonempty extent of an object our units may
+modify, ours or a foreign definition one of our declarations reaches
+(`Linked.relroKept`).
 
 Data directives in `exe` give the labels their addresses; their bytes are
 in data memory, where the loader put them. Reading `.text` as data is
@@ -128,6 +147,183 @@ label's address: `LinkModel.Wf` holds (`model_wf`), and the asm library's
 loader hypothesis `∀ l, label? l = M.defAddr l` is `model_place`, so the
 asm library's lowering theorems (`dataAddr_correct`, `call_correct`, …)
 apply to code run in the linked program.
+
+## Symbol visibility
+
+The compiler gives an external symbol hidden ELF visibility (`.hidden`,
+`STV_HIDDEN` in `st_other`) under `-fvisibility=hidden`, for the
+definitions without a `visibility` attribute (`Compile.Opts.hiddenDefault`),
+and under `__attribute__((visibility("hidden")))` (on a definition or on
+a declaration it refers to); `visibility("default")` (Lean's
+`LEAN_EXPORT`) keeps the default. Declarations without a `visibility`
+attribute keep the default under `-fvisibility=hidden`, and an internal
+symbol is local and default, attribute or not, as with GCC
+(`Emit.visOf`, `Emit.undefVis`). A hidden declaration's undefined symbol
+is hidden only when the emitted code or data refers to it: one whose
+every use was discarded (`(void)&x;`) is left default, since GNU ld
+requires a definition of every undefined hidden symbol, referred to or
+not, and GCC emits none. `protected` and `internal` are refused, as a
+flag (`Build.verifiedUnhonoured`) and as an attribute: by the intake on
+the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
+and by the driver wherever one is written (`Driver.VisAttr`, which also
+refuses a second distinct explicit visibility in a unit (the same
+value written twice passes), a restriction: the
+frontend keeps a symbol's last and GCC its first, and with one per unit
+they agree on the value; an explicit hidden in a unit with an assembler
+label, since GCC 11 emits an asm-named declaration's undefined symbol
+default whatever its attribute; and, as an allowlist of positions, one anywhere but a
+file-scope GNU attribute outside every parenthesis, not after a `*`, not
+on a tag and not in a `typedef`, or a file-scope C23 attribute at the
+start of a declaration (C23 waits: lean-cc refuses `-std=c2x`): so every position where GCC takes it as a
+type's and ignores it, which the frontend could give to the entity, is
+refused, with some GCC honours, docs/COMPLETENESS.md).
+
+**The link-model rule: hidden symbols are not preemptible.** In the
+executables checked (non-PIE and PIE; `-shared` is refused) no name of
+our units is preemptible at all: `Linked.model` has `pre = false`
+(*Symbol resolution and preemption*). Visibility does not change the static
+binding of an admitted link (a hidden definition is still the one
+definition of its name in the link; on the paths that run
+`CLinkCheck` (the driver's link, `--check-image` with C units only) a
+hidden reference no C unit defines is refused, not bound, and the image
+check establishes, on every path, a strong hidden definition within the
+static link that a unit of ours makes hidden itself (`hiddenUndefined`
+and `hiddenByReference` together), and a foreign object linked into the image may still call
+it, as `CallInTarget` admits by address), so `Link.lean` does not
+model it. The linked-image check establishes the rest of the rule of
+the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
+one of our external symbols has, in the image's symbol table, the
+visibility our units give it (the linker merges a symbol's visibilities
+to the most constraining, ELF gABI, so a foreign object that makes one of
+our default definitions hidden is refused, when the image keeps a global
+entry for it: in a shared object, a default definition the image has
+only as a local symbol, as a version script's `local:` or a foreign
+hidden reference makes it, is not compared; our weak definitions and the
+foreign symbols our units refer to with the default visibility are not
+compared: the checked set is the names our units define strongly and
+those they make hidden); in an executable, a hidden definition is never
+in `.dynsym` (no definition in our pieces is, `dynExport`; a shared
+object's exports are `sharedExportProblems`'), so no other image can
+resolve it by name; and a name our units make hidden has a strong
+definition of ours in the image, a global (`STB_GLOBAL`) one or, in a
+dynamically linked executable, a localised one (below), so it binds
+within the static link, never to a shared library. What GNU ld 2.41 does with
+a hidden definition is a matter of its output binding in `.symtab`: it
+keeps it `GLOBAL HIDDEN` in a static non-PIE executable, and in a
+dynamically linked non-PIE one without `--export-dynamic` and without
+an export selection or localisation rule naming it; in the dynamically linked executables measured
+(tests/visibility), under `--export-dynamic` (PIE or not) it makes every
+hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
+without it, it makes local one that an `R_X86_64_PLT32` relocation
+refers to (a call's, or a tail call's `jmp`, which GCC's code uses too;
+the branch then binds directly to the definition), and keeps global one
+that is unreferenced or referred to only by address (RIP-relative or in
+data). The bundled `lld` always makes it `LOCAL HIDDEN`. These are
+examples, not the whole rule: an export selection or a localisation
+rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
+version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
+linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
+under all three, measured with GNU ld 2.41);
+what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
+in a dynamically linked executable, a localised one: a local symbol the
+ELF reader keeps as a candidate (`Elf.File.localCandidate`: a function
+or object of nonzero size whose ordinary section index names an
+allocated, non-thread-local section holding it, whose name no other
+local symbol, section and file symbols aside, no non-local symbol of
+`.symtab`, defined or not, and no entry of `.dynsym` has;
+`Elf.File.rawSymbols`, the existing shared-object rule of PIC PR 4a and
+4b, extended to dynamically linked executables by #245's second
+part) and the model compares at our definition's address, with its size
+and type (`LinkCheck.symErrors`). No static of ours has the name, since
+our internal symbols carry the unit tag; a foreign file-scope `static`
+of it makes two locals of the name, and the link is refused
+(`hiddenLocalUnwitnessed`), as is a localised definition in a static
+executable, whose locals the reader does not read. A localised
+definition stands only for one of our hidden definitions, with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld; a protected or
+internal one is refused, `visibility`): in an
+executable, one standing for a name our units define with the default
+visibility is refused (`defaultLocalized`: the image binds the name
+locally, which the default visibility does not; the units checked may
+not be the ones linked, as `--c-unit` without the original
+`-fvisibility=hidden`, or the linker made a default definition local,
+as a foreign hidden reference does in a PIE), and the
+model takes no foreign definition from one, so that a
+reference of ours does not bind to a foreign `static` with a unique
+name. A shared object's localised hidden definitions are refused for
+now (`hiddenLocalized`; the shared-object slice after PIC PR 5). Under
+`-x`, which strips the input objects' local symbols but keeps the
+linker's localised definitions, our units' anchors (their tagged
+section-start labels, `Emit.startLabel`) are gone, and a localised
+definition is no witness that they were not stripped
+(`ImageCheck.localWitness`): the link is refused, as before. A name our
+units make hidden must also be one a unit of ours defines hidden
+(`hiddenByReference`): a hidden declaration's reference alone would make
+a default definition hidden, and whether a compiler keeps the reference
+is not fixed by the source (GCC drops one in code it discards). Nor
+may it be a name GCC may call on its own (`hiddenCallTarget`,
+`libraryName`: a C17 library, math, POSIX or glibc name such as `memset`
+or `memcpy`, or a name C17 7.1.3p1 reserves for every use): GCC lowers a loop
+to such a call, whose undefined symbol it emits default, and in a PIE
+the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
+The intake refuses the same names' explicit hidden attribute on a symbol
+with external linkage (`Driver.hiddenCallTarget`; GCC ignores an
+internal one's), the compile a unit's symbol hidden under one
+(`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
+system-header definition holds, which the intake prunes and GCC at
+`-O0` may emit (`Driver.prunedHiddenRef`), or any external reference
+that a definition GCC may emit holds (`Driver.prunedEmittedRef`: GCC's
+call through `R_X86_64_PLT32` localises a hidden definition in a PIE).
+The definitions counted as emitted are a conservative root set (a
+static function that is not inline or whose inline declaration may
+follow its definition, a file-scope static object) and every removed
+definition the roots reach through internal references. An emitted one
+with assembly is refused whatever it names, because the references of
+an `asm` template are not C references. A hidden function a PIC unit
+defines with a local alias is checked as any hidden definition: its
+unit's calls bind to the alias, so GNU ld keeps it `GLOBAL HIDDEN` in a
+PIE where GCC's `R_X86_64_PLT32` call makes it local (unless another
+trigger localises it: another object's `R_X86_64_PLT32` call,
+`--export-dynamic` or an export selection or localisation rule naming
+it, when the check reads it as a localised definition); both are hidden,
+neither is in `.dynsym`, and the image's binding is the one the program
+and the flags require (round 10 of PR #469 refused it, as a difference
+from GCC's binding, until #245's second part).
+
+**The source side.** `C.Linked.WF` admits default and hidden visibility
+attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
+resolution's rule that a hidden reference is to a symbol a unit defines
+(`visDef`: a hidden declaration counts when its unit refers to the
+name, by the source's references, `usedSyms`; so a discarded address
+still counts, a restriction, and a reference only in a typed
+initialiser, which resolution's `visDef` counts, does not: with no unit
+defining the name, such a link
+is admitted by `Linked.WF` and has no resolution, and the driver
+refuses every admitted initialiser that makes one, `Driver.BoolInit`;
+the GNU builtins that can retain one, as `__builtin_add_overflow_p`'s
+third operand, are the slice's `slice.builtin` refusal).
+Visibility thus decides whether a link is admitted (`openInit` takes
+`Linked.WF`); once it is, the steps and `ExportReach` do not read it,
+and the environment may reach every external definition by name, a
+hidden one too, which over-approximates. Resolving units whose only
+attributes are visibilities, on their primary entries (`globals`,
+`functions`; `sharedGlobals` and `sharedFunctions` are not erased), with
+no inline-only definition, merged zero runs, not `Linked.plain`, in an
+environment where `Linked.nullSym` is false of every name, referenced or
+not (as `LinkEnv.plain`), gives, for every choice, those units with
+those attributes erased (`resolveWith_visOnly`,
+`VerifiedCC/C/VisErase.lean`). They are resolutions exactly when
+`ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
+`ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); the
+closed start states have premises of their own (`closedInitA`). A plain
+link resolves to itself in `LinkEnv.plain` (`resolves_plain`; a resolution in another environment also needs `ResolveOK`).
+
+2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
+`srcOf` or of source startup's shared symbols, as the milestone 14 text
+of PR #236 has it. In the executables supported it changes no source
+behaviour; making the effective default and the attribute overrides
+inputs of the source semantics moves to the `-shared` slice, where
+interposition first matters.
 
 ## External calls
 
@@ -191,16 +387,28 @@ environment.
 ## The linked-image check (PLAN.md, *Testing*, item 6)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with flags and bytes, global and weak symbols, as an ELF reader
-gives them) with the model:
+sections with flags and bytes, global and weak symbols and, in a shared object or a dynamically linked
+executable, the local symbols that qualify as candidates,
+`Elf.File.localCandidate`, and the dynamic definitions and PLT entries
+the reader adds, as an ELF reader gives them, `Elf.File.rawSymbols`)
+with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data
   mapped in the code range (no non-executable section meets it; checked
   per section, not per byte, so the kernel can evaluate the check of an
-  image whose `.text` hull is large), each section inside the model's hull of its
-  kind (so every executable byte is in the model's code range and every
-  read-only byte in its read-only data: the model's permissions are the
-  image's);
+  image whose `.text` hull is large), each nonempty section inside the model's hull of its
+  kind (`RawSection.kind`, with the write and execute flags the reader
+  derives from the `PT_LOAD` that maps them), so every nonempty executable section
+  is in the model's code range and every byte of a nonwritable,
+  non-executable section in the `.rodata` hull. These are checks of classification, containment,
+  overlap and the code range, not an equality of permissions (an
+  executable section is readable on the machine, while the model keeps
+  code out of data memory). This
+  is the section view only: the pages `PT_GNU_RELRO` makes read-only
+  after relocation are a separate, page-level contribution to
+  `Image.readOnly` (they may hold writable sections, padding no section
+  covers, or bytes already read-only), checked by the image check's
+  RELRO rules (docs/design/CODE-MODELS.md, D5);
 * **sizes**: every byte of every piece lies in a section of its kind;
 * **code**: at every instruction of our units, an encoding by the asm
   library's encoder (near or short branches) of the layout's size, with no
@@ -250,8 +458,9 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
-  section or symbol, or `STT_GNU_IFUNC`;
+  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  only another object's (see `File.tlsErrors`, *Foreign thread-local
+  storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file
@@ -260,7 +469,8 @@ review).
   `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
   refused whatever section 0 says (`Header.phXnum`; Linux gives
   `ENOEXEC`; PR 18's fourth review);
-* the allocated sections do not overlap, checked on the section headers
+* the allocated sections do not overlap (see `sectionOverlapErrors`), checked on the
+  section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
   and again;
@@ -273,7 +483,7 @@ review).
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so
   `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
-  lies in the zero-filled part;
+  lies in the zero-filled part (a `.tbss`: see `File.tlsErrors`);
 * a section's permissions are its segment's (`PF_W`, `PF_X`), which is
   what the loader grants, and the segment must grant what the section's
   flags ask for (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for
@@ -295,10 +505,28 @@ review).
   that name are this section's;
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
-  maps below `.text`, and are not part of the program. Mapped bytes
-  outside every section are environment memory: the model never reads,
-  writes or executes them (`X64.Fetch` and the permissions refuse);
-* the symbols are the defined global and weak ones, each name once.
+  maps below `.text`, and are not part of the program. Bytes the ELF
+  file maps outside every section of the view are not compared with the
+  model (the comparison reads `RawImage.sections`; an omitted note or
+  `.relro_padding` still had its header, load, permissions and overlaps
+  checked by the reader first). Inside the model's code range (a gap between `.text`
+  and `.init`, say) they are no data memory (`Loaded.code`), and no
+  instruction there is fetched as ours. Outside it, where the model maps
+  them as data memory, they are environment data, under two separate
+  rules: our instructions reach them as `Image.perms` allows (a write
+  needs the span outside `Image.readOnly`, so not in a kept RELRO
+  range), and for the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) the byte being mapped is the whole access
+  condition (its allocations, `Open.Ops.alloc`, also need no read-only
+  byte), a listed read still reporting the byte earlier operations
+  left;
+* lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
+  nonempty (empty sections are absent from the section view), is left
+  out of the section view, only under the conditions of
+  `Elf.File.relroPadding` and in a non-executable load segment, so that
+  no piece of the model is there; what
+  is trusted of its memory is in docs/TRUST.md, *lld's `.relro_padding`*;
+* each symbol name once.
 
 ### The model of a linked file (`Target/ImageCheck.lean`)
 
@@ -363,9 +591,11 @@ units** and **the declared foreign components**:
   (`--start`, by default `_start`), the startup symbol's value
   (`entryProblems`); no
   writable segment, and none that is not executable, meets the code
-  range; no writable or executable segment meets the read-only data range
-  the model maps (`Linked.hull .rodata`, the image's `readOnly`) at page
-  granularity (`roSegmentProblems`: a writable segment with no section
+  range; no writable or executable segment meets the `.rodata` hull
+  (`Linked.hull .rodata`, the first of the image's `readOnly` ranges
+  when there are `.rodata` pieces, all of it, bytes a kept `PT_GNU_RELRO` range also covers included; the
+  kept ranges, which a writable segment usually holds, are checked
+  separately) at page granularity (`roSegmentProblems`: a writable segment with no section
   between two read-only sections is refused; PR 18's third review);
   every exported function's address is one the model can fetch an
   instruction at (`exportProblems`, `fetchOk`, which implies `X64.Fetch`:
@@ -450,10 +680,12 @@ review, `ImageTests.model_linkedFrom_order`); `check L R = []`, and
 the relocation, read-back and `imageProblems` lists are empty. Hence
 `L.wfErrors = []`, `InitMem L R.dataByte`, no code mapped as data by a
 section or by a segment (nor writable), no writable or executable
-segment in the read-only data range, the boundary's address facts
+segment in the `.rodata` hull, the boundary's address facts
 (`BoundaryAddrs`), every exported function fetchable (`entryFetch`),
-and the entry point in an executable section, outside our pieces, at the
-startup symbol: the `wf` and `init` parts of `LinkLoaded`, the image's
+and, in an executable, the entry point in an executable section, outside
+our pieces, at the startup symbol when one is supplied (a shared
+object's `e_entry` is not validated as a startup address): the `wf` and
+`init` parts of `LinkLoaded`, the image's
 part of `Loaded.code`, and `Boundary.extAddr`, `extInj` and `extRet`.
 
 The conditions PLAN.md lists for the linked-image check, and where each
@@ -462,23 +694,29 @@ is checked:
 | PLAN.md condition | Where |
 |---|---|
 | instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
-| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
+| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (a nonempty nonwritable, non-executable section is in the `.rodata` hull, no writable code, no data in the code range; the protection after relocation is the RELRO checks', below), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
 | symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
-| entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
-| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code and read-only data ranges) |
+| entry point | `Elf.File.toRawImage` and `entryProblems`, for an executable (`e_entry` executable, outside our pieces, the startup symbol when one is supplied); a shared object's `e_entry` is not validated as a startup address, and it has no startup symbol (`sharedStartProblems`) |
+| an image Linux loads, within the checker's supported rules (for a dynamically loaded file, one `PT_GNU_RELRO` header at most) | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and no page executable (`relroMeetsExec`: in a full check through `dynamicProblems`, which also refuses a `.text` piece there; in `--loader-only` through `relroExecProblems`), and `Problem.relroDropped` in the model (no range the link left out) |
 | resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names, except those of a relocation section of a section that is not loaded, `unloadedRelocs`); `LinkError.modifier` (no `sym@MOD`) |
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
-| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
+| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link with the host C library. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's delivery of one comes later (PIC PR 6; *Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
-`postLink` runs after a link `lean-cc` performs of C units it compiled in
-the same invocation, with those units (`CUnit.unitOfObj`) and the
-foreign functions their prototyped declarations name with their
-arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
+`postLink` is the image comparison the post-link gate of
+`Driver/Main.lean` reaches after its own checks (the map, the records,
+their replay, the listing of discards, any of which may refuse the link
+before it). It runs after a link `lean-cc` performs of C units it compiled in
+the same invocation (or replayed from their records), with those of them
+the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
+discarded*) and the foreign functions their prototyped declarations name with their
+arities (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
+50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
+PR C3 removes them), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
@@ -497,23 +735,40 @@ outside its scope (`Driver.uncheckedReason`): a static glibc
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) are
-foreign to a later link (the driver does not know them as ours): any
-final link of an executable for which the build plan compiles no C in
-the invocation (objects, archives, `-l` libraries, assembly alone;
-`Driver.uncheckedFinalLink`) gets a note, and is refused under
-`-fvcc-require-image-check` (PR 21's ninth and tenth reviews);
-`--check-image --c-unit=FILE.c...` checks such an image.
+docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+records (`.note.vcc.unit`), and a later link of them is checked from
+those records, replayed (docs/DRIVER.md, *Checking separate links*),
+against the units the link kept; a final link with no record in its
+inputs and no C compiled in the invocation gets a note, and is refused
+under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+`--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
+from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
+from the given sources. The record-based check reads `FILE` once and
+its result is about those bytes: a consumer keeps that version of the
+file.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). Without a `--unit` every byte would be foreign and the
-comparisons vacuous, so the check refuses to run unless `--loader-only`
-asks for the loader's view alone (`ImageCheck.loaderProblems`: the
-reader's loader view, no writable and executable section, and the
-startup symbol; it builds no model, so needs no environment return
+mode). The units come from registered units (`--unit`) and C files
+compiled again (`--c-unit`), both together when both are given, or, with
+neither, from the unit records the image carries (`UnitRecord`). With
+any `--unit`, the C-source interface and the C link check
+(`CLinkCheck`) are skipped for the whole invocation, so a mixed one
+checks its C units' images but not their C interface. With no unit with
+code or data from any of them (none at all, or only declarations, such
+as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
+byte would be foreign and the comparisons vacuous, so the check refuses
+to run. `--loader-only` is a separate invocation, which takes neither
+`--unit` nor `--c-unit` and replays no record, and checks the loader's view
+alone (`ImageCheck.loaderProblems`: the
+reader's loader view, no writable and executable section, the
+startup symbol, and, for a dynamically loaded file, the RELRO checks
+on the file alone: at most one `PT_GNU_RELRO` header, its pages mapped
+and none executable, `relroMapProblems` and `relroExecProblems`; it
+builds no model, so it cannot compare the ranges with the ones a link
+keeps (`Problem.relroDropped`), so needs no environment return
 label, and runs no disassembler, so needs no `objdump`; PR 18's third
 review). The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
 cannot be run the check fails. It runs with `LC_ALL=C` (the listing's
@@ -674,8 +929,8 @@ is refused; after, it passes.
   environment's return site has no symbol (the checker then takes the
   startup symbol as the environment's return label, which the open
   semantics does not use; *Dynamically linked executables*); a static
-  glibc has `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the
-  reader refuses. Linking against the shared `libc.so.6` with `-no-pie
+  glibc has `STT_GNU_IFUNC` and IRELATIVE relocations, which the
+  reader refuses (its `PT_TLS` alone would pass as another object's). Linking against the shared `libc.so.6` with `-no-pie
   -z now` is covered.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
@@ -717,10 +972,8 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): the dynamic symbols the executable defines (the
-  `R_X86_64_COPY` targets, under each name) are image symbols, so our
-  `environ` is the copy; the symbol table's versioned names of them
-  (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
+  (`dynDefSymbols`): our `environ` is the copy (see also
+  `versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
   any foreign data; **`.interp`, the hash and version tables, `.dynsym`,
   `.dynstr` and the dynamic relocation tables** are loader metadata, like
@@ -774,15 +1027,23 @@ The model:
   executable defines lies in our pieces (a shared library binding to a
   definition of ours, say our `malloc` called by `libc.so.6` before
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
-  which the loader makes read-only after relocation and the model maps
-  writable, from the page of its start to the page of its end, exclusive
+  which the loader makes read-only after relocation, during startup (the
+  kept ranges, `Linked.relro`, are in `Image.readOnly` from the first state;
+  docs/design/CODE-MODELS.md, D5), from the page of its start to the page of its end, exclusive
   (glibc rounds both ends down, so a trailing partial page stays
   writable), meets none of our pieces, no code (a `.text` piece, ours or
   foreign, or an executable segment: `PROT_READ` removes execute
-  permission) and no object symbol's extent (a store there is to no
-  object of the source; PR 21's fifth review; no executable segment,
-  in `--loader-only` too, PR 21's ninth review), checked only when a
-  program interpreter applies it: a static file's startup applies no
+  permission) and no object symbol our units mention: one of positive
+  modeled size whose extent meets the range, or one of modeled size 0,
+  of unknown extent, starting below the range's end (PR 21's fifth
+  review; since #244's foreign-RELRO PR, an object our units do not
+  mention may lie there; why nothing of ours writes it, by source block
+  and writability, is docs/TRUST.md, *The dynamic loader*; no executable segment,
+  in `--loader-only` too, PR 21's ninth review), checked only when the
+  dynamic loader applies it, to a file with a program interpreter or to
+  a shared object (`ET_DYN` without one, which `ld.so` protects when it
+  loads it; `relroRanges`): for a static `ET_EXEC` file, the supported
+  startup is trusted to apply no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
   does, is refused by the reader for its `R_X86_64_IRELATIVE`
   relocations); and `.dynamic`, whose `DT_DEBUG` value the loader

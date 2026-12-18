@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 import X86Float.C.Basic
 import X86Float.C.Permitted
 
@@ -44,13 +44,13 @@ NaNs and infinities, which 6.3.1.4p1 does not define): `fltToInt` is
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Formats -/
 
 /-- The format of the floating type `k` on the target: `none` for a
-format the dialect has no values of (`long double`'s, which the frontend
-rejects as a value). -/
+format the dialect has no values of (`long double`'s on the default
+target, x87 extended, or binary128 on AArch64). -/
 def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
   match T.floatFormat k with
   | .binary32 => some .f32
@@ -65,16 +65,17 @@ class X87 (an argument in memory, a result in `%st(0)`), and on a target
 where it has the format of a `double` (`x86_64_linux_ldbl64`, GCC's
 `-mlong-double-64`, which passes it as SSE) it is still excluded, a
 distinct type (C17 6.2.5p10) the slice does not take. The C side (`ToAbi`, `OfAbi`, `noAbiTy`) and the
-target's slots (`Target.Open.abiSlot`) both use it. -/
+ABI shapes (`C.tyShape`) both use it. -/
 def abiFmt (T : Target) : FloatKind → Option FFmt
   | .longDouble => none
   | k => fltFmt T k
 
-/-- A floating type (`float`, `double`, `long double`). An atomic
-floating type is one too: its values are its base's (docs/C-SEMANTICS.md,
-*Atomics*). -/
+/-- A floating type (`float`, `double`, `long double`) or a complex type
+(`float _Complex`, ...). An atomic floating type is one too: its values
+are its base's (docs/C-SEMANTICS.md, *Atomics*). -/
 def isFltTy : CType → Bool
   | .float _ => true
+  | .complex _ => true
   | .atomic b _ _ => isFltTy b
   | _ => false
 
@@ -85,9 +86,13 @@ the frontend refuses its values). It concerns floating types only:
 `false` for any other type, which says nothing of whether that type has
 an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain
-(`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). -/
+(`FltCallOut`, `Step.retOutUB`; a call in, through `DefCovered`). The
+complex types are excluded the same way for now (docs/C-SEMANTICS.md,
+*Complex types*: the SysV classes of `float _Complex` and `double
+_Complex` come later). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
+  | .complex _ => true
   -- Atomics: an atomic type is passed as its base (`CType.nonAtomic`).
   | .atomic b _ _ => noAbiTy T b
   | _ => false

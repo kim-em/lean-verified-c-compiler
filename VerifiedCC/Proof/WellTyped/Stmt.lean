@@ -21,7 +21,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr compExpr)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne foldl_empty)
 
@@ -95,7 +95,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt] at hm
     cases hw with
-    | expr he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
+    | expr _ he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
     cases hw
     case init v hv hn _ _ hst =>
@@ -106,8 +106,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
       replace hc := hc.1.1
       rw [← Array.foldl_toList] at hm hc
-      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites loc' v.type st)
-        (fun st => (Slice.compInitStep X.P.composites loc' v.type st).rejections)
+      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites v.loc v.type st)
+        (fun st => (Slice.compInitStep X.P.composites v.loc v.type st).rejections)
         (fun _ _ => rej_append _ _) _ _ hm).2
       have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st)
         (fun st => (Slice.checkInitStep loc st).rejections)
@@ -124,7 +124,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
   | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr => by
-    simp only [Slice.checkStmt, Slice.checkStmts] at hc
+    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
     simp only [Slice.compStmt, Slice.compStmts] at hm
     simp only [C.stmtRefs, C.stmtArrRefs] at hr
     cases hw with
@@ -236,7 +236,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     have hne : e.ty.ty ≠ .void := by
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
-    | retSome hcat hte _ he =>
+    | retSome hcat hte _ _ he =>
       obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
       have hes := hvv.slice hne
       rw [hR] at hte
@@ -257,10 +257,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .null, _, _, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _, _, _ => by simp [Typed.stmt]
   | .vlaBound .., _, _, _, _, _, _, hc, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _
-  | .vlaFree _, _, _, _, _, _, _, hc, _, _ | .vlaExit .., _, _, _, _, _, _, hc, _, _
+  | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
-  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ => by
+  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
     simp [Slice.checkStmt, reject_ne] at hc
+  | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
+    simp only [Slice.checkStmt] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    cases hc
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList loc ss).rejections.isEmpty = true →

@@ -50,7 +50,7 @@ an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
 top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
-(`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
+(`Inv`): the C semantics' progress invariant (`Progress.SInvAt`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
 of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed` of
 their code (`TInv`, `TInv.lean`), the blocks of the scopes being
@@ -58,7 +58,7 @@ objects (`StateObjs`, `ScopeObjs.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`).
 
-`Rel.step` turns a step lemma's result (`Matched`: C takes a step with
+`RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
 matching state with the invariants) into the step clause of `Sem.BSim`.
 
@@ -67,7 +67,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem
 
 /-! ### Statements -/
@@ -115,36 +115,46 @@ theorem ZeroRunS.meas_le {G tgt mC N S K ρ mL} (h : ZeroRunS G tgt mC N S K ρ 
 /-- C at statement `s` with continuation `k` and memory `m`, `Lc` at `S`
 with continuation `K` and memory `m'`, both of a function lowered in
 context `X`; `G` and `ρ` are the `Lc` activation's evaluation context
-and temporaries, `i` the index of the match (`MS`). -/
-inductive StR (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Nat → Ast.Stmt → C.Cont → C.Mem → St → Lc.Cont → C.Mem → Prop
+and temporaries, `i` the index of the match (`MS`). At the flag `fl`,
+of the statement relations at that flag (`LowSAt`, `LowKAt`, `LowIsAt`). -/
+inductive StRAt (fl : Bool) (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Nat → Ast.Stmt → C.Cont → C.Mem → St → Lc.Cont → C.Mem → Prop
   /-- `S` in `K` runs the lowering of `s`, then the lowered `k`. -/
-  | run {i s k m n S₀ n' L B S K m'} : LowS X s n S₀ n' → LowK X k L B → cfg S K = (flatS S₀ ++ L, B) →
-      MemEq m m' → StR G ρ X i s k m S K m'
+  | run {i s k m n S₀ n' L B S K m'} : LowSAt fl X s n S₀ n' → LowKAt fl X k L B → cfg S K = (flatS S₀ ++ L, B) →
+      MemEq m m' → StRAt fl G ρ X i s k m S K m'
   /-- C has ended a loop's body; `Lc` has left the `block` around it
   (`K₀`, `loopWhile_skipBlock`), or a `continue` has. -/
-  | ahead {i k m K₀ S K m'} : LowK X k [] (.block K₀) → LoopK k → cfg S K = kflat K₀ →
-      MemEq m m' → StR G ρ X i .null k m S K m'
+  | ahead {i k m K₀ S K m'} : LowKAt fl X k [] (.block K₀) → LoopK k → cfg S K = kflat K₀ →
+      MemEq m m' → StRAt fl G ρ X i .null k m S K m'
   /-- C has started a loop's body (`C.Step.doS`, `forNone`); `Lc` is
   about to enter the `block` around it. -/
-  | enter {i s k m n S₀ n' K₀ S K m'} : LowS X s n S₀ n' → LowK X k [] (.block K₀) →
-      cfg S K = (.block S₀ :: (kflat K₀).1, (kflat K₀).2) → MemEq m m' → StR G ρ X i s k m S K m'
+  | enter {i s k m n S₀ n' K₀ S K m'} : LowSAt fl X s n S₀ n' → LowKAt fl X k [] (.block K₀) →
+      cfg S K = (.block S₀ :: (kflat K₀).1, (kflat K₀).2) → MemEq m m' → StRAt fl G ρ X i s k m S K m'
   /-- The remaining initialisation steps of the object of slot `s`, whose
   current instance is `b`, then the continuation. -/
-  | init {i b ty steps k m s n sts n₁ L B S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
-      LowK X k L B → cfg S K = (sts.flatMap flatS ++ L, B) → MemEq m m' →
-      StR G ρ X i .null (.initRest b ty steps k) m S K m'
+  | init {i b ty steps k m s n sts n₁ L B S K m'} : G.slot s = some b → LowIsAt fl X s ty steps n sts n₁ →
+      LowKAt fl X k L B → cfg S K = (sts.flatMap flatS ++ L, B) → MemEq m m' →
+      StRAt fl G ρ X i .null (.initRest b ty steps k) m S K m'
   /-- C has zero-initialised a subobject (`C.Step.initZero`); the lowered
   code still runs the rest `rem` of its stores, which reach C's memory
   (`ZeroRun`), then the remaining steps. -/
-  | zero {i b ty steps k m s n sts n₁ L B rem S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
-      LowK X k L B → cfg S K = (rem ++ sts.flatMap flatS ++ L, B) → ZeroRun G ρ m' rem m →
-      StR G ρ X i .null (.initRest b ty steps k) m S K m'
+  | zero {i b ty steps k m s n sts n₁ L B rem S K m'} : G.slot s = some b → LowIsAt fl X s ty steps n sts n₁ →
+      LowKAt fl X k L B → cfg S K = (rem ++ sts.flatMap flatS ++ L, B) → ZeroRun G ρ m' rem m →
+      StRAt fl G ρ X i .null (.initRest b ty steps k) m S K m'
   /-- C has zero-initialised a subobject, or a whole structure or union;
   the lowered loop of its zero stores still runs (`ZeroRunS`, of fuel at
   most the index), to the remaining steps. -/
-  | zeroS {i b ty steps k m s n sts n₁ L B N S K m'} : G.slot s = some b → LowIs X s ty steps n sts n₁ →
-      LowK X k L B → ZeroRunS G (sts.flatMap flatS ++ L, B) m N S K ρ m' → N ≤ i →
-      StR G ρ X i .null (.initRest b ty steps k) m S K m'
+  | zeroS {i b ty steps k m s n sts n₁ L B N S K m'} : G.slot s = some b → LowIsAt fl X s ty steps n sts n₁ →
+      LowKAt fl X k L B → ZeroRunS G (sts.flatMap flatS ++ L, B) m N S K ρ m' → N ≤ i →
+      StRAt fl G ρ X i .null (.initRest b ty steps k) m S K m'
+
+/-- `StRAt` without the floats slice. -/
+abbrev StR := StRAt false
+abbrev StR.run {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.run false G ρ X
+abbrev StR.ahead {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.ahead false G ρ X
+abbrev StR.enter {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.enter false G ρ X
+abbrev StR.init {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.init false G ρ X
+abbrev StR.zero {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.zero false G ρ X
+abbrev StR.zeroS {G : Cfg.Ctx} {ρ : Cfg.Temps} {X : SCtx} := @StRAt.zeroS false G ρ X
 
 /-! ### States -/
 
@@ -154,54 +164,75 @@ def memOf : C.State → Option C.Mem
   | .emit _ s => memOf s
   | _ => none
 
-/-- The invariants of the C states the relation relates. -/
-structure Inv (ps : List Program) (s : C.State) : Prop where
-  sinv : Progress.SInv (srcL ps) s
+/-- The invariants of the C states the relation relates, with the
+progress invariant (`Progress.SInvAt`) and the typing invariant
+(`TInvAt`) at the flag `fl`. -/
+structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
+  sinv : Progress.SInvAt fl (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInv ps s
+  typed : TInvAt ps fl s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
 
-section
-variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
+/-- `InvAt` without the floats slice. -/
+abbrev Inv := InvAt false
 
-/-- **The match of states.** -/
-inductive MS : Nat → Lc.State → C.State → Prop
-  | stmt {i s k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → StR (a'.ctx us) a'.temps X i s k m S K m' → meas S K ≤ i →
-      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MS i (.stmt S K a' stk' m') (.stmt s k a stk m)
-  | expr {i e c k a stk m S K a' stk' m' P X} : ActR ps us P a a' →
+section
+variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
+
+/-- **The match of states**, of the functions lowered at the flag `fl`
+(`ActRAt`, `StRAt`, `StkRAt`). -/
+inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
+  | stmt {i s k a stk m S K a' stk' m' P X} : ActRAt fl ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → StRAt fl (a'.ctx us) a'.temps X i s k m S K m' → meas S K ≤ i →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
+  | expr {i e c k a stk m S K a' stk' m' P X} : ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body → EM.cur X e c k a m m' (cfg S K).1 (cfg S K).2 a' →
       meas S K ≤ i →
-      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MS i (.stmt S K a' stk' m') (.expr e c k a stk m)
-  | ret {i v k a stk m K a' stk' m' P} : ActR ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →
-      StkR EM ps us stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MS i (.ret v K a' stk' m') (.ret v k a stk m)
-  | wait {i stk m stk' m'} : StkR EM ps us stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
-      MS i (.wait stk' m') (.wait stk m)
-  | halted {i} : MS i .halted .halted
-  | trapped {i} : MS i .trapped .trapped
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
+  | ret {i v k a stk m K a' stk' m' P} : ActRAt fl ps us P a a' → k.scopes = K.scopes → RetVal a'.fn.sig.ret v →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' → MemEq m m' → MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
+  | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
+      MSAt fl i (.wait stk' m') (.wait stk m)
+  | halted {i} : MSAt fl i .halted .halted
+  | trapped {i} : MSAt fl i .trapped .trapped
 
-/-- **The overall relation.** The trace logs are equal, and C has gone
-wrong, or silently reaches a matching state with the invariants. -/
-def Rel (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
+/-- `MSAt` without the floats slice. -/
+abbrev MS := MSAt EM ps us false
+
+/-- **The overall relation**, at the flag `fl` of the lowering. The
+trace logs are equal, and C silently reaches undefined behaviour or an
+environment contract violation (`SilentBad`), or silently reaches a
+matching state with the invariants. -/
+def RelAt (fl : Bool) (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
   t.2 = s.2 ∧ (SilentBad (C.openLTS (srcL ps) E) s ∨
-    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MS EM ps us i t.1 s₁ ∧ Inv ps s₁)
+    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl ps s₁)
+
+/-- `RelAt` without the floats slice. -/
+abbrev Rel := RelAt EM ps us false
 
 /-- What a step lemma gives for the target's step to `t'` with label
 `l`, from a C state `s`: a C step with the same label, to undefined
 behaviour, to a contract violation of the environment, or to a state
 that matches `t'` and has the invariants. -/
-def Matched (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
-  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MS EM ps us i' t' s' ∧ Inv ps s')
+def MatchedAt (fl : Bool) (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
+  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MSAt EM ps us fl i' t' s' ∧ InvAt fl ps s')
+
+/-- `MatchedAt` without the floats slice. -/
+abbrev Matched := MatchedAt EM ps us false
 
 end
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
+
+abbrev MS.stmt := @MSAt.stmt EM ps us false
+abbrev MS.expr := @MSAt.expr EM ps us false
+abbrev MS.ret := @MSAt.ret EM ps us false
 
 /-- A state that has gone wrong is related to every target state. -/
-theorem Rel.bad {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
-    Rel EM ps us E i t s := ⟨ht, .inl h⟩
+theorem RelAt.bad {fl : Bool} {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
+    RelAt EM ps us fl E i t s := ⟨ht, .inl h⟩
 
 theorem silentBad_wrong (log : List C.Event) : SilentBad (C.openLTS (srcL ps) E) (.wrong, log) :=
   ⟨_, .refl _, .inl trivial⟩
@@ -214,11 +245,11 @@ state with the invariants has a matched step for the target's step
 `t ⟶ t'`, then the related states' step is matched as `Sem.BSim.step`
 asks: C has gone wrong, or C takes at least one step, with the target's
 label, to a related state. -/
-theorem Rel.step {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
     {l : Option C.Event} {t' : Lc.State}
-    (h : Rel EM ps us E i (t, log) s)
-    (hm : ∀ s₁, MS EM ps us i t s₁ → Inv ps s₁ → Matched EM ps us E log s₁ l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', Rel EM ps us E i' (t', log ++ l.toList) s' ∧
+    (h : RelAt EM ps us fl E i (t, log) s)
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl ps s₁ → MatchedAt EM ps us fl E log s₁ l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
@@ -234,24 +265,24 @@ theorem Rel.step {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × L
 
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/
-theorem Rel.ub {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.ub {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
 
 /-- The same for the environment's contract violations. -/
-theorem Rel.envBad {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.envBad {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
 
 /-- **A trap of the target** is matched by C's. -/
-theorem Rel.trap {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (ht : (Lc.lts us E).trap t) :
+theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (ht : (Lc.lts us E).trap t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).trap s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb
@@ -264,8 +295,8 @@ theorem Rel.trap {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C
 /-- **Termination of the target** is matched: by the environment with no
 pending call (the stacks are related, so C's is empty too), or by a
 terminated process. -/
-theorem Rel.final {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hf : (Lc.lts us E).final t) :
+theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hf : (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).final s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb

@@ -35,7 +35,7 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
     (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
   obtain ⟨o, b, j, base, A, G, C, ho, hbu, hbj, -, hmem, -, -, hA, hsa⟩ := global_run he hl hb hbs hL hu hg hi
   obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
@@ -56,7 +56,7 @@ theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
     {st : Link.Linked.Stack}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     (Emit.layout L objs st).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
   rw [layout_symAddr, symName_of he hl hu g.name (fun _ o ho => by
     obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu

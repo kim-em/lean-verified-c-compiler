@@ -13,10 +13,14 @@ HTML-escaped.
 
 Run with python3 -I. Usage:
   generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
-              [--repo-url URL]
+              [--repo-url URL] [--check-witnesses]
+With --check-witnesses it exits 3, after writing every page, when an
+unblocker that blocks some program is the only blocker of none, or an
+only-blocker demo is off target.
 """
 import argparse
 import html
+import importlib.util
 import json
 import os
 import re
@@ -29,13 +33,14 @@ import tomlsubset  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
-RESULTS_SCHEMA = "lvcc-tracker-results/1"
+RESULTS_SCHEMA = "lvcc-tracker-results/2"
 BENCH_SCHEMA = "lvcc-bench-results/1"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 COMPILERS = ["lean-cc", "gcc", "clang"]
 RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
-STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt"]
+MAX_SHOWN_DIAGS = 50
+STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
 # grouped, so that "function 'printf' is variadic" and "function 'scanf'
 # is variadic" are one reason. Quoted types ('pointer to const char')
@@ -43,7 +48,18 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt"]
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.
 QUOTED = re.compile(r"'([^']*)'")
+# The quoted types of the intake's messages, by the words its templates put
+# before a type (Slice.lean, QualType.show: "has type 'T'", "of type 'T'",
+# "from 'T' to 'U'", "a cast of 'T'", "decay of 'T'", "a comparison of 'T'
+# values"), not the names they quote ("'x' in 'f'", "function 'f'").
+TYPE_QUOTED = re.compile(r"(?:\btype|\bfrom|\bto|\bcast of|\bdecay of|\bcomparison of) '([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
+# C17 6.4.1's keywords: a quoted keyword names a type or construct, not an
+# identifier, and is kept (`'double'`, `'return'`).
+C_KEYWORDS = frozenset("""auto break case char const continue default do double else enum extern float for
+goto if inline int long register restrict return short signed sizeof static struct switch typedef union
+unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
+_Static_assert _Thread_local""".split())
 
 
 def esc(x):
@@ -64,7 +80,7 @@ def load_results(path):
     seen = set()
     for p in r.get("programs", []):
         n = p.get("name")
-        if not isinstance(n, str) or not NAME.match(n) or n in seen:
+        if not isinstance(n, str) or not NAME.fullmatch(n) or n in seen:
             raise DataError(f"{path}: bad or repeated program name {n!r}")
         seen.add(n)
     return r
@@ -77,11 +93,13 @@ def load_unblockers(path):
         uid = u.get("id")
         if not isinstance(uid, str) or uid in ubs:
             raise DataError(f"{path}: bad or repeated unblocker id {uid!r}")
-        for k in ("prs", "issues"):
+        for k in ("prs", "issues", "frontend_issues"):
             if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in u.get(k, [])):
                 raise DataError(f"{path}: {uid}: {k} must be positive integers")
         if not isinstance(u.get("order"), int):
             raise DataError(f"{path}: {uid}: order must be an integer")
+        if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
+            raise DataError(f"{path}: {uid}: no_demo must be a reason")
         if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
             raise DataError(f"{path}: {uid}: plan must be a heading slug")
         ubs[uid] = u
@@ -89,49 +107,223 @@ def load_unblockers(path):
     for r in t.get("rule", []):
         if r.get("unblocker") not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
-        rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
+        if "also" in r and r["also"] is not True:
+            raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
+        if "alone" in r and (r["alone"] is not True or r.get("also")):
+            raise DataError(f"{path}: rule for {r.get('code')!r}: alone must be true, on a rule without also")
+        code = r.get("code")
+        codes = code if isinstance(code, list) else [code]
+        if not codes or not all(isinstance(c, str) and c for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
+        if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
+        rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          unblocker=r["unblocker"]))
+                          type=re.compile(r["type"]) if r.get("type") else None,
+                          unblocker=r["unblocker"], also=r.get("also") is True,
+                          alone=r.get("alone") is True))
     if "unclassified" not in ubs:
         raise DataError(f"{path}: no 'unclassified' unblocker")
     return ubs, rules
 
 
-def classify(code, message, rules):
-    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that fits."""
+def rule_codes(r):
+    """The codes rule R names: its code, or each of its list."""
+    return tuple(r["code"]) if isinstance(r["code"], list) else (r["code"],)
+
+
+def fits(r, code, message):
+    """Whether rule R fits the diagnostic CODE/MESSAGE."""
+    if not any(c == "*" or c == code or (c.endswith(".*") and code.startswith(c[:-1])) for c in rule_codes(r)):
+        return False
+    if r["match"] is not None and not r["match"].search(message):
+        return False
+    if r.get("type") is not None and not any(r["type"].search(t) for t in TYPE_QUOTED.findall(message)):
+        return False
+    return r["quoted"] is None or any(r["quoted"].search(q) for q in QUOTED.findall(message))
+
+
+def first_rule(code, message, rules):
+    """The first rule without `also` that fits the diagnostic, or None."""
     if not code:
-        return "unclassified"
-    for r in rules:
-        c = r["code"]
-        fits = (c == "*" or c == code or
-                (c.endswith(".*") and code.startswith(c[:-1])))
-        if not fits or (r["match"] is not None and not r["match"].search(message)):
+        return None
+    return next((r for r in rules if not r.get("also") and fits(r, code, message)), None)
+
+
+def classify(code, message, rules):
+    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that
+    fits, of those without `also`."""
+    r = first_rule(code, message, rules)
+    return r["unblocker"] if r else "unclassified"
+
+
+def classify_all(code, message, rules, primary=None):
+    """The unblocker ids of the diagnostic CODE/MESSAGE: its first match
+    (classify; or PRIMARY, when the caller has chosen it), then each other
+    unblocker an `also` rule that fits adds, in table order. A first match
+    whose rule is marked `alone` (a refusal naming its own cause) takes no
+    others."""
+    r0 = first_rule(code, message, rules)
+    out = [primary if primary is not None else r0["unblocker"] if r0 else "unclassified"]
+    if code and not (r0 and r0.get("alone")):
+        for r in rules:
+            if r.get("also") and r["unblocker"] not in out and fits(r, code, message):
+                out.append(r["unblocker"])
+    return out
+
+
+# An optimisation option, in a plain spelling: -O, -O0 to -O3, -Os, -Oz,
+# -Og, -Ofast (the page shows -O0 to -O3 and -Os; -O is -O1).
+OPT = re.compile(r"^-O([0-3]|s|z|g|fast)?$")
+# A joined option value: a directory, macro, standard, CPU or library
+# name, with no character a driver might read specially (no `@`, `,` or
+# space, and no leading `-`).
+VALUE = r"[A-Za-z0-9_./+=][A-Za-z0-9_./+=-]*"
+# The options a benchmark's recorded flags may hold and still get an -O
+# label (docs/TRACKER.md, "Optimisation levels"). Fail closed: a file with
+# any other argument, a forwarding option (-Wp, -Wa, -Wl, -Xpreprocessor,
+# -Xassembler, -Xlinker, -Xclang), a response or option file (@FILE,
+# --config), a long spelling (--optimize) or an option this list does not
+# know, gets no label, whatever the compiler would make of it. Every
+# option here is a single argument, so none takes the next as an operand.
+ALLOWED_FLAGS = re.compile(
+    r"(?:" + "|".join([
+        r"-O([0-3]|s|z|g|fast)?",           # the levels (OPT)
+        r"-[IDUL]" + VALUE,                 # include and library directories, macros (joined only)
+        r"-l(?!azy_)" + VALUE,              # libraries (not Clang's -lazy_library X, -lazy_framework X)
+        r"-std=" + VALUE,                   # the language standard
+        r"-W(?!p\b|a\b|l\b)[a-z0-9][a-z0-9_=+-]*", # warnings (-Wall, -Werror=x), no `,` so no forwarding
+        r"-W", r"-w", r"-pedantic", r"-pedantic-errors",
+        r"-c", r"-g", r"-g[0-3]",
+        r"-m(?:arch|tune|cpu)=" + VALUE,    # the target CPU
+        r"-static", r"-pie", r"-no-pie", r"-pipe",
+        r"--no-default-config",             # Clang: no implicit configuration file (bench_key)
+    ]) + r")")  # matched in full (fullmatch: `$` would also match before a final newline)
+
+
+def flags_allowed(flags):
+    """Whether FLAGS is a list of ALLOWED_FLAGS arguments only; `-o FILE`
+    is allowed too, with a plain FILE operand (VALUE)."""
+    if not isinstance(flags, list):
+        return False
+    i = 0
+    while i < len(flags):
+        f = flags[i]
+        if f == "-o" and i + 1 < len(flags) and isinstance(flags[i + 1], str) \
+                and re.fullmatch(VALUE, flags[i + 1]):
+            i += 2
             continue
-        if r["quoted"] is not None and not any(r["quoted"].search(q) for q in QUOTED.findall(message)):
-            continue
-        return r["unblocker"]
-    return "unclassified"
+        if not isinstance(f, str) or not ALLOWED_FLAGS.fullmatch(f):
+            return False
+        i += 1
+    return True
+
+
+def split_flags(flags):
+    """(the last -O option or None, the other arguments) of FLAGS, which
+    flags_allowed accepts (so no operand is an -O option)."""
+    level, rest = None, []
+    for f in flags:
+        if isinstance(f, str) and OPT.fullmatch(f):
+            level = f
+        else:
+            rest.append(f)
+    return level, rest
+
+
+SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
+
+
+# The Clang driver names that run it in its GCC-compatible mode, as every
+# label assumes: `clang`, maybe target-prefixed (`x86_64-linux-gnu-clang`)
+# and versioned (`clang-18`). Clang picks its mode from its name, so
+# `clang-cl` (CL mode, which ignores -std= and -O3 with a warning),
+# `clang++`, `clang-cpp` or `cl` would not compile what the label says.
+CLANG_GCC_MODE_NAME = re.compile(r"(?:[A-Za-z0-9_.+]+-)*clang(?:-[0-9]+(?:\.[0-9]+)*)?")
+
+
+def clang_gcc_mode(b):
+    """Whether the Clang run B's driver (its single cc_argv element) has
+    a GCC-compatible driver name (CLANG_GCC_MODE_NAME)."""
+    argv = b.get("cc_argv")
+    exe = argv[0] if isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str) else ""
+    return CLANG_GCC_MODE_NAME.fullmatch(os.path.basename(exe)) is not None
+
+
+def clang_config_ruled_out(b, cflags):
+    """Whether the Clang run B can have loaded no configuration file its
+    command does not name. Clang 16 and later may load one (clang.cfg,
+    <triple>-clang.cfg, beside the binary or in its configured
+    directories) under any driver name, unless --no-default-config is
+    given; Clang 15 and earlier (which reject that option) load one only
+    for a target-prefixed driver name (x86_64-linux-gnu-clang), so there
+    the plain name `clang` or `clang-N` rules it out. A version that cannot
+    be read rules nothing out."""
+    m = re.search(r"\bclang version (\d+)\.", str(b.get("cc_version", "")))
+    if not m:
+        return False
+    if int(m.group(1)) >= 16:
+        return "--no-default-config" in cflags
+    # The driver as run: the single cc_argv element (bench_key has checked
+    # there is one), not the `--cc` string, which may be shell-quoted.
+    argv = b.get("cc_argv")
+    exe = argv[0] if isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str) else ""
+    return re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(exe)) is not None
+
+
+def compiler_of(b):
+    """The compiler of results file B: from its version banner
+    (`cc_version`, the driver's own --version) when that names one, since
+    a driver may be run under any name (a Clang called `lean-cc-clang`);
+    from the driver's name only when the banner names none."""
+    ver = str(b.get("cc_version", ""))
+    if ver.startswith("lean-cc"):
+        return "lean-cc"
+    if re.search(r"\bclang version \d", ver):
+        return "clang"
+    if ver.startswith("gcc") or "(GCC)" in ver:
+        return "gcc"
+    cc = os.path.basename(str(b.get("cc", "")))
+    hits = [c for c in ("lean-cc", "clang", "gcc") if c in cc]
+    return hits[0] if len(hits) == 1 else None
 
 
 def bench_key(b):
-    """(compiler, level) of a bench/run.py results file."""
-    cc = os.path.basename(str(b.get("cc", "")))
-    ver = str(b.get("cc_version", ""))
-    if "lean-cc" in cc or ver.startswith("lean-cc"):
-        comp = "lean-cc"
-    elif "clang" in cc or "clang" in ver:
-        comp = "clang"
-    elif "gcc" in cc or ver.startswith("gcc"):
-        comp = "gcc"
-    else:
+    """(compiler, level) of a bench/run.py results file, or None if the
+    compiler is not one the page shows, its command is not a single program
+    (cc_argv), its cflags or ldflags hold an argument off the allowlist
+    (flags_allowed) or its ldflags an -O, or the optimisation mode is not
+    one of its levels (-Og, -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
+    as in GCC; the last -O flag wins."""
+    argv = b.get("cc_argv")
+    if not isinstance(argv, list) or len(argv) != 1:
+        return None  # flags given in --cc are not in cflags, so unchecked (compare.py: no verdict)
+    cflags, ldflags = b.get("cflags"), b.get("ldflags")
+    if not (isinstance(cflags, list) and isinstance(ldflags, list)):
+        return None  # the flags used were not recorded: nothing to check them against
+    if not (flags_allowed(cflags) and flags_allowed(ldflags)):
+        return None  # an option off the allowlist: its effect on the level is not known
+    if split_flags(ldflags)[0] is not None:
+        return None  # an -O on the link line only, after cflags': not one level
+    comp = compiler_of(b)
+    if comp is None:
         return None
-    levels = [f for f in b.get("cflags", []) if isinstance(f, str) and re.match(r"^-O[0-3s]$", f)]
-    return (comp, levels[-1] if levels else "-O0")
+    if comp == "clang" and not clang_gcc_mode(b):
+        return None  # a driver name that selects another mode (clang-cl, clang++)
+    if comp == "clang" and not clang_config_ruled_out(b, cflags):
+        return None
+    if comp == "clang" and not set(bench_run().UNSET_ENV) <= set(b.get("protocol", {}).get("unset_env") or []):
+        return None  # CCC_OVERRIDE_OPTIONS, or CL mode's CL and _CL_, may have rewritten the recorded flags
+    opt, _ = split_flags(cflags)
+    level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
+    return (comp, level) if level in SHOWN_LEVELS else None
 
 
 def load_bench(paths):
-    """{(compiler, level): {"runtime": file, "size": file}}: the timed and
-    the size results of each configuration (the last file given wins)."""
+    """{(compiler, level): {"runtime": [files], "size": [files]}}: the timed
+    files and all files (a timed file has sizes too) of each configuration,
+    in the order given. A workload is read from the last file that has it,
+    so runs of different workloads (bench/run.py --workloads) combine."""
     out = {}
     for path in paths:
         with open(path, encoding="utf-8") as f:
@@ -141,60 +333,154 @@ def load_bench(paths):
         key = bench_key(b)
         if key is None:
             continue
-        slot = out.setdefault(key, {})
-        slot["size"] = b
+        b["_file"] = os.path.basename(path)
+        slot = out.setdefault(key, {"runtime": [], "size": []})
+        slot["size"].append(b)
         if not b.get("protocol", {}).get("size_only"):
-            slot["runtime"] = b
+            slot["runtime"].append(b)
     return out
 
 
+def bench_file(bench, key, kind, workload):
+    """The last KIND ("runtime" or "size") file of KEY that attempted
+    WORKLOAD: measured it, or recorded it as failed (then there is no
+    measurement; an older success does not stand in for it)."""
+    for b in reversed(bench.get(key, {}).get(kind, [])):
+        if isinstance(b.get("workloads", {}).get(workload), dict) or workload in (b.get("failures") or {}):
+            return b
+    return None
+
+
+def measured(b, workload):
+    """WORKLOAD's entry in B, or None if B recorded it as failed."""
+    w = b.get("workloads", {}).get(workload) if b else None
+    return w if isinstance(w, dict) else None
+
+
 def median(bench, key, workload):
-    b = bench.get(key, {}).get("runtime")
-    w = b and b.get("workloads", {}).get(workload)
+    w = measured(bench_file(bench, key, "runtime", workload), workload)
     v = w and w.get("runtime", {}).get("median")
-    return v if isinstance(v, (int, float)) and v > 0 else None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
 def size(bench, key, workload, metric=("exe", "load_memsz")):
-    b = bench.get(key, {}).get("size")
-    w = b and b.get("workloads", {}).get(workload)
+    w = measured(bench_file(bench, key, "size", workload), workload)
     v = w and w.get("size", {}).get(metric[0], {}).get(metric[1])
-    return v if isinstance(v, int) and v > 0 else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
 
 
-# The host fields that must agree for two runtimes to be compared (the
-# protocol's machine identity, docs/BENCHMARKS.md), and for two sizes (the
-# C library's start files are part of every executable).
+# The host fields that must be recorded, and agree, for two runtimes to be
+# compared (the protocol's machine identity, docs/BENCHMARKS.md), and for
+# two sizes (the C library's start files are part of every executable).
 RUNTIME_HOST_KEYS = ("machine_id", "cpu_model", "kernel", "os", "libc_release", "pinned_cpu")
 SIZE_HOST_KEYS = ("os", "libc_release")
+
+
+def other_flags(b):
+    """B's compiler and link flags other than its optimisation level, which
+    the page varies on purpose, and Clang's --no-default-config, which only
+    Clang needs (bench_key)."""
+    return ([f for f in split_flags(b.get("cflags", []))[1] if f != "--no-default-config"],
+            [f for f in b.get("ldflags", []) if f != "--no-default-config"])
+
+
+_REPO_INPUTS = None
+
+
+_BENCH_RUN = None
+
+
+def bench_run():
+    """bench/run.py, as a module (loaded once)."""
+    global _BENCH_RUN
+    if _BENCH_RUN is None:
+        spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _BENCH_RUN = mod
+    return _BENCH_RUN
+
+
+def repo_inputs():
+    """bench/run.py's REPO_INPUTS: the repository-owned workload inputs
+    every results file must fingerprint."""
+    global _REPO_INPUTS
+    if _REPO_INPUTS is None:
+        _REPO_INPUTS = list(bench_run().REPO_INPUTS)
+    return _REPO_INPUTS
 
 
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
-    version, with the same inputs and the same build of the workload; a
-    runtime also needs target mode, the same arguments and the same host."""
+    version, with the same inputs, the same flags apart from the -O level,
+    the same build of the workload, and the same recorded OS and C library
+    release; a runtime also needs target mode, the same arguments and the
+    same recorded host."""
     kind = "runtime" if timed else "size"
-    a, b = bench.get(new_key, {}).get(kind), bench.get(base_key, {}).get(kind)
-    if not a or not b:
+    a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
+    if not a and not b:
         return "no results"
+    # A recorded failure first: a failed attempt is not a measurement.
+    failed = [" ".join(k) for k, x in ((new_key, a), (base_key, b)) if x and measured(x, workload) is None]
+    if failed:
+        return f"the latest {' and '.join(failed)} {kind} run of the workload failed"
+    if not a or not b:
+        return f"no {' '.join(new_key if not a else base_key)} {kind} measurement of the workload"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
-    if pa.get("version") != pb.get("version"):
+    if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
-    if pa.get("inputs") != pb.get("inputs"):
+    ia, ib = pa.get("inputs"), pb.get("inputs")
+    if not isinstance(ia, dict) or not isinstance(ib, dict) \
+            or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
+        return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
+    missing = [k for k in repo_inputs() for x in (ia, ib) if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
+    if missing:
+        return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
+    if not all(re.fullmatch(r"[0-9a-f]{64}", str(x.get("manifest_sha256"))) for x in (ia, ib)):
+        return "inputs not recorded (no fingerprint of tests/MANIFEST)"
+    if ia.get("manifest_sha256") != ib.get("manifest_sha256"):
+        return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
+    if ia != ib:
+        ra, rb = ia.get("repo"), ib.get("repo")
+        if isinstance(ra, dict) and isinstance(rb, dict) and set(ia) == set(ib) == {"manifest_sha256", "repo"}:
+            diff = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k))
+            return ("different repository inputs (re-measure with the same "
+                    + ", ".join(str(k) for k in diff) + ")")
         return "different inputs"
-    keys = RUNTIME_HOST_KEYS if timed else SIZE_HOST_KEYS
+    if any(not isinstance(x.get(k), list) for x in (a, b) for k in ("cflags", "ldflags")):
+        return "flags not recorded"
+    if other_flags(a) != other_flags(b):
+        return "different flags"
     if timed and (pa.get("mode") != "target" or pb.get("mode") != "target"):
         return "not both target mode"
     ha, hb = a.get("host", {}), b.get("host", {})
+    keys = RUNTIME_HOST_KEYS if timed else SIZE_HOST_KEYS
+    if any(ha.get(k) is None or hb.get(k) is None for k in keys):
+        return "host not fully recorded"
     if any(ha.get(k) != hb.get(k) for k in keys):
         return "different hosts"
-    wa, wb = a.get("workloads", {}).get(workload), b.get("workloads", {}).get(workload)
-    if not isinstance(wa, dict) or not isinstance(wb, dict):
-        return "workload not measured"
-    if wa.get("build_id") != wb.get("build_id") or (timed and wa.get("args") != wb.get("args")):
+    wa, wb = measured(a, workload), measured(b, workload)
+    if wa.get("build_id") is None or wa.get("build_id") != wb.get("build_id"):
+        return "different builds or arguments"
+    if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
     return None
+
+
+# The index's benchmark columns: lean-cc -O1's runtime against gcc -O1
+# and clang -O1 only, so that the programs table fits the content column
+# (settled ruling 12); every comparison of offered_pairs is on the
+# program pages.
+INDEX_PAIRS = [(("gcc", "-O1"), True), (("clang", "-O1"), True)]
+
+
+def offered_pairs():
+    """The (baseline, timed) comparisons the program pages show: runtimes
+    against -O0 to -O3, sizes against gcc -O1 and -Os. A timed -Os
+    baseline's median is shown but not compared (docs/TRACKER.md)."""
+    return ([((comp, lv), True) for comp in ("gcc", "clang") for lv in RUN_LEVELS]
+            + [(("gcc", lv), False) for lv in ("-O1", "-Os")])
 
 
 def bench_ratio(bench, new_key, base_key, workload, timed):
@@ -214,7 +500,9 @@ def provenance(b):
 # --- Analysis ------------------------------------------------------------
 
 def norm(message):
-    return QUOTED_IDENT.sub("'…'", message)
+    """MESSAGE with its quoted identifiers masked, so that one reason about
+    different names is one row; quoted keywords are kept."""
+    return QUOTED_IDENT.sub(lambda m: m.group(0) if m.group(0)[1:-1] in C_KEYWORDS else "'…'", message)
 
 
 def program_status(p):
@@ -224,36 +512,178 @@ def program_status(p):
     return r.get("status", "error") if r else "missing"
 
 
-def reasons(p, rules):
-    """{unblocker: {(code, normalised message): [diagnostics]}} of P."""
+# A variadic definition gets two refusals at its own location (#335): the
+# slice.abi one, which says it is a definition, and slice.function's "is
+# variadic", which a call of a variadic function gets too (at the call).
+VARIADIC_DEF = re.compile(r"^the function '([^']*)' is variadic, and a variadic definition ")
+VARIADIC_FN = re.compile(r"^function '([^']*)' is variadic; ")
+
+
+def variadic_defs(diags, rules):
+    """{(file, line, col, name): unblocker} of each variadic definition
+    DIAGS refuse (slice.abi), with a location: the unblocker the table
+    gives that slice.abi diagnostic."""
     out = {}
-    for d in p.get("diagnostics", []):
-        u = classify(d.get("code"), d.get("message", ""), rules)
-        out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
-    if program_status(p) in ("refused", "error") and not out:
-        out["unclassified"] = {(None, "refused without a diagnostic code"): []}
+    for d in diags:
+        m = VARIADIC_DEF.match(d.get("message", "")) if d.get("code") == "slice.abi" else None
+        if m and d.get("file") is not None and d.get("line") is not None:
+            out[(d.get("file"), d.get("line"), d.get("col"), m.group(1))] = classify(d["code"], d["message"], rules)
     return out
 
 
+def reasons(p, rules):
+    """{unblocker: {(code, normalised message): [diagnostics]}} of P. A
+    slice.function "is variadic" refusal at the location of the slice.abi
+    refusal of the same function's variadic definition is that definition's
+    (the unblocker the table gives that slice.abi refusal: varargs-defs),
+    not a call's. A diagnostic counts under each unblocker it needs
+    (classify_all)."""
+    out = {}
+    defs = variadic_defs(p.get("diagnostics", []), rules)
+    for d in p.get("diagnostics", []):
+        us = classify_all(d.get("code"), d.get("message", ""), rules)
+        m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
+        key = (d.get("file"), d.get("line"), d.get("col"), m.group(1)) if m else None
+        if key in defs:
+            us = classify_all(d.get("code"), d.get("message", ""), rules, primary=defs[key])
+        for u in us:
+            out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
+    if program_status(p) != "refused":
+        # An error or a failed link is not a refusal: its messages are shown
+        # on its page, and it adds nothing to the refusal tables.
+        return {}
+    # A refusal with no diagnostic code, the program's or one unit's (the
+    # others' codes do not explain it), is unclassified: otherwise a known
+    # unblocker would be credited as the only blocker of a program that
+    # has another, unknown, reason too. collect.py records, for each of
+    # lean-cc's units, whether one of its own reasons has a code (`coded`).
+    units = p.get("results", {}).get("lean-cc", {}).get("-O1", {}).get("units", {})
+    uncoded_unit = any(isinstance(r, dict) and r.get("refused") and r.get("coded") is False
+                       for r in units.values())
+    if not out or uncoded_unit:
+        # Added to the unclassified reasons already there, not in place
+        # of them.
+        out.setdefault("unclassified", {}).setdefault((None, "refused without a diagnostic code"), [])
+    return out
+
+
+def truncated(p):
+    """Whether P's diagnostics were capped (collect.py, MAX_DIAGS): a
+    dropped one could be the only reason of another unblocker."""
+    total = p.get("diagnostics_total")
+    kept = sum(d.get("repeats", 1) for d in p.get("diagnostics", []))
+    return isinstance(total, int) and not isinstance(total, bool) and total > kept
+
+
 def analyse(results, ubs, rules):
-    per_prog = {p["name"]: reasons(p, rules) for p in results.get("programs", [])}
+    progs = results.get("programs", [])
+    per_prog = {p["name"]: reasons(p, rules) for p in progs}
+    capped = {p["name"] for p in progs if truncated(p)}
     ustats = {u: dict(programs=set(), only=set(), diags=0, codes=set()) for u in ubs}
     rstats = {}
     for name, rs in per_prog.items():
         for u, groups in rs.items():
             s = ustats[u]
             s["programs"].add(name)
-            if len(rs) == 1:
+            # A program whose diagnostics were capped witnesses nothing:
+            # the reasons not kept may belong to other unblockers.
+            if len(rs) == 1 and name not in capped:
                 s["only"].add(name)
             for (code, msg), ds in groups.items():
                 n = sum(d.get("repeats", 1) for d in ds)
                 s["diags"] += n
                 if code:
                     s["codes"].add(code)
-                r = rstats.setdefault((code, msg), dict(unblocker=u, programs=set(), count=0))
+                # Keyed by the unblocker too: two messages that mask to the
+                # same reason can belong to different unblockers (a
+                # `match` rule on the identifier, as math-builtins has).
+                r = rstats.setdefault((u, code, msg), dict(unblocker=u, programs=set(), count=0))
                 r["programs"].add(name)
                 r["count"] += n
     return per_prog, ustats, rstats
+
+
+def unwitnessed(ustats):
+    """The unblockers that block some program but are the only blocker of
+    none: no collected program has one as its only observed blocker.
+    Those that block no program are not listed, so not flagged (ruling 7,
+    read narrowly)."""
+    return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
+
+
+# The verdicts collect.py gives a compile (its compile result's "status").
+COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
+
+
+def check_witness_rows(results, ubs):
+    """A DataError unless every demo row (a row with `witness`) names an
+    unblocker that can be witnessed (not unclassified, no no_demo), its results and their lean-cc entry
+    are objects where present and, if its lean-cc -O1 key is present, it
+    has a record with one of the collector's verdicts (collect.py). That
+    holds beside missing inputs too: they take precedence in the verdict
+    (the index's and the program page's headline), but the page's compile
+    table still shows the record. Run before the rows are analysed and
+    before any page is written."""
+    for p in results.get("programs", []):
+        if "witness" not in p:
+            continue
+        w = p["witness"]
+        # `unclassified` is not an unblocker a demo can be written for
+        # (docs/TRACKER.md), so it is no demo's witness.
+        if not isinstance(w, str) or w not in ubs or w == "unclassified" or "no_demo" in ubs[w]:
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
+        res = p.get("results", {})
+        lean = res.get("lean-cc", {}) if isinstance(res, dict) else None
+        if not isinstance(lean, dict):
+            raise DataError(f"{p['name']}: its results, or their lean-cc entry, are not an object")
+        if "-O1" in lean:
+            r1 = lean["-O1"]
+            if not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES:
+                raise DataError(f"{p['name']}: lean-cc -O1 record "
+                                f"{(r1.get('status') if isinstance(r1, dict) else r1)!r} has none of the "
+                                "verdicts " + ", ".join(COMPILE_STATUSES))
+
+
+def off_target(results, per_prog, ubs):
+    """The only-blocker demos (a row with `witness`, programs.toml) in
+    RESULTS that do not show it (a row left out of the collection is not
+    checked): [(name, witness, what is observed)]. A demo row that is
+    malformed (check_witness_rows) is a DataError instead. As everywhere
+    on the index, the verdict is lean-cc -O1's (program_status). A demo is on
+    target when lean-cc -O1 compiles it, whatever its diagnostics. A
+    refused one is on target when it is refused for its witness alone with
+    no diagnostics dropped (`truncated`), and off target otherwise; one
+    neither refused nor compiled (an error, a failed link, missing inputs,
+    no lean-cc -O1 result collected) is off target."""
+    check_witness_rows(results, ubs)
+    out = []
+    for p in results.get("programs", []):
+        if "witness" not in p:
+            continue
+        w = p["witness"]
+        st, rs = program_status(p), set(per_prog.get(p["name"], {}))
+        if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
+            continue
+        if st == "refused":
+            # The id last, so that equal orders still give one order.
+            got = (sorted(rs, key=lambda u: (ub_order(ubs, u), u))
+                   + (["capped diagnostics"] if truncated(p) else []))
+        elif st == "missing":
+            # program_status's "missing" is either: inputs not found, or no
+            # lean-cc -O1 result in the results file (collect.py always
+            # collects -O1, so only a partial or hand-made file lacks it).
+            got = ["inputs missing" if p.get("missing") else "lean-cc -O1 not collected"]
+        else:
+            got = [st]
+        out.append((p["name"], w, got))
+    return out
+
+
+def only_cell(only):
+    """The only-blocker cell: how many, and which (linked), or the flag."""
+    if not only:
+        return '<span class="tag bg-warning">none</span>'
+    return (f"{len(only)}: " + ", ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a>' for n in sorted(only)))
 
 
 def ub_order(ubs, u):
@@ -268,6 +698,10 @@ def page(title, body, root, results, repo):
     if isinstance(rev, str) and re.match(r"^[0-9a-f]{7,40}$", rev):
         foot.append(f'<a href="{esc(repo)}/commit/{esc(rev)}">revision {esc(rev[:9])}</a>')
     foot.append(f'<a href="{esc(repo)}">source</a>')
+    # The banner heads the index only: on a program page it would push the
+    # tables below the fold.
+    banner = ('<img class="banner" src="static/banner.webp" width="1200" height="400" '
+              'alt="Software tracker banner">\n' if root == "" else "")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -282,13 +716,13 @@ def page(title, body, root, results, repo):
 </head>
 <body>
 <div class="container">
-<header class="is-center"><h1>{esc(title)}</h1></header>
+{banner}<header class="is-center"><h1>{esc(title)}</h1></header>
 <main>
 {body}
 </main>
-<footer class="is-center text-grey">
+<footer class="text-center text-grey">
 <p class="small">{" · ".join(foot)}</p>
-<p class="small">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
+<p class="small credit">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
 (<a href="https://github.com/leanprover/lean-kernel-arena">source</a>,
 <a href="{root}static/LICENSE-Apache-2.0.txt">Apache-2.0</a>);
 <a href="https://github.com/jenil/chota">chota.css</a> (<a href="{root}static/LICENSE-chota.txt">MIT</a>).</p>
@@ -307,6 +741,10 @@ def link_issue(repo, n):
     return f'<a href="{esc(repo)}/issues/{int(n)}">#{int(n)}</a>'
 
 
+# lean-c-frontend's repository, for the issues of its own refusals.
+FRONTEND_URL = "https://github.com/kim-em/lean-c-frontend"
+
+
 def ub_links(repo, u):
     parts = []
     if u.get("plan"):
@@ -316,12 +754,29 @@ def ub_links(repo, u):
         parts.append("PRs " + ", ".join(link_pr(repo, n) for n in u["prs"]))
     if u.get("issues"):
         parts.append("issues " + ", ".join(link_issue(repo, n) for n in u["issues"]))
+    if u.get("frontend_issues"):
+        parts.append("lean-c-frontend " + ", ".join(link_issue(FRONTEND_URL, n) for n in u["frontend_issues"]))
     return " · ".join(parts) or "—"
+
+
+def location(d):
+    """FILE:LINE:COL of a diagnostic, as far as it is recorded (the driver
+    names only the file of some refusals); empty without a file."""
+    if d.get("file") is None:
+        return ""
+    parts = [str(d["file"])]
+    for k in ("line", "col"):
+        if d.get(k) is None:
+            break
+        parts.append(str(d[k]))
+    return ":".join(parts)
 
 
 def fmt_s(x):
     if x is None:
         return "—"
+    if 0 < x < 0.01:
+        return f"{x * 1000:.2f} ms"  # 0.40 ms, not 0 ms
     return f"{x * 1000:.0f} ms" if x < 1 else f"{x:.2f} s"
 
 
@@ -333,12 +788,24 @@ def ratio(a, b):
     return a / b if a is not None and b else None
 
 
-def status_cell(st):
+def status_cell(st, num=False):
+    """A status cell; NUM in a numeric column, whose heading and cells are
+    right-aligned."""
     label = {"ok": "compiles", "refused": "refused", "error": "error",
              "link-failed": "link failed", "missing": "not collected"}.get(st, st)
     cls = {"ok": "bg-success", "refused": "bg-error", "missing": "", "error": "bg-warning",
            "link-failed": "bg-warning"}.get(st, "bg-warning")
-    return f'<td class="text-center {cls}">{esc(label)}</td>'
+    return f'<td class="{"num " if num else ""}{cls}">{esc(label)}</td>'
+
+
+def htime(p, comp, level):
+    """The median seconds of the timed runs on the collection host."""
+    r = p.get("results", {}).get(comp, {}).get(level)
+    rt = r.get("runtime") if r else None
+    return rt.get("median") if isinstance(rt, dict) else None
+
+
+HOST_NOTE = "collection host (GitHub runner or local), not the benchmark protocol"
 
 
 def ctime(p, comp, level):
@@ -357,9 +824,9 @@ KIND_ORDER = {"benchmark": 0, "software": 1, "classic": 2}
 
 def program_groups(progs, per_prog, ubs):
     """The rows of the programs table, in groups: the programs lean-cc
-    compiles first; then the refused ones, roughly in the order they will
-    compile (by the latest unblocker each waits for, then by how many it
-    waits for); then those not collected or failing otherwise. Within a
+    compiles first; then the refused ones, ordered by their observed
+    blockers (by the latest unblocker each waits for, then by how many it
+    waits for; later stages may refuse more); then those not collected or failing otherwise. Within a
     group, and for ties, the order of programs.toml by kind is kept."""
     pos = {p["name"]: (KIND_ORDER.get(p.get("kind"), 9), i) for i, p in enumerate(progs)}
     ok = [p for p in progs if program_status(p) == "ok"]
@@ -371,7 +838,7 @@ def program_groups(progs, per_prog, ubs):
         latest = max((ubs[u]["order"] for u in us), default=0)
         return (latest, len(us), pos[p["name"]])
     groups = [("Compiles", sorted(ok, key=lambda p: pos[p["name"]])),
-              ("Refused, roughly in the order they will compile", sorted(refused, key=when)),
+              ("Refused, ordered by observed blockers", sorted(refused, key=when)),
               ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
     return [(label, g) for label, g in groups if g]
 
@@ -387,7 +854,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
-               'reasons below, and each reason is mapped to the work that removes it.</p>')
+               'reasons below, each grouped under its kind: the planned work that removes it, a '
+               'refusal by design, or <em>unclassified</em> when the reason is not known.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
@@ -403,32 +871,41 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
                 f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
     out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
-               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark harness's results files "
+               + "".join(tool) + "<li>Benchmark-protocol runtimes and code sizes come from the benchmark harness's results files "
                f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>): '
                "median wall-clock time of lean-cc's <code>-O1</code> build against each baseline "
                "level, and total loadable size (PT_LOAD memsz). A ratio is shown only between files "
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
-               "with the same arguments, on the same host.</li>"
+               "with the same arguments, on the same host. Host runtimes (any row that runs) are the "
+               "collector's own timed runs on the collection host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
-               "intake check in stages, so a program can show only the reasons of the first stage "
-               "that refuses it; more may appear once those are removed.</li></ul></details>")
+               "intake check each translation unit in stages, so each unit shows only the reasons of "
+               "its own first refusing stage, and a program's reasons are its units' together; more "
+               "may appear once those are removed.</li></ul></details>")
 
-    # Programs table. The runtime and size columns appear once there is a
-    # lean-cc benchmark results file to compare; until then a note says so.
+    # Programs table. The benchmark runtime columns appear once there is a
+    # lean-cc benchmark results file to compare (code sizes are on the
+    # program pages); until then a note says so.
     perf = any(k[0] == "lean-cc" for k in bench)
     out.append("<h2>Programs</h2>")
     if not perf:
-        out.append("<p>No lean-cc benchmark results yet, so there are no runtime or code-size "
-                   "columns; each benchmark's page shows its gcc baselines.</p>")
-    head2 = "<th>gcc</th><th>clang</th>"
+        out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
+                   "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
+    host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
+    if host:
+        out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
+                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, are "
+                   + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
+    head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
              "<th colspan=2 class=\"text-center\">compile time vs</th>")
+    if host:
+        head1 += "<th colspan=2 class=\"text-center\">host runtime vs</th>"
+        head2 += '<th class="num">gcc</th><th class="num">clang</th>'
     if perf:
-        head1 += ("<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
-                  "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
-                  "<th colspan=2 class=\"text-center\">size vs gcc</th>")
-        head2 += "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 + "<th>-O1</th><th>-Os</th>"
-    ncols = 7 + (10 if perf else 0)
+        head1 += "<th colspan=2 class=\"text-center\">runtime vs</th>"
+        head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
+    ncols = 7 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
     out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
     for label, group in program_groups(progs, per_prog, ubs):
@@ -440,21 +917,21 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
             rs = per_prog.get(name, {})
             tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
                             for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-            cells = [f'<td><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
+            cells = [f'<td class="name"><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
                      f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
-                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
-                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
+                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+            if host:
+                hl = htime(p, "lean-cc", "-O1")
+                for base in ("gcc", "clang"):
+                    cells.append(f'<td class="num">{fmt_ratio(ratio(hl, htime(p, base, "-O1")))}</td>')
             if perf:
                 w = bench_workload(p)
-                for comp in ("gcc", "clang"):
-                    for lv in RUN_LEVELS:
-                        r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), w, True)
-                        cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
-                for lv in ("-O1", "-Os"):
-                    r = bench_ratio(bench, ("lean-cc", "-O1"), ("gcc", lv), w, False)
-                    cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
+                for base, timed in INDEX_PAIRS:
+                    r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
+                    cells.append(f'<td class="num">{fmt_ratio(r)}</td>')
             cells.append('<td class="spacer-col"></td>')
             out.append("<tr>" + "".join(cells) + "</tr>")
         out.append("</tbody>")
@@ -462,37 +939,62 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
 
     # Unblockers.
     out.append("<h2>What unblocks the refused programs</h2>")
-    out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
-               "with at least one reason of this kind; <em>only blocker</em> those it is the only "
-               "remaining kind for (as far as the first refusing stage shows).</p>")
+    out.append("<p>The observed refusals, grouped by kind, roughly in the order the planned work "
+               "lands (some kinds are refused by design and have no work planned, as their notes say). "
+               "<em>Programs</em> counts the programs "
+               "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
+               "kind observed so far, as far as each unit's first refusing stage shows. A program whose "
+               "diagnostics were capped is no kind's only-blocker program, as a reason not kept could be "
+               "another kind; a unit refused without a code adds <em>unclassified</em> to its program's "
+               "kinds, so a coded kind beside it is not the only one. A unit whose stage has no reasons left "
+               "goes on to the later stages, which may refuse it for other reasons (an option refused "
+               "before any unit is read hides everything after it). A kind that blocks programs but is the only blocker of "
+               "none is flagged: no collected program has it as its only observed blocker. A unit that lean-c-frontend "
+               "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
+               "are hidden, and may appear once the frontend accepts it.</p>")
+    flagged = unwitnessed(ustats)
+    if flagged:
+        out.append("<p>Flagged, the only blocker of no program: "
+                   + ", ".join(f'<a href="#u-{esc(u)}">{esc(u)}</a>' for u in sorted(flagged, key=lambda u: ub_order(ubs, u)))
+                   + ".</p>")
+    off = off_target(results, per_prog, ubs)
+    if off:
+        out.append("<p>Only-blocker demos off target (the demo, the unblocker it is written for, "
+                   "and what is observed): "
+                   + "; ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a> ({esc(w)}): {esc(", ".join(got))}'
+                               for n, w, got in off)
+                   + ".</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
-               "<th>Unblocker</th><th>Programs</th><th>Only blocker</th><th>Diagnostics</th>"
+               "<th>Unblocker</th><th class=\"num\">Programs</th><th>Only blocker</th>"
+               "<th class=\"num\">Diagnostics</th>"
                "<th>Codes</th><th>Plan, PRs and issues</th><th class=\"spacer-col\"></th>"
                "</tr></thead><tbody>")
     for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
         s, ub = ustats[u], ubs[u]
         note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
         out.append(f'<tr id="u-{esc(u)}"><td class="wrap"><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
-                   f'<td class="text-right">{len(s["programs"])}</td>'
-                   f'<td class="text-right">{len(s["only"])}</td>'
-                   f'<td class="text-right">{s["diags"]}</td>'
-                   f"<td>{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
+                   f'<td class="num">{len(s["programs"])}</td>'
+                   f'<td class="wrap">{only_cell(s["only"])}</td>'
+                   f'<td class="num">{s["diags"]}</td>'
+                   f"<td class=\"codes\">{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
                    f"<td class=\"wrap\">{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
 
     # Reasons.
     out.append("<h2>Refusal reasons</h2>")
     out.append("<p>lean-cc's diagnostics, deduplicated: a reason is a diagnostic code and its "
-               "message with the identifiers masked; <em>Count</em> is the number of diagnostics.</p>")
+               "message with the identifiers masked; <em>Count</em> is the number of diagnostics. "
+               "<em>refused without a diagnostic code</em> lists the programs with a unit refused "
+               "without one, and counts 0, as it has no diagnostic.</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
-               "<th>Code</th><th>Reason</th><th>Count</th><th>Programs</th><th>Unblocker</th>"
+               "<th>Code</th><th>Reason</th><th class=\"num\">Count</th><th>Programs</th><th>Unblocker</th>"
                "<th class=\"spacer-col\"></th></tr></thead><tbody>")
-    for (code, msg), r in sorted(rstats.items(),
-                                 key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
-                                                 kv[0][0] or "", kv[0][1])):
+    for (_, code, msg), r in sorted(rstats.items(),
+                                    key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
+                                                    kv[0][1] or "", kv[0][2])):
         progs_l = ", ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a>' for n in sorted(r["programs"]))
         out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
-                   f'<td class="text-right">{r["count"]}</td><td class="wrap">{progs_l}</td>'
+                   f'<td class="num">{r["count"]}</td><td class="wrap">{progs_l}</td>'
                    f'<td><a href="#u-{esc(r["unblocker"])}">{esc(r["unblocker"])}</a></td>'
                    "<td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
@@ -527,81 +1029,184 @@ def program_html(p, results, bench, ubs, rs, repo):
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
-        out.append("<p>Inputs were not fetched when the results were collected: "
-                   + esc(", ".join(p["missing"])) + "</p>")
+        # collect.py records a failed generation step as one entry,
+        # "generated inputs (WHY)": that is not a missing download.
+        gen_failed = [m for m in p["missing"] if str(m).startswith("generated inputs (")]
+        unfetched = [m for m in p["missing"] if m not in gen_failed]
+        if unfetched:
+            out.append("<p>Inputs were not fetched when the results were collected: "
+                       + esc(", ".join(map(str, unfetched))) + "</p>")
+        if gen_failed:
+            out.append("<p>The row's generation step failed when the results were collected: "
+                       + esc(", ".join(map(str, gen_failed))) + "</p>")
 
     # Compile times.
     out.append("<h2>Compile time</h2><p>Sum over the units, each compiled separately with "
                "<code>-c</code>; only shown where every unit compiled.</p>")
     out.append('<table class="striped"><thead><tr><th>Compiler</th>'
-               + "".join(f"<th>{esc(lv)}</th>" for lv in levels) + "</tr></thead><tbody>")
+               + "".join(f'<th class="num">{esc(lv)}</th>' for lv in levels) + "</tr></thead><tbody>")
+    absent = []
     for comp in COMPILERS:
         if not comps.get(comp, {}).get("available"):
-            out.append(f"<tr><td>{esc(comp)}</td><td colspan={len(levels)} class=\"text-grey\">"
-                       f"{esc(comps.get(comp, {}).get('note', 'not available'))}</td></tr>")
+            absent.append(f"{esc(comp)}: {esc(comps.get(comp, {}).get('note', 'not available'))}")
+            out.append(f"<tr><td>{esc(comp)}</td>" + '<td class="num">—</td>' * len(levels) + "</tr>")
             continue
         cells = []
         for lv in levels:
             r = p.get("results", {}).get(comp, {}).get(lv)
             if not r:
-                cells.append("<td>—</td>")
+                cells.append('<td class="num">—</td>')
             elif r.get("status") == "ok":
-                cells.append(f'<td class="text-right">{fmt_s(r.get("compile_seconds"))}</td>')
+                cells.append(f'<td class="num">{fmt_s(r.get("compile_seconds"))}</td>')
             else:
-                cells.append(status_cell(r.get("status")))
+                cells.append(status_cell(r.get("status"), num=True))
         out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
     out.append("</tbody></table>")
-    runs = {c: p.get("results", {}).get(c, {}).get("-O1", {}).get("run") for c in COMPILERS}
-    if any(runs.values()):
-        out.append("<p>Output at -O1 against gcc -O1's: "
-                   + ", ".join(f"{esc(c)}: {esc(v)}" for c, v in runs.items() if v) + "</p>")
+    if absent:
+        out.append('<p class="small">Not available: ' + "; ".join(absent) + "</p>")
+    def run_of(comp, lv):
+        r = p.get("results", {}).get(comp, {}).get(lv)
+        return r if isinstance(r, dict) and r.get("run") else None
+    if any(run_of(c, lv) for c in COMPILERS for lv in levels):
+        out.append(f"<h2>Host runtime</h2><p>Each run's output and exit status against gcc -O1's, "
+                   f"and the median wall-clock time of the timed runs on the {esc(HOST_NOTE)}: "
+                   "indicative only. A run whose output differs, or that times out, shows that "
+                   "instead of a time.</p>")
+        out.append('<table class="striped"><thead><tr><th>Compiler</th>'
+                   + "".join(f'<th class="num">{esc(lv)}</th>' for lv in levels) + "</tr></thead><tbody>")
+        for comp in COMPILERS:
+            cells = []
+            for lv in levels:
+                r, m = run_of(comp, lv), htime(p, comp, lv)
+                if m is not None:
+                    txt = fmt_s(m)
+                elif r is None:
+                    txt = "—"
+                elif r["run"] in ("same", "reference") and isinstance(r.get("runtime"), dict):
+                    txt = f"timed run {r['runtime'].get('failed') or 'failed'}"
+                elif r["run"] == "unstable" and isinstance(r.get("runtime"), dict):
+                    # gcc -O1, whose timed run failed: why it is no reference.
+                    txt = f"unstable (timed run {r['runtime'].get('failed') or 'failed'})"
+                else:
+                    txt = r["run"]
+                cells.append(f'<td class="num">{esc(txt)}</td>')
+            out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
+        out.append("</tbody></table>")
+        runs_n = sorted({len(r["runtime"].get("samples", [])) for c in COMPILERS
+                         for r in p.get("results", {}).get(c, {}).values()
+                         if isinstance(r, dict) and isinstance(r.get("runtime"), dict)
+                         and r["runtime"].get("median") is not None})
+        if runs_n:
+            out.append(f'<p class="small">Timed runs per time shown: {esc(", ".join(map(str, runs_n)))}.</p>')
 
     # Runtimes.
     w = bench_workload(p)
     if w:
         out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files "
+                   "(<code>bench/run.py</code>). A median from a target-mode run is a protocol "
+                   "measurement, valid only as far as the run met the protocol's conditions "
+                   "(docs/BENCHMARKS.md), which this page does not check; a smoke-mode or other "
+                   "median is labelled as such "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
         for wl in p.get("bench", []):
             out.append(f"<h3>{esc(wl)}</h3>")
             out.append('<table class="striped"><thead><tr><th>Compiler</th>'
-                       + "".join(f"<th>{esc(lv)}</th>" for lv in RUN_LEVELS + ["-Os"])
+                       + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
                        + "</tr></thead><tbody>")
             for comp in COMPILERS:
                 cells = []
                 for lv in RUN_LEVELS + ["-Os"]:
                     m, s = median(bench, (comp, lv), wl), size(bench, (comp, lv), wl)
-                    txt = " / ".join(x for x in (fmt_s(m) if m else None, f"{s} B" if s else None) if x)
-                    cells.append(f'<td class="text-right">{esc(txt or "—")}</td>')
+                    # Only a target-mode median is a protocol measurement.
+                    mode = (bench_file(bench, (comp, lv), "runtime", wl) or {}).get("protocol", {}).get("mode")
+                    mt = (fmt_s(m) + ("" if mode == "target" else f" ({mode or 'mode not recorded'}, not protocol-grade)")
+                          if m else None)
+                    txt = " / ".join(x for x in (mt, f"{s} B" if s else None) if x)
+                    cells.append(f'<td class="num">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
+            if any(k[0] == "lean-cc" for k in bench):
+                # lean-cc -O1 against each baseline level (the index shows
+                # the -O1 runtimes only).
+                out.append('<table class="striped"><thead><tr><th>lean-cc -O1 against</th>'
+                           + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
+                           + "</tr></thead><tbody>")
+                for label, comp, timed in (("gcc runtime", "gcc", True), ("clang runtime", "clang", True),
+                                           ("gcc size", "gcc", False)):
+                    cells = []
+                    for lv in RUN_LEVELS + ["-Os"]:
+                        offered = ((comp, lv), timed) in offered_pairs()
+                        r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
+                        cells.append(f'<td class="num">{fmt_ratio(r) if offered else ""}</td>')
+                    out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
+                out.append("</tbody></table>")
         prov = []
-        for key in sorted(bench):
-            for kind in ("runtime", "size"):
-                b = bench[key].get(kind)
-                if b and (kind == "runtime" or b is not bench[key].get("runtime")):
-                    prov.append(f"<li>{esc(key[0])} {esc(key[1])} ({esc(kind)}s): {esc(provenance(b))}</li>")
-        out.append('<p class="small">Results files:</p><ul class="small">' + "".join(prov) + "</ul>")
+        for wl in p.get("bench", []):
+            for key in sorted(bench):
+                for kind in ("runtime", "size"):
+                    b = bench_file(bench, key, kind, wl)
+                    if b is not None:
+                        state = "" if measured(b, wl) else " (recorded as failed)"
+                        prov.append(f"<li>{esc(wl)}, {esc(kind)}, {esc(key[0])} {esc(key[1])}: "
+                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}</li>")
+        if prov:
+            out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
+        if any(k[0] == "lean-cc" for k in bench):
+            probs = []
+            for wl in p.get("bench", []):
+                absent = []
+                for base, timed in offered_pairs():
+                    why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
+                    metric = "runtime" if timed else "size"
+                    if why == f"no {base[0]} {base[1]} {metric} measurement of the workload":
+                        absent.append(f"{base[0]} {base[1]} ({metric})")  # lean-cc measured, no baseline
+                    elif why and why != "no results":
+                        probs.append(f"<li>{esc(wl)}: lean-cc -O1 against {esc(base[0])} {esc(base[1])} "
+                                     f"({metric}): {esc(why)}</li>")
+                if absent:
+                    probs.append(f"<li>{esc(wl)}: lean-cc -O1 measured, but no baseline measurement of "
+                                 f"{esc(', '.join(absent))}</li>")
+            if probs:
+                out.append('<p class="small">Not compared:</p><ul class="small">' + "".join(probs) + "</ul>")
 
     # Reasons.
     if rs:
-        total = p.get("diagnostics_total", sum(len(v) for g in rs.values() for v in g.values()))
+        # One diagnostic can be under two unblockers (classify_all): the
+        # total counts the row's diagnostics, not their placements.
+        total = p.get("diagnostics_total", sum(d.get("repeats", 1) for d in p.get("diagnostics", [])))
         out.append(f"<h2>Why lean-cc refuses it</h2><p>{esc(total)} diagnostics at -O1, by unblocker.</p>")
         for u in sorted(rs, key=lambda u: ub_order(ubs, u)):
             ub = ubs[u]
             out.append(f'<h3><span class="tag">{esc(u)}</span> {esc(ub["title"])}</h3>'
                        f"<p class=\"small\">{ub_links(repo, ub)}</p>")
-            out.append('<table class="striped"><thead><tr><th>Code</th><th>Reason</th><th>Count</th>'
+            out.append('<table class="striped"><thead><tr><th>Code</th><th>Reason</th><th class="num">Count</th>'
                        "<th>First locations</th></tr></thead><tbody>")
             for (code, msg), ds in sorted(rs[u].items(), key=lambda kv: -len(kv[1])):
                 locs = []
                 for d in ds[:5]:
-                    if d.get("file"):
-                        locs.append(f"<code>{esc(d['file'])}:{esc(d.get('line'))}:{esc(d.get('col'))}</code>")
+                    if d.get("file") is not None:
+                        locs.append(f"<code>{esc(location(d))}</code>")
                 more = f" and {len(ds) - 5} more" if len(ds) > 5 else ""
                 n = sum(d.get("repeats", 1) for d in ds)
                 out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
-                           f'<td class="text-right">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
+                           f'<td class="num">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
             out.append("</tbody></table>")
+    if program_status(p) != "refused" and p.get("diagnostics"):
+        ds = sorted(p["diagnostics"], key=lambda d: not d.get("failure"))
+        shown = ds[:MAX_SHOWN_DIAGS]
+        more = (f" The first {len(shown)} of {len(ds)} are shown, the failures first."
+                if len(ds) > len(shown) else "")
+        out.append("<h2>Diagnostics</h2><p>lean-cc failed rather than refused this program, so these "
+                   f"count towards no unblocker. A failure (a bug report, a missing include, a limit) "
+                   f"is marked as such.{esc(more)}</p>")
+        out.append('<table class="striped"><thead><tr><th>Code</th><th>Message</th><th>Location</th>'
+                   "</tr></thead><tbody>")
+        for d in shown:
+            loc = location(d)
+            mark = '<span class="tag bg-warning">failure</span> ' if d.get("failure") else ""
+            out.append(f"<tr><td>{mark}<code>{esc(d.get('code'))}</code></td>"
+                       f"<td class=\"wrap\">{esc(d.get('message'))}</td><td><code>{esc(loc)}</code></td></tr>")
+        out.append("</tbody></table>")
     if p.get("other_errors"):
         out.append("<h2>Other messages</h2><pre>" + esc("\n".join(p["other_errors"])) + "</pre>")
     return page(f"{p.get('title', p['name'])} · lean-cc software tracker", "\n".join(out), "../",
@@ -609,8 +1214,12 @@ def program_html(p, results, bench, ubs, rs, repo):
 
 
 def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
-    if not URL.match(repo):
+    if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
+    # Every demo row is checked (a DataError) before it is analysed and
+    # before any page is written, so a bad one leaves an earlier site as
+    # it was.
+    check_witness_rows(results, ubs)
     per_prog, ustats, rstats = analyse(results, ubs, rules)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
@@ -635,6 +1244,9 @@ def main(argv=None):
     ap.add_argument("--unblockers", default=os.path.join(HERE, "unblockers.toml"))
     ap.add_argument("--repo-url", default=REPO_URL)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--check-witnesses", action="store_true",
+                    help="exit 3 (after writing the pages) if an unblocker that blocks some program "
+                         "is the only blocker of none, or an only-blocker demo in the results is off target")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)
@@ -645,6 +1257,19 @@ def main(argv=None):
         print(f"generate: {e}", file=sys.stderr)
         return 1
     print(f"generate: wrote {a.out}/index.html and {len(results.get('programs', []))} program pages")
+    if a.check_witnesses:
+        per_prog, ustats, _ = analyse(results, ubs, rules)
+        flagged, off = unwitnessed(ustats), off_target(results, per_prog, ubs)
+        if flagged:
+            # One summary line; the page names them.
+            one = len(flagged) == 1
+            print(f"generate: {len(flagged)} unblocker{'' if one else 's'} {'blocks' if one else 'block'} programs "
+                  f"but {'is' if one else 'are'} the only blocker of none (flagged on the page)", file=sys.stderr)
+        if off:
+            print(f"generate: {len(off)} only-blocker demo{'s are' if len(off) != 1 else ' is'} off target "
+                  "(named on the page)", file=sys.stderr)
+        if flagged or off:
+            return 3
     return 0
 
 

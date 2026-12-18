@@ -6,11 +6,17 @@ gcc and clang and record what happened (docs/TRACKER.md).
 For each program of scripts/tracker/programs.toml and each optimisation
 level, every source is compiled separately with -c by each compiler, and
 timed. Where every unit compiles and the program links, it is linked; a
-classic is also run, and its output is compared with gcc -O1's. lean-cc's
-diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
-locations relative to the program's record. The inputs come from
-bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
-verified (bench/fetch.sh --verify-only) before anything is compiled.
+row with `run = true` (a classic, or a package row such as sqlite3-shell)
+is also run, and its output is compared with gcc -O1's. lean-cc's
+diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
+uncoded refusals as driver.option or driver.refusal) are recorded, with
+their locations relative to the program's record, to this repository or,
+for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
+inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
+.cache/bench), which is verified (bench/fetch.sh --verify-only) before
+anything is compiled; a row may also use this repository's files, what
+its generation step writes, and (the Lean rows) the toolchain's lean.h
+and runtime archives.
 
 Run with python3 -I. Usage:
   collect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]
@@ -18,35 +24,489 @@ Run with python3 -I. Usage:
 """
 import argparse
 import datetime
+import errno
 import importlib.util
 import json
 import os
 import platform
 import re
 import shutil
+import signal
+import stat
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCHEMA = "lvcc-tracker-results/1"
+SCHEMA = "lvcc-tracker-results/2"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
-# A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]" or
-# "error: MESSAGE [CODE]".
-DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): )?error: "
-                  r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+# The dialect every compiler is given, lean-cc's default (GNU C17), so that
+# every compiler sees the same language whatever its own default (GCC 15
+# and later default to GNU C23).
+STD = "-std=gnu17"
+# A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
+# location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
+# frontend's form, "lean-cfront: error: ...", LeanCFrontend/Diagnostic.lean).
+DIAG_RE = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
+                     r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+DIAG_CODE = re.compile(r"\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+DIAG_HEAD = re.compile(r"(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: ")
+
+
+class _DiagMatch:
+    """DIAG.match's result: the groups of DIAG_RE's match."""
+
+    def __init__(self, groups):
+        self._groups = groups
+
+    def group(self, name):
+        return self._groups[name]
+
+    def groupdict(self):
+        return dict(self._groups)
+
+
+class _Diag:
+    """DIAG_RE's match (`DIAG.match(x)`, its groups), in linear time: its
+    trailing code is found first, and a line whose text before it (but for
+    the whitespace there, which `\\s*` may take) holds a newline, which
+    neither the file nor the message may cross, has none. Otherwise the
+    head (DIAG_HEAD, each candidate file ending at its first `:LINE:COL: `)
+    is matched against the text before the code, and the message is the
+    rest of that text less its trailing whitespace (str.rstrip strips what
+    `\\s` matches), so no position is read more than a fixed number of
+    times (DIAG_RE would rescan the line from each candidate file, and an
+    interior run of whitespace from each of its positions)."""
+
+    @staticmethod
+    def match(x):
+        m = DIAG_CODE.search(x)
+        if m is None:
+            return None
+        head = x[:m.start()]
+        if "\n" in head.rstrip():
+            return None
+        h = DIAG_HEAD.match(head)
+        if h is None:
+            return None
+        return _DiagMatch(dict(file=h.group("file"), line=h.group("line"), col=h.group("col"),
+                               msg=head[h.end():].rstrip(), code=m.group("code")))
+
+
+DIAG = _Diag()
 MAX_DIAGS = 50000
-# The driver's summary after the diagnostics it counts (Driver/Frontend.lean);
-# every other "lean-cc: ..." line is a message of its own and is kept.
-SUMMARY = re.compile(r"^lean-cc: .*: outside the slice \(\d+ reasons? above\)$")
+# The driver's summaries after the diagnostics they count
+# (Driver/Frontend.lean); every other "lean-cc: ..." line is a message of
+# its own and is kept.
+SUMMARY = re.compile(r"^lean-cc: .*(: outside the slice \(\d+ reasons? above\)|: rejected by lean-c-frontend"
+                     r"|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows)$",
+                     re.S)  # also one that join_refusals put back together
 MAX_OTHER = 20
+# How the driver reports a failure and a rejection, as
+# scripts/codegen-baseline.sh reads them (its `bug` and `rejected`
+# patterns, and its rule for a missing include; keep them in step). A
+# failure is a bug of lean-cc, a failure of its infrastructure (the host
+# preprocessor, a probe), one of its implementation limits (C17 5.2.4.1),
+# or a missing include (the tracker's configuration, not the program):
+# never a refusal, whatever else the output says. A rejection is the
+# driver's own refusal of the program, the last line of its output.
+# Each pattern is matched from the line's end first (BUG_CODE, its
+# trailing code; BUG_DRIVER's endings), and only then is `: error: `
+# looked for before it, so that a long line holding many `: error: `
+# (a `#error` diagnostic quoting them) is read in linear time.
+BUG_CODE = re.compile(
+    r"\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|"
+    r"diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth|include-not-found)|"
+    r"parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|"
+    r"decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$")
+BUG_MEMBER = ": error: a member at an offset of 2^62 bytes or more is outside the slice [slice.member]"
+BUG_DRIVER = re.compile(
+    r"^lean-cc: .*(; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
+    r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$")
+BUG_LEAN_CC = "(a bug in lean-cc: "
+BUG_PROBE = re.compile(r"\[[a-z0-9.-]+\]$")
+BUG_PROBE_TEXT = re.compile(r": the frontend.s preprocessor probe failed: ")
+
+
+class _Bug:
+    """The failure lines (`BUG.search(x)`, true or false): `...: error:
+    ...[CODE]` with a failure code, the slice.member refusal at 2^62 bytes,
+    and the driver's bug and infrastructure messages, each on one line (as
+    a regular expression whose `.` does not cross a newline, and whose `$`
+    also matches before a final one)."""
+
+    @staticmethod
+    def coded(x):
+        """Whether X is a failure by its diagnostic code (`...: error:
+        ...[CODE]`, or the slice.member refusal), rather than a driver
+        message: a frontend or intake error, which lean-cc reports only
+        before it reaches its located refusals."""
+        one = x[:-1] if x.endswith("\n") else x
+        m = BUG_CODE.search(x)
+        if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
+            return True
+        return one.endswith(BUG_MEMBER)
+
+    @staticmethod
+    def search(x):
+        one = x[:-1] if x.endswith("\n") else x
+        m = BUG_CODE.search(x)
+        if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
+            return True
+        if one.endswith(BUG_MEMBER):
+            return True
+        if not one.startswith("lean-cc: "):
+            return False
+        # `^lean-cc: .*\(a bug in lean-cc: [^)]*\)$`: the opening after
+        # the `)` before the last, on the first line (`[^)]*` may cross
+        # newlines, `.*` may not).
+        if one.endswith(")"):
+            k = one.find(BUG_LEAN_CC, max(one.rfind(")", 0, len(one) - 1) + 1, len("lean-cc: ")))
+            if k >= 0 and "\n" not in one[:k]:
+                return True
+        if "\n" in one:
+            return False
+        if BUG_DRIVER.search(one):
+            return True
+        m, k = BUG_PROBE.search(one), BUG_PROBE_TEXT.search(one, len("lean-cc: "))
+        return bool(m and k and k.end() <= m.start())
+
+
+BUG = _Bug()
+# A Lean panic or uncaught exception is a failure even when lean-cc then
+# exits 0, unless the line is a rendered diagnostic (a `#line` directive
+# can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
+# Lean's own formats: `PANIC at [DECL ]MODULE:LINE:COL: MESSAGE`
+# (mkPanicMessageWithDecl, mkPanicMessage) and
+# `uncaught exception: MESSAGE`. Matched in full, so that a fragment of a
+# diagnostic split over lines by a newline in a #line name (C17 6.10.4)
+# that merely begins `PANIC at ` is not one; a name crafted to reproduce
+# the whole format still would be (as in codegen-baseline.sh, looser).
+# The runtime's own panics, which may also return a default value and
+# let lean-cc go on to exit 0: `INTERNAL PANIC: MESSAGE`, `PANIC: MESSAGE`
+# (lean_internal_panic, the promise's), and the messages of its bounds
+# checks, matched in full (`Error: index out of bounds`, lean_array_get_panic
+# and lean_array_set_panic; String.get!'s).
+PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
+                   r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)")
+DIAGLINE_RE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
+DIAGLINE_NOTE = re.compile(r":[0-9]+:[0-9]+: note: ")
+DIAGLINE_HEAD = re.compile(r":[0-9]+:[0-9]+: (?:warning|error|fatal error): ")
+BRACKET_OR_NEWLINE = re.compile(r"[\[\n]")
+
+
+class _DiagLine:
+    """Whether DIAGLINE_RE matches (`DIAGLINE.search(x)`, true or false),
+    in linear time. Its `.` does not cross a newline and its `$` also
+    matches before a final one, so: a `:LINE:COL: note: ` on the last
+    line; or a `]` at the end, and between the `]` before it and that end
+    (`[^]]+`, which may cross newlines) a `[` with at least one character
+    after it, after a `:LINE:COL: warning: ` (or `error: `, `fatal
+    error: `) on the same line. Each such head and each `[` and newline
+    is read once, where the regular expression rescans the line from each
+    head."""
+
+    @staticmethod
+    def search(x):
+        one = x[:-1] if x.endswith("\n") else x
+        if DIAGLINE_NOTE.search(one, one.rfind("\n") + 1):
+            return True
+        if not one.endswith("]"):
+            return False
+        r = len(one) - 1
+        q = one.rfind("]", 0, r)
+        ends = [h.end() for h in DIAGLINE_HEAD.finditer(one, 0, r - 1)]
+        line_start = one.rfind("\n", 0, q + 1) + 1
+        k, best = 0, -1
+        for b in BRACKET_OR_NEWLINE.finditer(one, q + 1, r - 1):
+            p = b.start()
+            while k < len(ends) and ends[k] <= p:
+                best, k = ends[k], k + 1
+            if one[p] == "\n":
+                line_start = p + 1
+            elif best >= line_start:
+                return True
+        return False
+
+
+DIAGLINE = _DiagLine()
+
+
+def failure_line(x):
+    return bool(BUG.search(x)) or (bool(PANIC.match(x)) and not DIAGLINE.search(x))
+
+
+def failure_in(lines):
+    return any(failure_line(x) for x in lines)
+
+
+REJECTED = re.compile(
+    r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
+    r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
+    r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
+    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$",
+    re.S)  # `.` crosses the newlines of a refusal join_refusals put back together
+# REJECTED's ending alone, which the last line of a split refusal holds
+# (the newlines are in the `#line` name, before the message).
+assert REJECTED.pattern.startswith("^lean-cc: .*")
+REJECTED_END = re.compile(REJECTED.pattern[len("^lean-cc: .*"):])
+# The opening of the driver's one refusal whose `#line` name comes after
+# its known text: the folded constant expression's position (` at
+# NAME:LINE:COL`, Driver/Frontend.lean). Up to the last line with its
+# ending (OPEN_REFUSAL_END; the refusal is the driver's last output),
+# every line after it is its name's, even one that begins `lean-cc: ` or
+# looks like a failure.
+OPEN_REFUSAL = re.compile(r"^lean-cc: .*: a constant expression overflows \(C11 6\.6p4\) at ")
+OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the verified subset "
+                              r"\(checked in system headers too\)$")
+
+
+# The endings only the driver's located refusals have (the folded '%' and
+# the _Bool initialiser, Driver/Frontend.lean): a line with one but no
+# located start before it is a fragment of a `#line` name
+# (`part (as of sizeof), which is discarded\nlean-cc: other.c`), not a
+# whole refusal.
+LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+
+
+# The known start of the driver's located refusals (DRIVER_LOCATED), after
+# the presumed name and its position: on the record's last line, since
+# their message holds no newline.
+LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser )")
+
+
+def join_refusals(lines, src=None):
+    """LINES with each driver rejection that a newline in a `#line` name
+    (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
+    put back together. Other lines are kept as they are. A record starts
+    at a `lean-cc: ` line and runs to the last line of it that completes
+    a rejection (the longest wins: a `#line` name may itself hold
+    `: rejected by lean-c-frontend` before one of its newlines):
+      - after an OPEN_REFUSAL opening, to the last line with its ending,
+        whatever the lines between hold;
+      - after any other `lean-cc: ` line, to the last line with REJECTED's
+        ending before the next `lean-cc: ` line or failure;
+      - but after a line that is incomplete (no rejection, no diagnostic,
+        no failure; a line with only a located refusal's ending,
+        LOCATED_ONLY_END, and no located start counts as none: it may be
+        the start of a name, such as `lean-cc:
+        chapter` of `chapter\\nlean-cc: part.c`), across `lean-cc: `
+        lines to a located refusal (LOCATED_REFUSAL_TAIL, whose name is
+        the presumed one), if it ends the record so read: to the last line
+        with REJECTED's ending before the first failure or `lean-cc: `
+        diagnostic, or before the first `lean-cc: ` line after a line with
+        that ending; when that last line does not begin `lean-cc: ` (it
+        can only continue a name), past `lean-cc: ` diagnostics too, and
+        past failure-shaped lines after the record's last `lean-cc: `
+        line (`chapter\nPANIC: filename\nexample.c`), but not past a
+        failure before it (a real panic). A separate message (`lean-cc: DEPENDENCIES_OUTPUT is
+        set`) before a summary or a file-only refusal (which names the
+        unit as given, not a presumed name) stays separate.
+    Given SRC, the unit as lean-cc was given it, a rejection with no
+    located start ends a record only if it names SRC (`lean-cc: SRC: `):
+    the driver's summaries and file-only refusals do, on one line, so
+    `lean-cc: chapter: rejected by lean-c-frontend` before a located
+    refusal is the start of its name, not a summary.
+    (From a `lean-cc: ` line to a line with that ending is a REJECTED
+    match, so no join need be tested.) Linear: each record's end is read
+    from tables of the next and last such lines."""
+    n = len(lines)
+    lcc = [x.startswith("lean-cc: ") for x in lines]
+    # A rendered diagnostic, an error or a warning or a note (DIAG,
+    # DIAGLINE), ends a record too: a `#line` name may begin `lean-cc: `.
+    rendered = [bool(DIAG.match(x)) or bool(DIAGLINE.search(x)) for x in lines]
+    loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
+    # A line with REJECTED's ending; but one with only a located refusal's
+    # ending and no located start is a fragment of a name, not an end
+    # (`first\npart (as of sizeof), which is discarded\nlean-cc: other.c`).
+    # And given the unit SRC as lean-cc was given it, a line with that
+    # ending and no located start must name SRC: every such refusal of the
+    # driver (its summaries, the file-only folded constant) is
+    # `lean-cc: SRC: ...` on one line, so any other is a name's fragment
+    # (`chapter: rejected by lean-c-frontend\nlean-cc: part.c`).
+    named = (lambda x: True) if src is None or "\n" in src else (lambda x: x.startswith(f"lean-cc: {src}: "))
+    rend = [bool(REJECTED_END.search(x)) and not (bool(LOCATED_ONLY_END.search(x)) and not loc[j])
+            and (loc[j] or named(x))
+            for j, x in enumerate(lines)]
+    # A located refusal's last line (its known start and ending) is the end
+    # of a refusal, not a failure, whatever its first part (a fragment of
+    # the name, `PANIC: example.c` of `chapter\nPANIC: example.c`) looks like.
+    fail = [failure_line(x) and not (loc[j] and rend[j]) for j, x in enumerate(lines)]
+    # A coded failure (a frontend or intake error) cannot come before one of
+    # the driver's located refusals, which it makes only once the frontend
+    # has accepted the unit and returns at once: before a record's located
+    # end, such a line is a name's fragment (`a: error: b [cpp.failed]\n
+    # lean-cc: part.c`). Any other failure (a panic, a driver bug message)
+    # is a hard one, a barrier everywhere.
+    cfail = [fail[j] and not PANIC.match(x) and BUG.coded(x) for j, x in enumerate(lines)]
+    hfail = [fail[j] and not cfail[j] for j in range(n)]
+    # A rendered `lean-cc: ` diagnostic stops a record, but not a located
+    # refusal's last line, whatever its first part looks like (the note of
+    # `chapter\nlean-cc: example.c:2:3: note: tail.c`).
+    ldiag = [lcc[j] and rendered[j] and not (loc[j] and rend[j]) for j in range(n)]
+    # next_*[j]: the first index >= j with the property (n if none);
+    # last_rend[j]: the last index <= j with REJECTED's ending (-1 if none).
+    next_lcc, next_fail, next_rend, next_ldiag, next_hfail = ([n] * (n + 1) for _ in range(5))
+    for j in range(n - 1, -1, -1):
+        next_lcc[j] = j if lcc[j] else next_lcc[j + 1]
+        next_ldiag[j] = j if ldiag[j] else next_ldiag[j + 1]
+        next_fail[j] = j if fail[j] else next_fail[j + 1]
+        next_hfail[j] = j if hfail[j] else next_hfail[j + 1]
+        next_rend[j] = j if rend[j] else next_rend[j + 1]
+    last_rend, last_lcc, k, k2 = [-1] * n, [-1] * n, -1, -1
+    for j in range(n):
+        k = j if rend[j] else k
+        k2 = j if lcc[j] else k2
+        last_rend[j], last_lcc[j] = k, k2
+    last_open_end = max((j for j in range(n) if OPEN_REFUSAL_END.search(lines[j])), default=-1)
+    out, i = [], 0
+    while i < n:
+        x, end = lines[i], None
+        if lcc[i]:
+            # A rejection or a failure; a rendered diagnostic is complete
+            # too, but may also begin a name (below).
+            strict = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i])
+                       and (loc[i] or named(x)))
+                      or hfail[i])
+            complete = strict or rendered[i] or cfail[i]
+            if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
+                end = last_open_end if last_open_end > i else None
+            else:
+                stop = min(next_lcc[i + 1], next_fail[i + 1])
+                e = last_rend[stop - 1] if stop - 1 > i else -1
+                if not strict and not rendered[i]:
+                    # Across `lean-cc: ` lines, to a located refusal only
+                    # (and across coded failures, which cannot precede it).
+                    stop2 = min(next_hfail[i + 1], next_ldiag[i + 1])
+                    first = next_rend[i + 1]
+                    if first < stop2:
+                        stop2 = min(stop2, next_lcc[first + 1])
+                    e2 = last_rend[stop2 - 1] if stop2 - 1 > i else -1
+                    if e2 > e and loc[e2]:
+                        e = e2
+                if not strict:
+                    # Past rendered `lean-cc: ` diagnostics too, when the
+                    # located refusal's last line does not begin
+                    # `lean-cc: `: the driver begins every line it writes
+                    # so, so that line can only end a name split over
+                    # lines, which the apparent diagnostics are part of
+                    # (`chapter\nlean-cc: example.c:17:2: note: x\nfile.c`).
+                    # Past failure-shaped lines too, when they all come
+                    # after the record's last `lean-cc: ` line: between it
+                    # and that last line, which continues the name it
+                    # began, every line is the name's
+                    # (`chapter\nPANIC: filename\nexample.c`), while a
+                    # failure before it (a real panic) is not. So also
+                    # after a rendered diagnostic, which may itself be the
+                    # name's first part
+                    # (`report.c:2:3: note: section\nPANIC: label\nfile.c`).
+                    stop3 = next_hfail[i + 1]
+                    first = next_rend[i + 1]
+                    stop4 = next_lcc[first + 1] if first < n else n
+                    stop3 = min(stop3, stop4)
+                    for stop in (stop3, stop4):
+                        e3 = last_rend[stop - 1] if stop - 1 > i else -1
+                        if (e3 > e and loc[e3] and not lcc[e3]
+                                and (stop == stop3 or next_hfail[i + 1] > last_lcc[e3])):
+                            e = e3
+                end = e if e > i else None
+        if end is None:
+            out.append(x)
+            i += 1
+        else:
+            out.append("\n".join(lines[i:end + 1]))
+            i = end + 1
+    return out
+
+
+# The driver's own refusals without a diagnostic code are recorded with
+# this code, so that they are classified like the others.
+DRIVER_CODE = "driver.refusal"
+# The driver's or backend's refusal of a requested option or setting
+# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# the program's build needs it, so the unit is refused, with this code.
+# The driver quotes the whole argument, which may hold spaces or quotes
+# (`-fprofile-generate=/a b`), so the line is matched against the
+# arguments the unit was compiled with, not a pattern for one.
+# (scripts/codegen-baseline.sh, which passes no such option, has no such
+# case.)
+OPTION_CODE = "driver.option"
+
+
+# The verified backend's refusal (Driver/Build.lean, verifiedRefusal)
+# names the code-generation setting in its canonical spelling, not the
+# argument that chose it: `-g` for -g2, -ggdb or -gdwarf-4, `-gN` for
+# another level, `-fvisibility=X`. Such a refusal counts when the unit was
+# given an option of that setting's family.
+# The source's path is the unit's own (an argument), newlines and all.
+BACKEND_REFUSAL = re.compile(
+    r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
+    r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
+    r"the verified backend that compiles '(?P<path>.+)' does not implement it "
+    r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
+
+
+# The spellings the driver rewrites before it quotes them in a refusal
+# (Driver/Args.lean, Driver/Frontend.lean): an alias (`--pedantic-errors`
+# is `-pedantic-errors`) and an option whose operand is the next argument
+# (`-D N` is quoted as '-D N', `--sysroot V` as '--sysroot=V'). A row of
+# programs.toml gives an option in the spelling the driver quotes, joined
+# (`-DN`, `--sysroot=V`, `-Wp,X` for `-Xpreprocessor X`), so that a
+# refusal names one of the row's arguments as written; the collector
+# refuses the others rather than modelling the driver's rewriting.
+# The aliases, with the spelling the driver quotes them in.
+OPTION_ALIASES = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
+REWRITTEN_OPTIONS = frozenset([
+    *OPTION_ALIASES, "-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote",
+    "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
+    "-Xpreprocessor", "-Xassembler", "-Xlinker", "--sysroot", "-B", "-MF", "-MT", "-MQ", "-T", "-u",
+    "-z", "-o", "-x", "--param"])
+
+
+def terminal_option_refusal(lines, argv):
+    """The driver's refusal of one of ARGV's options as the last of LINES
+    (trailing blank lines aside), over as many lines as that option has:
+    (the refusal's text, its lines), or None."""
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    for n in sorted({a.count("\n") + 1 for a in argv}):
+        if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
+            return "\n".join(lines[-n:]), lines[-n:]
+    return None
+
+
+def option_refusal(line, argv):
+    """Whether LINE is the driver's refusal of one of ARGV's options: by
+    its own spelling, or (the verified backend's) by its setting's."""
+    for a in argv:
+        head = f"lean-cc: '{a}' is not supported"
+        # LINE spans lines only as far as the argument does (a path with a
+        # newline); the reason after it is one line. The reason follows
+        # `: `, or, for C input (Driver/Frontend.lean), ` with C input: `,
+        # ` with C input yet (` or ` with C input by `.
+        rest = line[len(head):] if line.startswith(head) else None
+        if a.startswith("-") and rest is not None and "\n" not in rest \
+                and re.match(r"(: | with C input(: | yet \(| by ))\S", rest):
+            return True
+        # The other form (Driver/Flags.lean, Driver/Args.lean), for an
+        # option the driver does not know to be harmless.
+        if a.startswith("-") and line == f"lean-cc: unsupported option '{a}' (rejected because it may change semantics)":
+            return True
+    m = BACKEND_REFUSAL.fullmatch(line)
+    if m and m.group("path") in argv:
+        flag = m.group(1)
+        family = "-g" if flag.startswith("-g") else "-fvisibility=" if flag.startswith("-fvisibility=") else None
+        return any(a.startswith(family) for a in argv) if family else flag in argv
+    return False
 
 
 def load_bench_run():
@@ -75,10 +535,55 @@ def parse_manifest(path):
     return recs
 
 
-def parse_diagnostics(text):
-    """The diagnostics in lean-cc's stderr TEXT, and the other lines."""
+# A located line first: the file is the shortest prefix followed by
+# `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
+# "part: example.c"`); else the file is the prefix before the first `: `.
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$", re.S)
+# The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
+# against the known start of their message, so that the file (a `#line`
+# name may hold `:12:3: ` itself) is everything before the last location.
+DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
+                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$", re.S)
+DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
+
+
+def driver_refusal(line, src=None):
+    """A diagnostic for one of the driver's rejection lines (REJECTED),
+    "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE. A line
+    naming the unit SRC as given, then `: `, is file-only whatever its
+    message holds (the driver's overflow-check refusal embeds another
+    diagnostic, coordinates and all: Driver/Frontend.lean), unless it is
+    one of the driver's located refusals (DRIVER_LOCATED), whose `#line`
+    name may itself begin with SRC and `: `."""
+    m = DRIVER_LOCATED.match(line)
+    if m is None and src is not None and line.startswith(f"lean-cc: {src}: "):
+        return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
+    m = m or DRIVER_LINE.match(line)
+    if m:
+        return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
+                    line=int(m.group("line")), col=int(m.group("col")))
+    m = DRIVER_FILE_LINE.match(line)
+    if not m:
+        return dict(code=DRIVER_CODE, message=line)
+    return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
+
+
+def lines_of(text):
+    """TEXT's lines, split on newlines only, as scripts/codegen-baseline.sh
+    reads them: a #line name may hold a vertical tab or form feed (`\\v`),
+    which str.splitlines would also split on."""
+    return text.split("\n")
+
+
+def parse_diagnostics(text, lean=False, lines=None):
+    """The diagnostics in lean-cc's stderr TEXT, and the other lines: for
+    LEAN, with each refusal split over lines put back together first
+    (join_refusals, on the lines as written, blank ones too), unless the
+    caller gives the LINES to read."""
     diags, other = [], []
-    for line in text.splitlines():
+    if lines is None:
+        lines = join_refusals(lines_of(text)) if lean else lines_of(text)
+    for line in lines:
         m = DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
@@ -94,6 +599,8 @@ def display_path(path, roots):
     """PATH as shown on the page: relative to the first of ROOTS
     ([(prefix, label)]) that contains it; system headers as they are;
     anything else by its base name, so no host path is published."""
+    if path == "":
+        return ""  # an empty presumed name (`#line 20 ""`), not the current directory
     p = os.path.normpath(path)
     for prefix, label in roots:
         prefix = os.path.normpath(prefix)
@@ -118,8 +625,74 @@ def sanitise(line, roots):
     return strip_paths(line, roots)
 
 
+# A message that is an absolute path and why it could not be opened (the
+# host preprocessor's missing include, `PATH: No such file or directory`):
+# the path is everything before that reason, colons and all.
+OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
+    re.escape(os.strerror(e)) for e in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EISDIR,
+                                        errno.ELOOP, errno.ENAMETOOLONG)) + r")$")
+
+
+# The options a path operand may be joined to (`-I/x`, `-isystem/x`,
+# `-MF/x`): any one-letter option, and the longer ones GCC's driver and
+# preprocessor take a joined path after.
+JOINED_PATH_OPTION = (r"-(?:isystem|iquote|idirafter|imacros|include|iprefix|iwithprefixbefore|iwithprefix"
+                      r"|isysroot|imultilib|MF|MT|MQ|[A-Za-z])")
+
+
+def redact_arg(a, roots):
+    """Argument A as published: an absolute path operand in it (the `/`
+    that begins the argument or its operand: after `=`, a space or a
+    comma, or an option it is joined to, JOINED_PATH_OPTION,
+    `-fprofile-generate=/a b/c`, `-I/x`, `-isystem/x`, `-D N=/x`) shown as
+    display_path shows it, whole, spaces and all, which strip_paths, not
+    knowing where the operand ends, could not do. A relative operand
+    (`-fprofile-generate=logs/current`, `-Ilogs/x`) is no host path and
+    stays as it is."""
+    j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
+    m = re.search(r"(?:^|(?<=[= ,]))/", a)
+    i = j.end() if j else m.start() if m else None
+    return a if i is None else a[:i] + display_path(a[i:], roots)
+
+
+def redact_args(text, argv, roots):
+    """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
+    for a in sorted(set(argv), key=len, reverse=True):
+        if a.startswith("-") and "/" in a:
+            text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
+    return text
+
+
+def publish_option_refusal(text, argv, roots):
+    """The driver's refusal TEXT of one of ARGV's options as published,
+    without `lean-cc: `: the verified backend's quoted source path
+    (BACKEND_REFUSAL's, the unit's own, quotes, newlines and all) shown
+    whole as display_path shows it, the options' path operands redacted
+    (redact_args), then any other path (strip_paths)."""
+    m = BACKEND_REFUSAL.fullmatch(text)
+    if m:
+        text = text[:m.start("path")] + display_path(m.group("path"), roots) + text[m.end("path"):]
+    return strip_paths(redact_args(text[len("lean-cc: "):], argv, roots), roots)
+
+
 def strip_paths(text, roots):
-    """TEXT with every absolute path in it shown as display_path shows it."""
+    """TEXT with every absolute path in it shown as display_path shows it:
+    first a path that begins the message: up to the reason it could not
+    be opened (OPEN_ERROR: the frontend's `PATH: No such file or directory
+    [cpp.include-not-found]` gives it unquoted, spaces and colons and all),
+    else up to its first `: `; then quoted ones, which may contain spaces,
+    then the rest."""
+    m = OPEN_ERROR.match(text)
+    if m:
+        text = display_path(m.group(1), roots) + text[m.end(1):]
+    else:
+        text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
+    text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])+)\1",
+                  lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
+    # A path joined to an option (`-isystem/x`), which the next pattern,
+    # not taking a path inside a word, leaves.
+    text = re.sub(r"(?<![\w.-])(" + JOINED_PATH_OPTION + r")(/[^\s:'\"]+)",
+                  lambda t: t.group(1) + display_path(t.group(2), roots), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 
 
@@ -132,19 +705,86 @@ def program_path(p):
     return shutil.which(p) or p
 
 
-def compiler_version(cc):
+# The Clang driver names of its GCC-compatible mode (generate.py's
+# CLANG_GCC_MODE_NAME, which labels bench results the same way).
+CLANG_GCC_MODE_NAME = re.compile(r"(?:[A-Za-z0-9_.+]+-)*clang(?:-[0-9]+(?:\.[0-9]+)*)?")
+
+
+def clang_config_flags(path, version):
+    """(the flags that keep Clang at PATH from loading a configuration file
+    its command does not name, which could set another -O level or
+    dialect, or None; why it cannot be used, or None). Clang 16 and later
+    load one under any driver name unless given --no-default-config;
+    Clang 15 and earlier (which reject that option) only for a
+    target-prefixed driver name, so there the plain name `clang` or
+    `clang-N` is required (generate.py's clang_config_ruled_out)."""
+    m = re.search(r"\bclang version (\d+)\.", version or "")
+    if not m:
+        return None, "clang's version could not be read, so an implicit configuration file cannot be ruled out"
+    if not CLANG_GCC_MODE_NAME.fullmatch(os.path.basename(path)):
+        return None, (f"{os.path.basename(path)}: a driver name that selects another of Clang's modes "
+                      "(clang-cl's CL mode ignores -std= and -O3 and reads -O1 as optimise-for-size), not its GCC-compatible one")
+    if int(m.group(1)) >= 16:
+        return ["--no-default-config"], None
+    if re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(path)):
+        return [], None
+    return None, (f"{os.path.basename(path)}: a target-prefixed Clang 15 or earlier may load an implicit "
+                  "configuration file, which cannot be turned off")
+
+
+VERSION_TIMEOUT = 60
+
+
+def compiler_version(cc, flags=()):
+    """CC's first --version line, or None if the probe fails, exits
+    non-zero, times out or prints a first line that is not text. Its
+    output is read as bytes, and only a successful probe's first line is
+    decoded, so that undecodable output (on stderr, or from a failed
+    probe) is a failed probe, not an exception."""
     try:
-        out = subprocess.run([cc, "--version"], capture_output=True, text=True, timeout=60)
-    except OSError:
+        out = subprocess.run([cc, *flags, "--version"], capture_output=True, timeout=VERSION_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
         return None
     first = out.stdout.splitlines()[:1]
-    return first[0].strip() if out.returncode == 0 and first else None
+    try:
+        return first[0].decode().strip() if first else None
+    except UnicodeDecodeError:
+        return None
 
 
-def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
+def clang_version(path):
+    """Clang at PATH's version banner. Probed with
+    --no-default-config first, as every build of a Clang 16 or later runs:
+    those load their default configuration file for --version too, and one
+    that adds an option such as -dumpmachine replaces the banner. Clang 15
+    and earlier reject that option; for them the plain probe is the one
+    clang_config_flags judges (under a plain driver name they load no
+    configuration file). A plain banner of a Clang 16 or later whose
+    config-free probe failed is refused. (the banner or None, why it is
+    unusable or None)"""
+    v = compiler_version(path, ["--no-default-config"])
+    m = re.search(r"\bclang version (\d+)\.", v or "")
+    if m and int(m.group(1)) >= 16:
+        return v, None
+    v = compiler_version(path)
+    if v is None and os.path.isfile(path) and os.access(path, os.X_OK):
+        # Found, but neither probe answered: not a missing Clang.
+        return None, (f"{os.path.basename(path)}: found, but its version could not be read "
+                      "(--version failed or timed out, with and without --no-default-config)")
+    m = re.search(r"\bclang version (\d+)\.", v or "")
+    if m and int(m.group(1)) >= 16:
+        # A Clang 16 or later whose config-free probe failed: it cannot be
+        # run with --no-default-config, which every build of it needs.
+        return None, f"{v}: it does not run with --no-default-config, so an implicit configuration file cannot be ruled out"
+    return v, None
+
+
+def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, env=None):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, env=env, capture_output=True, timeout=TIMEOUT)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
@@ -167,33 +807,136 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            self.link, self.run, self.args, self.stdin = True, False, [], None
-            self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
+            # A classic that is also a workload (fib, hanoi) is still run
+            # and checked as a classic; its build is the workload's.
+            self.link, self.run = True, bool(spec.get("run", False))
+            self.args = list(spec.get("args", []))
+            self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
+            self.unset_env = list(spec.get("unset_env", []))
+            self.gen, self.gen_srcs = [], []
+            self.roots = ([(REPO, "")] if self.record == "repo" else
+                          [(os.path.join(cache, self.record), self.record), (REPO, "")])
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache
             root = os.path.join(base, spec["root"])
-            self.srcs = [os.path.join(root, s) for s in spec["srcs"]]
+            self.root = root
+            # The record's sources, then this repository's (a driver, glue).
+            self.srcs = ([os.path.join(root, s) for s in spec.get("srcs", [])] +
+                         [os.path.join(REPO, s) for s in spec.get("repo_srcs", [])])
             self.incs = ([os.path.join(REPO, i) for i in spec.get("repo_incs", [])] +
                          [os.path.join(root, i) for i in spec.get("incs", [])])
+            self.gen = list(spec.get("gen", []))
+            self.gen_srcs = list(spec.get("gen_srcs", []))
+            # A row with no unit (a missing or misspelt `srcs`) would
+            # compile nothing and still count as compiling.
+            if not self.srcs and not (self.gen and self.gen_srcs):
+                raise SystemExit(f"collect: {self.name}: no translation unit (srcs, repo_srcs or gen_srcs)")
+            # Generated units with no step to write them (a missing or
+            # misspelt `gen`) would be silently left out.
+            if self.gen_srcs and not self.gen:
+                raise SystemExit(f"collect: {self.name}: gen_srcs without a generation step (gen)")
             self.defs = list(spec.get("defs", []))
+            bad = [d for d in self.defs if d in REWRITTEN_OPTIONS]
+            if bad and bad[0] in OPTION_ALIASES:
+                raise SystemExit(f"collect: {self.name}: give '{OPTION_ALIASES[bad[0]]}', the spelling lean-cc "
+                                 f"quotes, not its alias '{bad[0]}' (REWRITTEN_OPTIONS)")
+            if bad:
+                raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
+                                 "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
             self.run = bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
+            self.unset_env = list(spec.get("unset_env", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
 
-    def compile_cmd(self, cc, level, src, obj):
-        cmd = [cc, level] + ["-I" + i for i in self.incs] + self.defs
+    def generate(self, tmp, gcc):
+        """Run the program's generation step, if it has one (`gen`: a
+        script of this repository and its arguments), as
+        `bash SCRIPT ROOT GENDIR ARGS...` from the repository, with CC set
+        to the host gcc: it writes into GENDIR, a fresh directory, the
+        sources `gen_srcs` names, any headers the units include (GENDIR is
+        searched after repo_incs) and, optionally, `link-args`, link
+        arguments one per line. The same generated files serve every
+        compiler. None, or why it failed."""
+        if not self.gen:
+            return None
+        gendir = os.path.join(tmp, self.name + "-generated")
+        os.makedirs(gendir)
+        env = dict(os.environ, CC=gcc)
+        # Without job control (an inherited SHELLOPTS of `monitor`): Bash
+        # would put each job in a process group of its own, out of the
+        # reach of the step's group kill.
+        if "SHELLOPTS" in env:
+            env["SHELLOPTS"] = ":".join(o for o in env["SHELLOPTS"].split(":") if o != "monitor")
+        g = os.path.join(REPO, self.gen[0])
+        # Published (results.json, the program page): the step's path in
+        # this repository, or its basename, never a host path.
+        shown = os.path.relpath(g, REPO) if os.path.realpath(g).startswith(os.path.realpath(REPO) + os.sep) \
+            else os.path.basename(g)
+        cmd = ["bash", g, self.root, gendir] + self.gen[1:]
+        # procgroup.run_group: in a process group (session) of its own,
+        # which is killed and reaped, every member (the leader, then an
+        # attempt at the rest, for up to procgroup.REAP_BOUND), when the
+        # step exits, times out or
+        # is cancelled, so that no compiler or generator it started keeps
+        # running (or writing into GENDIR) after it. Its
+        # output goes to files, not pipes, so the wait is for the step
+        # itself: a child left holding the output open cannot hold it up.
+        # A SIGTERM, SIGHUP or SIGINT (_terminate) not blocked by the
+        # caller is blocked from the launch on and taken in its wait, so
+        # the step's group is killed before the collection exits; one that
+        # arrives while the group is killed and reaped goes to _terminate
+        # when the mask is restored, after.
+        try:
+            r = procgroup.run_group(cmd, TIMEOUT, cwd=REPO, env=env, input=subprocess.DEVNULL, keep=4000,
+                                    taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT}, tmpdir=tmp)
+        except subprocess.TimeoutExpired:
+            return f"{shown}: TimeoutExpired"
+        except OSError as e:
+            return f"{shown}: {type(e).__name__}"
+        if r.returncode != 0:
+            # Only the tails are read: a verbose log is not loaded whole.
+            for b in (r.stdout, r.stderr):
+                sys.stderr.write(b.decode("utf-8", "replace"))
+            return f"{shown} exited with status {r.returncode}"
+        absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
+        if absent:
+            return f"{shown} did not write {', '.join(absent)}"
+        self.incs.insert(len(self.spec.get("repo_incs", [])), gendir)
+        self.srcs += [os.path.join(gendir, s) for s in self.gen_srcs]
+        la = os.path.join(gendir, "link-args")
+        if os.path.lexists(la):
+            # A link-args file that cannot be read or decoded fails this
+            # row, not the collection; so does one that is not a regular
+            # file (a FIFO would block the read, past the step's timeout).
+            if not stat.S_ISREG(os.lstat(la).st_mode):
+                return f"{shown} wrote a link-args that is not a regular file"
+            try:
+                with open(la, encoding="utf-8") as f:
+                    largs = [x for x in f.read().split("\n") if x]
+            except (OSError, UnicodeDecodeError) as e:
+                return f"{shown} wrote a link-args that cannot be read ({type(e).__name__})"
+            # A NUL cannot be in an argument (it would end the linker's
+            # launch with a ValueError): this row fails, not the collection.
+            if any("\0" in x for x in largs):
+                return f"{shown} wrote a link-args with a NUL byte"
+            self.libs += largs
+        self.roots.insert(0, (gendir, "generated"))
+        return None
+
+    def compile_cmd(self, cc, level, src, obj, cc_flags=()):
+        cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
         if self.flags_str:
             cmd.append(f'-DFLAGS_STR="{level}"')
         return cmd + ["-c", "-x", "c", src, "-o", obj]
 
 
-def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     """Compile (and link) PROG with CC at LEVEL in BDIR."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
@@ -201,63 +944,195 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
         best, rc, err = None, None, ""
+        # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
+        # only the last, makes the unit an error, whatever its exit status
+        # (scripts/codegen-baseline.sh).
+        failed, fail_err = False, None
+        # Each attempt's failures are read from its refusals put back
+        # together, so that a fragment of a `#line` name in a refusal
+        # split over lines is not taken for a failure line.
+        cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
+
+        def split(text):
+            """lean-cc's lines with its refusals put back together, a
+            terminal option refusal taken out first, from the lines as
+            written (its lines quote an argument, which may hold anything:
+            a failure-like line, or one join_refusals would join)."""
+            ls = lines_of(text)
+            opt = terminal_option_refusal(ls, cmd)
+            if opt:
+                while ls and not ls[-1].strip():
+                    ls = ls[:-1]
+                ls = ls[:-len(opt[1])]
+            return join_refusals(ls, src), opt
+
         for _ in range(max(1, reps)):
-            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
+            rc, sec, _, err = run_timed(cmd, bdir)
             best = sec if best is None else min(best, sec)
+            if lean and failure_in(split(err)[0]):
+                failed = True
+                fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        res["units"][unit] = dict(rc=rc, seconds=round(best, 4))
+        if fail_err is not None and not failure_in(split(err)[0]):
+            err = fail_err  # publish the attempt that failed, not a later clean one
+        lines, opt = split(err) if lean else (lines_of(err), None)
+        d, o = parse_diagnostics(err, lean, lines)
+        # A refusal is lean-cc's exit status 1 whose last line is one of the
+        # driver's rejections, with no failure; anything else that fails is
+        # an error.
+        last = [x for x in lines if x.strip()][-1:]
+        # An option refusal counts only as the unit's last line or lines
+        # (the refusal itself, over as many lines as the argument it
+        # quotes; split took it out); an option-shaped line before it
+        # stays an other error.
+        rejected = bool(opt) or (bool(last) and bool(REJECTED.search(last[0])))
+        refused_unit = lean and rc == 1 and rejected and not failed
+        if lean:
+            for x in o:
+                if REJECTED.search(x) and not SUMMARY.match(x):
+                    d.append(driver_refusal(x, src))
+            if opt:
+                d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
+            o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
+        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if lean:
+            # Whether one of the unit's own reasons has a code, recorded
+            # before the program's diagnostics are deduplicated: a unit
+            # refused without one gives its program an unknown reason
+            # (generate.py, reasons).
+            res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
-        if rc != 0:
+        if rc != 0 or failed:
             ok = False
         if keep_diags:
-            d, o = parse_diagnostics(err)
             for x in d:
+                if BUG.search(f": error: {x['message']} [{x['code']}]"):
+                    x["failure"] = True
                 if "file" in x:
                     x["file"] = display_path(x["file"], prog.roots)
                 x["message"] = strip_paths(x["message"], prog.roots)
                 x["unit"] = unit
             diags += d
-            other += [f"{unit}: {sanitise(line, prog.roots)}" for line in o]
+            # With each line's failure flag, from the line as lean-cc
+            # wrote it: a unit's displayed name may hold `: ` itself.
+            other += [(failure_line(line), f"{unit}: {sanitise(line, prog.roots)}") for line in o]
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
-    rcs = [u["rc"] for u in res["units"].values()]
+    units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all(r in (0, 1) for r in rcs):
+    elif lean and all((u["rc"] == 0 and not u["failed"]) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
     exe = None
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
-        rc, sec, _, err = run_timed([cc, level] + objs + ["-o", exe] + prog.libs, bdir)
-        res["link"] = "ok" if rc == 0 else "failed"
+        rc, sec, _, err = run_timed([cc, *cc_flags, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
+        # A link that exits 0 but writes no executable has not linked, and
+        # nor has a lean-cc link that reports a failure (a panic) on the way.
+        written = rc == 0 and os.path.isfile(exe)
+        if rc == 0 and not written:
+            err += "the link exited 0 but wrote no executable\n"
+        if lean and failure_in(lines_of(err)):
+            written = False
+        res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
-        if rc != 0:
+        if not written:
             exe = None
             res["status"] = "link-failed"
             if keep_diags:
-                other += [f"link: {sanitise(line, prog.roots)}" for line in err.splitlines() if line.strip()]
+                other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
+                          for line in lines_of(err) if line.strip()]
     return res, exe, diags, other
 
 
-def run_exe(exe, args, cwd, stdin_path):
-    if stdin_path is None:
-        rc, sec, out, _ = run_timed([exe] + args, cwd)
-    else:
-        with open(stdin_path, "rb") as f:
-            rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
-    return rc, out
+def run_verdict(ref, got):
+    """How the run GOT ((status, stdout)) compares with gcc's REF (None if
+    gcc's run did not complete): a timeout is never agreement."""
+    why = run_failure(got[0])
+    if why:
+        return why
+    if ref is None:
+        return "no reference"
+    return "same" if got == ref else "differs"
+
+
+def time_runs(exe, args, cwd, stdin_path, reps, expect, unset=()):
+    """The median wall-clock seconds of REPS runs of EXE (after the checked
+    run, which serves as the warm-up), with every sample; None as the median,
+    and why, if any run's (status, output) is not EXPECT, the checked run's.
+    These are timings on the collection host, not the benchmark protocol
+    (docs/BENCHMARKS.md)."""
+    samples = []
+    for _ in range(reps):
+        rc, out, sec = run_exe(exe, args, cwd, stdin_path, unset)
+        if (rc, out) != tuple(expect):
+            why = run_failure(rc) or "differs"
+            return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
+        samples.append(sec)
+    return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
+
+
+def run_exe(exe, args, cwd, stdin_path, unset=()):
+    """One run of EXE: (status, stdout, seconds). The status is the exit
+    status, "timeout", or "not started" if the executable cannot be
+    launched (OSError: a linker that wrote no valid executable), which
+    is recorded as the run's verdict rather than ending the collection.
+    UNSET: environment variables removed for the run (the row's
+    `unset_env`)."""
+    env = {k: v for k, v in os.environ.items() if k not in unset} if unset else None
+    try:
+        if stdin_path is None:
+            rc, sec, out, _ = run_timed([exe] + args, cwd, env=env)
+        else:
+            with open(stdin_path, "rb") as f:
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f, env=env)
+    except OSError:
+        return "not started", b"", 0.0
+    return rc, out, sec
+
+
+def run_failure(rc):
+    """Why a run with status RC did not complete, or None if it did."""
+    if rc in ("timeout", "not started"):
+        return rc
+    return "crashed" if rc < 0 else None
 
 
 def main(argv=None):
+    """The collection (_collect), with SIGCHLD at SIG_DFL throughout if it
+    was inherited ignored, then restored. Ignored, the kernel would reap
+    every child at exit, and subprocess would report each compile and
+    run that it could not wait for as exiting 0; and every child,
+    generation steps too, would inherit it, so a step's own tools would
+    lose their statuses the same way.
+
+    The collection owns this process's children while it runs: a caller
+    that runs it in process must have no children of its own then (one
+    that exits stays a zombie until the caller reaps it, and a generation
+    step's subreaper may adopt one's orphans). collect.py's own command
+    line has none."""
+    old_chld = signal.getsignal(signal.SIGCHLD)
+    try:
+        if old_chld == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        return _collect(argv)
+    finally:
+        if old_chld == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+
+def _collect(argv):
     ap = argparse.ArgumentParser(prog="collect.py", allow_abbrev=False)
     ap.add_argument("--lean-cc", required=True)
     ap.add_argument("--gcc", default="gcc")
     ap.add_argument("--clang", default="auto", help="auto (clang on PATH, if any), none, or a path")
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("--reps", type=int, default=1, help="compiles per unit; the fastest is kept")
+    ap.add_argument("--run-reps", type=int, default=5,
+                    help="timed runs of each row with run = true that runs correctly; the median is kept (0: none)")
     ap.add_argument("--only", help="comma-separated program names")
     ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
     ap.add_argument("--no-verify", action="store_true",
@@ -273,7 +1148,23 @@ def main(argv=None):
     cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
+    # As bench/run.py does: no variable that changes a compiler's options
+    # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
+    # its CL mode) reaches the
+    # compilers, so each level is the level its results are shown under.
+    for v in br.UNSET_ENV:
+        os.environ.pop(v, None)
     specs = tomlsubset.load(a.programs)["program"]
+    # A row's name names its build directories and its page (p/NAME.html):
+    # lower-case letters, digits and dashes, one row each.
+    seen = set()
+    for s in specs:
+        n = s.get("name")
+        if not isinstance(n, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", n):
+            ap.error(f"program name {n!r}: lower-case letters, digits and dashes only")
+        if n in seen:
+            ap.error(f"program name {n!r} is used by more than one row")
+        seen.add(n)
     if a.only:
         names = set(a.only.split(","))
         unknown = names - {s["name"] for s in specs}
@@ -300,18 +1191,30 @@ def main(argv=None):
     compilers = {"lean-cc": dict(path=lean_cc, version=compiler_version(lean_cc),
                                   available=os.access(lean_cc, os.X_OK)),
                  "gcc": dict(path=gcc, version=compiler_version(gcc), available=True),
-                 "clang": dict(path=clang, version=compiler_version(clang) if clang else None,
-                               available=clang is not None)}
+                 "clang": dict(path=clang, version=None, available=clang is not None)}
+    clang_why = None
+    if clang:
+        compilers["clang"]["version"], clang_why = clang_version(clang)
     if not compilers["lean-cc"]["available"]:
         print(f"collect: {lean_cc} is not executable", file=sys.stderr)
         return 1
     if compilers["gcc"]["version"] is None:
         print(f"collect: cannot run {a.gcc}", file=sys.stderr)
         return 1
-    if clang and compilers["clang"]["version"] is None:
+    if clang_why:
+        compilers["clang"].update(available=False, note=clang_why)
+    elif clang and compilers["clang"]["version"] is None:
         compilers["clang"]["available"] = False
-    if not compilers["clang"]["available"]:
+    if clang_why:
+        pass
+    elif not compilers["clang"]["available"]:
         compilers["clang"]["note"] = "no clang on the host that collected these results"
+    else:
+        flags, why = clang_config_flags(clang, compilers["clang"]["version"])
+        if why:
+            compilers["clang"].update(available=False, note=why)
+        else:
+            compilers["clang"]["flags"] = flags
 
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     out = dict(schema=SCHEMA,
@@ -333,12 +1236,23 @@ def main(argv=None):
                          licence=rec.get("licence"),
                          units=[display_path(s, prog.roots) for s in prog.srcs],
                          results={}, diagnostics=[], other_errors=[])
+            if "witness" in prog.spec:
+                entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
             if missing:
                 entry["missing"] = [display_path(s, prog.roots) for s in missing]
                 out["programs"].append(entry)
                 print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
                 continue
+            why = prog.generate(tmp, gcc)
+            if why:
+                entry["missing"] = [f"generated inputs ({why})"]
+                # The configured units, the ones it would have generated too.
+                entry["units"] += [f"generated/{s}" for s in prog.gen_srcs]
+                out["programs"].append(entry)
+                print(f"  generation failed: {why}", flush=True)
+                continue
+            entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
@@ -346,25 +1260,41 @@ def main(argv=None):
                 if not c["available"]:
                     continue
                 entry["results"][cname] = {}
-                for lv in levels:
+                # -O1 first: gcc's -O1 run is the reference every other run
+                # is checked against.
+                for lv in sorted(levels, key=lambda x: x != "-O1"):
                     bdir = os.path.join(tmp, prog.name, cname, lv.lstrip("-"))
                     os.makedirs(bdir)
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
-                                                   lean=cname == "lean-cc")
+                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()))
                     if keep:
-                        entry["diagnostics"] = dedupe(diags)[:MAX_DIAGS]
-                        entry["diagnostics_total"] = len(diags)
-                        entry["other_errors"] = other[:MAX_OTHER]
-                    if prog.run and exe and lv == "-O1":
-                        rc, stdout = run_exe(exe, prog.args, bdir, prog.stdin)
-                        if cname == "gcc":
-                            ref_out = (rc, stdout)
-                            res["run"] = "reference"
-                        elif ref_out is None:
-                            res["run"] = "no reference"
+                        entry["diagnostics"] = dedupe(diags)
+                        entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
+                        # The failures first, so no truncation can hide the
+                        # cause of an error.
+                        entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
+                        entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
+                        # Failure lines first, so the cap cannot drop the cause.
+                        other.sort(key=lambda x: not x[0])
+                        entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
+                    if prog.run and exe:
+                        got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]
+                        if cname == "gcc" and lv == "-O1":
+                            # Only a run that exits 0 is a reference (every
+                            # program run exits 0 on success): two launches
+                            # that fail alike are no agreement.
+                            ref_out = None if run_failure(got[0]) or got[0] != 0 else got
+                            res["run"] = ("reference" if ref_out else
+                                          run_failure(got[0]) or f"exit status {got[0]}")
                         else:
-                            res["run"] = "same" if (rc, stdout) == ref_out else "differs"
+                            res["run"] = run_verdict(ref_out, got)
+                        if res["run"] in ("reference", "same") and a.run_reps > 0:
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env)
+                            if res["run"] == "reference" and res["runtime"]["median"] is None:
+                                # gcc -O1 disagreed with itself: no reference.
+                                ref_out = None
+                                res["run"] = "unstable"
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
@@ -381,17 +1311,19 @@ def main(argv=None):
 
 def dedupe(diags):
     """DIAGS without repeats (a header's diagnostic recurs in every unit
-    that includes it), in their first order; `units` counts the repeats."""
+    that includes it), in their first order; `repeats` is the number of
+    distinct units that report it."""
     seen, out = {}, []
     for d in diags:
         key = (d["code"], d["message"], d.get("file"), d.get("line"), d.get("col"))
         if key in seen:
-            seen[key]["repeats"] += 1
+            seen[key][1].add(d.get("unit"))
             continue
         e = {k: v for k, v in d.items() if k != "unit"}
-        e["repeats"] = 1
-        seen[key] = e
+        seen[key] = (e, {d.get("unit")})
         out.append(e)
+    for e, units in seen.values():
+        e["repeats"] = len(units)
     return out
 
 
@@ -417,5 +1349,21 @@ def cpu_model():
     return platform.processor() or None
 
 
+def _terminate(signum, _frame):
+    """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
+    (the scratch directory is removed). While a generation step runs,
+    procgroup.run_group blocks these signals from the launch on and runs
+    this in its wait as it takes one (its SystemExit going on through the
+    cleanup), or as the mask is restored if one arrives while the group is
+    killed and reaped: either way the step's process group is killed, and
+    reaped (the leader, then an attempt at the rest for up to 60 s), before the exit
+    goes on."""
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _terminate)
+    signal.signal(signal.SIGHUP, _terminate)
+    # Ctrl-C too, so that it is taken in a step's wait like the others.
+    signal.signal(signal.SIGINT, _terminate)
     sys.exit(main())

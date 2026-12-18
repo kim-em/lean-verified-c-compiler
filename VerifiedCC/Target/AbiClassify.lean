@@ -1,0 +1,241 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Target.X64.Abi
+
+/-!
+# The ABI relation on the slice's calls: the classifier's layout of scalars
+
+Decision 50 (docs/design/ABI-MATCH.md, section 4), groundwork for PR C2c's
+emission proof. The trusted ABI relation (`Target.Abi.AbiMatch`) reads a
+call's arguments through the shared classifier (`X86Asm.Call.classify`).
+For the slice's calls, at most six INTEGER scalars of 1, 2, 4 or 8 bytes
+(`IntArg`), this file computes that layout and states the relation's
+parts from register facts:
+
+* `classify_ints`: the classifier puts the `i`-th argument whole in the
+  `i`-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9` (one piece, at offset 0, of
+  the value's bytes), uses no vector register (`sseUsed = 0`), and places
+  every argument;
+* `argsAt_of_regs`: `ArgsAt vs d top` when the low `w` bits of each
+  argument register are the argument's value (`argGpr`);
+* `argsInAt_of_regs`: likewise `ArgsInAt vs d top`, for a call in;
+* `alOk_of_al_zero`: `AlOk vs d` when `%al` is `0` (as the emitter's
+  `alZero` leaves it before every call, `Proof.Emit.al_zero_of_rax`);
+* `retAt_of_rax`: `RetAt (some (.mk w v)) d` when the low `w` bits of
+  `%rax` are `v`.
+
+Not part of the trusted base.
+-/
+
+namespace VerifiedCC.Target.AbiClassify
+
+open VerifiedCC.C (AbiVal)
+open VerifiedCC.Target.Abi
+open VerifiedAsm.Call (CType Scalar IntSize)
+open X86Asm.Call
+
+/-- An INTEGER scalar ABI value of the slice's calls: 1, 2, 4 or 8
+bytes. -/
+def IntArg : AbiVal → Prop
+  | .mk w _ => w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64
+  | _ => False
+
+/-- The `i`-th INTEGER argument register's value (`%rdi, %rsi, %rdx,
+%rcx, %r8, %r9`), as `regVal` reads it. Only for `i < 6`: from 6 on there
+is no such register, and this is `%r9`'s value (the lemmas here all
+take `i < 6`). -/
+def argGpr (d : MachineData) : Nat → Nat
+  | 0 => d.regs.rdi.toNat | 1 => d.regs.rsi.toNat | 2 => d.regs.rdx.toNat
+  | 3 => d.regs.rcx.toNat | 4 => d.regs.r8.toNat | _ => d.regs.r9.toNat
+
+theorem regVal_intArgReg (d : MachineData) {i : Nat} (hi : i < 6) :
+    regVal d (.gpr (intArgReg i)) = some (argGpr d i, 8) := by
+  match i, hi with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ => rfl
+
+/-! ## The classifier on INTEGER scalars -/
+
+/-- A type the classifier gives one INTEGER eightbyte. -/
+def IntTy (t : CType) : Prop := classifyType t = [.integer] ∧ t.size ≤ 8
+
+theorem abiTy_intArg {v : AbiVal} (h : IntArg v) :
+    ∃ t, abiTy v = some t ∧ IntTy t ∧ t.size = valWidth v / 8 := by
+  match v, h with
+  | .mk w _, h =>
+    rcases h with rfl | rfl | rfl | rfl
+    all_goals exact ⟨_, rfl, ⟨by decide, by decide⟩, by simp only [valWidth]; rfl⟩
+
+theorem mapM_abiTy_ints : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArg v) →
+    ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ IntTy t ∧ t.size = valWidth v / 8
+  | [], _ => ⟨[], rfl, rfl, fun _ _ h => by simp at h⟩
+  | v :: vs, h => by
+    obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArg (h v (List.mem_cons_self ..))
+    obtain ⟨tys, hm, hl, hi⟩ := mapM_abiTy_ints (vs := vs) fun x hx => h x (List.mem_cons_of_mem _ hx)
+    refine ⟨t :: tys, ?_, by simp [hl], ?_⟩
+    · simp [List.mapM_cons, ht, hm]
+    · intro i x hx
+      cases i with
+      | zero => simp at hx; subst hx; exact ⟨t, rfl, hit, hsz⟩
+      | succ i => simpa using hi i x (by simpa using hx)
+
+/-- One INTEGER type, with an INTEGER register left (`st.gp < 6`) and the
+SSE count within its bound (`st.sse ≤ 8`, which `fitsInRegs` also
+checks): in that register, whole. -/
+theorem placeArg_int {st : PlaceState} {t : CType} (ht : IntTy t) (hg : st.gp < 6) (hs : st.sse ≤ 8) :
+    placeArg st t = (⟨t, [.integer], .regs [⟨.gpr (intArgReg st.gp), 0, t.size⟩]⟩,
+      { st with gp := st.gp + 1, sse := st.sse + 0 }) := by
+  have hfit : fitsInRegs [.integer] st = true := by
+    simp [fitsInRegs, ArgClass.regPassable, numInt, numSse]
+    refine ⟨?_, ?_⟩ <;> first | omega | exact decide_eq_true (by omega)
+  simp only [placeArg, ht.1, hfit, ite_true, argPieces, Nat.mul_zero, Nat.sub_zero,
+    Nat.min_eq_right ht.2, numInt, numSse]
+
+theorem placeArgs_ints : ∀ (tys : List CType) (st : PlaceState), (∀ t ∈ tys, IntTy t) → st.gp + tys.length ≤ 6 →
+    st.sse ≤ 8 →
+    (placeArgs st tys).2.sse = st.sse ∧ (placeArgs st tys).1.length = tys.length ∧
+      ∀ (i : Nat) t, tys[i]? = some t →
+        (placeArgs st tys).1[i]? = some ⟨t, [.integer], .regs [⟨.gpr (intArgReg (st.gp + i)), 0, t.size⟩]⟩
+  | [], _, _, _, _ => ⟨rfl, rfl, fun _ _ h => by simp at h⟩
+  | t :: ts, st, h, hl, hs => by
+    have ht := h t (List.mem_cons_self ..)
+    simp only [List.length_cons] at hl
+    have ih := placeArgs_ints ts { st with gp := st.gp + 1, sse := st.sse + 0 }
+      (fun x hx => h x (List.mem_cons_of_mem _ hx)) (by show st.gp + 1 + _ ≤ 6; omega) (by show st.sse + 0 ≤ 8; omega)
+    have hpa := placeArg_int (st := st) ht (by omega) hs
+    simp only [placeArgs, hpa]
+    refine ⟨ih.1, by simp only [List.length_cons, ih.2.1], ?_⟩
+    intro i x hx
+    cases i with
+    | zero => simp at hx; subst hx; simp
+    | succ i =>
+      have := ih.2.2 i x (by simpa using hx)
+      simp only [List.getElem?_cons_succ]
+      rw [this, show st.gp + (i + 1) = st.gp + 1 + i by omega]
+
+/-- **The classifier's layout of the slice's arguments**: at most six
+INTEGER scalars, the `i`-th whole in the `i`-th INTEGER argument
+register, no vector register used. -/
+theorem classify_ints {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
+    (hint : ∀ v ∈ vs, IntArg v) (hlen : vs.length ≤ 6) :
+    (classify ⟨none, tys, false⟩).sseUsed = 0 ∧ (classify ⟨none, tys, false⟩).args.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
+        some ⟨t, [.integer], .regs [⟨.gpr (intArgReg i), 0, valWidth v / 8⟩]⟩ ∧ t.size = valWidth v / 8 := by
+  obtain ⟨tys', hm', hl', hi'⟩ := mapM_abiTy_ints hint
+  rw [hm] at hm'
+  cases hm'
+  have hall : ∀ t ∈ tys, IntTy t := by
+    intro t ht
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ht
+    obtain ⟨v, hv⟩ : ∃ v, vs[i]? = some v := ⟨vs[i]'(by omega), by simp⟩
+    obtain ⟨t', ht', hit, -⟩ := hi' i v hv
+    rw [List.getElem?_eq_getElem hi] at ht'
+    cases ht'; exact hit
+  have hp := placeArgs_ints tys (initState .void) hall (by simp [initState]; omega) (by simp [initState])
+  simp only [classify, retLocOf, List.append_nil]
+  refine ⟨by rw [hp.1]; rfl, by rw [hp.2.1, hl'], fun i v hv => ?_⟩
+  obtain ⟨t, ht, -, hsz⟩ := hi' i v hv
+  refine ⟨t, ?_, hsz⟩
+  rw [hp.2.2 i t ht]
+  simp [initState, hsz]
+
+/-! ## Bytes of a register -/
+
+theorem leBytes_mod (x n : Nat) : leBytes (x % 2 ^ (8 * n)) n = leBytes x n := by
+  unfold leBytes
+  refine List.map_congr_left fun i hi => ?_
+  have hi : i < n := List.mem_range.mp hi
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofNat]
+  have h256 : 2 ^ (8 * n) = 256 ^ i * 256 ^ (n - i) := by
+    rw [← Nat.pow_add, Nat.add_sub_cancel' (Nat.le_of_lt hi), Nat.pow_mul]
+  rw [h256, Nat.mod_mul_right_div_self]
+  have hd : 2 ^ 8 ∣ 256 ^ (n - i) := by
+    obtain ⟨k, hk⟩ : ∃ k, n - i = k + 1 := ⟨n - i - 1, by omega⟩
+    rw [hk, Nat.pow_succ]
+    exact Nat.dvd_mul_left _ _
+  exact Nat.mod_mod_of_dvd _ hd
+
+/-- An INTEGER value of `w` bits is the low `w / 8` bytes, in
+little-endian order, of any 64-bit register whose low `w` bits it is. -/
+theorem valBytes_of_low {w : Nat} {x : BitVec w} {X : Nat} (hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64)
+    (hX : X % 2 ^ w = x.toNat) : valBytes (.mk w x) = leBytes X (w / 8) := by
+  obtain ⟨n, rfl⟩ : ∃ n, w = 8 * n := ⟨w / 8, by omega⟩
+  have hn : 8 * n / 8 = n := by omega
+  simp only [valBytes]
+  rw [hn, ← hX, leBytes_mod]
+
+/-! ## The relation's parts from register facts -/
+
+/-- **`ArgsAt` of the slice's arguments**: at most six INTEGER scalars,
+each the low bits of its argument register (`argGpr`), are where the
+psABI puts them, whatever the stack. -/
+theorem argsAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hint : ∀ v ∈ vs, IntArg v) (hlen : vs.length ≤ 6)
+    (hreg : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.mk w x) → argGpr d i % 2 ^ w = x.toNat) :
+    ArgsAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_ints hint
+  obtain ⟨-, hl, hi⟩ := classify_ints hm hint hlen
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, -⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  have hlt : i < 6 := by
+    have := (List.getElem?_eq_some_iff.mp hv).1; omega
+  have hiv := hint v (List.mem_of_getElem? hv)
+  refine ⟨trivial, ?_⟩
+  match v, hiv with
+  | .mk w x, hw =>
+    have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hw
+    have hX := hreg i w x hv
+    simp only [argBytes, piecesBytes, regVal_intArgReg d hlt]
+    have hsz : w / 8 ≤ 8 := by omega
+    simp [hsz, valBytes_of_low hw hX, valWidth]
+
+/-- **`ArgsInAt` of the slice's arguments**: at most six INTEGER
+scalars, each the low bits of its argument register (`argGpr`), are a
+call in's arguments, all passed (registers are always readable). -/
+theorem argsInAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hint : ∀ v ∈ vs, IntArg v) (hlen : vs.length ≤ 6)
+    (hreg : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.mk w x) → argGpr d i % 2 ^ w = x.toNat) :
+    ArgsInAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_ints hint
+  obtain ⟨-, hl, hi⟩ := classify_ints hm hint hlen
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, -⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  have hlt : i < 6 := by
+    have := (List.getElem?_eq_some_iff.mp hv).1; omega
+  have hiv := hint v (List.mem_of_getElem? hv)
+  refine .inr ?_
+  match v, hiv with
+  | .mk w x, hw =>
+    have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hw
+    have hX := hreg i w x hv
+    refine ⟨rfl, trivial, ?_⟩
+    simp only [argBytes, piecesBytes, regVal_intArgReg d hlt]
+    have hsz : w / 8 ≤ 8 := by omega
+    simp [hsz, valBytes_of_low hw hX, valWidth]
+
+/-- **`AlOk` with `%al = 0`** for the slice's arguments, which use no
+vector register. -/
+theorem alOk_of_al_zero {vs : List AbiVal} {d : MachineData} (hint : ∀ v ∈ vs, IntArg v) (hlen : vs.length ≤ 6)
+    (hal : (d.regs.rax.toBitVec.setWidth 8).toNat = 0) : AlOk vs d := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_ints hint
+  obtain ⟨hs, -, -⟩ := classify_ints hm hint hlen
+  exact ⟨tys, hm, by simp [hs, hal], by simp [hal]⟩
+
+/-- **`RetAt` of an INTEGER result**: the low `w` bits of `%rax`. -/
+theorem retAt_of_rax {w : Nat} {v : BitVec w} {d : MachineData} (hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64)
+    (hX : d.regs.rax.toNat % 2 ^ w = v.toNat) : RetAt (some (.mk w v)) d := by
+  obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArg (v := .mk w v) hw
+  refine ⟨t, ht, ?_⟩
+  have hsz' : t.size = w / 8 := hsz
+  simp only [retLocOf, retLoc, hit.1, List.contains_cons, List.contains_nil, List.head?_cons, retPieces,
+    intRetReg, Nat.mul_zero, Nat.sub_zero, Nat.min_eq_right hit.2]
+  simp [piecesBytes, regVal, hsz', valBytes_of_low hw hX, show w / 8 ≤ 8 by omega]
+
+end VerifiedCC.Target.AbiClassify

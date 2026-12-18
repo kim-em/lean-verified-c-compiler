@@ -11,30 +11,54 @@ import X86Asm.Call.Classify
 The one trusted statement of how the C semantics' events appear on the
 machine (docs/design/ABI-MATCH.md, section 4). `Abi.EvMatch` relates a
 machine event (`X64Event`) to a block of C events, and the theorems
-compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
+compare the open target semantics' traces with the C semantics' through
+it (`Sem.RefinesBy`, `Sem/Match.lean`):
 
 * a call out of our code is the C event `extCall f vs` when it reaches
   the address the link gives `f`, the arguments `vs` are where the System
   V psABI (§3.2.3) puts them, as the shared classifier
   (`X86Asm.Call.classify`, lean-verified-asm) places them, in the argument
   registers or the stack slots above the return address, `%al` bounds the
-  vector registers used (§3.5.7; every call, as for a call that may reach
+  vector registers used (§3.5.7; every call out, as for a call that may reach
   a variadic function: decision 50, Q2), the stack is aligned
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
   flag is clear (§3.2.1, §3.2.2);
 * a call into our code is `callIn fa vs ops` at the address `fa`, with
-  the arguments where the psABI puts them and the same operations;
-* a return is `extRet v ops` or `retOut v` with the result in the
-  registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`);
+  the arguments where the psABI puts them (an argument in a stack slot
+  the environment could not pass is `AbiVal.unread`) and the same
+  operations, or, for a definition the C semantics may call in to
+  (`C.CallInTarget`) that the domain does not cover,
+  `callInUncovered fa ops`;
+* a return is `extRet v ops` or `retOut v mem` with the result in the
+  registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`),
+  and a return out's snapshot `mem` is the target's data memory
+  (`X64.byte`);
 * `envStep`, `exit` and `abort` carry the same operations and status;
 * one instruction's data accesses are the volatile accesses `vol` it
-  performs, in order, each of the same kind, address and bytes; an access
-  that performs none touches no range of `Ctx.volRanges` (the volatile
-  objects with static storage duration the units define, or declare and
-  use). So for an object in `volRanges` every access is a source volatile
-  access, in order, and none is missing; for an automatic volatile
-  object, and a volatile access to an object outside `volRanges`, every
-  source access is made in order, and the target may make others.
+  performs, in order, each of the same kind, address and bytes (an
+  `xchg`'s read and write of one span may be one volatile write); an
+  access that performs none touches no range of `Ctx.volRanges` (the
+  ranges `Open.volRangesOf` selects: each global the units define, or
+  declare and use, whose type is volatile
+  or an array, of any depth, of volatile elements (`C.hasVolatile`),
+  whole, at the address the link resolves its label to (one with no
+  address gives no range); a structure's or union's volatile member is
+  not looked at, and the slice has none; the selection does not look at
+  storage duration, and since the slice refuses `_Thread_local` these
+  are objects of static storage duration), or ends its block with `C.Event.forbidden`, which no
+  C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
+  matched part of a trace, every access whose span overlaps a range of
+  `volRanges` performs a source volatile access, at the access's
+  starting address, in
+  order (an `xchg`'s read and write of one span together performing one
+  volatile write), and none is missing; an unmatched access to one ends
+  the matched part (`forbidden`). The ranges are addresses: until #29
+  pins each symbol's block to its link address, the source may place an
+  unshared static volatile object at another's address, so the guarantee
+  is per address, not per object (docs/design/ABI-MATCH.md §7). For an
+  automatic volatile object, and a
+  volatile access to an object outside `volRanges`, every source access
+  is made in order, and the target may make others.
 
 The argument and result values are scalars here, of class INTEGER (an
 integer or pointer of 1, 2, 4, 8 or 16 bytes) or SSE (a `float` or
@@ -55,11 +79,16 @@ open X86Asm.Call (Gpr Loc Piece ArgLoc ArgInfo RetLoc classify retLocOf)
 
 /-- What `AbiMatch` needs of the link and the source: the address of each
 symbol (`Open.addrNat` of the linked program), and the byte ranges
-`[lo, hi)` of the volatile objects with static storage duration
-(`Open.volRangesOf`): those the units define, and those they declare and
-use but foreign code defines (a `volatile int device;` declared with external linkage,
-`Open.volsOf`). An access to any of them that performs no source event
-does not match (`AccsMatch.skip`). -/
+`[lo, hi)` of the volatile objects `Open.volRangesOf` selects: the
+globals whose type has a volatile part that the units define, and those
+they declare and use but foreign code defines (a declaration of a
+`volatile int device` with external linkage that is no definition, not
+a tentative one (C17 6.9.2p2), `Open.volsOf`). The selection does not look at storage
+duration; these are objects of static storage duration because the
+slice refuses `_Thread_local`. An access that performs no source event
+matches only if it touches none of them (`AccsMatch.skip`); one that
+touches one ends its block with `C.Event.forbidden`
+(`AccsMatch.forbidden`). -/
 structure Ctx where
   addr : String → Option Nat
   volRanges : List (Nat × Nat)
@@ -68,23 +97,33 @@ structure Ctx where
 
 /-- The classifier's type of a C-level ABI value: an INTEGER value of 1,
 2, 4, 8 or 16 bytes (its signedness does not change its class), or an SSE
-value of 4 or 8 bytes; none for another (an aggregate). -/
+value of 4 or 8 bytes; none for an aggregate. An argument the
+environment did not pass (`AbiVal.unread`) has the type of its class at
+the same supported widths (none at any other width), so that a call in's arguments are classified with the layout of
+the event's own shapes whatever the environment passed (`ArgsInAt`).
+The callee's definition is not consulted here. For a call in to a
+covered definition the C semantics may call in to (`C.CallInTarget`,
+`C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
+incoming ones (`Param.incoming`: a K&R `float` parameter receives a
+`double`); a call in to no target admits any shape, and is matched by
+the canonical `callIn fa [] ops`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
-  | .mk w _ =>
+  | .mk w _ | .unread false w =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))
     else if w = 32 then some (.scalar (.int .b4 false)) else if w = 64 then some (.scalar (.int .b8 false))
     else if w = 128 then some (.scalar (.int128 false)) else none
-  | .sse w _ => if w = 32 then some (.scalar .float) else if w = 64 then some (.scalar .double) else none
+  | .sse w _ | .unread true w => if w = 32 then some (.scalar .float) else if w = 64 then some (.scalar .double) else none
   | .agg _ => none
 
 /-- The `n` little-endian bytes of the number `x`. -/
 def leBytes (x : Nat) (n : Nat) : List (BitVec 8) := (List.range n).map fun i => BitVec.ofNat 8 (x / 256 ^ i)
 
 /-- The bytes of an ABI value, little-endian (its object representation
-on x86-64). -/
+on x86-64). An argument the environment did not pass has none. -/
 def valBytes : AbiVal → List (BitVec 8)
   | .mk w v | .sse w v => leBytes v.toNat (w / 8)
   | .agg bs => bs
+  | .unread .. => []
 
 /-- The value and width in bytes of a register the classifier names: an
 INTEGER register's 64 bits, an argument or result `%xmm` register's low
@@ -122,7 +161,7 @@ def piecesBytes (d : MachineData) : List Piece → Nat → Option (List (BitVec 
 
 /-- The width in bits of an ABI value. -/
 def valWidth : AbiVal → Nat
-  | .mk w _ | .sse w _ => w
+  | .mk w _ | .sse w _ | .unread _ w => w
   | .agg bs => bs.length * 8
 
 /-- The `n` bytes of the data memory at `a`, if mapped. -/
@@ -131,9 +170,10 @@ def memBytes (m : DataMem) (a : Nat) (n : Nat) : Option (List (BitVec 8)) :=
 
 /-- The bytes of an argument placed at `i`, with `d` the machine data at
 the callee's first instruction: its register pieces, or its stack slot,
-`off` bytes above the return address (the classifier's offsets are from
-`%rsp` at the `call`, which pushed the return address), of the type's
-size. -/
+which starts at the callee's `%rsp + 8 + off`, of the type's size. The
+classifier's offsets are from the caller's `%rsp` just before the
+`call`, which is the callee's `%rsp + 8`, as the `call` pushed the
+return address. -/
 def argBytes (d : MachineData) (i : ArgInfo) : Option (List (BitVec 8)) :=
   match i.loc with
   | .regs ps => piecesBytes d ps 0
@@ -162,6 +202,34 @@ def ArgsAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
     ∀ (i : Nat) v a, vs[i]? = some v → (classify ⟨none, tys, false⟩).args[i]? = some a →
       InWindow d top a ∧ argBytes d a = some (valBytes v)
 
+/-- A stack argument the environment may pass, at a call in: its value
+bytes, the type's size from the slot's start (not the slot's padding to
+eight bytes), lie in the free stack, ending at or below `top` (the end
+of the free stack: the end of the pending call's return slot, past
+which is our suspended caller's frame, or the top of the stack when no
+call is pending, `Open.bound`), and are mapped. A register argument is
+always readable. -/
+def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
+  match i.loc with
+  | .regs _ => True
+  | .stack off => InWindow d top i ∧ (memBytes d.dmem (d.regs.rsp.toNat + 8 + off) i.ty.size).isSome
+
+/-- **The arguments `vs` of a call in are where the psABI puts them**,
+with `d` the machine data at the callee's first instruction and `top`
+the end of the free stack: classified as for `ArgsAt` (an argument the
+environment did not pass, `AbiVal.unread`, by its class and width, so
+the list has the layout of its own shapes, which `C.CallInShape` makes
+a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a
+readable slot (`Readable`) holding its bytes, and each `unread` one is
+in a slot that is not readable. The two are complementary, so given the
+machine event at most one argument list of a given shape matches. -/
+def ArgsInAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
+  ∃ tys, vs.mapM abiTy = some tys ∧
+    (classify ⟨none, tys, false⟩).args.length = vs.length ∧
+    ∀ (i : Nat) v a, vs[i]? = some v → (classify ⟨none, tys, false⟩).args[i]? = some a →
+      (v.isUnread = true ∧ ¬ Readable d top a) ∨
+        (v.isUnread = false ∧ Readable d top a ∧ argBytes d a = some (valBytes v))
+
 /-- **`%al` for a call that may reach a variadic function** (psABI
 §3.5.7): an upper bound on the number of vector registers the arguments
 take, at most 8. Every call out must set it (decision 50, Q2): the event
@@ -187,19 +255,30 @@ address the link gives `f`, with the arguments where the psABI puts
 them, `%al` set, the direction flag clear and the stack aligned (`rsp + 8`
 a multiple of 16 at the callee's entry). A call in is at `fa`, with its
 arguments where the psABI puts them. A return has its result in the
-psABI's registers. The environment's operations and an exit status are
+psABI's registers, and a return to the environment carries the data
+memory at the return, byte by byte (#36's snapshot part). The
+environment's operations and an exit status are
 equal. The closed model's return from `main` is the C call `exit(status)`.
 
-The cases for a definition the domain does not cover
-(`callInUncovered`), the canonical payload of a call in to no callable
-definition, and `AbiVal.unread` come with PR C, which adds their
-constructors. -/
+A call in with an argument the environment did not pass
+(`AbiVal.unread`) has it in a stack slot that is not readable
+(`ArgsInAt`). A call in to a definition the C semantics may call in to
+(`C.CallInTarget`) that the domain does not cover is
+`C.Event.callInUncovered`, at the same address with the same operations:
+the C semantics reads no arguments there. This relation checks only
+that the address and the operation lists are equal: whether the source has the event is the C
+semantics' (`C.EnvViolation`, with the operations checked by
+`C.Mem.EnvOps` and `C.Mem.EnvBadOps`). There it is the environment's
+violation, unless a read among its operations disagrees with memory
+before any operation that is a violation, which makes the response
+impossible, as for every response of an admissible shape. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0
-  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsAt vs d top
+  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top
+  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
-  | .retOut v, .retOut d => RetAt v d
+  | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'
   | .exit s ops, .exit s' ops' => s = s' ∧ ops = ops'
   | .abort ops, .abort ops' => ops = ops'
@@ -207,26 +286,54 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | _, _ => False
 
 /-- The access `a` touches a byte of a range of `rs`: both are nonempty
-and they overlap. -/
+and they overlap. Its address and width decide it, not its bytes. -/
 def Touches (rs : List (Nat × Nat)) (a : Access) : Prop :=
-  ∃ r ∈ rs, r.1 < r.2 ∧ 0 < a.bytes.length ∧ a.addr < r.2 ∧ r.1 < a.addr + a.bytes.length
+  ∃ r ∈ rs, r.1 < r.2 ∧ 0 < a.width ∧ a.addr < r.2 ∧ r.1 < a.addr + a.width
 
 /-- **One instruction's accesses perform the volatile events `cs`**, in
-order: each access is the next volatile event, of the same kind, address
-and bytes (as many as the value's width, and its little-endian bytes,
-`valBytes`), or performs none and touches no volatile range of `X`. -/
-inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
-  | nil : AccsMatch X [] []
-  | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X as cs → AccsMatch X (a :: as) cs
-  | vol {a as cs v} : AccsMatch X as cs → a.bytes.length * 8 = valWidth v → a.bytes = valBytes v →
-      AccsMatch X (a :: as) (.vol a.isWrite a.addr v :: cs)
+order (`xchg`: the instruction is an `xchg` with a memory operand):
+* each access is the next volatile event, of the same kind, address and
+  bytes (as many as the value's width, its little-endian bytes,
+  `valBytes`, which must be determined), or performs none and touches no
+  volatile range of `X` (`skip`);
+* an `xchg`'s read and then write of one span match one volatile write
+  jointly, of the bytes written (`xchg`; without the tag the read may
+  still be skipped when it touches no volatile range): a volatile atomic store, which GCC 11 on
+  x86-64 lowers to `xchg` for an inline store (a 4-byte `_Atomic int`,
+  say) with a constant sequentially consistent order or an order known
+  only at run time, and to a plain `mov` with a constant relaxed or
+  release order; a 16-byte one is a library call (C17 7.17.7.1 fixes no
+  instruction, and 7.17.5 lets lock-free support vary). No other
+  instruction may collapse two accesses into one event, and a plain
+  write matching the event needs no exception;
+* an access that performs no event and touches a volatile range ends
+  the block with `C.Event.forbidden` (`forbidden`), which no C step on
+  a trace from startup makes (`openLTS_abiEvents`): the instruction
+  then matches only a source that went wrong before that access
+  (`Sem.Beh.HasPrefixBy`). The accesses before it are matched in the
+  block, which the relation chops (`Sem.Chop`); the source's trace may
+  end before any of them.
+A volatile event's value is never `unread`: only a call in's arguments
+may be (`AbiVal.unread`), and an `unread` of width 0 would otherwise
+match an empty access. -/
+inductive AccsMatch (X : Ctx) (xchg : Bool) : List Access → List C.Event → Prop
+  | nil : AccsMatch X xchg [] []
+  | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X xchg as cs → AccsMatch X xchg (a :: as) cs
+  | vol {a as cs v} : AccsMatch X xchg as cs → v.isUnread = false → a.width * 8 = valWidth v →
+      a.bytes = some (valBytes v) →
+      AccsMatch X xchg (a :: as) (.vol a.isWrite a.addr v :: cs)
+  | xchg {addr w r bs as cs v} : xchg = true → AccsMatch X xchg as cs → v.isUnread = false → w * 8 = valWidth v →
+      bs = valBytes v →
+      AccsMatch X xchg (.read addr w r :: .write addr w (some bs) :: as) (.vol true addr v :: cs)
+  | forbidden {a as} : Touches X.volRanges a → AccsMatch X xchg (a :: as) [.forbidden]
 
 /-- **A machine event against a block of C events** (the relation of
 `Sem.RefinesBy`): an event other than an access is one C event
 (`AbiMatch`); an instruction's accesses are the volatile events they
-perform (`AccsMatch`), none if they perform none. -/
+perform (`AccsMatch`), none if they perform none, with `forbidden` last
+if one of them touches a volatile range unmatched. -/
 inductive EvMatch (X : Ctx) : X64Event → List C.Event → Prop
   | one {c t} : AbiMatch X c t → EvMatch X t [c]
-  | mem {accs cs} : AccsMatch X accs cs → EvMatch X (.mem accs) cs
+  | mem {x accs cs} : AccsMatch X x accs cs → EvMatch X (.mem x accs) cs
 
 end VerifiedCC.Target.Abi

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -30,7 +30,7 @@ driver's link check of such globals is in `tests/lean/DriverTests.lean`
 namespace VerifiedCC.C.SemTestsMultidim
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 -- The trace before a step: the tests hold after any.
@@ -88,8 +88,9 @@ theorem layout :
 the whole of `int [2][3]`, one row of `int [3]` (`a[i]`), and one row for
 an array of rows of unknown length (`*p` for `int (*p)[][3]`). -/
 theorem extent :
-    arrayExtent T #[] mat.ty = (24, 4) ∧ arrayExtent T #[] row3.ty = (12, 4) ∧
-      arrayExtent T #[] incMat.ty = (12, 4) ∧ arrayExtent T cs smat.ty = (32, 4) := by
+    arrayExtent T default mat.ty = (24, 4) ∧ arrayExtent T default row3.ty = (12, 4) ∧
+      arrayExtent T default incMat.ty = (12, 4) ∧
+      arrayExtent T { (default : Program) with composites := cs } smat.ty = (32, 4) := by
   decide
 
 /-- **Subobjects through arrays of arrays** (C11 6.5.2.1p3: `a[i][j]` is
@@ -176,7 +177,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
-def mA : Mem := (Mem.empty.alloc 24 16 (localKind mat)).1
+def mA : Mem := (Mem.empty.alloc 24 16 [] (localKind mat)).1
 
 theorem mA_consistent : mA.Consistent (fun _ => 16) := by
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -242,6 +243,7 @@ theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj �
 theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
   intro h
   cases h with
+  | vmStride hk => simp_all [vmStride, rowAdd]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -262,7 +264,7 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) rowLv.ty.ty = (12, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act matObj rowLv = (12, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -302,6 +304,7 @@ theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, elemAdd]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -320,6 +323,7 @@ theorem row_diff (r' : RExpr) (m' : Mem) :
       ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
   refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, diffNode]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
 
@@ -340,26 +344,37 @@ theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
       · simp [matObj, mem1, hb'] at h'
     · simp [matObj, mem1, hb] at h
 
+/-- `matObj_consistent`'s placement (see `Mem.placement_of_bounded`). -/
+theorem matObj_placement : matObj.Placement (fun _ => 16) :=
+  Mem.placement_of_bounded matObj_consistent fun b blk h => by
+    by_cases hb : b = 0
+    · subst hb
+      simp only [matObj, mem1, ↓reduceIte, Option.some.injEq] at h
+      subst h; decide
+    · simp [matObj, mem1, hb] at h
+
 /-- **A conversion to a pointer to `int [2][3]` checks `int`'s alignment**
 (C11 6.3.2.3p7: a result not correctly aligned for the referenced type is
 undefined at the conversion, whatever is done with it; `ptrAlign` through
-`arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
+`rowAlign`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
 has `(int (*)[][3])((char *)&a + 1)` (an array of unknown length is
 aligned as its element); the conversions of `&a` itself and of
 `(char *)&a + 4` (aligned for `int`, not for the block's 16) do. -/
 theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer incMat) (m' : Mem) (v : Val) :
-    Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
-      Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
-      ¬ Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
+    Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
+      Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
+      ¬ Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
   rcases hd with rfl | rfl
   all_goals
-    refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), .ptrToPtr rfl (.inr (aligned_mat 4 (by decide))), fun h => ?_⟩
+    refine ⟨.ptrToPtr rfl (.inr (.inr (aligned_mat 0 (by decide)))), .ptrToPtr rfl (.inr (.inr (aligned_mat 4 (by decide)))),
+      fun h => ?_⟩
     cases h
     case ptrToPtr hd ha =>
       cases hd
-      rcases ha with ha | ha
+      rcases ha with ha | ha | ha
       · cases ha
-      · exact absurd (ha _ matObj_consistent) (by decide)
+      · exact absurd ha (by decide)
+      · exact absurd (ha _ matObj_placement) (by decide)
     all_goals simp_all
 
 /-! ### Initialisation -/
@@ -410,7 +425,7 @@ theorem init_zero_row (E : EnvSpec) (k : Cont) :
 
 
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -510,7 +525,7 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
   .initZeroVol (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
-    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl rfl rfl
+    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
 /-- **And the second only after it** (C11 6.7.9p19; every initialisation rule takes
@@ -528,10 +543,10 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
   refine ⟨?_, .initZeroVol (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
     (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
-    rfl rfl rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
+    rfl rfl id rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
   unfold splitSteps at h
   cases h with
-  | initZeroVol hsub _ _ hb _ _ hw hrev _ =>
+  | initZeroVol hsub _ _ _ hb _ _ hw hrev _ =>
     have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
       some (16, vintTy) := rfl
     rw [e] at hsub; cases hsub
@@ -621,16 +636,18 @@ def initOffsets (src x : String) : Except String (List String) :=
 at the offsets C gives them: the designators are resolved into one step
 per scalar or per zeroed aggregate (C11 6.7.9p19, p21), and `subobject`
 places each, through every dimension and into the structure's members
-(the frontend's table: `struct S` is entry 1, `x` at 4). Every step
-therefore has a rule (`Step.initStore`, `Step.initZero`). -/
+(the frontend's table: `struct S` is entry 1, `x` at 4), in
+initialiser-list order (lean-c-frontend#166: `[1][2] = 5` first; a zero
+step right after the explicit step before it in layout, or first). Every
+step therefore has a rule (`Step.initStore`, `Step.initZero`). -/
 theorem frontend_init_paths : True := by
   run_tac do
     let check (x : String) (want : List String) : TacticM Unit :=
       match initOffsets src2 x with
       | .ok got => expectEq got want
       | .error e => throwError m!"{e}"
-    check "a" ["[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=0@8:int", "[1][0]=0@12:int", "[1][1]=0@16:int",
-      "[1][2]=5@20:int"]
+    check "a" ["[1][2]=5@20:int", "[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=0@8:int", "[1][0]=0@12:int",
+      "[1][1]=0@16:int"]
     check "b" ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1][0]=0@16:[2]int",
       "[1][1][0]=7@24:int", "[1][1][1]=8@28:int"]
     -- Brace elision across a row (C11 6.7.9p20): `4` is `[1][0]`, at 12.
@@ -647,8 +664,8 @@ theorem frontend_init_paths : True := by
     match initOffsets "int f(void) { char a[2][4] = {\"ab\", \"cd\"}; return 0; }" "a" with
     | .ok got => expectEq got ["[0]=str@0:[4]char", "[1]=str@4:[4]char"]
     | .error e => throwError m!"{e}"
-    check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
-      "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
+    check "s" ["[0][0]=0@0:struct1", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1", "[0][1].m0=assign(4):char@8:char",
+      "[0][1].m1=0@12:int", "[1][0].m0=0@16:char"]
   trivial
 
 /-- Static objects of arrays of arrays: `g` with designators, a `const`
@@ -765,7 +782,7 @@ theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : arrayExtent T #[] row3.ty = (12, 4) := rfl
+    have : arrayExtent T default row3.ty = (12, 4) := rfl
     cases hext
     cases hr with
     | blk hb' _ _ hle =>

@@ -19,7 +19,7 @@ an integer constant; `Combined.lean`: a compound assignment's
 conversions; `SimVoid.lean`: a `void` operand has no result).
 
 * `tinv_entry`: entering a definition of the units (whose `Typed` check
-  holds, `Progress.Units.typed`), the body and the continuation
+  holds, `Progress.UnitsAt.typed`), the body and the continuation
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 
@@ -37,7 +37,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 /-- The typing context of the function of activation `a`, of unit `P`
@@ -88,6 +88,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (e : C.RExpr) : C.Expr
   | .switchCond body => Typed.stmt Y ret body fl = true
   | .stmtVal => False
   | .asmOp .. => False
+  -- Variable length arrays are outside the slice: no such context is typed.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-- `TypedCAt` without `floats`. -/
 abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false
@@ -159,7 +161,7 @@ theorem typed_func {fl : Bool} {P : Program} (hP : TypedAt fl P) {sym : String} 
 
 /-- **Entering a definition**: its body, and the end of the function's
 block (`endBlock bs stop`), are typed. -/
-theorem tinv_entry {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_entry {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) {a : C.Act}
     (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId) :
     ActT ps a fun Y ret => Typed.stmt Y ret body.body fl = true ∧ TypedKAt Y ret fl (.endBlock bs .stop) := by
@@ -180,7 +182,7 @@ theorem tinv_entry {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt f
       cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
 
 /-- A function of units with `Typed` has no volatile parameter. -/
-theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
@@ -196,7 +198,7 @@ theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, Type
       exact Typed.func_noVolParamAt (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
 /-- A definition of typed units is not variadic. -/
-theorem tinv_noVariadic {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVariadic {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     d.type.variadic = false := by
   unfold C.Linked.funDefIn at hd

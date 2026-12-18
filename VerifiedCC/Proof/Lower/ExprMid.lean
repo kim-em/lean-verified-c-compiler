@@ -10,36 +10,54 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 /-!
 # The target's steps from a combined redex between its load and store
 
-`midStep`: from a state whose expression match is `MidM` (a combined
+`midStep`, at either flag: from a state whose expression match is
+`MidMAt fl` (a combined
 redex between its lowered load and store), the target's step is the next
-instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`
-keeps C where it is, and the match is `MidM` again, at a smaller index.
-The `store` is C's combined step (`C.Red`, in the context of the redex),
-and the match is `FullM` again, with the memories equal but for
-`extDefs`. An instruction with no step makes the redex undefined, so C
-silently goes wrong.
+instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`,
+and with the floats slice a format conversion (`fconv`) or a floating
+operation (`farith`), keeps C where it is, and the match is `MidMAt`
+again, at a smaller index. At the `store`, either C takes its combined
+step (`C.Red`, in the context of the redex) and the match is `FullMAt`
+again, with the memories equal but for `extDefs`, or C silently goes
+wrong, the store succeeding in the target all the same. Two checks can
+fail: the redex's own, when it conflicts with an unsettled write in its
+operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
+and, once a local `C.Red` is found, the whole expression's, on the
+expression before the step (`RStepA.plus`'s `ExprConflict`), when it
+already holds conflicting unsequenced accesses (6.5p2). A conflict the
+redex's own step creates, as in `x++ + (x += 1.0)`, is not one of these:
+the match is `FullMAt` again, and a later C step finds it
+(`exprConflictUB`).
+An instruction with no step gives an undefined execution of the redex,
+the one with the intermediate values the target's steps chose (as a NaN
+sum from a signalling-NaN operand, which the conversion back to `int`
+cannot take: 6.3.1.4p1 covers finite values only, and C17 4p2 leaves the
+rest undefined, the dialect not adopting Annex F.4, `FLOATS.md`
+section 5), so C silently goes wrong along it, though another execution
+may complete. That covers a store that fails with no conflict too, as
+through a pointer to a `const` object (6.7.3p6, `instrUB`).
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hi : meas S K ≤ i) (hstk : StkR (exprMatch us) ps us stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : Inv ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
-    (hmid : MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvAt fl ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
+    (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+    StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
   obtain ⟨i₀, rest, rfl, hic⟩ := hH.head
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
-  have hw : MInv m := hinv.sinv.1.1
+  have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
   have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
@@ -67,7 +85,8 @@ theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
 
-/-- **`StepParts`' `MidStep`.** -/
-theorem midStep_holds : MidStep := fun hS => midStep hS
+/-- **The seam `MidStepAt`**, proved at either flag (a premise of
+`exprMatch_step_of` apart from `StepPartsAt`). -/
+theorem midStep_holds (fl : Bool) : MidStepAt fl := fun hS => midStep hS
 
 end VerifiedCC.Proof.Lower

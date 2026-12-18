@@ -22,7 +22,7 @@ namespace VerifiedCC.C.Mem
 
 open VerifiedCC.IR
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
 theorem RevealPtr.ext {m m' : Mem} {p} (h : RevealPtr m p m') : RevealPtr (m.withExt d) p (m'.withExt d) := by
   cases h with
@@ -44,6 +44,7 @@ theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.wi
   | int h1 h2 => exact .int (h1.ext d) h2
   | bool h1 h2 h3 => exact .bool (h1.ext d) h2 h3
   | flt h1 h2 => exact .flt (h1.ext d) h2
+  | cplx h1 h2 => exact .cplx (h1.ext d) h2
   | indet h1 h2 h3 h4 => exact .indet h1 h2 (h3.ext d) h4
   | ptrIndet h1 h2 h3 => exact .ptrIndet h1 (h2.ext d) h3
   | fnWhole h1 => exact .fnWhole h1
@@ -57,6 +58,23 @@ theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     refine .mk (h1.ext d) h2 ?_
     have := h3.ext d
     rwa [commit_ext] at this
+
+theorem LoadV.ext {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) :
+    LoadV (m.withExt d) c al p b off (m'.withExt d) v := by
+  cases h with
+  | other hc h => exact .other hc (h.ext d)
+  | char h =>
+    cases h with
+    | load h hv => exact .char (.load (h.ext d) hv)
+    | regLike h hb hr => exact .char (.regLike (h.ext d) hb hr)
+    | undef h hb hu => exact .char (.undef (h.ext d) hb hu)
+    | pick h hb hr hu => exact .char (.pick (h.ext d) hb hr hu)
+
+theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : Bool} {m m' : Mem} {c al p b off v} (h : IR.LoadAt ch m c al p b off m' v) :
+    IR.LoadAt ch (m.withExt d) c al p b off (m'.withExt d) v := by
+  cases ch
+  · exact Load.ext d h
+  · exact LoadV.ext d h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
@@ -88,12 +106,15 @@ theorem SameObj.ext {m m' : Mem} {p q bk o₁ o₂} (h : SameObj m p q m' bk o�
   | firstAmb h1 => rw [commit_ext]; exact .firstAmb h1
   | secondAmb h1 => rw [commit_ext]; exact .secondAmb h1
   | ambSame h1 => exact .ambSame h1
+  | ambLink h1 h2 h3 h4 => exact .ambLink h1 h2 h3 h4
+  | ambUpLow h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambUpLow h1 h2 h3 h4 h5
+  | ambLowUp h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambLowUp h1 h2 h3 h4 h5
 
 end VerifiedCC.C.Mem
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.C.Mem
 
 theorem truth_ext (m : C.Mem) (d) (v : C.Val) : C.truth (m.withExt d) v = C.truth m v := by
@@ -122,7 +143,8 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 =>
     rw [update_ext, commit_ext, commit_ext]
     exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8
-  | copyZero h1 h2 h3 h4 h5 h6 => exact .copyZero h1 h2 (h3.ext d) (h4.ext d) h5 h6
+  | copyZero h1 h2 h3 h4 =>
+    exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
 

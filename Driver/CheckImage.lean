@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import Driver.CUnit
 import Driver.CLinkCheck
+import Driver.ImageCert
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -26,7 +27,8 @@ as gcc's own default gives it (`Driver.hostLinkArgs` adds neither
 also checked),
 both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
-if the image defines it, else the startup symbol (`envRetFor`). A link
+if the image defines it, else `_fini` for a shared object, else the
+startup symbol (`envRetFor`). A link
 the check cannot read (a user's `-static` with the C library, or lazy
 binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
 docs/TRUST.md records this temporary deviation from PLAN.md).
@@ -35,10 +37,13 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+        [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
+        [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
-lean-cc --emit-c-unit=FILE.c [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
+        [-fvisibility=hidden | -fvisibility=default]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
@@ -48,27 +53,46 @@ image against that compiled unit (`CUnit.unitOfObj`: its sections,
 symbols and writable objects), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs`, wherever they appear; without a code-model flag, the host
-gcc's default) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
+`pieArgs` and the visibility flags `visArgs`, wherever they appear; without a code-model flag, the host
+gcc's default; without a visibility flag, the default visibility; each
+applies to every `--c-unit`, while a check from the unit records takes
+each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
 writes records its unit, and the linker keeps the records of what it
-links), each recompiled as it was compiled (`CUnit.compileRecorded`).
+links), each recompiled as it was compiled: a source unit from its
+source (`CUnit.compileRecorded`), a frozen unit from its AST record,
+given with `--ast-record=` (`sidecarOf`), never from source; with
+`--certificate=`, every unit note the image carries is a frozen one (an
+object without a note is foreign, as without it), and the kept ones, in the
+image's note order, are compared with the certificate's
+(`ImageCert.check`; docs/LVCC-COMPILE.md, *Checking an image of frozen
+units*).
+A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`),
+established with a retained local anchor as the witness that the
+image's local symbols were not
+stripped, is named by its record on standard output (`discardedLine`)
+and left out of the check, which runs over the units the link kept. A
+unit it kept part of is refused (the established discards are still
+listed). A link that seems to have discarded every unit, or some with no
+witness, is refused, its units named on standard error and none on
+standard output (docs/DRIVER.md, *Units the link discarded*).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
 mode). `--check-image` exits with status 0 when the image passes and 1
 with every problem listed otherwise; `--emit-unit` prints a registered
-unit as GNU `as` source. Without a `--unit` every allocated byte would be
-foreign, so the comparisons with the model would be vacuous: the check
-then refuses to run unless `--loader-only` asks for the loader's view
-alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
+unit as GNU `as` source. Without a unit with code or data (a `--unit`, a
+`--c-unit` or a record) every allocated byte would be foreign, so the
+comparisons with the model would be vacuous: the check then refuses to
+run unless `--loader-only` asks for the loader's view alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
 model and runs no disassembler, so it needs neither `objdump` nor an
 environment return label; PR 18's third review). `--start` names the
-startup symbol the entry point must be (default `_start`; `--start=` for
-no startup contract). `--objdump` names the disassembler (default `objdump`, or
+startup symbol the entry point must be (`--start=` for no startup
+contract; without the option, `_start` for an executable and none for a
+shared object, `startFor`). `--objdump` names the disassembler (default `objdump`, or
 `$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
 -/
 
@@ -84,6 +108,18 @@ def defaultEnvRet : String := "__vcc_env_ret"
 /-- The startup symbol, where the loader enters the program (`e_entry`),
 unless `--start` names another. -/
 def defaultStart : String := "_start"
+
+/-- The environment's return label of a shared object, a placeholder:
+`crti.o`'s `_fini`, foreign code of the ordinary GCC link with its start
+files (`-nostartfiles` leaves it out; `--env-ret` then names a foreign
+code label the image has).
+The check needs some foreign code label (`ImageCheck.model`,
+`Link.link`, and `BoundaryAddrs.extRet`, which it checks for a shared
+object as for an executable); the guarantee a shared object will have
+(PR 5's) does not read it, since each call in has its own return address
+(docs/design/CODE-MODELS.md, section 10, *The environment's return
+label*). -/
+def sharedEnvRet : String := "_fini"
 
 /-- The independent disassembler: `$VCC_OBJDUMP`, else `objdump`. -/
 def defaultObjdump : IO String := do
@@ -117,10 +153,11 @@ and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
 and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
 def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
-/-- **The environment's return label** of the image `b`: `envRet` if one
+/-- **The environment's return label** of the image parsed as `p`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
-tests' startup file), else the startup symbol `start` (default
-`_start`). With glibc's startup code, `main`'s caller is
+tests' startup file), else for a shared object `_fini`
+(`sharedEnvRet`), else the startup symbol `start` (`startFor`; `_start`
+if none). With glibc's startup code, `main`'s caller is
 `__libc_start_call_main`, whose return site has no symbol (and, linked
 against `libc.so.6`, is outside the image). The label is sound to choose
 freely: the milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never
@@ -128,28 +165,75 @@ uses `Image.envRet` (a call in returns to an address of the
 environment's choice, `Open.ForeignRet`); the label only has to satisfy
 the loader assumption's `X64.Boundary` (a foreign code label with no
 instruction of ours, not a foreign function's or an export's address),
-which `ImageCheck.model` and `boundaryProblems` check of it. -/
-def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+which `ImageCheck.model` and `boundaryProblems` check of it. `p` is the
+image's `Elf.parse` result (`checkPath` shares it with `startFor`). -/
+def envRetOf (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (envRet : Option String)
+    (start : Option String) : String :=
   match envRet with
   | some l => l
   | none =>
-    let defined := match VerifiedCC.Target.Elf.parse b with
-      | .ok f => f.definedSymbols.any (·.name == defaultEnvRet)
-      | .error _ => true
-    if defined then defaultEnvRet else start.getD defaultStart
+    let (defined, shared) := match p with
+      | .ok f => (f.definedSymbols.any (·.name == defaultEnvRet), f.isShared)
+      | .error _ => (true, false)
+    if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
 
-/-- Check the linked file `path`; the problems, as lines. Without a
+/-- `listing` of the file `path`, or, with its bytes read already (`b`),
+of a private copy of them in a directory `scratch` makes (the driver's
+`mkTempDir`, with its `TMPDIR` fallback; #467's fifth review), removed
+after, so that the disassembler sees the bytes the check reads (#467's
+third review). -/
+def listingOf (objdump path : String) : Option (ByteArray × IO String) → IO (Except String String)
+  | none => listing objdump path
+  | some (b, scratch) => do
+    let dir ← scratch
+    try
+      let tmp := dir ++ "/image"
+      CUnit.writeFileChecked tmp b
+      listing objdump tmp
+    finally
+      IO.FS.removeDirAll dir
+
+/-- `envRetOf` of the image `b`. -/
+def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+  envRetOf (VerifiedCC.Target.Elf.parse b) envRet start
+
+/-- **The startup symbol** of the image parsed as `p` (`Elf.parse`'s
+result: `checkPath` shares it with `envRetOf`, and `checkFile` parses the
+bytes again; `--loader-only` shares it with the check), from the
+`--start` option `opt` (`none`: no `--start`; `some none`: `--start=`, no
+startup contract; `some (some l)`: `--start=l`). Without the option, an
+executable's is `_start` (`defaultStart`), and a shared object, which has
+no startup symbol and no single return address
+(docs/design/CODE-MODELS.md, section 10), has none; a startup symbol
+asked of a shared object, `_start` included, is kept, for the check to
+refuse (`ImageCheck.sharedStartProblems`). -/
+def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Option (Option String)) :
+    Option String :=
+  match opt with
+  | some s => s
+  | none =>
+    match p with
+    | .ok f => if f.isShared then none else some defaultStart
+    | .error _ => some defaultStart
+
+/-- Check the linked file `path`, with the `--start` option `start`
+(`startFor`); the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
-    IO (List String) := do
-  let b ← IO.FS.readBinFile path
-  let envRet := envRetFor b envRet start
-  let (lst, err) := match ← listing objdump path with
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (protos : List (String × Nat) := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+  let b ← match snapshot with
+    | some (b, _) => pure b
+    | none => IO.FS.readBinFile path
+  -- One parse for both choices (the check parses the image itself).
+  let p := VerifiedCC.Target.Elf.parse b
+  let start := startFor p start
+  let envRet := envRetOf p envRet start
+  let (lst, err) := match ← listingOf objdump path snapshot with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
-  return err ++ (checkFile b lst units foreign envRet start iface).map toString
+  return err ++ (checkFile b lst units foreign envRet start iface protos).map toString
 
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
@@ -218,13 +302,86 @@ no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
 diagnostic (the driver checks its staged file, `Driver.build`). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List (String × Nat) := [])
     (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
+  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+/-- **The units the link discarded** (`--gc-sections`;
+`ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
+with the problems found; `copies`, how many identical records of each
+unit the image carries. A file that cannot be parsed discards nothing
+here: the check reports it. -/
+def discardFlags (b : ByteArray) (units : List CompiledUnit) (copies : List Nat := []) : List Bool × List Problem :=
+  -- No unit to classify: the image is not parsed (#467's tenth review).
+  if units.isEmpty then ([], []) else
+  match VerifiedCC.Target.Elf.parse b with
+  | .error _ => (units.map fun _ => false, [])
+  | .ok f => discards f units copies
+
+/-- The distinct records `notes`, in the order first seen, each with how
+many times it occurs: one pass (#467's fourth review). -/
+def recordCounts (notes : List String) : List (String × Nat) := Id.run do
+  let mut counts : Std.HashMap String Nat := {}
+  let mut order : Array String := #[]
+  for r in notes do
+    match counts[r]? with
+    | some n => counts := counts.insert r (n + 1)
+    | none => counts := counts.insert r 1; order := order.push r
+  return order.toList.map fun r => (r, counts.getD r 1)
+
+/-- A field of a listing line, kept on one line: a backslash and a line
+break are written `\\`, `\n` and `\r`. -/
+def oneLine (s : String) : String :=
+  s.foldl (fun acc c => acc ++ match c with
+    | '\\' => "\\\\" | '\n' => "\\n" | '\r' => "\\r" | c => c.toString) ""
+
+/-- The line, on standard output, naming a unit the link discarded by its
+record (docs/DRIVER.md, *Units the link discarded*): the unit is no part
+of the checked program, and its record certifies nothing. Each field is
+kept on one line (`oneLine`). The record's assembly hash (`fnv1a64`, as in
+the object's `.note.vcc.unit`) helps identify the record; it does not
+tell apart two compiles whose options change nothing in the assembly
+(docs/DRIVER.md: a consumer compares the descriptors). -/
+def discardedLine (display : String) (d : UnitRecord.Record) : String :=
+  s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
+    s!"hash {d.hash}, compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
+
+/-- `discardedLine` for a frozen unit, by its note (`UnitRecord.FrozenNote`). -/
+def discardedFrozenLine (display : String) (d : UnitRecord.FrozenNote) : String :=
+  s!"lean-cc: {oneLine display}: discarded frozen unit {oneLine d.root}/{oneLine d.path} (namespace {oneLine d.ns}, tag {d.tag}, " ++
+    s!"hash {d.hash}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
+
+/-- A frozen unit's AST record given to the image check (`--ast-record=`),
+replayed without its object (`AstRecord.checkParsed`): the file, the
+note its object carries, and the replay. -/
+structure Sidecar where
+  file : String
+  note : UnitRecord.FrozenNote
+  ob : VerifiedCC.Backend.X64.Obj
+  replay : ImageCert.Replay
+
+/-- The replay of the frozen unit's AST record `text` (the file `file`)
+by this `lean-cc` (`version`): the frozen replay of `lean-cc
+--check-ast-record` (`AstRecord.checkParsed`) but for the object, which
+the image check does not need; the note it would carry is compared with
+the image's instead. A C source's record is refused: a source unit's
+note is replayed from its source (`CUnit.compileRecorded`), not from a
+record. -/
+def sidecarOf (version file text : String) : Except String Sidecar := do
+  let (j, input) ← AstRecord.producerOf text
+  unless input == "frozen-ast" do
+    throw "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
+  let r ← AstRecord.checkParsed j input none "" version none
+  let some (note, ob, prof) := r.frozen | throw "no frozen replay"
+  let name := note.root ++ "/" ++ note.path
+  let cm := CUnit.codeModelOf note.pie 0
+  let replay : ImageCert.Replay :=
+    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof }
+  return { file := file, note := note, ob := ob, replay := replay }
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -244,21 +401,28 @@ with their operand in the next argument. -/
 def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
 
 /-- The code-model flags `--check-image` takes for its `--c-unit`s, as the
-driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
-the unit is elaborated with (#187's first review). -/
-def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
+driver reads them (`Flags`, `Options.pieLevel`, `Options.picLevel`):
+they set the code-model macros the unit is elaborated with (#187's first
+review) and its code model (`CUnit.codeModelOf`). -/
+def pieArgs : List String := ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
+
+/-- The visibility flags `--check-image` and `--emit-c-unit` take for
+their C units: the default visibility of the units' definitions
+(`Compile.Opts.hiddenDefault`), which changes their symbol tables. -/
+def visArgs : List String := ["-fvisibility=hidden", "-fvisibility=default"]
 
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
 and the code-model flags (`pieArgs`)
-(the options `frontendOptions` maps that change the elaborated unit).
+(the options `frontendOptions` maps that change the elaborated unit),
+and the visibility flags (`visArgs`), which change its symbol table.
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
-    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a
+    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -271,14 +435,14 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default]` (`pieArgs`, `visArgs`): the
 verified pipeline's assembly
-for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
-options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
-third review). The output may not be the source nor a header the
-code-model probes read (`isOneOf`). -/
-def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String → List String → IO Bool)
+for a C file (`CUnit.compileC`), its code-model macros (PIE or PIC) the host gcc's default's
+(`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
+once, whatever the unit's other options; #187's first review and #324),
+unless a code-model flag (`pieArgs`) gives the level (#187's third
+review). -/
+def emitC (hostPieLevel : Options → IO Nat)
     (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   let mut out : Option String := none
@@ -288,27 +452,22 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+      if pieArgs.contains a || visArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), and -fvisibility=hidden or -fvisibility=default"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
     | .error e => return ← fail e
-  let (o, reads) ← if o.codegen.pie.isSome then pure (o, []) else do
-    let (n, rs) ← hostPieLevel o
-    pure ({ o with hostPieLevel := n }, rs)
-  -- Not over the source or a header the probes read (#187's twentieth
-  -- review).
-  if let some f := out then
-    if f != "-" then
-      if ← isOneOf f (path :: reads) then
-        return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
+  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
-  | .ok o =>
+  | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review).
-    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
-                    | none => IO.print o.asm.print)
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay. Written checked (#385, a2).
+    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked f s.toUTF8
+                    | none => CUnit.writeStdoutChecked s.toUTF8)
     return 0
   | .error e => fail e
 
@@ -319,7 +478,11 @@ them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
 explicitly too is declared as given, so that an arity that disagrees
 with the prototype is refused by the interface check
-(`ImageCheck.arityProblems`). With registry units (`mixed`) nothing is
+(`ImageCheck.arityProblems`). In record mode (the image's own records)
+the derived ones are in `foreign` already, appended after the replay, so
+a disagreeing explicit arity arrives beside the derived one and may be
+refused first as conflicting declarations; either way it is refused.
+With registry units (`mixed`) nothing is
 derived, only the explicit ones are declared (PR #43's first review: the
 C sources do not show which of their external functions a registry unit
 defines, so `CUnit.foreignOf` would declare a function of a checked unit
@@ -331,33 +494,39 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
-host gcc's compile default for the frontend options given
-(`Driver.pieLevelOf`, as the driver reads it
-for a compile; #187's sixth review), which a C unit
-given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
-driver compiles it (#187's first review); a unit record carries its
-level. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List String))
-    (isOneOf : String → List String → IO Bool) (args : List String) : IO UInt32 := do
+host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
+as the driver reads it for a compile; #324), which a C unit
+given none of the code-model flags is compiled with, as the driver
+compiles it (#187's first review); a unit record carries its levels. -/
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel isOneOf v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
   let mut envRet : Option String := none
-  let mut start : Option String := some defaultStart
+  -- The `--start` option, if given (`startFor`).
+  let mut start : Option (Option String) := none
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
-  let mut srcs : Array (CFrontend.Ast.Program × String) := #[]
+  let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
   -- options given (`frontendArg`), which replay the unit's compilation.
   let mut cUnits : Array String := #[]
   let mut cOpts : Array String := #[]
+  -- The image's bytes, once read for the discards, so that the check
+  -- compares the same bytes.
+  let mut imageBytes : Option ByteArray := none
+  -- The frozen units' AST records (`--ast-record=`) and the certificate
+  -- (`--certificate=`; docs/LVCC-COMPILE.md, *Checking an image of frozen
+  -- units*).
+  let mut astRecords : Array String := #[]
+  let mut certificate : Option String := none
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -377,23 +546,35 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
     else if let some v := valueOf "--env-ret=" a then envRet := some v
-    else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
+    else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v
+    else if let some v := valueOf "--ast-record=" a then astRecords := astRecords.push v
+    else if let some v := valueOf "--certificate=" a then
+      if certificate.isSome then return ← fail "lean-cc: --check-image: --certificate= is given more than once"
+      certificate := some v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
-  -- `--emit-unit` writes a registered unit: a C unit would be compiled
-  -- for nothing, its probes' reads unprotected from `-o` (#187's
-  -- twenty-third review).
+  -- `--emit-unit` writes a registered unit (of the registry, not of C):
+  -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
+  -- The frozen units are the image's own (their notes, replayed from
+  -- their AST records), and the certificate covers exactly those: given
+  -- units, the loader's view alone and `--emit-unit` are other modes.
+  if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
+    return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags and -fvisibility=) apply to --c-unit only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
+    -- What the frontend refuses (a newline in a `-D` operand), before
+    -- the PIE probe, which runs gcc (#278's first review), as the
+    -- driver does (`Driver.main`).
+    if let .error e := Driver.frontendOptions o then return ← fail e
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
@@ -404,11 +585,85 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
   -- Without --unit or --c-unit, the units are the image's own records
-  -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*), each
-  -- recompiled as it was compiled (`CUnit.compileRecorded`).
+  -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*): a source
+  -- unit's recompiled as it was compiled (`CUnit.compileRecorded`), a
+  -- frozen unit's replayed from its AST record (`--ast-record=`,
+  -- `sidecarOf`).
   if let some path := image then
     if units.isEmpty && !loaderOnly && emit.isNone then
-      for r in ((← UnitRecord.notesOfFile path).2).eraseDups do
+      -- One snapshot of the image (#467's third review): its records,
+      -- the discards, the check, and the disassembler's view
+      -- (`checkPath`) all come from these bytes, so a file replaced
+      -- during the replay cannot pair one image's records with
+      -- another's bytes.
+      let b ← IO.FS.readBinFile path
+      imageBytes := some b
+      let notes ← if UnitRecord.isElf b then
+          match UnitRecord.notesOfElf b with
+          | .ok ns => pure ns
+          | .error e => return ← fail s!"lean-cc: {path}: {e}"
+        else pure []
+      -- The frozen units' AST records, each replayed (never from source).
+      -- Indexed by their notes' encodings (one note, one encoding), so
+      -- that binding each image note is one lookup.
+      let mut sidecars : Array Sidecar := #[]
+      let mut byNote : Std.HashMap String Nat := {}
+      for f in astRecords do
+        let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
+        match sidecarOf version f text with
+        | .ok s =>
+          if let some i := byNote[s.note.encode]? then
+            return ← fail s!"lean-cc: {f}: the AST record of the frozen unit {s.replay.name} is given twice (also {sidecars[i]?.map (·.file) |>.getD ""})"
+          byNote := byNote.insert s.note.encode sidecars.size
+          sidecars := sidecars.push s
+        | .error e => return ← fail s!"lean-cc: {f}: {e}"
+      let mut cert : Option (List ImageCert.Entry) := none
+      if let some f := certificate then
+        let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
+        match ImageCert.parse text with
+        | .ok c => cert := some c
+        | .error e => return ← fail s!"lean-cc: {f}: {e}"
+      -- The distinct frozen notes, in the order of their first
+      -- occurrences in the image. In the certificate's mode each is in
+      -- the image once (repeats are refused below, before the comparison),
+      -- so this is the image's order, which the certificate's is compared
+      -- with.
+      let mut frozenOrder : Array Sidecar := #[]
+      let mut usedSidecars : Array Bool := Array.replicate sidecars.size false
+      -- Each distinct record is replayed once, with how many times the
+      -- image carries it (two copies of one object): a discarded unit is
+      -- listed once per occurrence, and a kept one must be kept in every
+      -- copy (`ImageCheck.copiesProblem`).
+      let mut recs : Array (String × Nat) := #[]
+      for (r, n) in recordCounts notes do
+        -- A frozen unit's note: bound to the AST record whose replay gives
+        -- exactly it (its tag, assembly hash, PIE level and tag inputs).
+        -- Told apart by the format word, so that a malformed frozen note
+        -- is refused for what is wrong with it.
+        if r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
+          let fz ← match UnitRecord.decodeFrozen r with
+            | .ok fz => pure fz
+            | .error e => return ← fail s!"lean-cc: {path}: {e}"
+          let some (s, i) := (byNote[fz.encode]?).bind (fun i => sidecars[i]?.map (·, i))
+            | -- A record of the same tag and hash differs in another field
+              -- (its PIE level, say): named, as the likeliest mix-up.
+              let near := match sidecars.find? (fun s => s.note.tag == fz.tag && s.note.hash == fz.hash) with
+                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
+                | none => ""
+              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level){near}"
+          usedSidecars := usedSidecars.set! i true
+          frozenOrder := frozenOrder.push s
+          units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
+          recs := recs.push (discardedFrozenLine path fz, n)
+          continue
+        -- A source unit's note: in the certificate's mode, every unit
+        -- note must be a frozen one the certificate covers, so it is refused,
+        -- without the source replay.
+        if cert.isSome then
+          let what := match UnitRecord.decode r with
+            | .ok d => s!"the source unit {d.path} (compiled in {d.cwd}, tag {d.tag})"
+            | .error e => s!"a unit record that is not a frozen unit's ({e})"
+          return ← fail s!"lean-cc: {path}: the image carries {what}, which an image certificate cannot cover: with --certificate=, every lean-cc unit note in the image must be a frozen one (an object without a note is foreign code)"
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
@@ -416,14 +671,57 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
+      -- Every AST record given is the record of a unit of the image.
+      if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then
+        return ← fail s!"lean-cc: {s.file}: the frozen unit {s.replay.name} (tag {s.note.tag}) of this AST record is not in the image {path}"
+      -- In the certificate's mode, each frozen unit is in the image once
+      -- (two copies would be two units of one tag in the unit list).
+      if cert.isSome then
+        if let some (r, _) := (recordCounts notes).find? (·.2 > 1) then
+          let what := match UnitRecord.decodeFrozen r with
+            | .ok fz => s!"{fz.root}/{fz.path}" | .error _ => "a unit"
+          return ← fail s!"lean-cc: {path}: the image carries the frozen unit {what} more than once, so its unit list would hold one tag twice"
+      -- One tag per unit (two units of one tag would have ambiguous
+      -- anchors), over every record, before the discards are read: the
+      -- classification tells units apart by their anchors' names (#467's
+      -- third review).
       if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
-        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
+        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice, or two frozen units of one package name, manifest and path"
+      -- Which units the link kept (all, unless the discards say otherwise).
+      let mut kept : List Bool := units.toList.map fun _ => true
+      -- The units the link discarded whole (`--gc-sections`; issue #244)
+      -- are no part of the checked program: each is named, by its record,
+      -- on standard output, once per occurrence of its record in the
+      -- image, and the check
+      -- runs over the others. A unit the link kept part of is refused,
+      -- after the established discards are listed (`ImageCheck.discards`).
+      if !units.isEmpty then
+        let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
+        -- Written and flushed before the diagnostics of the checks that
+        -- follow (#467's fifth review): a listing that cannot be written fails the check.
+        let lines := (recs.toList.zip ds).flatMap fun ((l, n), gone) =>
+          if gone then List.replicate n (l ++ "\n") else []
+        unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines).toUTF8
+        unless ps.isEmpty do
+          IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
+          for p in ps do IO.eprintln s!"  {p}"
+          return 1
+        units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        kept := ds.map (!·)
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
         return ← fail s!"lean-cc: {path}: the image's lean-cc units have no code or data (declarations alone), so nothing would be compared with a model"
+      -- The certificate: the kept frozen units, in the image's order (all
+      -- units are frozen ones here, each once), are its units, in order
+      -- (`ImageCert.check`), before the image check, which then models
+      -- exactly that list.
+      if let some c := cert then
+        let keptUnits := ((frozenOrder.toList.zip kept).filter (·.2)).map (·.1.replay)
+        if let .error e := ImageCert.check c keptUnits then return ← fail s!"lean-cc: {path}: {e}"
       -- The foreign functions their declarations name, as the driver's
       -- check after a link has them (`postLink`).
       foreign := foreign ++ (CUnit.foreignOf (srcs.toList.map (·.1))).toArray
@@ -432,11 +730,22 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     if units.isEmpty && !loaderOnly then
       return ← fail "lean-cc: --check-image needs a --unit or --c-unit, or an image with lean-cc's unit records (without a unit nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
+    -- Given units (`--unit`, `--c-unit`) with no code or data (such as
+    -- declarations alone, or units left empty after `Slice.prune`)
+    -- leave nothing to compare either, as the image's records do above
+    -- (#447).
+    if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
+      return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
-        pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
+        -- One parse for the startup symbol and the check
+        -- (`ImageCheck.loaderProblems` of the parsed file).
+        let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
+        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+          | .error e => [Problem.elf e]
+          | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
       -- foreign definitions of their declarations fit, `Open.objsFit`,
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
@@ -446,14 +755,15 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
-          envRet start objdump ifc))
+          envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
+          (imageBytes.map (·, scratch))))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"
     return 1
   | none, some n =>
     match lookupUnit n >>= CompiledUnit.asm with
-    | .ok s => (match out with | some f => IO.FS.writeFile f s | none => IO.print s); return 0
+    | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
 

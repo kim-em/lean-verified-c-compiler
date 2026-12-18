@@ -26,7 +26,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
@@ -59,6 +59,14 @@ theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
     (hc : (checkExpr x d').rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
+
+/-- The composite pass of an expression has no rejections only if that of
+its node has none (`Slice.compExpr`). -/
+theorem compNode_of {cs : Array Composite} {n : ExprNode} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (h : (compExpr cs (.mk n ty c loc)).rejections.isEmpty = true) :
+    (compNode cs loc n).rejections.isEmpty = true := by
+  simp only [compExpr, rej_append] at h
+  exact (isEmpty_append.mp h).1
 
 /-- An object type of the slice: a scalar, structure or union, or an
 array of either (`Slice.checkObjTy`). -/
@@ -243,7 +251,7 @@ end VerifiedCC.Proof.WellTyped
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
 
 /-! ### `Typed`'s type predicates from the judgement's -/

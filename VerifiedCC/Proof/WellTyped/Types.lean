@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Expr
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # `Typed` from `WellTyped`: types
@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
 
 /-! ### Qualifiers -/

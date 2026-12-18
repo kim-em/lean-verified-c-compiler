@@ -6,8 +6,16 @@
  */
 p.intro { max-width: 60em; margin-left: auto; margin-right: auto; }
 .small { font-size: 0.8em; }
-td.wrap { white-space: normal; min-width: 16em; max-width: 50em; }
-td.tags { white-space: normal; min-width: 18em; max-width: 36em; }
+/* Tables fit the 1200 px content column without sideways scrolling: the
+   text cells wrap (a long code, name or URL anywhere, if it must), and
+   the sticky-table box scrolls only on a narrower screen. */
+td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 12em; max-width: 50em; }
+td.tags { white-space: normal; min-width: 15em; max-width: 36em; }
+td.name { white-space: normal; overflow-wrap: anywhere; min-width: 14em; max-width: 20em; }
+td.codes { white-space: normal; overflow-wrap: anywhere; min-width: 8em; max-width: 24em; }
+td.codes code { white-space: nowrap; }
+table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }
+table th.num { white-space: normal; }
 td.tags .tag { margin: 0.1rem 0; }
 tr.kind-row th {
   text-align: left;
@@ -20,3 +28,34 @@ table.meta td { white-space: normal; }
 details.description summary { cursor: pointer; }
 .description { margin: 0.5rem 0; padding: 0.75rem; background-color: #f8f9fa; border-radius: 4px; }
 pre { white-space: pre-wrap; word-break: break-word; }
+/* Two-row table headers: the header sticks as a unit (style.css sticks
+   each header cell at top 0, so the second row would slide under the
+   first), and only the Program cell sticks to the left. */
+.sticky-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background-color: var(--bg-color, #fff);
+}
+.sticky-table thead th {
+  position: static;
+}
+/* style.css's `.sticky-table th:first-child` would stick the first cell of
+   the second row too; this selector is more specific. */
+.sticky-table thead tr:not(:first-child) th:first-child {
+  position: static;
+}
+.sticky-table thead tr:first-child th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+}
+/* Every column has one alignment, shared by its heading and its cells:
+   text columns left, numeric columns (class num on both) right. */
+table th, table td { text-align: left; }
+table th.num, table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table th.text-center { text-align: center; }
+/* The footer's lines stack: the credit is a block of its own. */
+footer p { display: block; margin: 0.25rem 0; }
+/* The banner: the content column's width, its own aspect ratio. */
+img.banner { display: block; width: 100%; max-width: 100%; height: auto; margin: 1rem 0 0; border-radius: 6px; }

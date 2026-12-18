@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.CallCatchUp
 /-!
 # The own code of the overflow-checking builtins
 
-`StepParts.ovf`, at either flag, as `ovf_headsAt`.
+`StepPartsAt.ovf`, at either flag, as `ovf_headsAt`.
 
 * At the start (`OvfHeadAt.start`, the operands' code all run): C catches
   up on the operands (`MArgsAt.catchUp`). If they are not two integers and
@@ -29,7 +29,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-- The object of an overflow-checking builtin has an integer type other
@@ -239,7 +239,7 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
         | cons h₂ hp => cases hp with
           | cons h₃ hp => cases hp; exact ⟨_, _, _, rfl, h₁, h₂, h₃⟩
     obtain ⟨g₁, g₂, g₃, rfl⟩ := valsOf_three hvo
-    have hnis := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hnis := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     by_cases hint : ∃ x y q, w₁ = .int x ∧ w₂ = .int y ∧ w₃ = .ptr q
     · obtain ⟨x, y, q, rfl, rfl, rfl⟩ := hint
       have hot : OvfTail G ρ o x y q n n₁ ea eb ep wk sk es 0 :=
@@ -272,7 +272,7 @@ theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G 
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hg ht hk hargs hs hal hes hc
   | tail hk hs hal hot =>
-    exact ovf_tail henv (nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact ovf_tail henv (nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (ovf_node ht) hk hs hal hot hc
 
 end VerifiedCC.Proof.Lower

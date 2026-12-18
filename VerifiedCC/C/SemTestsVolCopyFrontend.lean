@@ -1,0 +1,400 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsMemcpy
+import LeanCFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# A copy to an object defined `volatile`, from the frontend
+
+`SemTestsMemcpy.memcpy_volatile_dst_ub` checks `RedUB.volCopy` on a
+redex with its operands evaluated and a block already marked volatile.
+These tests run the pinned frontend on
+
+```c
+void f(void) {
+  volatile int v; int d; int s = 0;
+  __builtin_memcpy((void *)&v, &s, 4);
+  __builtin_memcpy(&d, &s, 4);
+}
+```
+
+and check, from the elaborated calls, what the rule judges them by: the
+destination operand designates `v` and `d` (`addrObj`, through the
+conversion to `void *`), `namedObj` finds `v` declared `volatile` and
+`d` not, and the masks their blocks get from their declarations
+(`AllocLocals`, `volRanges`) are `[(0, 4)]` and `[]`, so the first copy
+touches a volatile byte (`VolHit`) and the second, the control, none.
+`copy_v_wrong` and `copy_d_steps` step the elaborated calls themselves
+(`elab_calls`): the first goes wrong (`RedUB.volCopy`, by the
+designation alone), the second copies (`Red.memcpy`) and is not
+undefined (`copy_d_not_ub`).
+`frontend_memcpy_ptr_local`, `assign_ptrs`, `load_ptrs`, `copy_ptr_wrong`
+and `copy_ptr_plain` do the same through pointer locals, stepped from the
+assignments through the loads (`p = (int
+*)&v; __builtin_memcpy(p, &s, 4);`, and `q = &d` as the control): the
+operand designates nothing, so the mask the allocation recorded judges
+the copy, which goes wrong to `v` and touches nothing of `d`.
+The intake refuses the first call (`tests/intake/reject/memcpy-volatile-dst.c`:
+the slice keeps volatile objects out). The checks run in the
+interpreter when the file is elaborated (`run_tac`).
+-/
+
+namespace VerifiedCC.C.SemTestsVolCopyFrontend
+
+open Lean Elab Tactic
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
+
+def T : Target := Target.x86_64_linux
+
+/-- Parse and elaborate a C source. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : LeanCFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def src : String :=
+  "void f(void) { volatile int v; int d; int s = 0; " ++
+  "__builtin_memcpy((void *)&v, &s, 4); __builtin_memcpy(&d, &s, 4); }"
+
+/-- The destination operands of the `__builtin_memcpy` statements of `ss`. -/
+def memcpyDsts (ss : Array Stmt) : List Ast.Expr :=
+  ss.toList.filterMap fun
+    | .expr (.mk (.builtin .memcpy args _ _) _ _ _) => args.toList[0]?
+    | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _) _ _ _) => args.toList[0]?
+    | _ => none
+
+/-- For each copy: the name its destination designates, whether that
+object is declared `volatile`, and whether a 4-byte copy at offset 0
+meets a volatile byte of the mask its declaration gives its block. -/
+def judge : Except String (List (String × Bool × Bool)) := do
+  let p ← match parse src with
+    | .ok p => pure p
+    | .error ids => throw s!"rejected: {ids}"
+  let (d, body) ← match p.functions.toList.find? (·.name == "f") with
+    | some d => match d.body with
+      | some b => pure (d, b)
+      | none => throw "no body"
+    | none => throw "no function f"
+  let ss ← match body.body with
+    | .block _ ss => pure ss
+    | _ => throw "no block"
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+  let X : Ctx := ⟨L, Act.start 0 d body⟩
+  (memcpyDsts ss).mapM fun e => do
+    match addrObj e with
+    | some o@(.mk (.var (.local x)) _ _ _) =>
+      match namedObj X o, X.act.localVar x with
+      | some (_, v, _, _), some lv =>
+        pure (x, v, decide (VolHit (volRanges T p.composites 4 lv.type) 0 4))
+      | _, _ => throw s!"'{x}' is not named"
+    | _ => throw "the destination designates no local"
+
+/-- **The copy to `v` is judged against `v`, volatile, and meets its
+volatile bytes; the copy to `d`, against `d`, meets none.** -/
+theorem frontend_memcpy_volatile_dst : True := by
+  run_tac do
+    match judge with
+    | .ok r => unless r == [("v", true, true), ("d", false, false)] do throwError m!"got {r}"
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-! ### The elaborated copies, stepped
+
+The two calls as the frontend elaborates them, written out
+(`elab_calls` checks that the elaboration gives exactly these, and the
+declarations of `v`, `d` and `s`), with their operands evaluated: the
+destination to block 1 and `&s` to block 0 of `SemTestsMemcpy.mcMem`,
+whose block 1 has no volatile byte, so that only the designation judges
+the copy to `v`. That copy goes wrong (`RedUB.volCopy`: `(void *)&v`
+designates `v`, declared `volatile`); the copy to `d` takes its step
+(`Red.memcpy`). -/
+
+def pos (c : Nat) : SrcPos := { file := "test.c", line := 1, col := c, offset := c - 1 }
+def intT : QualType := .mk (.int .int) {} none
+def vintT : QualType := .mk (.int .int) { volatile := true } none
+def ptrTo (t : QualType) : QualType := .mk (.pointer t) {} none
+def voidPT : QualType := ptrTo (.mk .void {} none)
+def cvoidPT : QualType := ptrTo (.mk .void { const := true } none)
+
+/-- `&x` converted to `dst` (explicitly when `cast`), `&` at column `c`. -/
+def addrArg (x : String) (t dst : QualType) (c : Nat) (cast : Bool) : Ast.Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.var (.local x)) t .lvalue (pos (c + 1)))) (ptrTo t) .rvalue (pos c))
+    cast false) dst .rvalue (pos c)
+
+/-- The count `4`, converted to `size_t`, at column `c`. -/
+def countArg (c : Nat) : Ast.Expr :=
+  .mk (.conv .assign (.mk (.intConst 4) intT .rvalue (pos c)) false false) (.mk (.int .ulong) {} none) .rvalue (pos c)
+
+def nodeV : ExprNode :=
+  .builtin .memcpy #[addrArg "v" vintT voidPT 75 true, addrArg "s" intT cvoidPT 79 false, countArg 83]
+    "__builtin_memcpy" false
+def nodeD : ExprNode :=
+  .builtin .memcpy #[addrArg "d" intT voidPT 104 false, addrArg "s" intT cvoidPT 108 false, countArg 112]
+    "__builtin_memcpy" false
+
+def localsF : Array LocalVar :=
+  #[{ name := "v", source := "v", type := vintT, align := 4, loc := pos 29, notRegisterable := true },
+    { name := "d", source := "d", type := intT, align := 4, loc := pos 36, notRegisterable := true },
+    { name := "s", source := "s", type := intT, align := 4, loc := pos 43, notRegisterable := true }]
+
+/-- **The frontend elaborates the calls and declarations to these.** -/
+theorem elab_calls : True := by
+  run_tac do
+    let some p := (parse src).toOption | throwError "rejected"
+    let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "f") | throwError "no f"
+    let some b := d.body | throwError "no body"
+    let .block _ ss := b.body | throwError "no block"
+    let calls := ss.toList.filterMap fun | .expr e => some e | _ => none
+    unless calls == [.mk nodeV voidPT .rvalue (pos 66), .mk nodeD voidPT .rvalue (pos 103)] do
+      throwError "the calls differ"
+    unless b.locals == localsF do throwError "the locals differ"
+  trivial
+
+/-- An activation of `f` with its locals, as the frontend declares them. -/
+def actF : Act :=
+  { unit := 0, fn := default, body := { params := #[], locals := localsF, body := .block #[] #[] },
+    locals := fun x => if x = "s" then some 0 else if x = "v" ∨ x = "d" then some 1 else none, va := none }
+
+def ctxF : Ctx := ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }, actF⟩
+
+/-- The copy of 4 bytes, its operands evaluated. -/
+def copyR (n : ExprNode) : RExpr := .op n voidPT [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
+
+theorem copyR_no_conflict (n : ExprNode) : ¬ ExprConflict (copyR n) := by
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, -⟩
+  cases hp with
+  | here =>
+    have hki := List.mem_of_getElem? (unseqKids_getElem? hi)
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hki
+    rcases hki with rfl | rfl | rfl <;> simp [RExpr.touched] at hx
+  | kid hk hp' =>
+    have hk' := List.mem_of_getElem? hk
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hk'
+    rcases hk' with rfl | rfl | rfl <;> cases hp'
+
+/-- **The elaborated copy to `v` goes wrong**, by the designation. -/
+theorem copy_v_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step ctxF.L E log (.expr (copyR nodeV) c k actF stk SemTestsMemcpy.mcMem) none .wrong :=
+  .exprUBSome (r' := .hole []) (e' := .hole []) .here
+    (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (.inl rfl))
+
+/-- **The elaborated copy to `d` takes its step.** -/
+theorem copy_d_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step ctxF.L E log (.expr (copyR nodeD) c k actF stk SemTestsMemcpy.mcMem) none
+      (.expr (.val (.ptr (.blk 1 0)) []) c k actF stk (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 4)) :=
+  .exprStep (r := copyR nodeD) (copyR_no_conflict _) (show PlugRet _ _ _ _ from .here)
+    (.memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide)))
+
+/-- Revealing more addresses keeps every block but for its address. -/
+theorem revealMore_same {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
+    ∀ {b blk}, m.blocks b = some blk → ∃ blk', m₁.blocks b = some blk' ∧ { blk' with addr := blk.addr } = blk := by
+  induction h with
+  | refl => exact fun hb => ⟨_, hb, rfl⟩
+  | @step _ _ _ b' _ hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | known => exact ih hb
+    | fresh hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+
+/-- The copy steps in every memory with more addresses revealed. -/
+theorem copy_d_steps_revealed {m₁ : Mem} (hm : Mem.RevealMore SemTestsMemcpy.mcMem m₁) :
+    ∃ r' m', Red ctxF (copyR nodeD) m₁ r' m' := by
+  obtain ⟨b0, h0, e0⟩ := revealMore_same hm (b := 0) rfl
+  obtain ⟨b1, h1, e1⟩ := revealMore_same hm (b := 1) rfl
+  have a0 : b0.alive = true := congrArg Block.alive e0
+  have k0 : b0.kind = .object true := congrArg Block.kind e0
+  have s0 : b0.size = 16 := congrArg Block.size e0
+  have a1 : b1.alive = true := congrArg Block.alive e1
+  have k1 : b1.kind = .object true := congrArg Block.kind e1
+  have s1 : b1.size = 16 := congrArg Block.size e1
+  exact ⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
+    (.blk h1 a1 (by simp [Block.isObject, k1]) (by rw [s1]; decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk h0 a0 (by simp [Block.isObject, k0]) (by rw [s0]; decide) (SemTestsMemcpy.aligned_one _ _)) h1
+    (by simp [Block.isWritable, k1]) h0 (.inl (by decide))⟩
+
+/-- **And it is not undefined**: neither its destination `&d` nor its
+source `&s` designates a volatile object, so `RedUB.volCopy` does not
+apply, and it has a step whatever more addresses are revealed, so
+`RedUB.placed` does not either. -/
+theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
+  intro h
+  cases h with
+  | placed hm _ hn => exact hn (copy_d_steps_revealed hm)
+  | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
+  | nullptrAccess hn => exact hn.elim
+  | bitField _ hb _ => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | volAgg ha _ _ hc => cases ha <;> cases hc
+  | volObj ha => simp [accessed, copyR] at ha
+  | volCopy _ hq hr _ hv =>
+    rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hr <;>
+    · rcases hv with h | h
+      · cases h
+      · obtain ⟨r, hr, -⟩ := h
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        simp only [h0] at hr
+        cases hr
+
+/-! ### Through a pointer local -/
+
+def srcP : String :=
+  "void g(void) { volatile int v; int d; int s = 0; int *p; int *q; p = (int *)&v; q = &d; " ++
+  "__builtin_memcpy(p, &s, 4); __builtin_memcpy(q, &s, 4); }"
+
+/-- The pointer local an operand reads, through conversions. -/
+def readsLocal : Ast.Expr → Option String
+  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _) _ _ _ => some x
+  | .mk (.conv _ e _ _) _ _ _ => readsLocal e
+  | _ => none
+
+/-- For each copy of `srcP`: whether its destination designates no
+object (`addrObj`), the pointer local it reads, the local that pointer
+was assigned the address of, and whether a 4-byte copy at offset 0 meets
+a volatile byte of the mask that local's declaration gives its block
+(`AllocLocals`, `volRanges`). -/
+def judgePtr : Except String (List (Bool × String × String × Bool)) := do
+  let p ← match parse srcP with
+    | .ok p => pure p
+    | .error ids => throw s!"rejected: {ids}"
+  let (d, body) ← match p.functions.toList.find? (·.name == "g") with
+    | some d => match d.body with
+      | some b => pure (d, b)
+      | none => throw "no body"
+    | none => throw "no function g"
+  let ss ← match body.body with
+    | .block _ ss => pure ss
+    | _ => throw "no block"
+  let X : Ctx := ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }, Act.start 0 d body⟩
+  let assigned := ss.toList.filterMap fun
+    | .expr (.mk (.assign (.mk (.var (.local x)) _ _ _) r) _ _ _) => some (x, r)
+    | _ => none
+  (memcpyDsts ss).mapM fun e => do
+    let some x := readsLocal e | throw "the destination reads no local"
+    let some (_, r) := assigned.find? (·.1 == x) | throw s!"'{x}' is not assigned"
+    match addrObj r with
+    | some (.mk (.var (.local y)) _ _ _) =>
+      match X.act.localVar y with
+      | some lv => pure ((addrObj e).isNone, x, y, decide (VolHit (volRanges T p.composites 4 lv.type) 0 4))
+      | none => throw s!"'{y}' is not a local"
+    | _ => throw s!"'{x}' is assigned no local's address"
+
+/-- **Through a pointer local, only the bytes judge the copy**:
+`p = (int *)&v; __builtin_memcpy(p, &s, 4);` copies to `v`, but the
+operand `p` designates nothing (`addrObj`), so the copy is judged by the
+mask `v`'s declaration gives its block, which it meets; the control
+through `q = &d` meets none of `d`'s. -/
+theorem frontend_memcpy_ptr_local : True := by
+  run_tac do
+    match judgePtr with
+    | .ok r => unless r == [(true, "p", "v", true), (true, "q", "d", false)] do throwError m!"got {r}"
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-- `s` (block 0), `v` (block 1), `d` (block 2), `p` (block 3) and `q`
+(block 4), `v` and `d` with the masks their declarations give their
+blocks (`AllocLocals`: `volRanges` of the declared type;
+`allocLocals_volatile`). -/
+def memP : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
+      else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
+      else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
+      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0))
+      else none,
+    next := 5, clock := 5, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+def intPT : QualType := ptrTo intT
+def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
+
+/-- The bytes of the pointer `q`, stored whole. -/
+def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
+
+/-- After `p = (int *)&v`. -/
+def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+  (ptrBytes (.blk 1 0)))
+
+/-- After `q = &d` too. -/
+def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+  (ptrBytes (.blk 2 0)))
+
+theorem noConflict_nil2 : NoConflict [[], []] := by
+  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- **The assignments store the pointers**: `p = (int *)&v` (its right
+operand evaluated to `v`'s block) stores it whole into `p`, and `q = &d`
+`d`'s into `q`. -/
+theorem assign_ptrs (rp rq : Ast.Expr) :
+    (∃ r', Red ctxF (.op (.assign (pLv "p") rp) intPT [.loc (.blk 3 0) [], .val (.ptr (.blk 1 0)) []]) memP r' memPa) ∧
+    ∃ r', Red ctxF (.op (.assign (pLv "q") rq) intPT [.loc (.blk 4 0) [], .val (.ptr (.blk 2 0)) []]) memPa r' memPb :=
+  ⟨⟨_, .assign rfl rfl noConflict_nil2
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memP 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl rfl rfl)
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
+   ⟨_, .assign rfl rfl noConflict_nil2
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPa 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl rfl rfl)
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
+
+/-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
+their provenance (`Decode.ptrWhole`). -/
+theorem load_ptrs :
+    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false) intPT [.loc (.blk 3 0) []]) memPb
+      (.val (.ptr (.blk 1 0)) fp) memPb) ∧
+    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false) intPT [.loc (.blk 4 0) []]) memPb
+      (.val (.ptr (.blk 2 0)) fp) memPb :=
+  ⟨⟨_, .load rfl rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
+   ⟨_, .load rfl rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
+      (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
+
+/-- A copy of 4 bytes from block 0 to block `b`, its destination operand
+`dst`, its operands evaluated. -/
+def copyP (dst : Ast.Expr) (b : Nat) : RExpr :=
+  .op (.builtin .memcpy #[dst, addrArg "s" intT cvoidPT 0 false, countArg 0] "__builtin_memcpy" false) voidPT
+    [.val (.ptr (.blk b 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
+
+/-- **The copy through `p` then goes wrong**: whatever its operand, when
+it designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
+copy to the block `p` was read as pointing to (`load_ptrs`) meets the
+volatile bytes `v`'s allocation recorded (`RedUB.volCopy`, by the
+bytes). -/
+theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (log : List Event) (c : ExprCont)
+    (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memPb) none .wrong :=
+  .exprUBSome (r' := .hole []) (e' := .hole []) .here
+    (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
+      (by
+        show VolTouch _ ((some dst).bind addrObj) _ _ _
+        rw [Option.bind_some, h]
+        exact (show VolHit (volRanges T #[] 4 vintT) 0 4 by decide)))
+
+/-- **The control through `q` completes**: the copy to `d`'s block takes
+its step (`Red.memcpy`), and touches no volatile byte. -/
+theorem copy_ptr_plain (dst : Ast.Expr) (h : addrObj dst = none) :
+    (∃ r' m', Red ctxF (copyP dst 2) memPb r' m') ∧
+    ∀ blk, memPb.blocks 2 = some blk → ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+  refine ⟨⟨_, _, .memcpy SemTestsMemcpy.noConflict_nil3 (by decide)
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun blk hb => ?_⟩
+  rw [Option.bind_some, h]
+  simp only [memPb, memPa, memP, Mem.update, Mem.commit] at hb; cases hb
+  exact (show ¬ VolHit (volRanges T #[] 4 intT) 0 4 by decide)
+
+end VerifiedCC.C.SemTestsVolCopyFrontend

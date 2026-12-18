@@ -31,17 +31,17 @@ theorem abiArgs_agree {ρ' ρ : Regs} {args : List Arg} (h : ∀ x ∈ args, ρ'
   unfold abiArgs
   exact List.map_congr_left fun x hx => by rw [h x hx]
 
-theorem call_args {f : Func} {g : SymRef} {args : List Arg} {ret : Option (Bits × VReg)} {r : List Mx.Instr}
+theorem call_args {f : Func} {g : SymRef} {args : List Arg} {ret : Option (Bits × Option VReg)} {r : List Mx.Instr}
     {term : Term} {l : IR.Label} {b : Block} (hpos : Pos f (.call g args ret :: r) term l b) {ρ' ρ : Regs}
     (hr : Agree f ρ' ρ) : abiArgs ρ' args = abiArgs ρ args :=
   abiArgs_agree fun x hx => hpos.uses hr x.reg (by simp [Mx.Instr.uses]; exact ⟨x, hx, rfl⟩)
 
-theorem callInd_args {f : Func} {g : VReg} {args : List Arg} {ret : Option (Bits × VReg)} {r : List Mx.Instr}
+theorem callInd_args {f : Func} {g : VReg} {args : List Arg} {ret : Option (Bits × Option VReg)} {r : List Mx.Instr}
     {term : Term} {l : IR.Label} {b : Block} (hpos : Pos f (.callInd g args ret :: r) term l b) {ρ' ρ : Regs}
     (hr : Agree f ρ' ρ) : abiArgs ρ' args = abiArgs ρ args :=
   abiArgs_agree fun x hx => hpos.uses hr x.reg (by simp [Mx.Instr.uses]; exact .inr ⟨x, hx, rfl⟩)
 
-theorem callInd_target {f : Func} {g : VReg} {args : List Arg} {ret : Option (Bits × VReg)} {r : List Mx.Instr}
+theorem callInd_target {f : Func} {g : VReg} {args : List Arg} {ret : Option (Bits × Option VReg)} {r : List Mx.Instr}
     {term : Term} {l : IR.Label} {b : Block} (hpos : Pos f (.callInd g args ret :: r) term l b) {ρ' ρ : Regs}
     (hr : Agree f ρ' ρ) : ρ' g = ρ g :=
   hpos.uses hr g (by simp [Mx.Instr.uses])
@@ -105,31 +105,29 @@ theorem sr_enter {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {B o : Nat} {ρ
 /-- The suspended caller after a call. -/
 theorem susp_call {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term} {l : IR.Label} {b : Block}
     (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hrg : Agree a.fn a'.regs a.regs)
-    (hpos : Pos a.fn (i :: r) term l b) (ret : Option (Bits × VReg)) :
+    (hpos : Pos a.fn (i :: r) term l b) (ret : Option (Bits × Option VReg)) :
     SuspRel a' ret (dropSelf r ++ tailF a.fn term) (dT a.fn l term) a ret r term :=
   ⟨hs, hfn, hok, hrg, rfl, l, b, hpos.next, rfl, rfl⟩
 
 theorem resultIn_agree {f : Func} {c' c : Act} (hr : Agree f c'.regs c.regs) {ρ' : Regs}
-    {ret : Option (Bits × VReg)} {v : Option C.AbiVal} (h : ResultIn c'.regs ρ' ret v) :
+    {ret : Option (Bits × Option VReg)} {v : Option C.AbiVal} (h : ResultIn c'.regs ρ' ret v) :
     ∃ ρ, ResultIn c.regs ρ ret v ∧ Agree f ρ' ρ := by
-  cases ret with
-  | none => cases h; exact ⟨c.regs, rfl, hr⟩
-  | some p =>
-    rcases p with ⟨w, r⟩
+  match ret, h with
+  | none, h | some (_, none), h => cases h; exact ⟨c.regs, rfl, hr⟩
+  | some (w, some r), h =>
     obtain ⟨y, rfl, hy⟩ := h
     exact ⟨c.regs.set r y, ⟨y, rfl, hy⟩, agree_set hr r y⟩
 
-theorem resultIn_fwd {c' c : Act} {ρ : Regs} {ret : Option (Bits × VReg)} {v : Option C.AbiVal}
+theorem resultIn_fwd {c' c : Act} {ρ : Regs} {ret : Option (Bits × Option VReg)} {v : Option C.AbiVal}
     (h : ResultIn c.regs ρ ret v) : ∃ ρ', ResultIn c'.regs ρ' ret v := by
-  cases ret with
-  | none => exact ⟨c'.regs, rfl⟩
-  | some p =>
-    rcases p with ⟨w, r⟩
+  match ret, h with
+  | none, _ | some (_, none), _ => exact ⟨c'.regs, rfl⟩
+  | some (w, some r), h =>
     obtain ⟨y, _, hy⟩ := h
     exact ⟨c'.regs.set r y, y, rfl, hy⟩
 
 /-- The resumed activations. -/
-theorem sr_resume {c' c : Act} {ret' ret : Option (Bits × VReg)} {is' is : List Mx.Instr} {t' t : Term}
+theorem sr_resume {c' c : Act} {ret' ret : Option (Bits × Option VReg)} {is' is : List Mx.Instr} {t' t : Term}
     (hs : SuspRel c' ret' is' t' c ret is t) {ρ' ρ : Regs} (hr : Agree c.fn ρ' ρ) (h' h : Bridge.Flat.Heap) (hh : h' = h)
     {stk' stk : List Frame} (hstk : StkRel stk' stk) (m : FMem) :
     ∃ n, SR FL n (.run { c' with regs := ρ', heap := h' } is' t' stk' m) (.run { c with regs := ρ, heap := h } is t stk m) := by
@@ -341,16 +339,18 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
           obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hsus.regs h2
           obtain ⟨n, hr⟩ := sr_resume FL hsus hag _ _ hs.heap hstk' m'
           exact ⟨n, _, hr, .inl (plus_one P FL (Step.retInt h1 hρ))⟩
-    | retOut h0 h1 h2 =>
+    | retOut h0 h1 h2 h3 =>
       rw [retVal_agree hpos hrg, hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOut ((notInternal_rel hstk).mp h0) h1 h2))⟩
-    | retOutMissing h0 h1 h2 =>
+      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOut ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
+    | retOutMissing h0 h1 h2 h3 =>
       rw [hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2))⟩
+      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
   | trap =>
     rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap] at ht
     cases ht with

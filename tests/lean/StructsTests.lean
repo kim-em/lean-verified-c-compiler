@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Syntax.Parser
-import CFrontend.Elab.Decl
+import LeanCFrontend.Syntax.Parser
+import LeanCFrontend.Elab.Decl
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
@@ -23,7 +23,7 @@ of `scripts/mutation_check.py` (docs/design/MUTATIONS.md). -/
 
 namespace VerifiedCC.StructsTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
 /-- Elaborate preprocessed text, or `none` if the frontend reports an error. -/
 def elab? (src : String) : Option Ast.Program :=
@@ -114,13 +114,22 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice.type"]
-#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type"]
+#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the
 -- semantics' decay of an empty one (docs/C-SEMANTICS.md, *Known
 -- imprecisions*) is unreachable from compiled programs.
 #guard (ids? "struct S { long n; char c; int rows[][3]; } s;").map (fun l => !l.isEmpty && l.all (· == "slice.type")) == some true
+-- The decay of an empty flexible array member through a pointer (`*p` for
+-- `int (*p)[] = &s.data`), less defined in the semantics than in C
+-- (docs/C-SEMANTICS.md, *Known imprecisions*), is unreachable from compiled
+-- programs: the intake refuses the structure (`slice.type`, among the
+-- program's other refusals).
+#guard (ids? "struct S { int tag; int data[]; } s; int f(void) { int (*p)[] = &s.data; return *p != 0; }").map
+  (·.contains "slice.type") == some true
+#guard (ids? "struct S { int tag; int data[]; } s; int f(void) { int *q = *(&s.data); return q != 0; }").map
+  (·.contains "slice.type") == some true
 #guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
 #guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
 -- Arrays of arrays (semantics first, PR #173): an automatic initialiser
@@ -557,5 +566,604 @@ theorem link_structural :
       Driver.CLinkCheck.wfCheck (linkedAt #[sAB, sOut] #[sBA, sAB, sOut1] 1 2) = true ∧
       Driver.CLinkCheck.wfCheck (linkedAt #[sAB, sOut] #[sBA, sAB, sOut] 1 2) = false := by
   decide +kernel
+
+/-! ### Decision 72: programs on which the semantics is less defined than C17
+
+The refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *Restrictions of
+the supported domain*, the decision-72 refusals), from source and on
+hand-made expressions over the table `cs` (entry 11 the union
+`{ int m; char c; }`). -/
+
+-- The address of a union's byte member, kept in a pointer, then an
+-- unsequenced store to the overlapping wider member.
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr", "slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr", "slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g; unsigned char *q = &g.b[1];" == some ["slice.union-addr"]
+#guard ids? "struct s { char a; char b; }; union u { int i; struct s s; } g;
+  char *h(void) { return &g.s.b; }" == some ["slice.union-addr"]
+#guard ids? "union u { int i; char c; };
+  int *h(union u *p) { return &p->i; }" == some ["slice.union-addr"]
+-- An element or member reached through an address only dereferenced is
+-- the member's (not flagged), and stays in.
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g;
+  int f(int k) { return g.b[k] + *(&g.b[0] + 1) + (&g)->b[2]; }" == some []
+-- Pointer arithmetic on the address of a scalar member is not an array's
+-- element (Codex round 11 of PR #279).
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&g.c + (1 - 1)); }" ==
+  some ["slice.union-addr"]
+-- Nor is it through `&*`, which cancels (C17 6.5.3.2p3; Codex round 12).
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&*(&g.c) + (1 - 1)); }" ==
+  some ["slice.union-addr"]
+-- Two members with the same bytes, one written, unsequenced.
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }" ==
+  some ["slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = (g.u++ != 0); }" ==
+  some ["slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
+  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq", "slice.call-order"]
+-- A pointer the environment may compute from `&g` (Codex round 1 of
+-- PR #279): a union member access, a dereference and a write.
+#guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
+  int f(void) { unsigned char *q = member(&g); return ((g.i = 2) != 0) + *q; }" == some ["slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char c; } g;
+  int f(unsigned char *q) { g.i = (*q = 1); return *q = (g.i = 2); }" == some ["slice.union-unseq", "slice.union-unseq"]
+-- A write to a named object cannot share its bytes, and stays in.
+#guard ids? "union u { unsigned i; unsigned char c; } g;
+  int f(unsigned *p) { g.i = *p++; return g.i + *p; }" == some []
+-- A write at the root of the full expression is sequenced after its
+-- operands' value computations, and stays in.
+#guard ids? "union U { int i; unsigned u; } g;
+  int f(void) { g.i = (g.u != 0); g.i += (g.u != 0); g.u++; return g.i; }" == some []
+-- A member access to a union of two members holding a pointer (a pointer
+-- stored, then the integer member read); `__builtin_memcpy` onto a
+-- pointer from a `long` (the refusal path only: the equality is not the
+-- relational use of restriction 3), and a partial copy of a structure
+-- holding one.
+#guard ids? "int a[1]; union P { int *p; unsigned long n; };
+  int f(void) { union P x = {0}; x.p = a + 1; unsigned long v = x.n; return v != 0; }" ==
+  some ["slice.ptr-bytes", "slice.ptr-bytes"]
+#guard ids? "int a; long n = 5;
+  int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
+-- Through a member's address, past the member, in a structure holding a
+-- pointer (the copy's bound is the whole object; Codex round 13): refused;
+-- within the member, not.
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tag, w, sizeof s); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tag, w, sizeof s.tag); }" == some []
+-- The member's address computed in other ways, as the source too, and a
+-- decayed member array (Codex round 14).
+#guard ids? "struct H { unsigned long tag; }; struct S { unsigned long tag; int *p; unsigned long tags[2]; struct H head; } s;
+  unsigned long w[4]; unsigned long v[4]; int flag; unsigned long *q;
+  void f(void) {
+    __builtin_memcpy(w, &*(&s.tag), sizeof s); __builtin_memcpy(&s.tag + 0, w, 16);
+    __builtin_memcpy(((void)0, &s.tag), w, 16); __builtin_memcpy(flag ? &s.tag : v, w, 16);
+    __builtin_memcpy((q = &s.tag), w, 16); __builtin_memcpy(&(&s.head)->tag, w, 16);
+    __builtin_memcpy(s.tags, w, 24); __builtin_memcpy(s.tags + 0, w, 24); __builtin_memcpy(0 + s.tags, w, 24);
+    __builtin_memcpy(s.tags + 1, w, 16); }" ==
+  some (List.replicate 10 "slice.ptr-bytes")
+-- Through `&*` or `&[]`, one past the end of the member, the offset is
+-- measured on (Claude review, round 15): refused; an element within the
+-- array stays in.
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&(&s.tag)[1], &w, sizeof w); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
+  void f(int n) { __builtin_memcpy(&s.tags[2], &w, 8); __builtin_memcpy(&s.tags[n], &w, 8); }" ==
+  some ["slice.ptr-bytes", "slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tags[1], w, 8); __builtin_memcpy(&s.tags[0], w, 16); }" == some []
+-- A known subtraction moves the offset back (Codex round 20).
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(s.tags + 1 - 1, w, 16); }" == some []
+-- An index under a cast that changes its value has no known offset
+-- (Claude review, round 16): every pointer the arithmetic forms is in
+-- `tags`, and the copy reaches `p`; under a cast that keeps it, it does.
+#guard ids? "struct S { char tags[5000000000UL]; int *p; }; char w[16];
+  void f(struct S *ps) { __builtin_memcpy(ps->tags + 4999999990L - (int)4294967295u, w, 16); }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&s.tag + (long)0, &w, 8); }" == some []
+-- Within the member, at a constant offset, it stays in.
+#guard ids? "struct S { unsigned long tag; int *p; unsigned long tags[2]; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(s.tags, w, 16); __builtin_memcpy(s.tags + 1, w, 8); __builtin_memcpy(w, &*(&s.tag), 8); }" ==
+  some []
+-- Pointers to qualified and unqualified versions of a type have one
+-- representation (C17 6.2.5p28): the types are compared up to qualifiers.
+#guard ids? "int a[1];
+  int f(void) { int *q = a; const int *p; __builtin_memcpy(&p, &q, sizeof q); return *p; }" == some []
+#guard ids? "struct s { int x; int *p; };
+  int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 12); return 0; }" == some ["slice.ptr-bytes"]
+-- Through nested members and arrays of pointers (Codex round 11).
+#guard ids? "struct in { int x; int *p[2]; }; struct t { struct in in; };
+  int f(struct t *a, struct t *b) { __builtin_memcpy(a, b, 4); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "struct in { int *p[2]; }; union u { struct in s; long n; } g;
+  long f(void) { return g.n; }" == some ["slice.ptr-bytes"]
+-- An incomplete structure may hold a pointer (Codex round 8).
+#guard ids? "struct O; void cp(struct O *d, struct O *s) { __builtin_memcpy(d, s, 1); }" == some ["slice.ptr-bytes"]
+-- A pointer copied whole onto a pointer of its type stays in.
+#guard ids? "struct s { int x; int *p; };
+  int f(int **q, int **r, struct s *a, struct s *b) { __builtin_memcpy(q, r, 16); __builtin_memcpy(a, b, sizeof *a); return 0; }" ==
+  some []
+-- A cast to another type below the conversion to `void *` does not hide
+-- a pointer's storage, on either side, through a conditional, or of a
+-- structure holding one (Claude review, round 22); a byte copy of an
+-- object holding no pointer stays in.
+#guard ids? "long n = 5; int f(void) { int *q; __builtin_memcpy((long *)&q, &n, 8); return q != 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int f(void) { int *p = 0; unsigned long n; __builtin_memcpy(&n, (char *)&p, 8); return n != 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int a; unsigned char c; int f(void) { int *p = &a; __builtin_memcpy((unsigned char *)&p + 7, &c, 1); return *p; }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  int f(void) { __builtin_memcpy((unsigned char *)&s, w, sizeof s); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; char buf[8]; int f(int k) { int *q; __builtin_memcpy(k ? (char *)&q : buf, &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; int f(int k) { int *q; __builtin_memcpy((k, (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; int f(void) { int *q; char *c; __builtin_memcpy((c = (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
+-- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
+-- is refused when the copy names the pointer object (also through an
+-- inline cast), and when the source is a pointer read from an object
+-- whose type still shows a pointer pointee (`int **q`), but the whole
+-- example of docs/C-SEMANTICS.md's `c17-143` entry, through an
+-- `unsigned char *q` read from an object, is admitted (slice and typing,
+-- `accepted`).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &p, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; int **q = &p; __builtin_memcpy(&saved, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
+-- The operand-shape check and the two decision-72 checks: an operand not
+-- converted to `void *` gets `slice.expr` from the operand-shape check,
+-- and the pairwise check then returns true; the range
+-- check (`copyWithin`, which follows `&*`) can still refuse; `&*` and a
+-- subscript applied to an inline cast of `&p` end the type check's chain
+-- (`memcpyChain` stops at `&`; `slice.pun` refuses them; `&*q` with a
+-- loaded `q` is admitted like `q`). The operands convert to
+-- `void *` (destination) and `const void *` (source).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; void *d = &saved; __builtin_memcpy(d, &p, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; struct S { int *p; } s; int f(int i) { void *d = &saved; __builtin_memcpy(d, &(&s.p)[i], 1); return 0; }" ==
+  some ["slice.expr", "slice.ptr-bytes"]
+#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i], 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &*(unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.pun"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &((unsigned char *)&p)[0], 1); return 0; }" ==
+  some ["slice.pun"]
+#guard accepted "unsigned char saved; int f(void) { { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, &*q, 1); } return saved; }"
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; const void *id(const void *x); int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, id(&p), 1); return saved; }" ==
+  some ["slice.expr"]
+-- A copy through a pointer loaded from the member is admitted (the range
+-- check sees no member), and qualifiers are dropped in the type check.
+#guard accepted "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { unsigned char *q = s.bytes; __builtin_memcpy(&saved, q + (i & 1), 1); return saved; }"
+#guard accepted "int a; int f(void) { int *src = &a; const int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- A whole copy between pointer objects of one type stays in, also into
+-- character storage reached through a `void *` (the visible types agree).
+#guard accepted "int f(void) { unsigned char b[16]; { int local; int *p = &local; void *v = b; int **d = v; __builtin_memcpy(d, &p, sizeof p); } return b[0]; }"
+#guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- The other operand paths the entry names as admitted: a `void *` read
+-- from an object, and character and `void *` (not `const void *`)
+-- pointers returned by calls.
+#guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"
+#guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
+  int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"
+-- c17-144: a character read of a pointer object's own byte after its
+-- pointee dies is refused inline (`slice.pun`) and admitted through a
+-- character pointer held in a variable.
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
+  some ["slice.pun"]
+#guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
+-- A copy of it made after the pointee died, and the pairwise rule for a
+-- reloaded character pointer copied onto a visible pointer object.
+#guard accepted "static int *p; unsigned char saved; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } __builtin_memcpy(&saved, q, 1); return saved <= 255; }"
+#guard ids? "int f(void) { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; int *dst; __builtin_memcpy(&dst, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+-- A builtin that acts as a callee and a read-modify-write it may reach.
+#guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
+-- A nested compound assignment it may reach, too (Codex round 20).
+#guard ids? "int f(void) { int i = 0; return (i += 1) + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
+#guard ids? "int f(int *p) { int r = 0; return (*p)++ + __builtin_mul_overflow(5, 1, &r); }" == some ["slice.builtin-rmw"]
+-- `__builtin_memcpy` and a pointer's `++` (Codex round 11).
+#guard ids? "int a[2], b[2];
+  int f(void) { int *p = a, *q = b; return (p++, 0) + ((void)__builtin_memcpy(&p, &q, sizeof p), 0); }" ==
+  some ["slice.builtin-rmw"]
+-- One it cannot reach (an automatic object whose address is never
+-- taken), or at the root, stays in.
+#guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return (k += __builtin_add_overflow(1, 2, &r)) + 1; }" ==
+  some []
+-- At the root, with the builtin reaching the object (Codex round 12).
+#guard ids? "int f(void) { int k = 1; k += __builtin_add_overflow(1, 2, &k); return k; }" == some []
+#guard ids? "int f(void) { int k = 1, j = 2; k += ((void)__builtin_memcpy(&k, &j, sizeof k), 0); return k; }" ==
+  some []
+
+-- A builtin that may be skipped, holding all the full expression's calls,
+-- after a write it would settle: a run that skips it is undefined in C17
+-- too, so it stays in (Codex round 14).
+#guard ids? "int x, skip; int f(void) { x += (x = 3, skip && __builtin_popcount(15u)); return x; }" == some []
+
+-- A call, and a write with another access that may be to the same
+-- object (relayed from PR #283's review).
+#guard ids? "int x, y; int *pick(void);
+  void f(void) { *pick() += (x = 1, 1); }" == some ["slice.call-order"]
+#guard ids? "int x, y; int *pick(void);
+  int f(void) { return (*pick() += 1) + (x = 1); }" == some ["slice.call-order"]
+#guard ids? "int x, y; int *pick(void);
+  int f(void) { int *p; return (p = pick(), *p += 1) + (x = 1); }" == some ["slice.call-order"]
+-- With no write other than the root's, or only one no other access may
+-- share bytes with, it stays in.
+#guard ids? "int get(void); int *pick(void);
+  int f(int *q) { int buf[4]; int n = 0; buf[n++] = get(); *pick() = get(); q += *pick(); return n; }" == some []
+#guard ids? "int *idp(int *); int f(int *q) { q += *idp(q++); return *q; }" == some []
+-- Ordered through a sequence point, a builtin, or the callee's own
+-- effects (Codex rounds 3 and 4 of PR #279).
+#guard ids? "int x; int peek(void); int f(void) { return (x = 1) + (peek() && x); }" ==
+  some ["slice.call-order"]
+#guard ids? "int t, x, y; int f(void) { return (x = 1) + *(__builtin_memcpy(&t, &x, sizeof x), t ? &x : &y); }" ==
+  some ["slice.call-order"]
+#guard ids? "int x, flag; int mark(void); int f(void) { return ((x = 1) + mark()) + (flag && x); }" ==
+  some ["slice.call-order"]
+#guard ids? "int x, y; int get(void); int f(void) { return (x = 1, y = 1) + (x = get()); }" ==
+  some ["slice.call-order"]
+-- An automatic object whose address is never taken is not exempt: the
+-- call's own effects can reveal the order (Codex round 5).
+#guard ids? "int x; int peek(void); int f(void) { int n; return (n = 1, x = 1) + (peek() && n); }" ==
+  some ["slice.call-order"]
+#guard ids? "int flag; int set(void); int f(void) { int n; return (n = 1, set()) + (flag && n); }" ==
+  some ["slice.call-order"]
+-- Accesses across a sequence point from the write, and a root store
+-- after a write in a call's arguments, are sequenced with it.
+#guard ids? "int getc2(void); char *chr(char *, int);
+  int f(int max, char *s) { int c, n = 0; char *p; while ((c = getc2()) != -1 && n < max) n++; if ((p = chr(s, 'a')) && p[1]) n++; return n; }" ==
+  some []
+#guard ids? "int ten(int); int f(void) { int x = 1; x += ten(x = 4); return x; }" == some []
+#guard ids? "int x, y, skip; int noop(void); int *pick(void);
+  void f(void) { *pick() += (x = 1, skip && noop(), 1); }" == some ["slice.call-order"]
+-- A write's store follows its own operands' value computations (6.5.16p3;
+-- their side effects are counted from the inner write).
+#guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
+
+def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
+def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
+def gC : Expr := .mk (.member gU 11 1) charTy .lvalue pos0
+def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false) e.ty .rvalue pos0
+def cpTy : QualType := .mk (.pointer charTy) {} none
+def addrGC : Expr := .mk (.addrOf gC) cpTy .rvalue pos0
+def one : Expr := .mk (.intConst 1) intTy .rvalue pos0
+def zero : Expr := .mk (.intConst 0) intTy .rvalue pos0
+def addI (a b : Expr) : Expr := .mk (.arith .add (.signed 32) a b false) intTy .rvalue pos0
+def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
+def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
+
+/-- `g.c` decayed, as if `c` were a `char[1]` member (a synthetic node:
+the array decay's hook of `Slice.unionAddr`). -/
+def decayGC : Expr :=
+  .mk (.conv .arrayDecay (.mk (.member gU 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false)
+    cpTy .rvalue pos0
+
+/-- `&g.c` is refused (`Slice.unionAddr`), as is `g.c` decayed, `*&g.c` and `&g` are not, and
+`*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`; with the
+literal `0` conservatively: the source guards use the computed `1 - 1`). -/
+theorem d72_union_addr :
+    rejIds (Slice.d72Expr cs addrGC) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd addrGC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
+        ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd
+        (.mk (.addrOf (.mk (.deref addrGC false) charTy .lvalue pos0)) cpTy .rvalue pos0) zero 1 false)
+        cpTy .rvalue pos0) false) charTy .lvalue pos0)) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs decayGC) = ["slice.union-addr"] := by
+  decide +kernel
+
+def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
+def starQ : Expr := .mk (.deref (rv qL) false) charTy .lvalue pos0
+/-- A `char` or `_Bool` value promoted to `int` (C17 6.3.1.1p2). -/
+def prom (e : Expr) : Expr := .mk (.conv .intPromotion e false false) intTy .rvalue pos0
+/-- A value converted to `int` as if by assignment (C17 6.5.16.1p2). -/
+def asgConv (e : Expr) : Expr := .mk (.conv .assign e false false) intTy .rvalue pos0
+
+/-- `(g.m = 1) + g.c` and `(g.m = 1) + *q` are refused
+(`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not: these check
+the root's exemption as a shape only (a store from an overlapping object
+is a separate matter, C17 6.5.16.1p3; the source guards use computed
+right operands such as `g.i = (g.u != 0)`). -/
+theorem d72_union_unseq :
+    rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv gC)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv gC)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv starQ)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv starQ)))) = [] := by
+  decide +kernel
+
+def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
+def iPP : Expr := .mk (.incDec false true iL (.signed 32) intTy false) intTy .rvalue pos0
+def rL : Expr := .mk (.var (.local "r")) intTy .lvalue pos0
+def ipTy0 : QualType := .mk (.pointer intTy) {} none
+def addrR : Expr := .mk (.addrOf rL) ipTy0 .rvalue pos0
+/-- `__builtin_add_overflow(1, 1, &r)`. -/
+def ovf : Expr := .mk (.builtin (.overflow .add) #[one, one, addrR] "__builtin_add_overflow" false)
+  (.mk (.int .bool) {} none) .rvalue pos0
+def voidPtr0 : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false) voidPtr0 .rvalue pos0
+def sL : Expr := .mk (.var (.local "s")) intTy .lvalue pos0
+/-- `(__builtin_memcpy(&i, &s, 4), 0)`: a copy onto `i`, from a separate
+`s`; its value is discarded (the comma's left operand). -/
+def mcpy : Expr :=
+  .mk (.comma (.mk (.builtin .memcpy #[toVoid0 (.mk (.addrOf iL) ipTy0 .rvalue pos0), toVoid0 (.mk (.addrOf sL) ipTy0 .rvalue pos0),
+      .mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0] "__builtin_memcpy" false) voidPtr0 .rvalue pos0)
+    zero) intTy .rvalue pos0
+
+/-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
+taken (`Slice.fullChecks`), not otherwise. -/
+theorem d72_builtin_rmw :
+    rejIds (Slice.fullChecks cs ["i"] (addI iPP (prom ovf))) = ["slice.builtin-rmw"] ∧
+      rejIds (Slice.fullChecks cs [] (addI iPP (prom ovf))) = [] ∧
+      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) (prom ovf))) = [] ∧
+      rejIds (Slice.fullChecks cs ["i"] (addI iPP mcpy)) = ["slice.builtin-rmw"] := by
+  decide +kernel
+
+def ipTy : QualType := .mk (.pointer intTy) {} none
+/-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`; 2: an
+incomplete `struct O`; 3: `struct { int *p[2]; }`; 4: `union { struct 3 s;
+long n; }`; 5: `struct { long tag; int *p; }`; 6: `struct H { long tag; }`;
+7: `struct { struct H head; int *p; }`. -/
+def ptrCs : Array Composite :=
+  #[{ comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 },
+      { name := some "n", type := longTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
+    { comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
+    comp #[] 0 1 (complete := false),
+    comp #[{ name := some "p", type := .mk (.array ipTy (.fixed 2)) {} none, offset := 0, align := 8 }] 16 8,
+    { comp #[{ name := some "s", type := compTy 3, offset := 0, align := 8 },
+      { name := some "n", type := longTy, offset := 0, align := 8 }] 16 8 with isUnion := true },
+    comp #[{ name := some "tag", type := longTy, offset := 0, align := 8 },
+      { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8,
+    comp #[{ name := some "tag", type := longTy, offset := 0, align := 8 }] 8 8,
+    comp #[{ name := some "head", type := compTy 6, offset := 0, align := 8 },
+      { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8]
+def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def toVoid (t : QualType) (n : String) : Expr :=
+  .mk (.conv .pointerToPointer (rv (.mk (.var (.local n)) (.mk (.pointer t) {} none) .lvalue pos0)) false false) voidPtr .rvalue pos0
+def n8 : Expr := .mk (.intConst 8) (.mk (.int .ulong) {} none) .rvalue pos0
+
+/-- A member access to a union of two members holding a pointer is
+refused (`Slice.unionPtrBad`), to one of one member or of no pointer
+not, also for a pointer held through a structure's array member; an
+incomplete structure counts as holding a pointer (`Slice.compHoldsPtr`). -/
+theorem d72_ptr_bytes :
+    Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false ∧
+      Slice.compHoldsPtr ptrCs 2 = true ∧ Slice.compHoldsPtr cs 11 = false ∧
+      Slice.compHoldsPtr ptrCs 3 = true ∧ Slice.unionPtrBad ptrCs 4 = true := by
+  decide +kernel
+
+def gP5 : Expr := .mk (.var (.global "g")) (compTy 5) .lvalue pos0
+def lpTy : QualType := .mk (.pointer longTy) {} none
+def gTag : Expr := .mk (.member gP5 5 0) longTy .lvalue pos0
+/-- `(void *)&g.tag`, for `g` a `struct { long tag; int *p; }`. -/
+def addrGN : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf gTag) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)&(&g.head)->tag`, for `g` a `struct { struct H head; int *p; }`. -/
+def addrHeadTag : Expr :=
+  let g7 : Expr := .mk (.var (.global "g")) (compTy 7) .lvalue pos0
+  let head : Expr := .mk (.member g7 7 0) (compTy 6) .lvalue pos0
+  let hp : QualType := .mk (.pointer (compTy 6)) {} none
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.member (.mk (.deref (.mk (.addrOf head) hp .rvalue pos0) false)
+    (compTy 6) .lvalue pos0) 6 0) longTy .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)&*(&g.tag + 1)`, one past `g.tag`. -/
+def addrDerefGN1 : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.deref (.mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0)
+    (.mk (.intConst 1) longTy .rvalue pos0) 8 false) lpTy .rvalue pos0) false) longTy
+    .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)&*(&g.tag)`. -/
+def addrDerefGN : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.deref (.mk (.addrOf gTag) lpTy .rvalue pos0) false) longTy
+    .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
+def intTy' : QualType := .mk (.int .int) {} none
+/-- `(void *)(&g.tag + 4294967296L - (int)4294967296UL)`: the cast makes the
+index 0, so the offset is `2^35`, not 0 (Claude review, round 16). A
+synthetic witness for `copyWithin` alone: its first addition already
+leaves `g.tag` (C17 6.5.6p8); the source guard above has a valid
+intermediate pointer. -/
+def addrCastIdx : Expr :=
+  let big : Expr := .mk (.intConst 4294967296) longTy .rvalue pos0
+  let cast : Expr := .mk (.conv .cast (.mk (.intConst 4294967296) (.mk (.int .ulong) {} none) .rvalue pos0)
+    false false) intTy' .rvalue pos0
+  let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) big 8 false) lpTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd up cast 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)(k ? &g.tag : w)`: both arms must stay within (only one
+reaches `g.tag`). -/
+def addrCondGN : Expr :=
+  let w : Expr := rv (.mk (.var (.local "w")) lpTy .lvalue pos0)
+  let k : Expr := rv (.mk (.var (.local "k")) intTy .lvalue pos0)
+  .mk (.conv .pointerToPointer (.mk (.cond k (.mk (.addrOf gTag) lpTy .rvalue pos0) w) lpTy .rvalue pos0) false false)
+    voidPtr .rvalue pos0
+/-- `__builtin_memcpy(d, s, n)`. -/
+def mcpyN (d s n : Expr) : Expr :=
+  .mk (.builtin .memcpy #[d, s, n] "__builtin_memcpy" false) voidPtr .rvalue pos0
+/-- `(void *)(&g.tag + 1 - 1)`: a known subtraction moves the offset back
+to 0. -/
+def addrSubOne : Expr :=
+  let one' : Expr := .mk (.intConst 1) longTy .rvalue pos0
+  let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) one' 8 false) lpTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd up one' 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)(&g.tag + (long)0)`: a conversion that keeps the value. -/
+def addrCastZero : Expr :=
+  let zero : Expr := .mk (.conv .cast (.mk (.intConst 0) intTy' .rvalue pos0) false false) longTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) zero 8 false) lpTy .rvalue pos0)
+    false false) voidPtr .rvalue pos0
+
+/-- A copy through a member's address in a structure holding a pointer is
+refused past the member (`Slice.memcpyRangeOk`), not within it, also
+through `&*`, whose offset is measured on (`&*(&g.tag + 1)` with 8 bytes
+is past it); an index under a conversion that changes its value has
+no known offset (`Slice.Expr.intLit?`), one under a conversion that keeps
+it does. -/
+theorem d72_ptr_bytes_range :
+    Slice.memcpyRangeOk ptrCs addrGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrGN n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrDerefGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrDerefGN n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrDerefGN1 n8 = false ∧
+      Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrSubOne n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrCondGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrCondGN n8 = true := by
+  decide +kernel
+
+/-- A `__builtin_memcpy` node: a copy past `g.tag` is refused on either
+side (`Slice.d72Expr`, both `Slice.memcpyRangeOk` calls), and within it
+not. -/
+theorem d72_ptr_bytes_node :
+    rejIds (Slice.d72Expr ptrCs (mcpyN (toVoid longTy "w") addrGN n16)) = ["slice.ptr-bytes"] ∧
+      rejIds (Slice.d72Expr ptrCs (mcpyN addrGN (toVoid longTy "w") n16)) = ["slice.ptr-bytes"] ∧
+      rejIds (Slice.d72Expr ptrCs (mcpyN (toVoid longTy "w") addrGN n8)) = [] := by
+  decide +kernel
+
+/-- `(void *)(char *)&q` for a variable `q` of type `t`: a cast to another
+type below the conversion to `void *` (Claude review, round 22), as the
+frontend builds it, a `pointerToPointer` conversion with the cast flag
+(round 23). -/
+def viaChar (t : QualType) (n : String) : Expr :=
+  let addr : Expr := .mk (.addrOf (.mk (.var (.local n)) t .lvalue pos0)) (.mk (.pointer t) {} none) .rvalue pos0
+  let c : Expr := .mk (.conv .pointerToPointer addr true false) (.mk (.pointer charTy) {} none) .rvalue pos0
+  .mk (.conv .pointerToPointer c false false) voidPtr .rvalue pos0
+
+/-- `__builtin_memcpy` onto a pointer from a `long`, or onto a `long` from
+a pointer, is refused (`Slice.memcpyPtrOk`), between two `int *` (also
+of no bytes), or two `long`, not; half a pointer between two `int *` is.
+A cast to `char *` of a pointer's address does not hide it (`viaChar`,
+`Slice.memcpyChainOk`), on either side; of a `long`'s, it stays in. -/
+theorem d72_ptr_bytes_memcpy :
+      Slice.memcpyPtrOk cs (viaChar ipTy "q") (toVoid longTy "n") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "n") (viaChar ipTy "q") n8 = false ∧
+      Slice.memcpyPtrOk cs (viaChar longTy "q") (toVoid longTy "n") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "n") (toVoid ipTy "q") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") (.mk (.intConst 0) (.mk (.int .ulong) {} none) .rvalue pos0) = true ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "q") (toVoid longTy "r") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") (.mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0) =
+        false := by
+  decide +kernel
+
+def uL : Expr := .mk (.var (.local "u")) (compTy 11) .lvalue pos0
+def uLvD : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+/-- The body of `d72Prog`. -/
+def d72Body : Stmt :=
+  .block #["u"] #[.init "u" #[.zero #[]],
+    .expr (.mk (.addrOf (.mk (.member uL 11 1) charTy .lvalue pos0)) cpTy .rvalue pos0),
+    .ret (some (.mk (.intConst 0) intTy .rvalue pos0))]
+
+/-- `int f(void)`, with the body `d72Body`. -/
+def d72Fn : FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external,
+    definition := .external, isInline := false, noreturn := false, loc := pos0,
+    body := some { params := #[], locals := #[uLvD], body := d72Body } }
+
+/-- `int f(void) { union { int m; char c; } u = {0}; &u.c; return 0; }` -/
+def d72Prog : Program :=
+  { target := "x86_64-linux", composites := cs, enums := #[], globals := #[], strings := #[],
+    functions := #[d72Fn] }
+
+/-- The decision-72 refusals are part of `Slice.check` (`checkD72`). -/
+theorem d72_checked : (Slice.check d72Prog).toList.map (·.id) = ["slice.union-addr"] := by
+  decide +kernel
+
+def ptrQ : QualType := .mk (.pointer intTy) {} none
+/-- The type of `int *pick(void)`, and of its decay. -/
+def pickFn : QualType := .mk (.function (.mk ptrQ [] false true)) {} none
+def pickE : Expr :=
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) pickFn .lvalue pos0) false false)
+      (.mk (.pointer pickFn) {} none) .rvalue pos0) #[] (.mk ptrQ [] false true) false) ptrQ .rvalue pos0
+def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
+def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
+def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
+def nL : Expr := .mk (.var (.local "n")) intTy .lvalue pos0
+def cm (a b : Expr) : Expr := .mk (.comma a b) b.ty .rvalue pos0
+def skG : Expr := .mk (.var (.global "skip")) intTy .lvalue pos0
+/-- `a += b`. -/
+def cAdd (a b : Expr) : Expr :=
+  .mk (.compoundAssign .add (.signed 32) a b intTy .usualArith .assign false) intTy .rvalue pos0
+/-- The type of `int h(int)`. -/
+def hFn : QualType := .mk (.function (.mk intTy [intTy] false true)) {} none
+/-- `h(a)`, with `int h(int)`. -/
+def callOf (a : Expr) : Expr :=
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) hFn .lvalue pos0) false false)
+      (.mk (.pointer hFn) {} none) .rvalue pos0) #[a] (.mk intTy [intTy] false true) false) intTy .rvalue pos0
+/-- `a + q` for an integer `a` and a pointer `q` (pointer arithmetic,
+C17 6.5.6p2). -/
+def addP (a q : Expr) : Expr := .mk (.ptrAdd q a 4 false) ptrQ .rvalue pos0
+
+/-- 70 distinct globals. -/
+def manyVars : List String := ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39", "v40", "v41", "v42", "v43", "v44", "v45", "v46", "v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69"]
+/-- `v0 + v1 + ... + v69 + 1`. -/
+def manyE : Expr :=
+  manyVars.foldl (fun e v => addI e (rv (.mk (.var (.global v)) intTy .lvalue pos0))) one
+/-- `v0 + ... + v(n-1) + 1`: `n` distinct accesses. -/
+def manyEn (n : Nat) : Expr :=
+  (manyVars.take n).foldl (fun e v => addI e (rv (.mk (.var (.global v)) intTy .lvalue pos0))) one
+
+/-- `(1, x = 1, x = 1, ...)`, with 70 writes. -/
+def manyW : Expr := manyVars.foldl (fun e _ => cm e (asg xG one)) one
+/-- `(1, x = 1, ..., x = 1)`, with `n` writes. -/
+def manyWn (n : Nat) : Expr := (manyVars.take n).foldl (fun e _ => cm e (asg xG one)) one
+
+/-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`), and `*pick()
+= 1` alone and `*pick() + (p = pick())` with `p` a pointer are not;
+with `n` automatic, `*pick() + (n = 1)` is only when `n`'s address is
+taken, and `(n = 1) + (pick(), n)` is;
+`(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the write's
+own operands' value computations, which its store follows); `(x = 1, x) + h(1)` is not (a sequence point); `x =
+h(x = 1)` is not (an argument's write before the root's store), and `x =
+(x = 1) + h(1)` is; `x += h(x = 1)` and `x += (x = 1, h(1))` are
+not (the semantics settles the write by the call), nor is `x += (x = 1,
+skip && pick())` (a run that skips the only call is undefined in C17
+too), but `*pick() += (x = 1, skip && pick())` is; past 64 distinct accesses,
+or 64 nested writes, a call with a nested write is refused, without one
+it is not: 64 accesses (63 reads and a write) or 64 writes are counted,
+65 are refused. -/
+theorem d72_call_order :
+    rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addP (rv starPick) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg nL one))) = [] ∧
+      rejIds (Slice.fullChecks cs ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg xG (addI (rv xG) (rv starPick))) one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (cm (asg xG one) (rv xG)) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg xG (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) (callOf one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+        [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd starPick (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyE (asg xG (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyW (callOf one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addP (manyEn 63) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addP (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyWn 64) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyWn 65) (callOf one))) = ["slice.call-order"] := by
+  decide +kernel
+
+-- Packed members with variable length arrays (docs/C-SEMANTICS.md,
+-- *Variable length arrays and `alloca`*, packed members): the source
+-- semantics refuses packed layouts (a decay asks the natural alignment),
+-- and the intake refuses the combination, a VLA pointer into a packed
+-- member and a packed row's decay, by the packed structure.
+#guard (ids? "typedef char R[32] __attribute__((aligned(32))); struct __attribute__((packed)) P { char c; R r[1]; } s; int f(int n) { char (*q)[n] = (char (*)[n])s.r; return q[0][0]; }").map
+  (·.contains "slice.type") == some true
+#guard (ids? "typedef char R[32] __attribute__((aligned(32))); struct __attribute__((packed)) P { char c; R r[1]; } s; int f(void) { return s.r[0][0]; }").map
+  (·.contains "slice.type") == some true
+-- An empty flexible member's decay through a conditional of its
+-- addresses (docs/C-SEMANTICS.md, *Intake refusals for VLAs*): refused
+-- with the structure (`compShallowOk`).
+#guard (ids? "struct S { int tag; int data[]; } s; int f(int flag) { int *q = *(flag ? &s.data : &s.data); return q != 0; }").map
+  (·.contains "slice.type") == some true
 
 end VerifiedCC.StructsTests

@@ -8,7 +8,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/emit-smoke.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.Proof.Emit.Smoke >/dev/null
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Proof.Emit.Smoke >/dev/null
 printf 'import VerifiedCC.Proof.Emit.Smoke\ndef main (a : List String) : IO Unit := VerifiedCC.Proof.Emit.Smoke.run a\n' > "$work/Main.lean"
 lake env lean --run "$work/Main.lean" "$work"
 as --fatal-warnings "$work/unit1.s" -o "$work/unit1.o"

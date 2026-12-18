@@ -23,8 +23,7 @@ For the flat layout's symbol fields (`Bridge.FlatLayout.WF`: `sym`,
   that is a multiple of `2 ^ Nat.log2 g.align` (emission's `.align`);
 * **our functions** (`func_run`): a function's label is followed by its
   prologue and the jump to its entry block, instructions only, the jump
-  of positive size (`PiecesPlaceable`), in our `.text` piece;
-* **one function at an address** (`funcAddr_inj`, `findByAddr_of`).
+  of positive size (`PiecesPlaceable`), in our `.text` piece.
 -/
 
 set_option linter.unusedVariables false
@@ -173,7 +172,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ (o : Obj) (b : List Nat) (j base : Nat) (A G C : List Link.SDir),
       objs[u]? = some o ∧ bases[u]? = some b ∧ b[j]? = some base ∧ o.sections[j]?.map (·.kind) = some (globalKind g items) ∧
       ({ foreign := false, kind := globalKind g items, base, dirs := A ++ ⟨.label (symLabel (optsOf os u) g.name), 0⟩ :: (G ++ C) } : Link.Piece) ∈ L.pieces ∧
@@ -201,7 +200,7 @@ theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
-    {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) :
     ∃ p a, LabelRunIn L (symLabel (optsOf os u) g.name) g.size p ∧ p.foreign = false ∧ p.kind ≠ .text ∧
       symNat L (symLabel (optsOf os u) g.name) = some a ∧ p.base ≤ a ∧ (a - p.base) % 2 ^ Nat.log2 g.align = 0 := by
   obtain ⟨o, b, j, base, A, G, C, -, -, -, -, hmem, hG, hn, hal, -⟩ := global_run he hl hb hbs hL hu hg hi
@@ -242,13 +241,13 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
-  let c := sctxOf (optsOf os u) fi fn (al fn)
+  let c := sctxOf (optsOf os u) (funcNames un) fi fn (al fn)
   let G := sized (prologue c.toFCtx fn.params ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post
-  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
-      ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
+  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
+      sized (aliasCode (optsOf os u) fi fn)) ++ ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
     rw [hd, emitFunc_eq]
-    simp only [G, C, c, sized_append, List.append_assoc, List.cons_append, sized_cons]
+    simp only [G, C, c, entryLabels, sized_append, List.append_assoc, List.cons_append, sized_cons]
     rfl
   have hp : ({ foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } : Link.Piece) ∈ L.pieces :=
     hmem
@@ -266,80 +265,5 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   have := le_sizeOf_of_mem hjmp
   simp only at this
   omega
-
-/-! ## One function at an address -/
-
-/-- **Two of our functions at one address have one label.** -/
-theorem funcAddr_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length)
-    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
-    {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un')
-    {fi fi' : Nat} {fn fn' : Mx.Func} (hfn : un.funcs[fi]? = some fn) (hfn' : un'.funcs[fi']? = some fn') {a : Nat}
-    (ha : symNat L (symLabel (optsOf os u) fn.name) = some a) (ha' : symNat L (symLabel (optsOf os u') fn'.name) = some a) :
-    symLabel (optsOf os u) fn.name = symLabel (optsOf os u') fn'.name := by
-  obtain ⟨p, hp, -⟩ := func_runIn he hl hb hbs hf hL hwf hu hfn
-  obtain ⟨p', hp', -⟩ := func_runIn he hl hb hbs hf hL hwf hu' hfn'
-  apply Classical.byContradiction
-  intro hne
-  exact labelRun_disjoint hwf hp hp' hne ha ha' ⟨by omega, by omega⟩
-
-/-- **`Mx.findByAddr` at a function's address finds that function**: of
-the units' functions only it is at its symbol's address. -/
-theorem findByAddr_at {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length)
-    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
-    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hfn : fn ∈ un.funcs) {a : Nat}
-    (ha : (Emit.layout L objs st).symAddr (Cfg.symOfRef u fn.name) = some a) :
-    Mx.findByAddr ms (Emit.layout L objs st) a = some (u, fn) := by
-  have hD := funcLabelsDistinct_of he hl hb hL hwf (fun i o b ho hb' => Nat.le_of_eq (hbs i o b ho hb').symm)
-  have hsym : ∀ {u : Nat} {un : Mx.Unit}, ms[u]? = some un → ∀ x ∈ un.funcs,
-      (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = symNat L (symLabel (optsOf os u) x.name) := by
-    intro u un hu x hx
-    rw [layout_symAddr, symName_func he hl hu hx, Option.bind_some]
-  have hmem : (u, fn) ∈ Mx.funcsOf ms := mx_funcsOf_mem hu hfn
-  unfold Mx.findByAddr
-  cases hfind : (Mx.funcsOf ms).find? (fun (x : Nat × Mx.Func) =>
-      (Emit.layout L objs st).symAddr (Cfg.symOfRef x.1 x.2.name) == some a) with
-  | none =>
-    rw [List.find?_eq_none] at hfind
-    exact absurd (by simpa using ha) (hfind _ hmem)
-  | some w =>
-    obtain ⟨u', fn'⟩ := w
-    have hw := List.mem_of_find?_eq_some hfind
-    have hwa : (Emit.layout L objs st).symAddr (Cfg.symOfRef u' fn'.name) = some a := by
-      simpa using List.find?_some hfind
-    obtain ⟨un', hu', hfn'⟩ := mx_mem_funcsOf hw
-    rw [hsym hu' fn' hfn'] at hwa
-    rw [hsym hu fn hfn] at ha
-    have hidx := getElem?_idxOf hfn
-    have hidx' := getElem?_idxOf hfn'
-    have heq := funcAddr_inj he hl hb hbs hf hL hwf hu hu' hidx hidx' ha hwa
-    obtain ⟨rfl, hfi⟩ := hD u u' un un' _ _ fn fn' hu hu' hidx hidx' heq
-    rw [hu] at hu'; cases hu'
-    rw [hfi] at hidx; rw [hidx] at hidx'; cases hidx'
-    rfl
-
-/-- **`findByAddr_at` for a link's context**: every function of the units
-is what `Mx.findByAddr` finds at its symbol's address. -/
-theorem findByAddr_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length)
-    (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = []) :
-    let E := ctxOf os ms al objs L st F pl
-    ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (a : Nat), E.P[u]? = some un → fn ∈ un.funcs →
-      E.FL.symAddr (Cfg.symOfRef u fn.name) = some a → Mx.findByAddr E.P E.FL a = some (u, fn) :=
-  fun u un fn a hu hfn ha => findByAddr_at he hl hb hbs hf hL hwf hu hfn ha
 
 end VerifiedCC.Proof.Emit

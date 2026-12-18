@@ -28,7 +28,7 @@ docs/C-SEMANTICS.md, *Inline assembly*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The block may access memory beyond its operands': it has a
 `"memory"` clobber (GCC manual, *Clobbers and Scratch Registers*: the
@@ -86,9 +86,10 @@ def asmCovers (rs : List AsmRegion) (d : Bool) (b : BlockId) (j : Nat) : Bool :=
 
 /-- The memory when a block starts: the bytes of its write-only memory
 outputs are indeterminate (their previous values are dead: GCC drops a
-store to such an object before the block), except those that another of
-its memory operands covers (`"=m"(x)` with `"m"(x)` as an input: GCC
-keeps the input's value), after every operand has been prepared. -/
+store to such an object before the block), except those that a memory input
+or read-write memory output of the block covers (`"=m"(x)` with `"m"(x)`
+as an input: GCC keeps the input's value; two overlapping write-only
+outputs leave the byte dead), after every operand has been prepared. -/
 def asmKill (rs : List AsmRegion) (m : Mem) : Mem :=
   { m with blocks := fun b => (m.blocks b).map fun blk =>
       { blk with contents := fun j =>
@@ -247,23 +248,7 @@ def asmOutType (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isSome
   | _ => false
 
-/-- The operands can be given a meaning: a register output is of a
-non-volatile integer type other than a `bits` one, pointer type, or
-`float` or `double`, with an access (`asmOutType`), a register or
-immediate input (an rvalue) is of one of these types or a `bits` one
-(`asmAbiType`), and a
-memory operand (a memory output, or an input that is an lvalue) is of a
-type with a size and alignment. A block with another operand is outside
-the semantics (it is stuck, a documented refusal): a register output of
-a volatile object would be a volatile store made by the block's end; a
-register operand of another type is refused by `asmOutType` and
-`asmAbiType`: most such types have no ABI value in the semantics yet,
-and an enumerated one, which has (`ToAbi.enum`), is not yet admitted as
-an operand; a memory operand of an incomplete type
-has no extent the block may access; and one of size 0 (a GNU
-zero-length array) would be one past an object as readily as an object
-(`Mem.Resolve` accepts an offset at the end of a block for no bytes),
-so it is refused until it is modelled. -/
+/-- The `asm` operand check (see `asmOutType` and `asmAbiType`). -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
     (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧
@@ -292,7 +277,10 @@ values that cross to the environment (`roots`, shared with it by a
   `const` object undefined, and a block that traps or ends the process
   modifies nothing);
 * `outRW`: a read-write register output is also read first, as an
-  lvalue conversion (`Mem.Load`), and the block receives its value as
+  lvalue conversion (`Mem.Load`, not `Mem.LoadV`: a character-typed
+  operand's never-written byte is not picked but read as indeterminate,
+  as `asm` is GNU's and C17 has no rule for it, and a pick would leave
+  the block's precondition to be judged over each pick), and the block receives its value as
   an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
   a pointer is its address and exposes its block, TS 6010, as the
   environment receives it);
@@ -320,13 +308,13 @@ inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Me
       m.Resolve (m.norm p) c.size al b off →
       AsmArgs T cs es (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
-        (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) roots
+        (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
       m.Load c al p b off m₁ v → ToAbi T cs es m₁ it.ty.ty v m₂ av →
       AsmArgs T cs es m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
-        ([⟨false, b, off, c.size, false, false, it.repr⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) (v :: roots)
+        ([⟨false, b, off, c.size, false, false, it.repr, .plain⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
@@ -361,6 +349,15 @@ def AsmOutsDisjoint (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
     items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
     accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
     m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →
+    b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
+
+/-- The register-output overlap guard of `Step.asmPlaceUB` (see
+`AsmOutsDisjoint`). -/
+def AsmOutsApart (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+  ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
+    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →
     b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
 
 /-- The footprints of the operands' evaluations, each with the accesses

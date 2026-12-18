@@ -3,7 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Atomic
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
+import VerifiedCCSpec.Frontend.Slice
 import Lean.Elab.Tactic
 
 /-!
@@ -49,29 +50,31 @@ its operands), with whether the semantics has an access for the object
   `<stdatomic.h>` generic functions are wrapped in compound literals and
   statement expressions (which the semantics has rules for, and the
   intake refuses);
-* `frontend_flags`: the flag builtins on a `volatile` object of another
-  type lose the qualifier (a frontend gap), on a `volatile unsigned char`
-  keep it, and GCC's `atomic_flag` is an atomic structure;
+* `frontend_flags`: the flag builtins keep a `volatile` qualifier of
+  their object, and GCC's `atomic_flag` is an atomic structure;
 * `frontend_init_and_loops`: `__c11_atomic_init` is a `relaxed` store;
   a runtime-order fetch of an `__int128` is a statement expression;
 * `frontend_atomic_param`: the types of a call of `int g(_Atomic int)`;
-* `frontend_knr_atomic_param`: a K&R atomic parameter is not promoted
-  (a frontend gap);
-* `frontend_lock_free_eval`: a folded `__atomic_is_lock_free` drops its
-  argument (a frontend gap);
+* `frontend_knr_atomic_param`: a K&R atomic parameter's base is promoted;
+* `frontend_lock_free_eval`: a folded `__atomic_is_lock_free` evaluates
+  a side-effecting argument where GCC does (`(++side, &x)`, not `p++`);
 * `frontend_layout` and `frontend_lock_free_macros`: GCC's sizes and
   alignments, `__atomic_always_lock_free`, and the `__GCC_ATOMIC_*`
   macros, from the target (`Target.isLockFree`);
-* `frontend_runtime_order_dropped`: a non-constant order selected as
-  `seq_cst` is not evaluated (a frontend gap);
-* `frontend_cas_weak_dropped`: a non-constant `weak` argument without
-  side effects is not evaluated (a frontend gap);
+* `frontend_runtime_order_evaluated`: a non-constant order selected as
+  `seq_cst` is evaluated;
+* `frontend_cas_weak_evaluated`: a non-constant `weak` argument of
+  `__atomic_compare_exchange_n`, or of the generic builtin at a size of
+  1, 2, 4, 8 or 16 bytes, is evaluated (GCC's unsized `libatomic` call,
+  at another size, drops it);
 * `frontend_sync_cas_literal`: `__sync_*_compare_and_swap`'s compound
-  literal is the compare-exchange's `expected`, and the value read back;
+  literal is the compare-exchange's `expected`, and
+  `__sync_val_compare_and_swap` is a write-back form;
 * `frontend_buffer_sequencing`: a generic builtin's buffer argument is
   unsequenced with its atomic node;
-* `frontend_buffer_forms`: GCC's buffer forms share the by-value nodes,
-  and a `_Bool` buffer load is typed (a frontend gap).
+* `frontend_buffer_forms`: GCC's buffer forms that the frontend
+  elaborates as atomic nodes have `buffer` set, which the semantics has
+  no rule for yet.
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -80,22 +83,34 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsAtomicsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) (dialect : Dialect := Dialect.default) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := { dialect }
+  let opts : LeanCFrontend.Options := { dialect }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
 
+/-- The ids of the warnings the frontend gives `src`. -/
+def warningsOf (src : String) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := Dialect.default }
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  let (_, ds') := Elab.elaborate opts sys tu
+  ((ds ++ ds').filter (·.severity == .warning)).toList.map (·.id)
+
 /-- The operands of a node, as the semantics evaluates them (`kidsOf`),
-and the remaining operands of the sequenced operators. -/
+and the remaining operands of the sequenced operators, and of the buffer
+forms of the atomic nodes, which have no rule (`kidsOf` has none for
+them; docs/C-SEMANTICS.md, *Atomic operations*). -/
 def operands : ExprNode → List Ast.Expr
   | .logAnd a b | .logOr a b | .comma a b => [a, b]
   | .cond c t e => [c, t, e]
+  | .atomicLoad x _ true => [x]
+  | .atomicStore x v _ true | .atomicExchange x v _ true => [x, v]
+  | .atomicCompareExchange x e d _ _ _ true _ | .atomicCompareExchange x e d _ _ _ _ true => [x, e, d]
   | n => (kidsOf n).getD []
 
 def ordStr : MemOrder → String
@@ -110,14 +125,18 @@ def opStr : AtomicRMWOp → String
 
 def T : Target := Target.x86_64_linux
 
-/-- The atomic node, described, with whether its object has an atomic access. -/
+/-- ` buffer` for a buffer form (GCC's generic builtins, which copy bytes). -/
+def bufStr (b : Bool) : String := if b then " buffer" else ""
+
+/-- The atomic node, described, with whether its object has an atomic access
+(and ` buffer` for a buffer form, ` writeBack` for `__sync_val_compare_and_swap`). -/
 def describe : ExprNode → Option String
-  | .atomicLoad obj o => some s!"load {ordStr o} {(atomicAccessOf T obj.ty).isSome}"
-  | .atomicStore obj _ o => some s!"store {ordStr o} {(atomicAccessOf T obj.ty).isSome}"
-  | .atomicExchange obj _ o => some s!"xchg {ordStr o} {(atomicAccessNV T obj.ty).isSome}"
+  | .atomicLoad obj o b => some s!"load {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
+  | .atomicStore obj _ o b => some s!"store {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
+  | .atomicExchange obj _ o b => some s!"xchg {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
   | .atomicRMW op obj _ old o => some s!"rmw {opStr op}{if old then " old" else ""} {ordStr o} {(atomicAccessNV T obj.ty).isSome}"
-  | .atomicCompareExchange obj _ _ weak so fo =>
-      some s!"cas{if weak then " weak" else ""} {ordStr so} {ordStr fo} {(atomicAccessNV T obj.ty).isSome}"
+  | .atomicCompareExchange obj _ _ weak so fo b wb =>
+      some s!"cas{if weak then " weak" else ""} {ordStr so} {ordStr fo} {(atomicAccessNV T obj.ty).isSome}{bufStr b}{if wb then " writeBack" else ""}"
   | .atomicFence o => some s!"fence {ordStr o}"
   | .atomicSignalFence o => some s!"signalFence {ordStr o}"
   | _ => none
@@ -154,7 +173,7 @@ the `libatomic` helpers a runtime order or a non-lock-free object
 becomes. -/
 partial def calls (e : Ast.Expr) : List String :=
   (match e.node with
-    | .call fn args _ => (calleeOf fn).toList.map fun n => s!"{n} {args.toList.map constStr}"
+    | .call fn args _ _ => (calleeOf fn).toList.map fun n => s!"{n} {args.toList.map constStr}"
     | _ => []) ++ ((operands e.node).flatMap calls)
 
 /-- The calls of the expression statements and returns of `f`. -/
@@ -166,11 +185,20 @@ def callsOf (src : String) : Except String (List String) :=
       .ok (ss.toList.flatMap fun | .expr e => calls e | .ret (some e) => calls e | _ => [])
     | _ => .error "no function f with a block body"
 
-/-- The conversions down an expression, outermost first. -/
+/-- The shape of an expression: its conversions and an integer constant. -/
+partial def convShape (e : Ast.Expr) : String :=
+  match e.node with
+  | .conv k e' _ _ => s!"conv {repr k} ({convShape e'})"
+  | .intConst v => s!"intConst {v}"
+  | _ => "other"
+
+/-- The conversions down an expression, outermost first, each with the
+type it converts to, then the operand they convert, with its type. -/
 partial def convChain (e : Ast.Expr) : List String :=
   match e.node with
-  | .conv k e' _ _ => s!"{repr k}" :: convChain e'
-  | _ => []
+  | .conv k e' _ _ => s!"{repr k} to {repr e.ty.ty}" :: convChain e'
+  | .unary _ _ x => [s!"unary {repr e.ty.ty} of {convShape x}"]
+  | _ => [s!"{convShape e} : {repr e.ty.ty}"]
 
 /-- The conversions down the value operand of each read-modify-write
 of `f`'s expression statements. -/
@@ -182,12 +210,6 @@ def operandConvsOf (src : String) : Except String (List (List String)) :=
       .ok (ss.toList.filterMap fun | .expr (.mk (.atomicRMW _ _ v _ _) _ _ _) => some (convChain v) | _ => none)
     | _ => .error "no function f with a block body"
 
-/-- The shape of an expression: its conversions and an integer constant. -/
-partial def convShape (e : Ast.Expr) : String :=
-  match e.node with
-  | .conv k e' _ _ => s!"conv {repr k} ({convShape e'})"
-  | .intConst v => s!"intConst {v}"
-  | _ => "other"
 
 /-- The shape of the returned expression of `f`. -/
 def retNodeOf (src : String) : Except String String :=
@@ -202,15 +224,22 @@ def retNodeOf (src : String) : Except String String :=
 
 /-- The tree of an expression: its nodes (variables by name, constants
 by value, the nodes the tests look at by kind, the others `_`) with
-their operands, conversions skipped. -/
+their operands: an lvalue conversion as `rd(...)`, the other conversions
+skipped. -/
 partial def shape (e : Ast.Expr) : String :=
   match e.node with
+  | .conv .lvalue e' _ _ => s!"rd({shape e'})"
   | .conv _ e' _ _ => shape e'
   | n =>
     let name := match n with
+      | .incDec pre inc .. => s!"{if pre then "pre" else "post"}{if inc then "inc" else "dec"}"
+      | .unary .. => "unary"
       | .assign .. => "assign" | .deref .. => "deref" | .comma .. => "comma" | .addrOf .. => "addrOf"
       | .var (.local s) | .var (.global s) => s | .intConst v => toString v
-      | .atomicLoad .. => "load" | .atomicRMW .. => "rmw" | _ => "_"
+      | .atomicLoad _ _ false => "load" | .atomicRMW .. => "rmw"
+      | .atomicLoad _ _ true => "loadBuffer" | .atomicStore _ _ _ true => "storeBuffer"
+      | .atomicExchange _ _ _ true => "xchgBuffer" | .atomicCompareExchange _ _ _ _ _ _ true _ => "casBuffer"
+      | .atomicCompareExchange _ _ _ _ _ _ _ true => "casWriteBack" | _ => "_"
     let kids := (operands n).map shape
     if kids.isEmpty then name else s!"{name}({", ".intercalate kids})"
 
@@ -255,10 +284,10 @@ theorem frontend_operators : True := by
   run_tac do
     expectOk (atomicsOf "_Atomic int x; int f(void) { x; x = 1; x += 2; x++; --x; x *= 3; return x; }")
       ["load seq_cst true", "store seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 old seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.sub CFrontend.Ast.ArithKind.signed 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.mul CFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 old seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.sub LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.mul LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
        "load seq_cst true"]
   trivial
 
@@ -267,10 +296,10 @@ theorem frontend_builtins : True := by
     expectOk (atomicsOf ("int x; int f(void) { __atomic_fetch_add(&x, 1, 0); __atomic_add_fetch(&x, 1, 5); " ++
         "__sync_fetch_and_add(&x, 1); __atomic_fetch_nand(&x, 3, 0); __atomic_exchange_n(&x, 1, 4); " ++
         "__atomic_load_n(&x, 1); __atomic_store_n(&x, 1, 3); return 0; }"))
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old relaxed true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old seq_cst true",
-       "rmw nand CFrontend.Ast.ArithKind.unsigned 32 old relaxed true", "xchg acq_rel true", "load consume true",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old relaxed true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old seq_cst true",
+       "rmw nand LeanCFrontend.Ast.ArithKind.unsigned 32 old relaxed true", "xchg acq_rel true", "load consume true",
        "store release true"]
     -- The `__sync` lock operations are not `seq_cst`: an acquire exchange
     -- and a release store, as GCC documents them.
@@ -297,39 +326,60 @@ theorem frontend_pointers : True := by
         "__c11_atomic_fetch_add(&q, 1, 0); return 0; }"))
       ["rmw ptrAdd 4 seq_cst true", "rmw ptrAdd 4 old seq_cst true", "rmw ptrAdd 1 address old relaxed true",
        "rmw ptrAdd 4 address old relaxed true"]
-    -- The operand of GCC's fetch on a pointer is `(long)(int *)n`: for a
-    -- negative `n` the address is not representable in `long`, so the
-    -- conversion is undefined (6.3.2.3p6) where GCC subtracts (a frontend
-    -- gap, kim-em/lean-c-frontend#146).
+    -- The operand of GCC's fetch on a pointer converts to `size_t`
+    -- directly (a cast), so a negative `n` is no pointer converted to
+    -- `long` (6.3.2.3p6; kim-em/lean-c-frontend#146, fixed in 83f9764).
     -- C17's `atomic_fetch_add` on an `_Atomic(int *)`, as GCC's
     -- `<stdatomic.h>` expands it: GCC's unscaled builtin, so 1 is one
     -- byte, not one element (GCC's choice, a C17 gap; docs/C-SEMANTICS.md).
     expectOk (atomicsOf "_Atomic(int *) q; int f(void) { __atomic_fetch_add ((&q), (1), 5); return 0; }")
       ["rmw ptrAdd 1 address old seq_cst true"]
     expectOk (operandConvsOf "int *p; int f(void) { __atomic_fetch_add(&p, -4, 0); return 0; }")
-      [["CFrontend.Ast.ConvKind.pointerToInt", "CFrontend.Ast.ConvKind.intToPointer"]]
+      [["LeanCFrontend.Ast.ConvKind.cast to LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.ulong)",
+        "unary LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int) of intConst 4"]]
   trivial
 
-/-- `__atomic_is_lock_free` on a lock-free object is folded to 1 with its
-pointer argument dropped, so `++side` is not evaluated, where C17
-7.1.4p1 and GCC evaluate it (a frontend gap,
-kim-em/lean-c-frontend#147). -/
+/-- The `shape` of the expression `f` returns. -/
+def retShapeOf (src : String) : Except String String :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none) with
+      | some e => .ok (shape e)
+      | none => .error "no return"
+    | _ => .error "no function f with a block body"
+
+/-- `__atomic_is_lock_free` on a lock-free object is folded to 1, as
+`((void)p, 1)` when its pointer argument has side effects that GCC
+evaluates (the frontend's `lockFreeEvaluated`), so `++side` of
+`(++side, &x)` is evaluated, as GCC 11 has it (kim-em/lean-c-frontend#147,
+fixed in 83f9764). GCC, and the frontend after it, does not evaluate
+every such argument: `__atomic_is_lock_free(4, p++)` folds to 1 with no
+increment. C17 7.1.4p1 would have the generic `atomic_is_lock_free`
+(7.17.5.1) evaluate its argument always, but GCC's `<stdatomic.h>`
+defines it as this builtin, so the two cannot be told apart. -/
 theorem frontend_lock_free_eval : True := by
   run_tac do
     expectOk (retNodeOf "int side; _Atomic int x; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }")
-      "conv CFrontend.Ast.ConvKind.assign (intConst 1)"
+      "conv LeanCFrontend.Ast.ConvKind.assign (other)"
+    expectOk (retShapeOf "int side; _Atomic int x; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }")
+      "comma(comma(preinc(side), addrOf(x)), 1)"
+    expectOk (retShapeOf "int *p; int f(void) { return __atomic_is_lock_free(4, p++); }") "1"
+    -- A call argument is not evaluated either (tests/intake/reject/atomic-lock-free.c's form).
+    expectOk (retShapeOf "int side, x; int *g(void) { side = 1; return &x; } int f(void) { return __atomic_is_lock_free(4, g()); }") "1"
   trivial
 
 theorem frontend_floats : True := by
   run_tac do
     expectOk (atomicsOf "_Atomic double d; _Atomic float g; int f(void) { d += 1.0; g++; d = d * 2; return 0; }")
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.double seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.float old seq_cst true",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.double seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.float old seq_cst true",
        "store seq_cst true", "load seq_cst true"]
     -- On an `_Atomic _Bool`: a `double` operation, converted back as if by
     -- assignment (`SemTestsAtomics.rmw_bool_double`).
     expectOk (atomicsOf "_Atomic _Bool x; int f(void) { x += 0.5; return 0; }")
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.double seq_cst true"]
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.double seq_cst true"]
   trivial
 
 theorem frontend_invalid_order : True := by
@@ -356,7 +406,7 @@ theorem frontend_invalid_order : True := by
     -- `seq_cst`: an atomic node, not a call (GCC does the same).
     expectOk (atomicsOf ("int x; int f(int o) { __atomic_fetch_add(&x, 1, o); __atomic_thread_fence(o); " ++
         "__atomic_test_and_set(&x, o); __atomic_clear(&x, o); __atomic_signal_fence(o); return 0; }"))
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old seq_cst true", "fence seq_cst",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old seq_cst true", "fence seq_cst",
        "xchg seq_cst true", "store seq_cst true", "signalFence seq_cst"]
   trivial
 
@@ -365,7 +415,7 @@ theorem frontend_outside : True := by
     expectOk (atomicsOf "_Atomic struct S { int a; } s; struct S t; int f(void) { t = s; s = t; return 0; }")
       ["load seq_cst false", "store seq_cst false"]
     expectOk (atomicsOf "volatile _Atomic int v; int f(void) { v = 1; v += 1; return v; }")
-      ["store seq_cst true", "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 seq_cst false",
+      ["store seq_cst true", "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 seq_cst false",
        "load seq_cst true"]
   trivial
 
@@ -425,9 +475,26 @@ theorem frontend_wrapped : True := by
 /-- The type of an atomic node's object, with whether it is volatile. -/
 partial def objTys (e : Ast.Expr) : List String :=
   (match e.node with
-   | .atomicLoad obj _ | .atomicStore obj _ _ | .atomicExchange obj _ _ | .atomicRMW _ obj _ _ _ =>
+   | .atomicLoad obj _ _ | .atomicStore obj _ _ _ | .atomicExchange obj _ _ _ | .atomicRMW _ obj _ _ _ =>
        [s!"{repr obj.ty.ty}{if obj.ty.quals.volatile then " volatile" else ""}"]
    | _ => []) ++ (operands e.node).flatMap objTys
+
+/-- The incoming types of `f`'s parameters. -/
+def incomingOf (src : String) : Except String (List String) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some b, .. } => .ok (b.params.toList.map fun pa => toString (repr pa.incoming.ty))
+    | _ => .error "no function f with a body"
+
+/-- **A K&R `_Atomic _Bool` parameter's incoming type is `_Atomic int`**
+(lean-c-frontend#143: the base promoted, `_Atomic` kept),
+which `entryVal` converts from (`SemTestsAtomics.knr_atomic_bool_bind_atomic_incoming`). -/
+theorem frontend_knr_atomic_incoming : True := by
+  run_tac do
+    expectOk (incomingOf "int f(b) _Atomic _Bool b; { return b; }")
+      ["LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)) 4 4"]
+  trivial
 
 /-- The atomic nodes' object types of the expression statements of `f`. -/
 def objTysOf (src : String) : Except String (List String) :=
@@ -440,44 +507,84 @@ def objTysOf (src : String) : Except String (List String) :=
 
 /-- The flag builtins and the GCC `atomic_flag`. `__atomic_test_and_set`
 and `__atomic_clear` access their object as an `unsigned char` (an
-exchange and a store), and the pinned frontend drops a `volatile`
-qualifier of the object on the way, so on a `volatile _Atomic _Bool` they
-are not volatile accesses, while `__atomic_store_n` and `=` are (a
-frontend gap, kim-em/lean-c-frontend#144; docs/C-SEMANTICS.md, *Outside,
-and why*). GCC's
+exchange and a store) that keeps a `volatile` qualifier of the object, so
+on a `volatile _Atomic _Bool` they are volatile accesses, as
+`__atomic_store_n` and `=` are (kim-em/lean-c-frontend#144, fixed in
+83f9764). GCC's
 `<stdatomic.h>` defines `atomic_flag` as an atomic structure (`_Atomic
 struct { _Bool __val; }`, as `__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` is 1
-on this target): the builtins reach the rules on it,
-but an object of that type has no size in the semantics, so it is
+on this target): the builtins access it through a `volatile unsigned
+char` (lean-c-frontend#177), a store and an exchange the rules have
+volatile accesses for (`AtomicVolStep.store`, `AtomicVolStep.exchange`);
+an object of that type has no size in the semantics anyway, so it is
 outside. -/
 theorem frontend_flags : True := by
   run_tac do
     expectOk (objTysOf ("volatile _Atomic _Bool flag; volatile int x; int f(void) { __atomic_clear(&flag, 5); " ++
         "__atomic_test_and_set(&flag, 5); __atomic_store_n(&x, 1, 5); flag = 1; return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)", "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)",
-       "CFrontend.Ast.CType.int (CFrontend.IntKind.int) volatile",
-       "CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.bool)) 1 1 volatile"]
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int) volatile",
+       "LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.bool)) 1 1 volatile"]
     -- On a `volatile unsigned char` the qualifier is kept.
     expectOk (objTysOf ("volatile unsigned char c; int f(void) { __atomic_clear(&c, 5); " ++
         "__atomic_test_and_set(&c, 5); return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar) volatile",
-       "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar) volatile"]
-    -- `consume` on a clear is rejected, which C17 allows for
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
+    -- `consume` on a clear of an `atomic_flag`, which C17 allows for
     -- `atomic_flag_clear_explicit` (7.17.8.2p2; GCC's header maps it to
-    -- `__atomic_clear`): a frontend gap, kim-em/lean-c-frontend#149.
+    -- `__atomic_clear`), is a `seq_cst` store with a warning, as GCC has it
+    -- (kim-em/lean-c-frontend#149, fixed in 83f9764). The frontend takes
+    -- any object of a structure type for a flag here, so a direct
+    -- `__atomic_clear(&s, 1)` with `struct S { unsigned char c; } s` takes
+    -- the same path; on a scalar (`_Bool`, `unsigned char`) `consume` is a
+    -- frontend error, where GCC warns and emits the clear.
+    expectOk (atomicsOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; atomic_flag g; " ++
+        "int f(void) { __atomic_clear(&g, 1); return 0; }")) ["store seq_cst true"]
+    unless warningsOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; atomic_flag g; " ++
+        "int f(void) { __atomic_clear(&g, 1); return 0; }") == ["atomic.clear-consume"] do
+      throwError "the clear of an atomic_flag with consume gives no atomic.clear-consume warning"
     expectRejected "_Bool b; int f(void) { __atomic_clear(&b, 1); return 0; }" "atomic.invalid-order"
     expectOk (atomicsOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; atomic_flag g; " ++
         "int f(void) { __atomic_test_and_set(&g, 5); __atomic_clear(&g, 5); return 0; }"))
       ["xchg seq_cst true", "store seq_cst true"]
     -- On an `atomic_flag` the environment defines (an external
     -- declaration, its storage-class keyword spelled in pieces for the
-    -- audit), the flag builtins are an unsigned char exchange and store,
-    -- the `volatile` dropped (#144); the program does not link, as the
+    -- audit), the flag builtins are a `volatile unsigned char` exchange
+    -- and store (an `atomic_flag` access is volatile, as the standard
+    -- operations take a `volatile atomic_flag *`, lean-c-frontend#177); the program does not link, as the
     -- declaration's type has no size (`Linked.WF.objTypes`,
     -- `SemTestsAtomics.atomic_flag_decl_not_ok`).
     expectOk (objTysOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; " ++ "ext" ++ "ern" ++ " volatile atomic_flag g; " ++
         "int f(void) { __atomic_test_and_set(&g, 5); __atomic_clear(&g, 5); return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)", "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)"]
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
+  trivial
+
+/-- `__atomic_test_and_set` on a plain `unsigned char x`: through `&x` a
+non-volatile byte exchange, and through `(void *)&x` a volatile one (a
+`void *` may hide a volatile flag, lean-c-frontend#177; GCC's builtin
+takes a `volatile void *`). Both step (`SemTestsAtomics.tas_plain_steps`,
+`tas_void_steps`). -/
+theorem frontend_test_and_set_void : True := by
+  run_tac do
+    expectOk (objTysOf "unsigned char x; int f(void) { __atomic_test_and_set((void *)&x, 0); return 0; }")
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
+    expectOk (objTysOf "unsigned char x; int f(void) { __atomic_test_and_set(&x, 0); return 0; }")
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)"]
+    expectOk (atomicsOf "unsigned char x; int f(void) { __atomic_test_and_set((void *)&x, 0); return 0; }")
+      ["xchg relaxed true"]
+    -- The builtin's value is the old byte converted to `_Bool`
+    -- (`conv .toBool` of the exchange, as for C17 7.17.8.1p3's
+    -- `atomic_flag_test_and_set`), the exchange storing 1.
+    let .ok p := parse "unsigned char x; _Bool f(void) { return __atomic_test_and_set((void *)&x, 0); }"
+      | throwError "rejected"
+    let some { body := some { body := .block _ ss, .. }, .. } := p.functions.toList.find? (·.name == "f")
+      | throwError "no f"
+    let ok := ss.toList.any fun
+      | .ret (some ⟨.conv .toBool ⟨.atomicExchange _ ⟨.intConst 1, _, _, _⟩ .relaxed false, _, _, _⟩ _ _, _, _, _⟩) => true
+      | _ => false
+    unless ok do throwError "the test-and-set is not the toBool of a relaxed exchange with 1"
   trivial
 
 /-- `__c11_atomic_init` (Clang's `atomic_init`, 7.17.2.2) is a `relaxed`
@@ -503,10 +610,9 @@ theorem frontend_init_and_loops : True := by
     expectOk (wrappedOf gen) [false, false, false]
     expectOk (callsOf gen)
       ["__atomic_store [4, _, _, _]", "__atomic_exchange [4, _, _, _, _]", "__atomic_compare_exchange [4, _, _, _, _, _]"]
-    -- With a constant order on a lock-free object, a generic builtin is an
-    -- atomic node only if its buffer has the object's type: an `unsigned`
-    -- buffer for an `int` object is a `libatomic` call.
-    expectOk (atomicsOf "int x; int f(void) { int t; __atomic_load(&x, &t, 5); return t; }") ["load seq_cst true"]
+    -- An `unsigned` buffer for an `int` object is a `libatomic` call, not
+    -- a buffer-form node (`buffer`, which the semantics has no rule for).
+    expectOk (atomicsOf "int x; int f(void) { int t; __atomic_load(&x, &t, 5); return t; }") ["load seq_cst true buffer"]
     let mis := "int x; int f(void) { unsigned t; __atomic_load(&x, &t, 5); return 0; }"
     expectOk (atomicsOf mis) []
     expectOk (callsOf mis) ["__atomic_load [4, _, _, 5]"]
@@ -522,18 +628,18 @@ theorem frontend_atomic_param : True := by
       | .ok p => match p.functions.toList.find? (·.name == "f") with
         | some { body := some { body := .block _ ss, .. }, .. } =>
           .ok (ss.toList.flatMap fun
-            | .ret (some (.mk (.call _ args ft) _ _ _)) =>
+            | .ret (some (.mk (.call _ args ft _) _ _ _)) =>
                 (ft.params.map (fun q => s!"param {repr q.ty}")) ++ (args.toList.map fun a => s!"arg {repr a.ty.ty}")
             | _ => [])
         | _ => .error "no function f with a block body"
-    expectOk r ["param CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.int)) 4 4",
-      "arg CFrontend.Ast.CType.int (CFrontend.IntKind.int)"]
+    expectOk r ["param LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)) 4 4",
+      "arg LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)"]
   trivial
 
 /-- A K&R definition's parameter types as the caller passes them
-(`Param.incoming`): `short` is promoted to `int` (6.5.2.2p6), but the
-pinned frontend leaves `_Atomic short` unpromoted (a frontend gap,
-kim-em/lean-c-frontend#143; docs/C-SEMANTICS.md, *Types*). -/
+(`Param.incoming`): `short` is promoted to `int` (6.5.2.2p6), and
+`_Atomic short` to `_Atomic int`, its base promoted
+(kim-em/lean-c-frontend#143, fixed in 1c6036c; `knrPromote`). -/
 theorem frontend_knr_atomic_param : True := by
   run_tac do
     let r : Except String (List String) :=
@@ -542,34 +648,36 @@ theorem frontend_knr_atomic_param : True := by
       | .ok p => .ok (p.functions.toList.flatMap fun d => match d.body with
           | some b => b.params.toList.map fun q => s!"{d.name} {repr q.incoming.ty}"
           | none => [])
-    expectOk r ["g CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.short)) 2 2",
-      "h CFrontend.Ast.CType.int (CFrontend.IntKind.int)"]
+    expectOk r ["g LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)) 4 4",
+      "h LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)"]
   trivial
 
-/-- **Frontend gap (lean-c-frontend#152).** A non-constant order on a
-fetch is `seq_cst`, as GCC has it. A side-effecting order is evaluated
-into a temporary, but the pinned frontend drops a plain read: in
-`__c11_atomic_fetch_add(&y, ++p, p)` the read of `p` is gone, so the
-unsequenced read and write that make the C17 call undefined (6.5p2) are
-not seen. -/
-theorem frontend_runtime_order_dropped : True := by
+/-- A non-constant order on a fetch is `seq_cst`, as GCC has it, and is
+evaluated into a temporary, a plain read too, unsequenced with the other
+operands: in `__c11_atomic_fetch_add(&y, ++p, p)` the read of `p` and the
+write of `++p` are both there, so the semantics sees the unsequenced
+read and write that make the C17 call undefined (6.5p2)
+(kim-em/lean-c-frontend#152, fixed in 83f9764). -/
+theorem frontend_runtime_order_evaluated : True := by
   run_tac do
     expectOk (shapesOf "int x, o; int f(void) { __atomic_fetch_add(&x, 0, (o = 5, 0)); return 0; }")
       ["comma(_(comma(assign(__atomic_tmp.1, comma(assign(o, 5), 0)), 0), comma(assign(__atomic_tmp.0, addrOf(x)), 0)), " ++
-        "rmw(deref(__atomic_tmp.0), 0))"]
+        "rmw(deref(rd(__atomic_tmp.0)), 0))"]
     expectOk (shapesOf "_Atomic int y; int f(int p) { __c11_atomic_fetch_add(&y, ++p, p); return 0; }")
-      ["rmw(deref(addrOf(y)), _(p))"]
+      ["comma(_(_(comma(assign(__atomic_tmp.2, rd(p)), 0), comma(assign(__atomic_tmp.1, preinc(p)), 0)), " ++
+        "comma(assign(__atomic_tmp.0, addrOf(y)), 0)), rmw(deref(rd(__atomic_tmp.0)), rd(__atomic_tmp.1)))"]
   trivial
 
 /-- As `shape`, with a compare-exchange's operands, weak flag and orders,
-and a compound literal's object and number of steps. -/
+and a compound literal's object and the values of its steps. -/
 partial def casShape (e : Ast.Expr) : String :=
   match e.node with
+  | .conv .lvalue e' _ _ => s!"rd({casShape e'})"
   | .conv _ e' _ _ => casShape e'
   | .comma l r => s!"comma({casShape l}, {casShape r})"
-  | .atomicCompareExchange o x d w sc fl =>
-      s!"cas({casShape o}, {casShape x}, {casShape d}, {w}, {ordStr sc}, {ordStr fl})"
-  | .compoundLit x st => s!"lit {x} {st.size}"
+  | .atomicCompareExchange o x d w sc fl b wb =>
+      s!"cas({casShape o}, {casShape x}, {casShape d}, {w}, {ordStr sc}, {ordStr fl}{bufStr b}{if wb then " writeBack" else ""})"
+  | .compoundLit x st => s!"lit {x} [{", ".intercalate (st.toList.map fun | .store _ v => casShape v | _ => "step")}]"
   | _ => shape e
 
 /-- The `casShape`s of the expression statements of `f`. -/
@@ -584,76 +692,90 @@ def casShapesOf (src : String) : Except String (List String) :=
 /-- **`__sync_*_compare_and_swap` through its compound literal.** The
 expected value is a compound literal (`__atomic_val.N`, one store of
 `0`), which is the compare-exchange's `expected` lvalue itself, and
-`__sync_val_compare_and_swap` yields a read of that object after the
-operation. So the compound-literal rules (`Red.litStart` to
-`Red.litDone`) make the object and give its designator to the node,
-and a failing exchange writes the old value into it
-(`SemTestsAtomics.cas_failure`, `Mem.CasWriteBack`), which the comma's
-right operand reads: with `x == 2`, `__sync_val_compare_and_swap(&x, 0,
-1)` leaves `x` alone and yields 2, as GCC's builtin returns the old
-value. -/
+`__sync_val_compare_and_swap`, a write-back compare-exchange
+(`writeBack`, lean-c-frontend 88eb88a, part of #163, which
+`AtomicStep.casOkWB` and `casFail` step), yields a read of that object
+after the operation.
+For `__sync_bool_compare_and_swap`, a value-form compare-exchange, the
+compound-literal rules (`Red.litStart` to `Red.litDone`) make the object
+and give its designator to the node, and a failing exchange writes the
+old value into it (`SemTestsAtomics.cas_failure`, `Mem.CasWriteBack`). -/
 theorem frontend_sync_cas_literal : True := by
   run_tac do
     expectOk (casShapesOf ("int x; int f(void) { __sync_val_compare_and_swap(&x, 0, 1); " ++
         "__sync_bool_compare_and_swap(&x, 0, 1); return 0; }"))
-      ["comma(cas(deref(addrOf(x)), lit __atomic_val.0 1, 1, false, seq_cst, seq_cst), __atomic_val.0)",
-       "cas(deref(addrOf(x)), lit __atomic_val.1 1, 1, false, seq_cst, seq_cst)"]
+      ["comma(cas(deref(addrOf(x)), lit __atomic_val.0 [0], 1, false, seq_cst, seq_cst writeBack), rd(__atomic_val.0))",
+       "cas(deref(addrOf(x)), lit __atomic_val.1 [0], 1, false, seq_cst, seq_cst)"]
   trivial
 
-/-- **Frontend gap: a non-constant `weak` argument is dropped.** The
-pinned frontend makes a compare-exchange with a non-constant `weak`
-argument strong (`false`, which C allows: a weak one may behave as a
-strong one, 7.17.7.4p5), and evaluates the argument only if it has side
-effects. A plain read is dropped: in `__atomic_compare_exchange_n(&x,
-&e, w++, w, 5, 5)` the read of `w` is gone, so the unsequenced read and
-write of `w` that make the call undefined (6.5p2) are not seen, and the
-semantics gives the node a defined step. A side-effecting `weak`
-argument (`w++`) is evaluated, into the sequence before the node
-(kim-em/lean-c-frontend#158; as the dropped order of
-kim-em/lean-c-frontend#152, `frontend_runtime_order_dropped`). -/
-theorem frontend_cas_weak_dropped : True := by
+/-- **A non-constant `weak` argument is evaluated.** The frontend makes
+a compare-exchange with a non-constant `weak` argument
+(`__atomic_compare_exchange_n`, or the generic builtin at a size of 1,
+2, 4, 8 or 16 bytes; at another size GCC's unsized `libatomic` call
+drops the argument, as the frontend does) strong (`false`,
+which C allows: a weak one may behave as a strong one, 7.17.7.4p5), and
+evaluates the argument for its side effects, its value discarded,
+unsequenced with the other operands (each saved in a temporary): in
+`__atomic_compare_exchange_n(&x, &e, w++, w, 5, 5)` the read of `w` (the
+`weak` argument, `rd(w)`) and the write of `w++` (`desired`, `postinc(w)`)
+are both there, so the
+semantics sees the unsequenced read and write of `w` that make the call
+undefined (6.5p2) (kim-em/lean-c-frontend#158, fixed in 83f9764; as the
+order of `frontend_runtime_order_evaluated`). -/
+theorem frontend_cas_weak_evaluated : True := by
   run_tac do
     expectOk (shapesOf ("int x, w; int f(void) { int e = 0; __atomic_compare_exchange_n(&x, &e, w++, w, 5, 5); " ++
         "__atomic_compare_exchange_n(&x, &e, 1, w++, 5, 5); return 0; }"))
-      ["_(deref(addrOf(x)), deref(addrOf(e)), _(w))",
-       "comma(_(_(comma(_(w), 0), comma(assign(__atomic_tmp.1, addrOf(e)), 0)), comma(assign(__atomic_tmp.0, addrOf(x)), 0)), _(deref(__atomic_tmp.0), deref(__atomic_tmp.1), 1))"]
+      ["comma(_(_(_(comma(rd(w), 0), comma(assign(__atomic_tmp.2, postinc(w)), 0)), comma(assign(__atomic_tmp.1, addrOf(e)), 0)), " ++
+          "comma(assign(__atomic_tmp.0, addrOf(x)), 0)), _(deref(rd(__atomic_tmp.0)), deref(rd(__atomic_tmp.1)), rd(__atomic_tmp.2)))",
+       "comma(_(_(comma(postinc(w), 0), comma(assign(__atomic_tmp.4, addrOf(e)), 0)), comma(assign(__atomic_tmp.3, addrOf(x)), 0)), " ++
+          "_(deref(rd(__atomic_tmp.3)), deref(rd(__atomic_tmp.4)), 1))"]
+    -- Both strong (`weak` false).
+    expectOk (atomicsOf ("int x, w; int f(void) { int e = 0; __atomic_compare_exchange_n(&x, &e, w++, w, 5, 5); " ++
+        "__atomic_compare_exchange_n(&x, &e, 1, w++, 5, 5); return 0; }"))
+      ["cas seq_cst seq_cst true", "cas seq_cst seq_cst true"]
   trivial
 
 /-- With a constant order, the typed-buffer form of a generic builtin is
-the atomic node assigned through the buffer pointer:
-`*(x = 1, &out) = load(x)`. The load and the buffer expression are
-operands of one assignment, unsequenced, so the semantics lets the load
-read `x` before or after `x = 1`, without a conflict (*Sequencing*: an
-atomic operation's own accesses are not in its footprint). GCC 11 reads
-0 here: GCC's builtin is not a function call whose arguments are
-evaluated first. -/
+its buffer form of the atomic node (`buffer`) assigned through the buffer
+pointer: `*(x = 1, &out) = loadBuffer(x)`. The load and the buffer
+expression are operands of one assignment, unsequenced. The semantics has
+no rule for the buffer forms yet (docs/C-SEMANTICS.md, *Atomic
+operations*), so this records the frontend's shape only. GCC 11 reads 0
+here: GCC's builtin is not a function call whose arguments are evaluated
+first. -/
 theorem frontend_buffer_sequencing : True := by
   run_tac do
     expectOk (shapesOf "int x; int f(void) { int out; __atomic_load(&x, (x = 1, &out), 0); return out; }")
-      ["assign(deref(comma(assign(x, 1), addrOf(out))), load(deref(addrOf(x))))"]
+      ["assign(deref(comma(assign(x, 1), addrOf(out))), loadBuffer(deref(addrOf(x))))"]
   trivial
 
-/-- **Frontend gap (lean-c-frontend#154).** GCC's buffer forms are the
-nodes of C17's by-value functions, with the buffer `*v` as the operand,
-so the semantics cannot tell them apart and checks neither as a call's
-arguments (docs/C-SEMANTICS.md, *Compare-exchange*). On `_Bool` buffers
-`__atomic_load` is a typed load, where GCC copies the byte (*Known
-imprecisions*). -/
+/-- GCC's buffer forms, where the frontend elaborates them as atomic
+nodes, are the nodes of C17's by-value functions with `buffer` set and the buffer `*v`
+as the operand
+(kim-em/lean-c-frontend#154, fixed in 1c6036c), so they are told apart
+from the value forms. The semantics has no rule for them yet
+(`kidsOf` has none; docs/C-SEMANTICS.md, *Atomic operations*): a program
+reaching one is stuck, and the intake refuses every atomic operation
+(`slice.atomic`). -/
 theorem frontend_buffer_forms : True := by
   run_tac do
     let src := "int x; int f(void) { int v = 1, r, e = 0, d = 2; __atomic_store(&x, &v, 5); " ++
       "__atomic_exchange(&x, &v, &r, 5); __atomic_compare_exchange(&x, &e, &d, 0, 5, 5); return 0; }"
     expectOk (shapesOf src)
-      ["_(deref(addrOf(x)), deref(addrOf(v)))", "assign(deref(addrOf(r)), _(deref(addrOf(x)), deref(addrOf(v))))",
-       "_(deref(addrOf(x)), deref(addrOf(e)), deref(addrOf(d)))"]
-    expectOk (atomicsOf src) ["store seq_cst true", "xchg seq_cst true", "cas seq_cst seq_cst true"]
+      ["storeBuffer(deref(addrOf(x)), rd(deref(addrOf(v))))",
+       "assign(deref(addrOf(r)), xchgBuffer(deref(addrOf(x)), rd(deref(addrOf(v)))))",
+       "casBuffer(deref(addrOf(x)), deref(addrOf(e)), rd(deref(addrOf(d))))"]
+    expectOk (atomicsOf src) ["store seq_cst true buffer", "xchg seq_cst true buffer", "cas seq_cst seq_cst true buffer"]
     expectOk (shapesOf "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }")
-      ["assign(deref(addrOf(out)), load(deref(addrOf(x))))"]
-    -- The desired buffer of `__atomic_compare_exchange` is an operand,
-    -- read as a typed value before either outcome (on `_Bool`, a byte
-    -- other than 0 and 1 in it is undefined, where GCC copies it).
+      ["assign(deref(addrOf(out)), loadBuffer(deref(addrOf(x))))"]
     expectOk (shapesOf "_Bool x, e, d; int f(void) { __atomic_compare_exchange(&x, &e, &d, 0, 5, 5); return 0; }")
-      ["_(deref(addrOf(x)), deref(addrOf(e)), deref(addrOf(d)))"]
+      ["casBuffer(deref(addrOf(x)), deref(addrOf(e)), rd(deref(addrOf(d))))"]
+    -- The intake refuses them (`slice.atomic`), the load form too.
+    for src' in [src, "int x; int f(void) { int out; __atomic_load(&x, &out, 5); return out; }"] do
+      let .ok p := parse src' | throwError "rejected"
+      let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+      unless ids.contains "slice.atomic" do throwError m!"intake: {ids}"
   trivial
 
 end VerifiedCC.C.SemTestsAtomicsFrontend

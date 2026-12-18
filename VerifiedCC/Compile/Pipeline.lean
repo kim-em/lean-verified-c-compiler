@@ -15,7 +15,7 @@ import VerifiedCC.Proof.Select.Ok
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
-CFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
+LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
   ──B.select──▶ B.Mach ──B.emit──▶ B.Obj          (B : Backend)
 ```
 
@@ -71,7 +71,7 @@ open VerifiedCC.Backend
 
 /-- The checks after lowering (see the module documentation): the unit
 has the facts `Typed` and `Scoped`, and its lowering is `Lc.Ok`. -/
-def checkLowered (p : CFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except CompileError Unit :=
+def checkLowered (p : LeanCFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except CompileError Unit :=
   if Frontend.Typed.check p && Proof.Progress.Scoped.check p then
     if lc.check then .ok () else .error (.internal "pipeline" "the lowered unit is not Lc.Ok")
   else .error (.internal "pipeline" "the unit does not have the facts of Typed and Scoped")
@@ -105,7 +105,7 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
   else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
 
 /-- Compile one translation unit for back end `B`. -/
-def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError B.Obj := do
+def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
   let g := ssa (linearise lc)
@@ -116,7 +116,7 @@ def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except Co
 program and its model. The caller must check the frontend's `WellTyped`
 first, as the driver does (`Lower.sourceCheck`; docs/TRUST.md, *Callers
 of the AST API check `WellTyped` first*). -/
-def compileUnit (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Obj :=
+def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 
 /-- **The compiler the main theorems are about**: `compileUnit`, the
@@ -125,7 +125,7 @@ frames and the tag) forgotten, so that it is a compiler in the sense of
 the specification (`Main.Compiler`, `VerifiedCCSpec/Correctness.lean`).
 `scripts/CheckStatementType.lean` checks that the proved theorems are
 about this constant, and that its body is exactly this. -/
-def compileObj (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Object :=
+def compileObj (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Object :=
   (compileUnit o p).map X64.Obj.toObject
 
 theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
@@ -140,7 +140,7 @@ theorem checkLinearised_ok {g : IR.Cfg.Unit} :
   unfold checkLinearised
   cases X64.Select.ShapeExtra.check g <;> cases progExtra g <;> simp
 
-theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
+theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc := by
   unfold checkLowered Frontend.Typed Proof.Progress.Scoped IR.Lc.Ok
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
@@ -148,7 +148,7 @@ theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
 and after the middle end pass, and emission succeeds on the allocated, destructed selection of the middle end's output (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
-theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
+theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (middle lc) ∧ progExtra (middle lc) = true ∧

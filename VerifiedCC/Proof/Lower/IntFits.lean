@@ -19,7 +19,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open VerifiedCC.IR CFrontend.Ast
+open VerifiedCC.IR LeanCFrontend.Ast
 
 theorem bits_ge8 (w : Bits) : 8 ≤ w.n := by cases w <;> decide
 
@@ -77,6 +77,9 @@ theorem checkS_fits {n : Nat} {x z : Int} (h : C.checkS n x = some z) : C.FitsSi
 theorem wrapU_fits' {w : Bits} {x z : Int} (h : some (C.wrapU w.n x) = some z) : Sty.IntFits w false z := by
   cases h; exact wrapU_fits _ _
 
+theorem wrapS_fits' (w : Bits) (x : Int) : Sty.IntFits w true (C.wrapS w.n x) := by
+  simpa [C.wrapS] using intFits_bitvec w true (BitVec.ofInt w.n x)
+
 theorem bit_fits (w : Bits) (s : Bool) {z : Int} (r : BitVec w.n) (h : some (if s then r.toInt else (r.toNat : Int)) = some z) :
     Sty.IntFits w s z := by
   cases h; exact intFits_bitvec w s r
@@ -114,9 +117,8 @@ theorem intFits_intArith {op : ArithOp} {w : Bits} {s : Bool} {a b z : Int} (ha 
     · cases h
     · cases s
       · exact wrapU_fits' h
-      · simp only [ite_true] at h; split at h
-        · cases h
-        · exact checkS_fits h
+      · simp only [ite_true, Option.some.injEq] at h
+        subst h; exact wrapS_fits' w _
   case shr =>
     simp only at h; split at h
     · cases h

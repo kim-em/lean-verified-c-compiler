@@ -9,7 +9,7 @@ import Main.Start
 
 `DataImagePiece` (`Main/Start.lean`): for a startup memory `m₀` of the
 units' source (`C.InitMem`) of the shape `StartShape`, whose static
-initialisers are defined (`C.StartupOK`), the loaded flat memory holds,
+initialisers' flattened relocations resolve to blocks, within them or one past their ends (`C.InitAddrsOK`), the loaded flat memory holds,
 at each symbol's address, its object's startup bytes
 (`Bridge.DataImage`), under the startup placement (`Bridge.startTa`).
 
@@ -42,8 +42,8 @@ is its restriction, not the startup semantics' or this proof's.
 
 namespace VerifiedCC.Main
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
-open VerifiedCC.Proof.Lower (Pw srcL lower_ok unit_funcs func_name)
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
+open VerifiedCC.Proof.Lower (Pw srcL Profiles lower_ok unit_funcs func_name)
 
 namespace DataImageProof
 
@@ -169,7 +169,7 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
   | float64 b =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
     exact ⟨_, rfl, int_item_rel ta m 8 b.toNat⟩
-  | float80 _ | float128 _ => simp [C.initItemBytes] at hcb
+  | float80 _ | float128 _ | labelAddr _ _ => simp [C.initItemBytes] at hcb
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
     split at hcb
@@ -332,7 +332,7 @@ theorem find?_filter_of {α : Type} {p k : α → Bool} (hk : ∀ x, p x = true 
 /-! ### Which symbol an initialiser's name is -/
 
 section
-variable {ps : List Ast.Program} {lcs : List Lc.Unit}
+variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit}
 
 /-- A symbol of internal linkage of unit `u` is defined there
 (`C.Linked.WF.localDef`), by an object or a function of that name. -/
@@ -413,7 +413,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
     have hf0m := List.mem_of_find?_eq_some hf0
     have hf0s : f0.symbol = sym := by simpa using List.find?_some hf0
     have hgn := hglob.2 hg0
-    have hfuncs : (prepare (select (middle U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc [] (middleFunc f)) :=
+    have hfuncs : (prepare (select (middle U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f)) :=
       (unit_select_linearise U).2.2
     simp only [refInternal]
     show (match U.globals.find? (·.name.name == sym) with
@@ -421,7 +421,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
       | none => _) = _
     rw [hgn]; dsimp only
     rw [hfuncs, List.find?_map]
-    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc [] (middleFunc f))) with
+    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f))) with
     | some fn =>
       have hm := List.mem_of_find?_eq_some hfn
       have hn : fn.name.name = f0.symbol := by
@@ -481,7 +481,7 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
     exact .inr ⟨y, hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
-    refine .inl ⟨prepareFunc (Select.selFunc [] (middleFunc fn)), ?_, ?_⟩
+    refine .inl ⟨prepareFunc (Select.selFunc Rules.opt (middleFunc fn)), ?_, ?_⟩
     · rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hfn
     · show fn.name = _
       rw [func_name hffn, hfs, hr _ hfl]
@@ -636,7 +636,7 @@ theorem dataImagePiece : DataImagePiece := by
         | some ini =>
           rw [hgi] at hm
           simp only [Option.map_some, Option.getD_some] at hm
-          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok.1 s hsm (u, g) hdm ini hgi sy off hm
+          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
           obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf (Proof.Lower.strs_nil_of_lower hlow) hused hres

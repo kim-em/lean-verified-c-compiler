@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr compExpr)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
@@ -229,6 +229,20 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       have hgs := subobject_good path.toList ty hg hsub
       simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.not_eq_true']
       exact ⟨fits_of hT hf, hgs.1⟩
-  | string _ _ _ => simp [Slice.checkInitStep, reject_ne] at hc
+  | string path units count =>
+    simp only [Slice.compInitStep] at hm
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    | none => rw [hsub] at hm; simp [reject_ne] at hm
+    | some os =>
+      obtain ⟨off, sty⟩ := os
+      rw [hsub] at hm
+      simp only at hm
+      cases h : Slice.rowsOnPath X.P.composites ty path.toList
+      · rw [h] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
+        have hf := ite_ok hm
+        simp only [Bool.and_eq_true] at hf
+        simp only [Typed.initStep, hT, hsub, Bool.and_eq_true]
+        exact ⟨fits_of hT hf.1, hf.2⟩
+      · rw [h] at hm; simp [reject_ne] at hm
 
 end VerifiedCC.Proof.WellTyped

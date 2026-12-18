@@ -152,6 +152,13 @@ theorem wholePtr_eq {xs : List AByte} {q : Ptr} (h : Mem.wholePtr xs = some q) :
     · cases h
   · cases h
 
+/-- A complex part's bytes read back from the bytes of the value (the
+parts of `C.cplxOfBytes`). -/
+theorem bytesOfInt_part {n : Nat} {xs : List (BitVec 8)} (h : xs.length = n) :
+    C.bytesOfInt n (BitVec.ofNat (8 * n) (C.natOfBytes xs)).toNat = xs := by
+  rw [bytesOfInt_eq, BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  exact bytesOf_ofBytes h
+
 /-- Related bytes and the flat word they spell. -/
 theorem mixed_rel {xs : List AByte} {ws : List (BitVec 8)} {n : Nat} (hx : xs.length = n) (hw : ws.length = n)
     (hr : ∀ i (hi : i < n), ByteRel ta m (xs[i]'(hx ▸ hi)) (ws[i]'(hw ▸ hi))) :
@@ -252,6 +259,12 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
         refine ⟨m₁, C.fltOfBytes g ints, .flt (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         cases g <;> simp only [ValRel, C.fltOfBytes, ofBytes, Chunk.size, FFmt.bytes] <;>
           apply BitVec.eq_of_toNat_eq <;> simp
+      | cplx g =>
+        refine ⟨m₁, C.cplxOfBytes g ints, .cplx (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+        have hl' : ints.length = 2 * g.bytes := hl
+        cases g <;> simp only [ValRel, C.cplxOfBytes] <;> congr 1 <;>
+          rw [bytesOfInt_part (by simp [hl', FFmt.bytes]), bytesOfInt_part (by simp [hl', FFmt.bytes]),
+            List.take_append_drop]
       | int n s =>
         refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         show ofBytes (8 * n) ints = BitVec.ofInt (8 * n) (intOfBytes s ints)
@@ -322,6 +335,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     | ptr => simp [Mem.encode] at h
     | fnPtr => simp [Mem.encode] at h
     | flt g => cases g <;> simp [Mem.encode] at h
+    | cplx g => cases g <;> simp [Mem.encode] at h
     | int n s =>
       simp only [Mem.encode, Option.some.injEq] at h; subst h
       exact ⟨by simp [C.bytesOfInt, Chunk.size], fun i hi => by
@@ -367,6 +381,26 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     exact ⟨by simp [C.bytesOfInt, Chunk.size, FFmt.bytes], fun i hi => by
       simp only [List.getElem_map, ByteRel]
       rfl⟩
+  | c32 x y =>
+    cases c <;> (try cases ‹FFmt›) <;> simp only [Mem.encode, reduceCtorEq, Option.some.injEq] at h
+    subst h
+    have hlen : (C.bytesOfInt 4 x.toNat ++ C.bytesOfInt 4 y.toNat).length = (Chunk.cplx .f32).size := by
+      simp [C.bytesOfInt, Chunk.size, FFmt.bytes]
+    have hv' : w = ofBytes (8 * (Chunk.cplx .f32).size) (C.bytesOfInt 4 x.toNat ++ C.bytesOfInt 4 y.toNat) := hv
+    subst hv'
+    refine ⟨by simpa using hlen, fun i hi => ?_⟩
+    simp only [List.getElem_map, ByteRel]
+    exact List.getElem_of_eq (bytesOf_ofBytes hlen) _
+  | c64 x y =>
+    cases c <;> (try cases ‹FFmt›) <;> simp only [Mem.encode, reduceCtorEq, Option.some.injEq] at h
+    subst h
+    have hlen : (C.bytesOfInt 8 x.toNat ++ C.bytesOfInt 8 y.toNat).length = (Chunk.cplx .f64).size := by
+      simp [C.bytesOfInt, Chunk.size, FFmt.bytes]
+    have hv' : w = ofBytes (8 * (Chunk.cplx .f64).size) (C.bytesOfInt 8 x.toNat ++ C.bytesOfInt 8 y.toNat) := hv
+    subst hv'
+    refine ⟨by simpa using hlen, fun i hi => ?_⟩
+    simp only [List.getElem_map, ByteRel]
+    exact List.getElem_of_eq (bytesOf_ofBytes hlen) _
   | agg _ => exact hv.elim
 
 namespace MemInv
@@ -551,11 +585,11 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .write he hwr haw, hI', (memExt_update (x := Mem.setBytes blk (a - base) [.int v]) he.1 rfl id).trans hle, hc'⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 (.object true) .envHeap).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 (.object true) .envHeap) := by
+    let m₀ := (m.alloc n 1 [] (.object true) .envHeap).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 [] (.object true) .envHeap) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 (.object true) .envHeap) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       -- No live block meets the new one.
@@ -583,8 +617,8 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 (.object true) .envHeap
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 (.object true) .envHeap) x true) O := by
+      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
@@ -592,16 +626,16 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
           simp [extTa, hbb] at hta
           exact hc b blk a h hal hadd hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
-      · exact Or.inl (.alloc hn hnA hblk₀ hva h)
-      · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva haw, hI', ?_, hc'⟩
-        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 (.object true) .envHeap).flags (some x) true true)
+      · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
+      · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', ?_, hc'⟩
+        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 [] (.object true) .envHeap).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0
       · exact Or.inl hn
       · by_cases hnA : ∀ i, i < n → ¬ A (x + i)
         · refine Or.inr (Or.inr fun blk h hva => hok ⟨by omega, hnA, ?_⟩)
-          rw [hblk₀] at h; cases h; exact hva
+          rw [hblk₀] at h; cases h; exact hva.1
         · refine Or.inr (Or.inl (Classical.byContradiction fun hno => hnA fun i hi hAi => hno ⟨i, hi, hAi⟩))
   | @free f₀ f₁ x ops _ ih =>
     by_cases hex : ∃ b blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some x

@@ -372,6 +372,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
   | int bw s =>
     cases a with
     | agg => simp [ofAbi] at h
+    | unread => cases h
     | sse => cases h
     | mk w v =>
       simp only [ofAbi] at h
@@ -385,6 +386,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
   | ptr =>
     cases a with
     | agg => simp [ofAbi] at h
+    | unread => cases h
     | sse => cases h
     | mk w v =>
       simp only [ofAbi] at h
@@ -401,6 +403,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
   | flt fm =>
     cases a with
     | agg => simp [ofAbi] at h
+    | unread => cases h
     | mk => cases h
     | sse w v =>
       simp only [ofAbi] at h
@@ -476,8 +479,8 @@ theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
 
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
-theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (kind : BlockKind) (owner : Owner) :
-    Kept m (m.alloc n al kind owner).1 :=
+theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al vol kind owner rl).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
@@ -591,15 +594,15 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (kind := .object d.writable) (owner := .unit) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (.object d.writable) .unit
-      have hk₀ := Kept.alloc hI d.size d.align (.object d.writable) .unit
-      have hblk₀ : (m.alloc d.size d.align (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align (.object d.writable) .unit) := by
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
+      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit (rl := false)
+      have hblk₀ : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (.object d.writable)).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align d.volatile (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -615,7 +618,7 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         by_cases hbb : b = m.next
         · exact .inl hbb
         · refine .inr ⟨hbb, ?_⟩
-          cases ha : (m.alloc d.size d.align (.object d.writable)).1.blocks b with
+          cases ha : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks b with
           | none => rw [hkS.gone b ha] at h; cases h
           | some blka =>
             obtain ⟨blk', h', f1, -, f3, -, -, -⟩ := hkS.kept b blka ha
@@ -696,7 +699,7 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | writeBad h => exact .writeBad h
   | write _ _ h => cases h
   | allocBad h => exact .allocBad h
-  | alloc _ _ _ _ h => cases h
+  | alloc _ _ _ _ _ h => cases h
   | freeBad h => exact .freeBad h
   | free _ _ _ _ h => cases h
   | output h => cases h
@@ -709,7 +712,7 @@ theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List E
   cases h with
   | read hok h => cases h; exact .read hok hb
   | write he hw h => cases h; exact .write he hw hb
-  | alloc hn hnA hblk hva h => cases h; exact .alloc hn hnA hblk hva hb
+  | alloc hn hnA hblk hva hk h => cases h; exact .alloc hn hnA hblk hva hk hb
   | free hb' hal hown hadd h => cases h; exact .free hb' hal hown hadd hb
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb
@@ -876,6 +879,36 @@ theorem callInTarget_none {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (h
   have := List.find?_eq_none.1 hf _ h1
   simp [h2] at this
 
+/-- At a function of the units, the source's shape rule for a call in
+holds of arguments of the parameters' shapes: the block semantics' callee
+there, if any, is the same function. -/
+theorem callInShape_found (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m : Mem} {f : FMem}
+    (hI : MemInv ta m f) (hfun : FunInv (genvOf gs) gs FL ta m) {fa u : Nat} {fn : Func}
+    {args : List AbiVal} (hf : findByAddr gs FL fa = some (u, fn)) (hfit : ArgsFit (fn.params.map (·.2)) args) :
+    CallInShape gs m fa args := by
+  by_cases hex : ∃ u' fn', CallInTarget gs m fa u' fn'
+  · obtain ⟨u', fn', hct⟩ := hex
+    obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hI hfun hct hf
+    exact .inr ⟨u', fn', hct, hfit⟩
+  · exact .inl hex
+
+/-- The flat machine's shape rule for a call in gives the source's. -/
+theorem callInShape_of (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m : Mem} {f : FMem}
+    (hI : MemInv ta m f) (hfun : FunInv (genvOf gs) gs FL ta m) {fa : Nat} {args : List AbiVal}
+    (h : FCallInShape gs FL fa args) : CallInShape gs m fa args := by
+  rcases h with hnf | ⟨u, fn, hf, hfit⟩
+  · exact .inl fun ⟨_, _, hct⟩ => callInTarget_none hI hfun hct hnf
+  · exact callInShape_found hwf hn hI hfun hf hfit
+
+/-- The source's shape rule for a return, at a pending call. -/
+theorem retShape_pending {f : String} {args : List AbiVal} {hist : List Event} {rt : Option Sty}
+    {dst : Option ATemp} {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame}
+    {r : Option AbiVal} (h : RetFits rt r) : RetShape (.pending f args hist rt dst body term a :: stk) r := by
+  match r, h with
+  | none, h => exact h
+  | some (.mk ..), h | some (.sse ..), h | some (.agg ..), h => exact h
+  | some (.unread ..), h => cases rt <;> exact h.elim
+
 theorem funcOk_of (hok : ProgOk gs) {u : Nat} {fn : Func} (h : (u, fn) ∈ funcsOf gs) : FuncOk fn := by
   obtain ⟨g, hg, hm⟩ := funcsOf_spec h
   exact hok.ok g (List.mem_of_getElem? hg) fn hm
@@ -971,7 +1004,7 @@ theorem haltedMapped : HaltedMapped FL := fun _ _ _ => rfl
 
 theorem callInUnknownChecked : CallInUnknownChecked gs FL := by
   intro stk m sp H f args ops hf hw
-  obtain ⟨-, hb | ⟨m', hr, -⟩ | ⟨u, fn, m', hs, -⟩⟩ := hw
+  obtain ⟨-, -, hb | ⟨m', hr, -⟩ | ⟨u, fn, m', hs, -⟩⟩ := hw
   · exact .inr hb
   · exact .inl ⟨m', hr⟩
   · rw [hf] at hs; cases hs
@@ -1061,9 +1094,10 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
     fun ops h => respBad hA hmi hsr hfi hI.geo hI.own hI.heap h
   cases ev with
   | extRet r ops =>
-    obtain ⟨fa, dst, ret, fname, rest, term, fstk', rfl, h⟩ := hw
+    obtain ⟨fa, dst, ret, fname, rest, term, fstk', rfl, hfit, h⟩ := hw
     cases hsr with
     | pending ha hs =>
+    refine ⟨retShape_pending hfit, ?_⟩
     rcases h with h | ⟨f', hR, hret⟩
     · exact .inl (bad _ h)
     · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
@@ -1071,21 +1105,23 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
       · refine .inr ⟨m', hops, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => ?_⟩)⟩
         have := ofAbiRet_some h; rw [hret] at this; cases this
   | callIn fname args ops =>
-    obtain ⟨-, h⟩ := id hw
+    obtain ⟨-, hsh, h⟩ := id hw
     rcases h with h | h | ⟨u, fn, f', hf, hR, hargs⟩
-    · exact .inl (bad _ h)
+    · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, bad _ h⟩
     · obtain ⟨f', hR, h⟩ := h
-      rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
-      · exact .inl hb
-      · exact .inr ⟨m', hops, .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hmi hI.fn hct h)⟩
-    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, -⟩
-      · exact .inl hb
-      · by_cases hex : ∃ u' fn', CallInTarget gs m fname u' fn'
+      rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, hmi', -, -, -, -, hfn', -⟩
+      · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, hb⟩
+      · exact .inr ⟨m', hops, callInShape_of hwf hn hmi' hfn' hsh,
+          .inr (.inl fun ⟨u, fn, hct⟩ => callInTarget_none hmi' hfn' hct h)⟩
+    · rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta', m', hops, hmi', -, -, -, -, hfn', -⟩
+      · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, hb⟩
+      · refine .inr ⟨m', hops, callInShape_of hwf hn hmi' hfn' hsh, ?_⟩
+        by_cases hex : ∃ u' fn', CallInTarget gs m' fname u' fn'
         · obtain ⟨u', fn', hct⟩ := hex
-          obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hmi hI.fn hct hf
-          refine .inr ⟨m', hops, .inr (.inr ⟨u', fn', hct, fun ⟨m₂, vs, h⟩ => ?_⟩)⟩
+          obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hmi' hfn' hct hf
+          refine .inr (.inr ⟨u', fn', hct, fun ⟨m₂, vs, h⟩ => ?_⟩)
           have := ofAbiList_some h; rw [hargs] at this; cases this
-        · exact .inr ⟨m', hops, .inr (.inl hex)⟩
+        · exact .inr (.inl hex)
   | exit s ops => exact .inl (bad _ hw)
   | abort ops => exact .inl (bad _ hw)
   | envStep ops =>
@@ -1094,9 +1130,12 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
   | extCall => exact hw.elim
   | retOut => exact hw.elim
   | vol => exact hw.elim
+  | volRMW => exact hw.elim
   | asm => exact hw.elim
   | asmRet => exact hw.elim
   | asmStep => exact hw.elim
+  | callInUncovered => exact hw.elim
+  | forbidden => exact hw.elim
 
 theorem actRel_temps {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa) {ρ : Cfg.Temps}
     {env : FTemps} (ht : TempsRel ta m ρ env) (H : Heap) :
@@ -1118,13 +1157,15 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hv : ¬ EnvViolation gs E log stk m (.extRet r ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.extRet r ops))
       (.run { fa with temps, heap := heapAfter H ops } rest term fstk f') := by
+  have hsh : RetShape stk r := by
+    obtain ⟨-, -, hsr, -⟩ := hI.rel
+    cases hsr with
+    | pending => exact retShape_pending (retFits_of_ofAbiRet hres)
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
-  · exact absurd (.inl hb) hv
+  · exact absurd ⟨hsh, .inl hb⟩ hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
   rename_i args hist a stk'
-  have hc : (E.contract fname).allowed log args hist (.extRet r ops) :=
-    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inr (.inl hc)⟩)
   have key : ∃ m₂ v, Cfg.OfAbiRet m₁ ret r m₂ v ∧ m₂.blocks = m₁.blocks ∧ MemInv ta₁ m₂ f' ∧
       TempsRel ta₁ m₂ (a.setDst dst v).temps temps := by
     cases ret <;> cases r <;> simp only [ofAbiRet, reduceCtorEq, Option.some.injEq, Option.map_eq_some_iff] at hres
@@ -1147,7 +1188,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         · cases hset
   obtain ⟨m₂, v, hOf, hb₂, hI₂, hTR⟩ := key
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
-      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hc hops hOf
+      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hops hOf
   have he₂ : MemExt ta₁ ta₁ m₁ m₂ := MemExt.ofBlocks hb₂
   have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
   have hg := hI.geo.2
@@ -1173,19 +1214,24 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
 /-- The environment calls in with too little stack. -/
 theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) {ta : TA}
     {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
-    {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem} {H : Heap} {log : List Event}
-    (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hR : EnvResp gs FL fstk sp f H ops f₁)
+    {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem} {H : Heap} {log : List Event} {u : Nat} {fn : Func}
+    {fvs : List FVal}
+    (hn : FuncSymsUnique gs) (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log)
+    (hfind : findByAddr gs FL fname = some (u, fn))
+    (hR : EnvResp gs FL fstk sp f H ops f₁) (hargs : ofAbiList (fn.params.map (·.2)) args = some fvs)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops)) .fault := by
-  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, -⟩
-  · exact absurd (.inl hb) hv
+  have hfit := argsFit_of_ofAbiList hargs
+  rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
+  · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
+  have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
   have hc : ContractOK E log stk (.callIn fname args ops) :=
-    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inl hc⟩)
-  obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m fname u fn :=
-    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, .inr (.inl h)⟩)
+    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
+  obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
   obtain ⟨m₂, vs, hoal⟩ : ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs :=
-    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, .inr (.inr ⟨u, fn, hct, h⟩)⟩)
-  obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hI.rel.1 hI.fn hct).1).entry
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr ⟨u, fn, hct, h⟩)⟩)
+  obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
   by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs
   · obtain ⟨σ, m₃, bs, hB⟩ := hB
     exact .inr ⟨_, .inr (.inl rfl), plus1 (.callIn hc hct hops hoal hB heb)⟩
@@ -1219,13 +1265,15 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops))
       (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
+  have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
-  · exact absurd (.inl hb) hv
+  · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
+  have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
   have hc : ContractOK E log stk (.callIn fname args ops) :=
-    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inl hc⟩)
-  obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m fname u fn :=
-    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, .inr (.inl h)⟩)
-  obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI.rel.1 hI.fn hct hfind
+    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
+  obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
+    Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
+  obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI₁ hfn₁ hct hfind
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
   obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim hI₁ hargs
@@ -1386,11 +1434,9 @@ theorem envStep_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotE
   cases hsr₁ with
   | pending ha₁ hs₁ =>
   rename_i args hist a stk'
-  have hc : (E.contract fname).allowed log args hist (.envStep ops) :=
-    Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, .inr hc⟩)
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
       (some (.envStep ops)) (.wait (.pending fname args (hist ++ [.envStep ops]) ret dst rest term a :: stk') m₁) :=
-    .envStep hc hops
+    .envStep hops
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   exact
     { reach := reach_step hI.reach hs
@@ -1425,7 +1471,8 @@ theorem waitSim {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem
   | extRet hR hres hset => exact extRet_case hwf hA hlu hI hR hres hset fun h => hv' _ ⟨rfl, h⟩
   | callIn hni hfind hR hargs hsp hfr hlo hbp hblk =>
     exact callIn_case hwf hA hlu hok hn hI hni hfind hR hargs hsp hfr hlo hbp hblk fun h => hv' _ ⟨rfl, h⟩
-  | callInFault _ _ hR _ _ _ _ => exact callInFault_case hwf hA hlu hok hI hR fun h => hv' _ ⟨rfl, h⟩
+  | callInFault _ hfind hR hargs _ _ _ =>
+    exact callInFault_case hwf hA hlu hok hn hI hfind hR hargs fun h => hv' _ ⟨rfl, h⟩
   | exit hR => exact exit_case hwf hA hlu haltedMapped hI (.inl ⟨_, rfl⟩) hR fun h => hv' _ ⟨rfl, h⟩
   | abort hR => exact exit_case hwf hA hlu haltedMapped hI (.inr rfl) hR fun h => hv' _ ⟨rfl, h⟩
   | envIdle => exact idle_case hI

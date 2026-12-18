@@ -7,35 +7,45 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # Progress of the source semantics for the first slice
 
-`C.progress`: linked units of the first slice, typed (`Typed`) and
-scoped (`Scoped`), for the target of the slice, never get stuck in the
-open semantics from a startup memory. Every reachable state satisfies
-the invariants (`SJInv.star`, `sjInv_init`), and every state satisfying
-them is final, undefined behaviour or an environment violation, or has a step
-(`SInv.progress`).
+`C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
+target, `TypedAt fl` at either flag of the floats slice, and `Scoped`)
+never get stuck in the open semantics from
+a startup memory. Every reachable state satisfies
+the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
+them is final, undefined behaviour, an environment violation or a trap,
+or has a step (`SInvAt.progress`).
 
-`progress_units` has the shape of lane G's `ProgressStatement`, for the
-linked program `srcOf .x86_64_linux units`, with the hypotheses `Typed` and `Scoped`
-of each unit in place of `InSlice`: neither `InSlice` nor `Typed`
-requires a variable to be used inside its scope, and `Typed` admits an
-integer conversion between pointer types, both of which are stuck (see
-`Frontend/Scoped.lean`).
+`progress_units` is for the units linked at `Target.x86_64_linux`, at
+any profiles (the composition gives each unit its own, its edition
+among them), from `(.wait [] m₀, [])` for an `m₀`
+with `InitMem` (see it); `Main.progressUnits` states it as lane G's
+`Main.ProgressUnits`, the form with `Typed` and `Scoped`, and
+`ProgressStatement.of_units` lifts that to `ProgressStatement`.
+`progress_units` and `ProgressUnits` have the hypotheses `Typed` and
+`Scoped` of each unit (see them). `InSlice` alone does not require a variable to be used inside its
+scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
+has no rule for such a use (`Red.localVar` needs the binding; see
+`Frontend/Scoped.lean`). `Typed` now checks
+scoping itself (`Typed.stmtScoped`) and, with `InSlice`, implies
+`Scoped` (`WellTyped.scoped_of_typed`); both stay hypotheses here.
 
 Owner: lane A.
 -/
 
 namespace VerifiedCC.C
 
-open CFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
-/-- **Progress** of linked units of the first slice. -/
-theorem progress (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ : InitMem L m₀) (tr : List Event) :
+/-- **Progress** of linked units of the first slice, at either flag of
+the floats slice, from a startup memory up to recorded placement facts
+(`InitMemUpTo`, the statements' pinned initial memory). -/
+theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, -, he, ht, hn⟩ := hstk
-    have hi := SJInv.star hU hst (sjInv_init h₀)
+    have hi := SJInvAt.star hU hst (sjInv_init h₀)
     rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
@@ -45,12 +55,14 @@ theorem progress (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ : 
 
 /-- **Progress** for the linked program of a list of units (with their
 options of any type), as lane G's `ProgressStatement` states it, with
-`Typed` and `Scoped` of each unit as hypotheses. -/
-theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (m₀ : Mem)
+`Typed` and `Scoped` of each unit as hypotheses, at every assignment of
+profiles to the units (`profile`; the composition gives the units' own,
+so that a link of units of different editions is covered). -/
+theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (profile : Nat → Profile) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2)
-    (h₀ : InitMem { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } m₀) (tr : List Event) :
-    ¬ Behaves (openLTS { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
+    (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
+    ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
+  refine progress (fl := false) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP

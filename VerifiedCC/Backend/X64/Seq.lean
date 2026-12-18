@@ -31,8 +31,13 @@ So the size of every instruction is the encoder's, fixed before the link
 
 **Names.** An external symbol keeps its name; an internal-linkage one is
 qualified by the unit's tag (`symLabel`), and the local labels of each
-function are `.Lv<tag>_<function>_<block>` (`blockLabel`), so labels are
-distinct across a link whenever the tags are (docs/design/LINKING.md).
+function are `.Lv<tag>_<function>_<suffix>`: its blocks' (`blockLabel`),
+its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
+compile and with external linkage, its alias (`aliasLabel`), so these
+`.Lv` labels are distinct across a link whenever the tags are
+(docs/design/LINKING.md). For all the units' labels, see `uLabels_cross`;
+for the foreign labels the link keeps, see the premise
+`ForeignFor.labelsApart` (over `keptLabels`, apart from `Main.Reserved`).
 The tag is encoded injectively into label characters (`encTag`).
 -/
 
@@ -76,6 +81,23 @@ def trampLabel (o : Opts) (fi : Nat) (n : Nat) : String :=
 
 /-- The local label after the last instruction of function `fi`. -/
 def endLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_end"
+
+/-- The name of function `fi`'s local alias (D1,
+docs/design/CODE-MODELS.md: our own functions bind locally); where
+emission places it, just before the function's symbol label, see
+`aliasCode` and `entryLabels`. -/
+def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a"
+
+/-- Whether a function `g` the unit defines gets a local alias: in a PIC
+compile, when it has external linkage (`callLabel` checks that the unit
+defines `g`). -/
+def hasAlias (o : Opts) (g : SymRef) : Bool := o.codeModel == .pic && !g.internal
+
+/-- The label of a direct call of `g` from a unit whose functions' symbol references
+are `fns` (in order, `funcNames`): the alias of the unit's own function
+`g` when it has one (`hasAlias`), otherwise `g`'s label. -/
+def callLabel (o : Opts) (fns : List SymRef) (g : SymRef) : String :=
+  if hasAlias o g && fns.contains g then aliasLabel o (fns.idxOf g) else symLabel o g
 
 /-! ### Values
 
@@ -142,6 +164,9 @@ structure SCtx extends FCtx where
   o : Opts
   /-- The function's number in the unit (for local labels). -/
   fi : Nat
+  /-- The symbol references of the unit's functions, in unit order (`funcNames`; for the
+  direct calls' labels, `callLabel`). -/
+  fns : List SymRef
   /-- The parameters of each block. -/
   params : IR.Label → List Mx.VReg
 
@@ -280,8 +305,8 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .setcc w cc d a b =>
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
-  | .call f args ret => callSeq c.toFCtx (symLabel c.o f) args ret
-  | .callInd f args ret => callIndSeq c.toFCtx f args ret
+  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
+  | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

@@ -10,22 +10,38 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 /-!
 # The expression-step theorem from its parts
 
-`exprMatch_step_of (h : StepParts) (hMid : MidStep) (hEnter : MidEnter)`
-proves `ExprFacts.step` for `exprMatch`. From a matched expression state
-(`MS.expr`) and a target step that is not a call:
+`exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
+(hEnter : MidEnterAt fl)` proves the expression-step theorem for
+`exprMatchAt fl`, at either flag, from the parts `h` and the two seams
+`hMid` and `hEnter`: the heads' typing at the flag is the invariant's
+(`InvAt.typed`, `TInvAt ps fl`). `exprMatch_step` supplies the parts
+(`stepPartsAt`), leaving the seams, and `exprMatch_step_all`
+(`ExprMidEnter.lean`) the seams too (`midStep_holds`, `midEnter_holds`).
+Its `false` instance gives `ExprFacts.step`, which takes the `false`
+setting (`Setting`); at `true` it is a theorem of its own, for the
+assembly. From a matched expression state (`MSAt.expr`) and a target
+step from a statement `S` with `NotCall S` (so no step of a call
+instruction, `callUB` included, which the calls' proof covers):
 
 * a stuttering target step keeps the match (`exprStep_stutter`);
-* the mid-stage of a combined redex (`MidM`) is `hMid` (lane A21);
-* `FullM`'s decided loop condition and ready condition are `h.dec` and
-  `h.ready`; with the operand's code all run, `h.done`;
+* the mid-stage of a combined redex (`MidMAt`) is `hMid` (lane A21);
+* `FullMAt`'s decided loop condition and ready condition are `h.dec`
+  and `h.ready`; with the operand's code all run, `h.done`;
 * otherwise the operand's code has a first statement. `MRAt.decomp` finds
   its head: C goes wrong on the way, or reaches the head by
-  memory-preserving redex steps. A combined head's load is `hEnter`
-  (lane A21: it leads to `MidM`). Every other head has `HeadOK`
+  memory-preserving redex steps. A member designator's `ptrAdd`
+  (`OwnLAt`) is C's `Red.member` when its premises hold, and otherwise
+  C goes wrong (`ownL_step`; a null base, as in `p->x` with `p` null,
+  C17 6.5.2.3p4, 6.5.3.2p4). A combined head's load is `hEnter` (lane
+  A21), of `StepOutAt`; its proof `midEnter_holds` reaches `MidMAt`, or
+  C silently goes wrong (as for `++*p` with `p` null, 6.5.3.2p4). At `__builtin_trap()`
+  the target traps, and C traps too, unless a state on the way, or the
+  one with the trap, has conflicting accesses, where C silently goes
+  wrong (`RStar.trap`; C17 6.5p2). Every other head has `HeadOKAt`
   (`own_headOK`): the target's step, in the lowered memory, is one in
   C's (`codeStep_memEq`), so C goes wrong, or reaches an expression that
   matches the code after the step, which the decomposition's context
-  (`MCtx`) lifts to the whole operand. The target's index decreases
+  (`MCtxAt`) lifts to the whole operand. The target's index decreases
   (`codeStep_meas`), so C's steps (`RStar.star`) may be none.
 
 Owner: lane A (`Lower.correct`).
@@ -33,7 +49,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-! ### A statement of an operand's code -/
@@ -143,7 +159,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
 
 /-- An offset C's pointer arithmetic adds to a pointer is below `2 ^ 63`
 (it stays within a block, `addrBound`). -/
-theorem ptrAdd_nat_small {m : C.Mem} (hw : MInv m) {q q' : C.Ptr} {k : Nat} (h : m.PtrAdd q k q') : k < 2 ^ 63 := by
+theorem ptrAdd_nat_small {m : C.Mem} (hw : C.MInv m) {q q' : C.Ptr} {k : Nat} (h : m.PtrAdd q k q') : k < 2 ^ 63 := by
   have hb' : C.Mem.addrBound = 2 ^ 47 := rfl
   suffices ∀ j : Int, m.PtrAdd q j q' → j = k → k < 2 ^ 63 from this _ h rfl
   intro j h hj
@@ -169,18 +185,28 @@ theorem ptrAddCommit_member {cs : Array Ast.Composite} {c sz off : Nat} (hsz : C
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- **A member's `ptrAdd`** (the head of a designator, `OwnL`): C's
-`Red.member`, unless it has no rule (the result is outside the object). -/
-theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnL X G ρ m h n c p n') (hg : GR L a h) (ht : TR Y h) :
+/-- **A member's `ptrAdd`** (the head of a designator, `OwnLAt`): C's
+`Red.member` when its premises hold; otherwise C goes wrong (`Wrongs`).
+`Red.member` needs two pointer additions to succeed: by the member's
+offset, and by the whole aggregate's size (`Mem.PtrAdd`), so that the
+base has live object provenance and the aggregate's bytes fit in its
+block. Whether an object of the aggregate's type is there is not
+checked (`docs/C-SEMANTICS.md`, C17 6.5.2.3p4, a deliberate
+difference). It fails on a null base (`p->x` with `p` null, 6.5.3.2p4),
+a base whose object's lifetime has ended (6.2.4p2), a member outside
+the block, or a block too small for the aggregate (a 4-byte block as
+the base of an 8-byte structure); or C's catch-up on the operand goes
+wrong first. -/
+theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
-        Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ ML X G ρ' m' h' n (flatS s') p n') ∧
+        Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
       (CodeStuck G ρ m s → Wrongs L a h m) := by
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-  have hn := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
@@ -239,37 +265,53 @@ end
 
 /-- **A combined redex's load** (lane A21): at a head that is a combined
 redex (`CombinedHead`), found by the decomposition of the operand, the
-target's step (the head's load) is matched, through the mid-stage
-`MidM`, or hands off. -/
-def MidEnter : Prop :=
-  ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
+target's step (the head's load) is matched (`StepOutAt`). At the flag
+`fl` (`OwnAt`, `TRAt`, `MCtxAt`); it holds at either flag
+(`midEnter_holds`), whose proof reaches (`ReachAt`) one of two
+outcomes: C catches up on the operands, not yet taking the combined
+redex, and the match is the mid-stage `MidMAt fl`; or C silently goes
+wrong (for example by conflicting accesses, C17 6.5p2, an unscaled index failing
+`OffFits`, so no valid addition, 6.5.6p8, or no load, as through a null pointer, 6.5.3.2p4).
+A scaled displacement outside the modelled block is the later
+`ptrAdd`'s failure, not this seam's.
+`StepOutAt` also admits a handoff, which that proof never takes. -/
+def MidEnterAt (fl : Bool) : Prop :=
+  ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
       tail₀},
-    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    MR X.E (a'.ctx us) a'.temps m e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
-    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
-    Own X.E (a'.ctx us) a'.temps m h n₀ c₀ r₀ n₀' → CombinedHead h →
-    GR (srcL ps) a h → TR (actY P a) h →
-    MCtx X.E (a'.ctx us) a'.temps Kx n₀ r₀ n₀' (fun ρ' m' e c => MR X.E (a'.ctx us) ρ' m' e n (c ++ tail₀) r n') →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+    OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀' → CombinedHead h →
+    GR (srcL ps) a h → TRAt (actY P a) fl h →
+    MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀' (fun ρ' m' e c => MRAt X.E (a'.ctx us) ρ' m' fl e n (c ++ tail₀) r n') →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
+
+/-- `MidEnterAt` without the floats slice. -/
+abbrev MidEnter := MidEnterAt false
 
 /-! ### A step of an operand's code -/
 
 section
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
-/-- **A step of an operand's lowered code**, other than at a combined
-redex's load: the head's `HeadOK`, lifted through the decomposition. -/
-theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
+/-- **A step of an operand's lowered code**: at a combined redex's load,
+`hEnter` (its `StepOutAt`; its proof `midEnter_holds` reaches the
+mid-stage or C's silent failure); at a member's
+`ptrAdd`, `ownL_step` (C's `Red.member`, or C goes wrong); at
+`__builtin_trap()`, the trap (C traps, or silently goes wrong on
+conflicting accesses, `RStar.trap`); at every other head, its `HeadOKAt`
+(`own_headOK`), lifted through the decomposition. -/
+theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e c k a stk m)) (hnc : NotCall S)
-    (hns : NoStutter S K) (hmr : MR X.E (a'.ctx us) a'.temps m e n code₀ r n') (hne : code₀ ≠ [])
-    (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
+    (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+    StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  have hmi : MInv m := hinv.sinv.1.1
+  have hmi : C.MInv m := hinv.sinv.1.1
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨⟨P', hP', ht, -⟩, -⟩ := hinv.typed
   rw [hx.act.prog] at hP'
@@ -304,7 +346,8 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩
   rotate_left
-  · -- `__builtin_trap()`: the target traps, and so does C (`RStar.trap`).
+  · -- `__builtin_trap()`: the target traps, and C traps too, or silently
+    -- goes wrong on conflicting accesses (`RStar.trap`; C17 6.5p2).
     rw [hc] at hcode
     obtain ⟨rfl, -⟩ := cfg_consD (by simpa using hcode) hns
     cases hst
@@ -338,21 +381,21 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
 
 
 /-- **The expression-step theorem** for the expression match, from its
-parts (`StepParts`) and the seams of the combined redexes (`MidStep`,
-`MidEnter`, lane A21). -/
-theorem exprMatch_step_of (hP : StepParts) (hMid : MidStep) (hEnter : MidEnter) {ps us} (hS : Setting ps us)
+parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
+`MidEnterAt`, lane A21), at the flag `fl`. -/
+theorem exprMatch_step_of (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
   by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
   | expr hA hX hV hcur hi hstk hdc =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid
-    · have hx : ExprAt ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem⟩
+    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem⟩
       rcases hfm with ⟨n, code₀, r, n', tail, hmr, hcode, hf⟩ | ⟨v, fp, t, he, ht, hd⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, he, hr, hc, hcond, hf⟩
       · by_cases hne : code₀ = []
@@ -367,14 +410,18 @@ theorem exprMatch_step_of (hP : StepParts) (hMid : MidStep) (hEnter : MidEnter) 
 end
 
 
-/-- `exprMatch_step_of` with the proved parts (`stepParts`): what is left
-of `ExprFacts.step` is the mid-stage of the combined redexes (lane A21). -/
-theorem exprMatch_step (hMid : MidStep) (hEnter : MidEnter) {ps us} (hS : Setting ps us)
+/-- `exprMatch_step_of` with the proved parts (`stepPartsAt fl`), at the
+flag `fl`: the proof components left are the two seams of the combined
+redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
+`exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
+besides the theorem's own premises (the setting, the matched state, the
+invariant, and a target step from a statement `S` with `NotCall S`). -/
+theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step_of stepParts hMid hEnter hS hms hinv hnc hst
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
+  exprMatch_step_of (stepPartsAt fl) hMid hEnter hS hms hinv hnc hst
 
 end VerifiedCC.Proof.Lower

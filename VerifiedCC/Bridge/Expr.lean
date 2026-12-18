@@ -38,10 +38,12 @@ def IntOf : (t : Sty) → BitVec t.width → Int → Prop
   | .ptr, _, _ => False
   | .flt _, _, _ => False
 
-/-- A floating value is held only by a temporary of its format. -/
+/-- A floating value is held only by a temporary of its format; a complex
+value by none (the IR has no complex temporaries). -/
 def FltOk (t : Sty) : Val → Prop
   | .f32 _ => t = .flt .f32
   | .f64 _ => t = .flt .f64
+  | .c32 _ _ | .c64 _ _ => False
   | _ => True
 
 /-- Source and flat values of a temporary of type `t` (only a pointer
@@ -106,7 +108,7 @@ theorem fltNeg_fmt {f : FFmt} {v r : Val} (h : fltNeg f v = some r) : isFltOf f 
 theorem fltNeg_bits {f : FFmt} {v r : Val} (h : fltNeg f v = some r) : ∃ x, fltBits f r = some x ∧ r = fltVal f x := by
   cases f <;> cases v <;> (try cases h) <;> exact ⟨_, rfl, rfl⟩
 
-theorem fltCmp_fmt {f : FFmt} {o : CFrontend.Ast.CmpOp} {x y : Val} {t : Bool} (h : fltCmp f o x y = some t) :
+theorem fltCmp_fmt {f : FFmt} {o : LeanCFrontend.Ast.CmpOp} {x y : Val} {t : Bool} (h : fltCmp f o x y = some t) :
     isFltOf f x = true ∧ isFltOf f y = true := by
   cases f <;> cases x <;> cases y <;> first | exact ⟨rfl, rfl⟩ | cases h
 
@@ -156,6 +158,10 @@ theorem fits_wrapU {w : Bits} (v : Int) : Sty.IntFits w false (wrapU w.n v) := b
   have h : (0 : Int) < 2 ^ w.n := Int.pow_pos (by decide)
   exact ⟨Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
 
+theorem fits_wrapS {w : Bits} (v : Int) : Sty.IntFits w true (wrapS w.n v) := by
+  have := ival_fits (w := w) true (BitVec.ofInt w.n v)
+  unfold ival at this; simpa [wrapS] using this
+
 theorem fits_checkS {w : Bits} {v r : Int} (h : checkS w.n v = some r) : Sty.IntFits w true r := by
   unfold checkS at h
   split at h
@@ -187,7 +193,7 @@ theorem fits_bit {w : Bits} (s : Bool) (r : BitVec w.n) : Sty.IntFits w s (if s 
   unfold ival at this; exact this
 
 /-- The binary operators give integers of their type. -/
-theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : CFrontend.Ast.ArithOp} {a b r : Int}
+theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : LeanCFrontend.Ast.ArithOp} {a b r : Int}
     (ha : Sty.IntFits w s a) (hb : Sty.IntFits w' s' b) (hw : op = .shl ∨ op = .shr ∨ (w' = w ∧ s' = s))
     (h : intArith op s w.n a b = some r) : Sty.IntFits w s r := by
   cases op with
@@ -230,10 +236,8 @@ theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : CFrontend.Ast.ArithOp} {
     · cases h
     · cases s
       · simp at h; subst h; exact fits_wrapU _
-      · simp only [↓reduceIte] at h
-        split at h
-        · cases h
-        · exact fits_checkS h
+      · simp only [↓reduceIte, Option.some.injEq] at h
+        subst h; exact fits_wrapS _
   | shr =>
     simp only [intArith] at h
     split at h
@@ -252,7 +256,7 @@ theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : CFrontend.Ast.ArithOp} {
     cases h
     exact fits_bit s _
 
-theorem intUnary_fits {w : Bits} {s : Bool} {op : CFrontend.Ast.UnaryArith} {a r : Int}
+theorem intUnary_fits {w : Bits} {s : Bool} {op : LeanCFrontend.Ast.UnaryArith} {a r : Int}
     (h : intUnary op s w.n a = some r) : Sty.IntFits w s r := by
   cases op with
   | neg =>

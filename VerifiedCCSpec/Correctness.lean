@@ -5,13 +5,15 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Open
+import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.Sem.Match
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedAsm.Program.Names
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # The main theorems: their statements
@@ -61,22 +63,40 @@ allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
 semantics of the source units exists that matches the loaded image
-(`ImageStart`: `C.openInit`, a startup memory `m₀`, `C.InitMem`, with the
+(`ImageStart`: a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
-startup if a static initialiser is undefined, `C.StartupOK`; and `m₀`
-has no block but the symbols', revealed at their link addresses, and the
-foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`, the
-C semantics' events) is permitted by a behaviour of the linked C units
-(`C.openLTS`, whose states carry the trace so far, which the contracts
-see; the target checks no contract and has none) in every environment
-that keeps the contracts `E` (`Sem.Refines`, `Sem.Beh.Improves`): it is
-one of them, or
+startup if a static initialiser is undefined, `C.StartupOK` of the
+pinned memory; `m₀` has no block but the static objects'
+(`C.Linked.statics`: the symbols, then the units' string literals),
+each one whose label the link places placed at that address (`pins`,
+which the initial state's memory records, `pin`), the revealed ones
+(`C.InitMem`) revealed there, and the
+foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`,
+whose events are the machine's, `Abi.X64Event`: the address, registers
+and memory at each transfer of control between our code and the
+environment, and the data accesses of each instruction of ours) is
+permitted by a behaviour of the linked C units (`C.openLTS`, whose
+states carry the trace so far, which the contracts see; the target
+checks no contract and has none) in every environment that keeps the
+contracts `E`, through the one trusted relation between machine events
+and C events, `Abi.EvMatch` (`abiRel`; `Sem.RefinesBy`,
+`Sem.Beh.ImprovesBy`). A machine event matches a block of C events: a
+call or a return matches one C event whose values its registers and
+stack hold where the System V psABI puts them (`Abi.AbiMatch`), the one
+the source state's step takes when several do; one instruction's data
+accesses match the volatile accesses it performs, in order, with the
+same kind, address and bytes (an `xchg`'s read and write of one span
+jointly one volatile write), and an access that performs none and
+touches a selected volatile object with static storage duration ends
+the block with `forbidden`, which no source trace from startup has.
+The machine behaviour, read through this relation, is one of them, or
 it extends a trace prefix after which some source execution reaches
 undefined behaviour or the environment breaks its contract, or it is a
 stack-exhaustion fault after a prefix of a source trace. Calls between
-our units are internal on both sides and have no event. The foreign
+our units are internal on both sides: no C event, and the machine's
+accesses of their `call` and `ret` match none. The foreign
 components are the environment: their conformance to the calling
-convention is the target lifting's (trusted), their behaviour is `E`.
+convention is `Abi.AbiMatch`'s (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
 the guarantee is vacuous for that environment (PLAN.md).
 
@@ -114,7 +134,7 @@ proves progress of the source (`C.progress_units`) under `Typed` and
 
 namespace VerifiedCC.Main
 
-open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
 /-- The linked C program of a list of units (each with its options), for
 the C-level target `T` (the frontend's `Target`: its type sizes, layouts
@@ -140,11 +160,12 @@ def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
     profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
-foreign functions they call (with the signature of their prototyped
-declarations, `Open.extOf_lookup`), their functions' entries at the
-labels emission gives them (unit-qualified for internal linkage,
-`Open.localLabel`), and the objects they declare that no unit defines,
-with their declared sizes. -/
+names of the foreign functions they declare and call (`Open.Iface.extNames`,
+which the loader's placement check reads: each must be placed in foreign
+code), the objects they declare that no unit defines, with their declared
+sizes and alignments, and their objects with static storage duration
+whose type has a volatile part (`Open.volsOf`). It carries no function
+signatures: how calls appear on the machine is `Abi.AbiMatch`'s. -/
 def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
   Open.ifaceOf (srcOf T units) (units.map (·.1.unitTag))
 
@@ -189,24 +210,38 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
   VerifiedAsm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
 
-/-- The label of the symbol `s` of the source units in the link: its name
-for external linkage, `Open.localLabel` of its unit's tag for internal
-linkage (the labels emission gives them, as `ifaceOf`'s entries). -/
+/-- The label of the static object `s` of the source units in the link
+(`C.Linked.statics`): its name for a symbol of external linkage,
+`Open.localLabel` of its unit's tag for a symbol of internal linkage or
+an anonymous object of the unit, a string literal (the labels emission
+gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
+whose emission is later work). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
   | some u => units[u]?.map fun x => Open.localLabel x.1.unitTag s.name
 
 /-- **A startup memory of the source that matches the loaded image**
-`s₀` of `L` (PR 21's second review): beyond `C.InitMem`,
-* its blocks are the symbols' (`next`): no block of the environment's
-  own static storage (`C.EnvStatic`), so a block the image does not have
-  (one filling the address space, say) is not assumed;
-* a revealed block of a symbol is at the address the link gives the
-  symbol's label (`imageLabel`, `Open.addrNat`);
+`s₀` of `L` (PR 21's second review; ledger decision 49:d): beyond
+`C.InitMem`,
+* its blocks are the static objects' (`next`, `C.Linked.statics`: the
+  symbols, then the units' anonymous static objects, the string
+  literals): no block of the environment's own static storage
+  (`C.EnvStatic`), so a block the image does not have (one filling the
+  address space, say) is not assumed;
+* a revealed block of a static object is at the address the link gives
+  its label (`imageLabel`, `Open.addrNat`): a symbol's, or for an
+  anonymous object of unit `u` the label `u`'s object gives it (a
+  string literal `.str.N` of the unit tagged `tag` is `tag..str.N`);
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is the loaded byte at its address, as an integer
   (`C.EnvBytes` allows it).
+
+The placement of the blocks that are not revealed is fixed by the initial
+state's memory, `pin` (`ImageStart`). Nothing here asks two static objects
+to be at different addresses: whether two blocks may share storage is the
+memory model's (`C.Mem.Consistent`), so the read-only storage that C17
+lets identical string literals share (6.4.5p7) needs no change here.
 
 So a pointer that a foreign component stores in its data at startup (a
 relocated `int *p = &x;`, `x` its private static object) is an integer
@@ -215,45 +250,70 @@ no block: dereferencing such a pointer in our units is undefined in the
 source, and outside the slice-1 guarantee (docs/TRUST.md;
 docs/C-SEMANTICS.md, known restrictions). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
-  m.next = (srcOf T units).syms.length ∧
-  (∀ b s blk a, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+  m.next = (srcOf T units).statics.length ∧
+  (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
   (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
 
-/-- **The image's placement of the symbols' blocks** (groundwork for PR
-21's fourth review; not used by the statements yet, docs/TRUST.md,
-*Known restrictions*): for each symbol of the source units whose label
-the link places, the recorded placement fact that its block starts at
-the label's address (a `C.PlaceCon` comparing the block's start with
-that address, equal). A placement of the memory (`C.Mem.Consistent`)
-respects every recorded comparison, so with these it puts every block
-at its address in the image, revealed or not: the unspecified
-comparisons of unrevealed addresses (`C.Mem.PtrEq.unknownMay`) and the
-addresses revealed later (`C.Mem.Reveal`) are the image's. Nothing is
-revealed or exposed. -/
+/-- **The image's placement of the static objects' blocks** (PR 21's
+fourth review, issue #29; ledger decision 49:d): for each static object
+of the source units (`C.Linked.statics`) whose label the link places,
+the recorded placement fact that its block starts at the label's address
+(a `C.PlaceCon` comparing the block's start with that address, equal).
+A placement of the memory (`C.Mem.Consistent`) respects every recorded
+comparison, so with these it puts every such block at its address in
+the image, revealed or not: the unspecified comparisons of unrevealed
+addresses (`C.Mem.PtrEq.unknownMay`) and the addresses revealed later
+(`C.Mem.Reveal`) are the image's. Nothing is revealed or exposed. -/
 def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
-  (srcOf T units).syms.zipIdx.filterMap fun (s, b) => do
+  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do
     let a ← Open.addrNat L (← imageLabel units s)
     pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
-(`pins`; groundwork, not used by the statements yet). -/
+(`pins`, for the blocks whose labels have addresses in the link): the
+memory of the statements' initial states (`ImageStart`). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
-/-- **The initial states of the source for the loaded image**: those of
-`C.openInit` (the linked units, the empty trace, the environment in
+/-- **The initial states of the source for the loaded image**: as
+`C.openInit`'s (the linked units, the empty trace, the environment in
 control with a startup memory, or undefined behaviour from startup if a
-static initialiser is undefined, `C.StartupOK`) whose startup memory
-matches the image (`ImageMem`). The statements choose their initial
+static initialiser is undefined, `C.StartupOK`), for a startup memory
+that matches the image (`ImageMem`), and with the image's placement of
+the static objects' blocks recorded in the initial state's memory
+(`pin`); whether the static initialisers are defined is decided under
+that placement (`C.StartupOK` of the pinned memory: the alignment that
+converting an address constant asks, C17 6.3.2.3p7, is that of the
+image's address; the initialiser's other operations are checked as
+well, 6.6p9, 6.5.6p8). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
 def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
     (c : C.State × List C.Event) : Prop :=
   (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
-    ((C.StartupOK (srcOf T units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf T units) m ∧ c.1 = .wrong))
+    ((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wait [] (pin T units L m)) ∨
+      (¬ C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wrong))
+
+/-- **The boundary's ABI context** for the units `units` read at `T`,
+linked into `L` with the stack `st`: the link's symbol addresses
+(`Open.addrNat`), where a call out to the function `f` must go, and the
+byte ranges of the objects with static storage duration whose type has a
+volatile part that the units define, or declare and use
+(`Open.volRangesOf`), which an access of our instructions that performs
+no source volatile access touches only by ending its block with
+`forbidden` (`Abi.AccsMatch`). -/
+def abiCtx (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
+  { addr := Open.addrNat L, volRanges := Open.volRangesOf L st (ifaceOf T units) }
+
+/-- **The boundary relation** the statements compare traces through: a
+machine event against a block of C events (`Abi.EvMatch`) in the
+context `abiCtx`. -/
+def abiRel (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) :
+    Abi.X64Event → List C.Event → Prop :=
+  Abi.EvMatch (abiCtx T units L st)
 
 /-! ## What linking asks of the foreign components
 
@@ -273,9 +333,10 @@ resolution by name: of a foreign definition of a symbol the units use it
 asks the name, the binding, a function's arity and the section of an
 object the units may modify, not a type compatible with the units'
 declarations (C17 6.2.7p2). No model input carries a foreign
-definition's C type: the refinement theorem's boundary (`Open.Iface`)
-models the ABI slots and object layout the units' own declarations
-give, not C17 compatibility with foreign definitions. -/
+definition's C type: the refinement theorem's boundary relation
+(`Abi.AbiMatch`) reads the ABI shapes of the source's C events, and
+`Open.Iface` the object layout the units' own declarations give, not
+C17 compatibility with foreign definitions. -/
 
 /-- The names of external linkage the units define: a function with a
 body, or an object (a tentative definition included, C17 6.9.2p2). -/
@@ -342,8 +403,8 @@ def placedComps (objs : List Backend.X64.Object) (bases : List (List Nat)) : Lis
 
 /-- Two placed pieces, `p` before `q` in the link's order, are apart:
 the one the linker places first ends before the other starts, and is of
-the same section or an earlier one in the order `.text`, `.rodata`,
-`.data`, `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
+a section of the same rank or an earlier one: `.text` and `.rodata` (one
+rank, in either order), then `.data`, then `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
 stably (`Link.sortBy`), so at equal bases `p` comes first. -/
 def Apart (p q : Link.Piece) : Prop :=
   (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧
@@ -490,7 +551,7 @@ def TotalIntakeStatement (compile : Compiler) : Prop :=
 /-- **Theorem 1 (totality) against the frontend's judgement, its
 statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
 that satisfies the pinned frontend's `WellTyped` judgement for x86-64
-Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
+Linux (`LeanCFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
@@ -504,7 +565,7 @@ target is not a parameter here: `InSlice` asks x86-64 Linux
 it and the statement would hold vacuously (docs/TRUST.md, *Target
 genericity*). -/
 def TotalWTStatement (compile : Compiler) : Prop :=
-  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
+  TotalStatement compile (fun p => LeanCFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
     Frontend.Bounds p ∧ Frontend.Names p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
@@ -525,7 +586,8 @@ def RefinesAt (T : Target) (compile : Compiler) : Prop :=
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
+      RefinesBy (abiRel T units L st) (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀)
+        (C.openLTS (srcOf T units) E) c₀
 
 /-- **Theorem 2, its statement for x86-64 Linux**: `RefinesAt` at the
 C-level target of the x86-64 instance. -/
@@ -533,7 +595,8 @@ def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linu
 
 /-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
 premises of Theorem 2, for units that pass the intake check (`Intake`), every machine
-behaviour is permitted by a source behaviour that is not stuck: a stuck
+behaviour is permitted through the boundary relation (`abiRel`) by a
+source behaviour that is not stuck: a stuck
 machine (a failed state `failHw` or `unsupported`, or no step) is
 possible only after a trace prefix at which the source reaches undefined
 behaviour or the environment breaks its contract. The environment's
@@ -553,14 +616,16 @@ def NoStuckStatement (compile : Compiler) : Prop :=
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧
+          bt.ImprovesBy (abiRel Target.x86_64_linux units L st) bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, for a C-level target.** Under the premises of
 Theorem 2, if no source execution from any initial state matching the
-loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is a source
-behaviour, or extends a trace prefix after which the environment broke
-its contract, or is a stack-exhaustion fault after a source trace
-prefix. Safety is in the environment `E` (PLAN.md, *The correctness
+loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is,
+through the boundary relation (`abiRel`), a source behaviour, or extends
+a trace prefix after which the environment broke its contract, or is a
+stack-exhaustion fault after a trace chopped to a source trace prefix.
+Safety is in the environment `E` (PLAN.md, *The correctness
 theorems*, *Safety*): its contracts restrict its responses during an
 external call (`C.Contract.allowed`) and, with nothing pending, its calls
 into the units (`C.EnvSpec.topLevel`, PR 21's third review), so an
@@ -580,7 +645,9 @@ def SafeAt (T : Target) (compile : Compiler) : Prop :=
     ∃ c₀, ImageStart T units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf T units) E) c₀ bs ∧
-          (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+          (bt.SameBy (abiRel T units L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel T units L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel T units L st) tt tr ∧ bs.HasPrefix tr)
 
 /-- **The safe-program corollary, its statement for x86-64 Linux**:
 `SafeAt` at `Target.x86_64_linux`. -/

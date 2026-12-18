@@ -14,10 +14,13 @@ gone wrong, or C is stuck, or `Lc` has a step.
   behaviour) unless it is an `exit` with no enclosing construct to leave
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
-  `StR.allOK`, for an expression match from `ExprFacts.codeOK`;
-* a returning activation steps unless what the environment would be
-  given cannot be shared (no `ExposeClosure`); C then has no step either
-  (it passes the same value at the related type), so it is stuck;
+  `StRAt.allOK`, for an expression match from `ExprFactsAt.codeOK`;
+  it takes no flag;
+
+and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
+`RelAt`, `ExprFactsAt fl`):
+* a returning activation: C goes wrong silently, or C is stuck, or `Lc`
+  steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -27,10 +30,11 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+  {fl : Bool}
 
 /-- **An `Lc` statement has a step** when the first statement of the
 code it runs is `CodeOK`. -/
@@ -47,7 +51,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
   | instr i =>
     cases hi : Cfg.isCall i with
     | true =>
-      by_cases h : ∃ l s, Lc.CallStep us E log a K stk m i l s
+      by_cases h : ∃ l s, Lc.CallStep us log a K stk m i l s
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callUB hi h⟩
     | false =>
@@ -108,15 +112,25 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
         · exact ⟨_, _, .switchEnterUB hv hsel (hd n fs t hsel) he⟩
     · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
 
-/-- A returning activation with no step: C, at the related state, is
-stuck. -/
-theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
+/-- A returning activation: C goes wrong silently (`retNoreturnUB`,
+`retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
+theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
       (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
+  -- A supported external return (`noAbiTy` false) that some conversion
+  -- completes, but whose closure no conversion can share after `freeAll`,
+  -- is undefined (`Step.retOutShareUB`, issue #309).
+  by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
+      C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧
+      (∃ m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic
+        v m₁ r) ∧ ¬ ∃ m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
+          a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+  · obtain ⟨hne, hna, hto, hcl⟩ := hbad
+    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
@@ -126,9 +140,10 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
     hin ⟨dst, k', a'', stk₀, h⟩
   by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
-  · by_cases hx : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃
-    · obtain ⟨m₁, r, m₃, h₁, h₂⟩ := hx
-      exact .inr ⟨_, _, .retOut hn h₁ h₂⟩
+  · by_cases hx : ∃ m₁ r m₃ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+    · obtain ⟨m₁, r, m₃, sn, h₁, h₂, h₃⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
@@ -139,18 +154,19 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ h₁ h₂ =>
+        | retOut _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
-          have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
+          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
-          exact hx ⟨_, _, _, h₁', h₂'⟩
+          exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
         | retNoreturnUB h => exact hnr h
+        | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
-          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (h.ext _)
+          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
   · exact .inr ⟨_, _, .retOutUB hn hr⟩
 
 /-- The environment in control, with a frame on the stack, has a step. -/
@@ -161,10 +177,10 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
   | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
 
 /-- **Progress of a matching state.** -/
-theorem ms_progress (hR : RetsOK ps)
-    (hcode : ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+theorem ms_progress (hR : RetsOKAt fl ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
-    {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
       ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
@@ -180,8 +196,8 @@ theorem ms_progress (hR : RetsOK ps)
   | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
-theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
-    (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
+theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
+    (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t

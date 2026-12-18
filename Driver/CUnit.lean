@@ -40,15 +40,16 @@ def sanitizeTag (s : String) : String :=
   if !t.isEmpty && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_" then t else "u_" ++ t
 
 /-- The unit tag of the C file `path`, resolved (`canonical`): its stem,
-sanitized (`sanitizeTag`), then `_` and the hash of the whole path in
-hexadecimal (PR 21's third review), so that `a/io.c` and `b/io.c` get
+then `_` and the hash of the whole path in hexadecimal, the whole
+sanitized (`sanitizeTag`, so that the stem `__vcc` gives `u___vcc_...`,
+not the reserved prefix) (PR 21's third review), so that `a/io.c` and `b/io.c` get
 different tags, and so different labels (`Open.localLabel`, the section
 anchors), also when compiled by separate invocations (`lean-cc -c`).
 Emission and the check derive it from the same resolved path. The
 driver also makes the tags of one invocation distinct (`uniqueTag`: one
 file given twice). -/
 def tagOf (path : String) : String :=
-  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)
+  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit" ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat))
 
 /-- The path as the tag is derived from: resolved (`IO.FS.realPath`), so
 that two spellings of one file (`a/io.c`, `./a/io.c`) give one tag; the
@@ -71,11 +72,22 @@ and the summary line, or the internal error, which is a bug of lean-cc. -/
 def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
-/-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-its flags select (`Codegen.profile`), or the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof } p with
+/-- The code model of a compile at the effective PIE level `pie`
+(`Options.pieLevel`, or a unit record's) and PIC level `pic`
+(`Options.picLevel`, or the record's): `pie` at a PIE level above 0,
+else `pic` at a PIC level above 0 (`-fpic`, `-fPIC`: the local aliases of
+docs/design/CODE-MODELS.md, section 10, D1), else `nonPic`. -/
+def codeModelOf (pie pic : Nat) : VerifiedAsm.CodeModel :=
+  if pie != 0 then .pie else if pic != 0 then .pic else .nonPic
+
+/-- Compile an elaborated unit with tag `tag`, under the profile `prof`,
+the code model `cm` (the driver's `codeModelOf` of the compile's
+levels), and hidden visibility for the external definitions without a
+`visibility` attribute when `hidden` (`-fvisibility=hidden`,
+`Compile.Opts.hiddenDefault`), or the diagnostic. -/
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
+    (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -86,11 +98,13 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    compileProgram path tag prof p =
-      Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof } p) := by
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
+    (p : LeanCFrontend.Ast.Program) :
+    compileProgram path tag prof cm hidden p =
+      Except.mapError (errorMessage path)
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -99,15 +113,39 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof p).map fun o => (o, o.asm.print)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
+    (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof cm hidden p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    emitText path tag prof p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof p) :=
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
+    (p : LeanCFrontend.Ast.Program) :
+    emitText path tag prof cm hidden p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden p) :=
   rfl
+
+/-- **A hidden library or reserved name in a compiled unit** (issue #245,
+the ruling before round 11 of PR #469): an external symbol of the
+object `ob` that is hidden, by an attribute or by `-fvisibility=hidden`
+(`Compile.Opts.hiddenDefault`), and named as `ImageCheck.libraryName`
+refuses (the check of a link refuses it too, `hiddenCallTarget`).
+GCC may emit calls of such a name on its own, whose undefined symbol is
+default, so the linked visibility would depend on GCC's code; refused
+(a restriction). -/
+def hiddenLibrarySymbol (ob : Backend.X64.Obj) : Option String :=
+  ob.asm.symbols.findSome? fun s =>
+    if s.binding != .local && s.visibility == .hidden && VerifiedCC.Target.ImageCheck.libraryName s.name
+    then some s.name else none
+
+/-- The refusal of `hiddenLibrarySymbol`, for the C file `path`. -/
+def hiddenLibraryRefusal (path n : String) : String :=
+  s!"lean-cc: {path}: {n} would be hidden (by -fvisibility=hidden or a visibility attribute), which is outside the verified subset: it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, or make its effective visibility default: replace an explicit visibility(\"hidden\") with visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute visibility(\"default\")"
+
+/-- `ob`, unless `hiddenLibrarySymbol` refuses it. -/
+def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Backend.X64.Obj :=
+  match hiddenLibrarySymbol ob with
+  | some n => .error (hiddenLibraryRefusal path n)
+  | none => .ok ob
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the elaborated source, or say why it cannot be. `o` are
@@ -118,23 +156,43 @@ check replays those the unit was compiled with (PR 21's fourth review).
 being replayed: the tag is `uniqueTag used` of the resolved path, as the
 driver gives it (PR 21's fifth review: one file given twice). -/
 def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
-    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
+    IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  -- The one profile there is (`C.Profile.base`): every accepted flag
-  -- selects it (`Codegen.profile`), so the standalone check needs no
-  -- record of the flags; the unit record carries the profile once it
-  -- has a second value.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base p).map (p, ·)
+  -- The profile of the options (`Codegen.profile`): the edition of
+  -- their `-std=`, and choices that have one value each, which every
+  -- accepted flag selects, so the standalone check derives the semantic
+  -- profile from the dialect alone. The unit it reconstructs still
+  -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
+  -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
+  | .ok p => return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
+      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the driver options `o` (`compileCSrc`), or say why it
-cannot be. -/
-def compileC (path : String) (o : Options := {}) : IO (Except String Backend.X64.Obj) :=
-  return (← compileCSrc path o).map (·.2)
+pipeline, with the driver options `o` (`frontendOptions`,
+`frontendSlice`, then `emitText`, as `compileCSrc` but for its text): on
+success, the object and its assembly text as `emitText` returns it,
+which the driver emits before the unit record's note (issue #110);
+otherwise why it cannot be. It is the text to which `-S` and `-c`
+append the note, before `-S` writes it and `-c` assembles it, for a compile of the one
+unit with the options `o`, and the unit's own tag, not one `uniqueTag`
+gives a repeated input (Codex round 9 on PR #206), for the same
+elaborated program: each command elaborates the file afresh, so a unit
+whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can
+differ between two (Codex round 45 on PR #206). -/
+def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X64.Obj × String)) := do
+  let fo ← match frontendOptions o with
+    | .ok fo => pure fo
+    | .error e => return .error e
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
+  | .error e => return .error e
+  | .ok p =>
+    let tag := uniqueTag [] (← canonical path)
+    return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p).bind
+      fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -163,13 +221,14 @@ def includePathVars : List String := ["CPATH", "C_INCLUDE_PATH"]
 an empty element is the current directory) read against the working
 directory? -/
 def relativeSearchPath (v : String) : Bool :=
-  (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
+  (LeanCFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
-preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
-flags and the host's default resolved it; #187's first review). The working directory is recorded only when
+preprocessor arguments, and the PIE and PIC levels, `Options.pieLevel`
+and `Options.picLevel`, as the flags and the host's default resolved
+them; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
@@ -184,10 +243,24 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
+         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
-/-- A path of a record, read against the record's working directory. -/
-def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
+/-- Write `bytes` to the file `path` (created, or truncated), flushed
+before it returns, so that a write the file system refuses only at the
+flush (a full device, a quota: `-o /dev/full`) is an error, not a short
+file reported as written: `IO.FS.writeBinFile` leaves the flush to the
+handle's finaliser, which drops its result (#385, a2). -/
+def writeFileChecked (path : String) (bytes : ByteArray) : IO Unit :=
+  IO.FS.withFile path .write fun h => do h.write bytes; h.flush
+
+/-- `bytes` written to standard output and flushed, so that a write error
+(`>/dev/full`) fails the command, as `writeFileChecked` does for a file
+(#442's first review). -/
+def writeStdoutChecked (bytes : ByteArray) : IO Unit := do
+  let h ← IO.getStdout
+  h.write bytes
+  h.flush
 
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
@@ -195,30 +268,112 @@ def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names (`Driver.depEnvVars`): cleared for
 the replay's preprocessor (PR 61's first review), so that a replay
-writes nothing. -/
+writes no dependency file (it may still write the frontend's own headers,
+`callerDirVars`, and its private scratch). -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
-/-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`CFrontend.Options.hostCC`): in the recorded working
-directory `cwd`, with `replayClearedEnv` cleared, so that the source path
-and the arguments, passed as they were spelled, read as they did at the
-compile (`-include` looking in the working directory first, `__FILE__`
-spelled as given; PR 61's first review). lean-c-frontend's options have
-no working directory, so the directory is set by the program it runs; the
-driver's own directory does not change. -/
-def replayCppScript (cwd cc : String) : String :=
+/-- The script through which the replay runs the frontend's host
+compiler `cc` (`LeanCFrontend.Options.hostCC`: for its probe of the
+environment; the built-in preprocessor, not this, supplies the text the
+replay elaborates), with `replayClearedEnv`
+cleared. It runs in the directory the replay has entered
+(`withRecordedCwd`, which says why that is the recorded one), which it
+inherits, so that the probe runs where the built-in preprocessor reads
+the source (no second entry by path). With `path`, the caller's `PATH`
+made absolute (`callerPathAbs`), it sets that `PATH`, so that what `cc`
+runs by name (a wrapper's companion beside it on a relative entry) is
+found as it was from the caller's directory (#442's fourth review), but
+for an entry beginning with `~`, kept for bash's reading of it
+(`absPathEntries`; docs/DRIVER.md states the limits). -/
+def replayCppScript (cc : String) (path : Option String := none) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
-    s!"cd -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
+    (match path with | some p => s!"PATH={shQuote p}\nexport PATH\n" | none => "") ++
+    s!"exec {shQuote cc} \"$@\"\n"
+
+/-- The caller's `PATH`, each relative entry (an empty one, the current
+directory, too) made absolute against `base`, the caller's directory or
+an alias of it, which has no `:` (`callerPathAbs` makes sure). An entry
+beginning with `~` is kept: bash reads `~/bin` as the home directory's,
+from any directory, where a prefix would change it (#442's eighth
+review; its other forms, `~+` and `~-`, are among the documented limits,
+docs/DRIVER.md). -/
+def absPathEntries (path : String) (base : String) : String :=
+  ":".intercalate (path.splitOn ":" |>.map fun d =>
+    if d.startsWith "/" || d.startsWith "~" then d
+    else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
+
+/-- `absPathEntries` of the caller's `PATH` for the replay, written in its
+private directory `dir`. A caller's directory with a `:`, which no `PATH`
+entry can hold, is named through a symbolic link `dir/caller` to it
+(#442's fifth review); a `dir` with a `:` itself then fails. -/
+def callerPathAbs (dir : String) : IO (Option String) := do
+  let some p ← IO.getEnv "PATH" | return none
+  let cwd := (← IO.currentDir).toString
+  let relative := (p.splitOn ":").any fun d => !d.startsWith "/" && !d.startsWith "~"
+  if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
+  if dir.contains ':' then
+    throw (IO.userError s!"the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
+  let link := dir ++ "/caller"
+  let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", "--", cwd, link] }
+  if r.exitCode != 0 then throw (IO.userError s!"{link}: {r.stderr.trimAscii}")
+  return some (absPathEntries p link)
+
+/-- The files the Lean runtime's process launcher (libuv's, an
+`execvp`-like search) would try for the name `cc` (no `/`) on the search
+path `path`, in order: each entry joined with `cc`, an empty entry the
+current directory (`.`), and an unset `PATH` libuv's default
+`/usr/bin:/bin` (not glibc `execvp`'s; #442's third review). -/
+def hostCCCandidates (path : Option String) (cc : String) : List String :=
+  (path.getD "/usr/bin:/bin").splitOn ":" |>.map fun d =>
+    (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
+
+/-- The host compiler `cc` as the driver's own launch of it finds it,
+made absolute: the replay runs it after entering the recorded directory
+(`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
+would name another directory (#385, a1). The search models the Lean
+runtime's launcher (libuv's) in `hostCCCandidates`, here rather than by a
+shell, whose functions, builtins and default `PATH` differ (#442's second
+review): a name with a `/` is not searched for (a relative one is
+anchored to the caller's directory); otherwise the first
+candidate that is a regular file the caller may execute, checked before
+the replay. That is the launcher's choice but for a candidate it cannot
+run though it is one (a script whose interpreter is missing, which the
+launcher passes over): the replay takes it and then fails. A name not found fails here, before the recorded directory
+is entered, where the same search could find another compiler (#442's
+first review). -/
+def resolveHostCC (cc : String) : IO String := do
+  let cwd ← IO.currentDir
+  let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
+  if cc.contains '/' then return abs cc
+  let cands := hostCCCandidates (← IO.getEnv "PATH") cc
+  -- The first candidate that is a regular file with execute permission,
+  -- printed as it is (a newline in it kept), by a shell given no
+  -- environment, so that no exported function stands for `[` or
+  -- `printf` (#442's third review).
+  let script := "for f do if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; exit 1"
+  let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
+  if r.exitCode != 0 || r.stdout.isEmpty then
+    throw (IO.userError s!"the host compiler '{cc}' is not found on PATH from {cwd}")
+  -- Spelled as the search found it: an absolute candidate is kept as it
+  -- is, so a wrapper that reads its own `$0` sees the launch's (an
+  -- absolute path that depends on the current directory, such as
+  -- `/proc/self/cwd/tools`, is outside the threat model; #442's seventh
+  -- review).
+  return abs r.stdout
+/-- The driver options of the record `r`: its preprocessor arguments, its
+dialect (and so the edition of its profile, `Options.withStd`), `-w`
+and its PIE and PIC levels. -/
+def replayDriverOptions (r : UnitRecord.Record) : Options :=
+  ({ cppArgs := r.cppArgs.toArray,
+     cppFlags := if r.noWarnings then #["-w"] else #[],
+     codegen := { pie := some r.pie, pic := r.pic } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
 frontend's allowlist), or why they are not ones it takes. Nothing of a
 record reaches a subprocess but through these (PR 61's second review). -/
-def replayOptions (r : UnitRecord.Record) : Except String CFrontend.Options :=
-  frontendOptions { cppArgs := r.cppArgs.toArray,
-                    std := if r.std.isEmpty then none else some r.std,
-                    cppFlags := if r.noWarnings then #["-w"] else #[],
-                    codegen := { pie := some r.pie } }
+def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options :=
+  frontendOptions (replayDriverOptions r)
 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
@@ -239,17 +394,85 @@ def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : 
   finally
     for (v, val) in saved do set v val
 
+/-- The variables naming directories of the caller's that the replay's
+frontend reads: where it writes its own headers
+(`LeanCFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`; the
+caller's, not the compile's, which the record does not keep: the
+directory holds only the frontend's bundled headers, none of which
+spells `__FILE__` or another name of its own path, so where they are
+does not reach the output through the headers' text. In both
+preprocessor modes the frontend's probe writes the directory, rewriting a
+bundled header whose text differs, and refuses the run if any other entry
+is there (`Headers.materialiseIn`; with neither variable set the probe
+fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
+the directory's own name from its bundled headers in memory, and reads
+no header or resource in the directory from the disk under any spelling
+(`Env.frontendPath?`, `Env.onDiskIO`,
+`intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
+directory again before the host compiler runs and, when the run returns
+a captured result, again before that result is used (`Headers.validate`;
+an I/O error of the run is `cpp.failed` at once). What remains trusted is in docs/TRUST.md. The location can still change the include search:
+an `-I` naming the compile's cache directory is dropped there as a
+duplicate of a system directory, and kept with another cache, so such a
+unit's replay may find other headers, and is refused as stale if the
+assembly's hash then differs; a compile whose options name the frontend's private
+cache is outside what the replay reproduces) and the
+time zone database (`TZDIR`, which the built-in preprocessor's local time
+reads when `SOURCE_DATE_EPOCH` gives no nonnegative integer it can parse; `TZ`'s relative names are looked
+up in it and the system's zoneinfo directories, not in the working
+directory). -/
+def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
+
+/-- Run `act` in the record `r`'s working directory, and return to the
+driver's afterwards, or say why that directory cannot be entered. The
+frontend's built-in preprocessor (its default, `LeanCFrontend.Options.cpp`)
+reads the source, the `-include` files and the relative directories of
+`-I` and of the include-path variables against the process's working
+directory, and the frontend's options have none, so the replay runs in
+the recorded one: the paths are read as spelled, as at the compile, and
+`__FILE__` (the presumed file name, which a `#line` may set) is spelled as
+at the compile. A relative `XDG_CACHE_HOME`, `HOME` or
+`TZDIR` (`callerDirVars`) is the caller's: it is read against the
+driver's directory for the replay, and set back afterwards. Within `act`,
+no path relative to the caller's directory may be resolved. A directory
+replaced during the build is outside what lean-cc defends against
+(docs/DRIVER.md). -/
+def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String α)) :
+    IO (Except String α) := do
+  let saved ← IO.currentDir
+  let vars ← callerDirVars.mapM fun v => return (v, ← IO.getEnv v)
+  let set (v : String) (val : Option String) : IO Unit :=
+    match val with
+    | some x => Std.Async.System.setEnvVar v x
+    | none => Std.Async.System.unsetEnvVar v
+  match ← (IO.Process.setCurrentDir r.cwd).toBaseIO with
+  | .error e => return .error s!"its working directory {r.cwd} cannot be entered: {e}"
+  | .ok () => pure ()
+  try
+    for (v, val) in vars do
+      if let some x := val then
+        if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
+    act
+  finally
+    for (v, val) in vars do set v val
+    IO.Process.setCurrentDir saved
+
 /-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
 its preprocessor the replay's (`replayCppScript`, written in a private
 directory that `scratch` makes, removed after `k`) and the include-path
-variables the record's (`withRecordedSearchPaths`), or say why the
-record's options are not ones the frontend takes. The driver's `scratch`
-is `Driver.mkTempDir`, which makes it in the stable root as every scratch
-directory of the build (PR #43's fourth review), so that neither the
-script run nor the recursive removal is in a directory another user can
-change. -/
+variables the record's (`withRecordedSearchPaths`), in the record's
+working directory (`withRecordedCwd`), or say why the record's options are
+not ones the frontend takes, or its directory cannot be entered.
+Invariant of the working-directory change: the driver runs the replays
+one after the other, with no other task of its own (tasks the frontend
+leaves running are its own, issue #318), and no path relative to the caller's
+directory is resolved within the call (a relative path the caller keeps,
+such as the output or `--check-image`'s image, is read before or after
+it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
+is `Driver.mkTempDir`, a fresh private directory as every scratch
+directory of the build (PR #43's fourth review). -/
 def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
-    (k : CFrontend.Options → IO (Except String α)) : IO (Except String α) := do
+    (k : LeanCFrontend.Options → IO (Except String α)) : IO (Except String α) := do
   let fo ← match replayOptions r with
     | .ok fo => pure fo
     | .error e => return .error e
@@ -257,9 +480,16 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    IO.FS.writeFile script (replayCppScript r.cwd fo.hostCC)
+    -- Found from the caller's directory, before the replay leaves it; a
+    -- failure is the replay's, which its caller names with the unit and
+    -- the image (#442's eleventh review).
+    let found : IO (String × Option String) := do return (← resolveHostCC fo.hostCC, ← callerPathAbs dir)
+    let (cc, path) ← match ← found.toBaseIO with
+      | .ok v => pure v
+      | .error e => return .error (toString e)
+    writeFileChecked script (replayCppScript cc path).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
-    withRecordedSearchPaths r (k { fo with hostCC := script })
+    withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally
     IO.FS.removeDirAll dir
 
@@ -275,38 +505,24 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 /-- Recompile the unit of the record `r` as it was compiled: elaborated
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
-(not a fresh `uniqueTag`: the anchors in the image carry that one). The
+(not a fresh `uniqueTag`: the anchors in the image carry that one) and
+the code model of its recorded PIE and PIC levels (`codeModelOf`) and
+its recorded visibility (`-fvisibility=hidden`, `hiddenDefault`). The
 elaborated source, the compiled unit, and whether its printed assembly
-has the recorded hash (when not, the source, a header or an option
-changed since the compile: a diagnostic only, the image decides). -/
+has the recorded hash. When the regenerated assembly's hash and the
+recorded one differ (a source, header or option changed since the
+compile, say, or the note itself was altered), the callers refuse the unit as stale before
+comparing any image (`staleMessage`: the delivery link and
+`--check-image`). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
-    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
+    IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
-      -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base p).map fun ob =>
+      -- The profile of its dialect (as `compileCSrc`).
+      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
-
-/-- The dependency listing (a make rule, `-M`) of the replay of the record
-`r`: the frontend's own preprocessing command for it
-(`ExternalCpp.cppArgs`: its predefined macros, `__has_feature` and the
-rest, its include search, its `-include` files), run by the replay's
-preprocessor in the recorded directory (`withReplayCpp`), with `-M`
-added, so that it lists the files the replay reads (PR 61's second
-review), or why it cannot be had. -/
-def replayDeps (scratch : IO String) (r : UnitRecord.Record) : IO (Except String String) :=
-  withReplayCpp scratch r fun fo => do
-    match ← CFrontend.ExternalCpp.probeChecked fo with
-    | .error d => return .error s!"the frontend's preprocessor probe failed: {d.message} [{d.id}]"
-    | .ok checked =>
-      let args := CFrontend.ExternalCpp.cppArgs checked.env fo r.path ++ #["-M", "-MT", "lean-cc-reads"]
-      match ← CFrontend.ExternalCpp.runCapture checked.env.compiler args with
-      | .error e => return .error e
-      | .ok out =>
-        if out.exitCode != 0 then return .error s!"its preprocessor failed: {out.stderr.trimAscii}"
-        return .ok out.stdout
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
 recompiled assembly does not hash as its record says: the image holds the
@@ -319,24 +535,32 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
 in link order) with the environment (`Open.ifaceOf`, the statements'
 `Main.ifaceOf`). -/
-def ifaceOfTagged (srcs : List (CFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
+  Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+
+/-- The prototypes of the foreign functions the C units `srcs` call
+(`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
+C3: kept until PR C3 removes the arity-dependent checks. -/
+def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List (String × Nat) :=
+  Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
 and elaborated source, in link order) with the environment, the units'
 tags `tagOf` the paths, as `compileCSrc` gives them. -/
-def ifaceOfC (srcs : List (String × CFrontend.Ast.Program)) : Target.Open.Iface :=
+def ifaceOfC (srcs : List (String × LeanCFrontend.Ast.Program)) : Target.Open.Iface :=
   ifaceOfTagged (srcs.map fun (path, p) => (p, tagOf path))
 
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the
-check asks of its placement), its symbols and its writable objects
-(`Object.component`'s data). -/
+check asks of its placement), its symbols, its writable objects
+(`Object.component`'s data) and its hidden symbols (`visProblems`). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
   defs := o.defs
   writable := o.writable
+  hidden := o.asm.symbols.filterMap fun s =>
+    if s.binding != .local && s.visibility == .hidden then some s.name else none
 
 /-- Does a unit among `us` have code or data that the linked-image check
 compares with the image (a piece with a directive of nonzero size)? A
@@ -346,11 +570,12 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
 /-- The foreign functions the units `ps` call, with their contracts'
-arities: the target interface's external functions (`Open.extOf`: the
-prototyped declarations of external functions no unit defines and some
-unit uses), each with its number of integer arguments. -/
-def foreignOf (ps : List CFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.Open.extOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, sig) =>
-    ({ name := n, arity := sig.args.length } : Target.ImageCheck.ForeignFn)).eraseDups
+arities: the prototyped, non-variadic declarations of external functions
+no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
+number of parameters (INTEGER-class arguments, pointers included: the
+compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
+def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
+  ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
+    ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
 
 end Driver.CUnit

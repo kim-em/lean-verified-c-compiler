@@ -836,7 +836,7 @@ theorem load_sound (t : Sty) : RuleSound (.load t .addr) none (loadCode t) := by
   refine ⟨exprSound_of_instr rfl _ _, ?_⟩
   intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
   cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
-  rename_i t₁ x p al
+  rename_i t₁ x p al _
   split at hm
   · rename_i ht; subst ht
     simp only [Pat.matchE, Pat.matchAt, withMeta, Option.map_some, Option.some.injEq] at hm; subst hm

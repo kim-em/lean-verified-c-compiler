@@ -13,15 +13,16 @@ continues the stage (a `set`, a `ptrAdd`, and with the floats slice a
 conversion or `farith`), or, at the last instruction (the
 `store`), is C's combined step from the memory before it (`C.Red`), the
 redex's value then matching the redex's lowered result, or C's redex is
-undefined (`RedWrong`). An instruction with no step makes the redex
-undefined.
+undefined (`RedWrong`). An instruction with no step gives an undefined
+execution of the redex, the one with the values the target's steps
+chose.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.C.Mem
 
 theorem compStage_last {G ρ n₂ a al wl sl wc sc} {er : Expr (.int wc sc)} {x i ρ'}
@@ -55,7 +56,7 @@ def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.M
 /-- **A lowered step of a combined redex between its load and store.** -/
 theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
     {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
-    {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
     (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by

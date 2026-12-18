@@ -177,8 +177,12 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1080 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch` and 120 with `+const,+loops,+switch`), and the lexical check to
-120. Pointer subtraction is excluded by construction: every `-` the
+quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+shell batches, to 240 (the default programs of 40 seeds at three sizes,
+and the 120 large `+strinit,+loops,+switch` programs, a batch the real
+check also takes, so both checks see the same sources; the feature
+checks add single programs, and the harness's unit tests 40 medium
+`+strinit` programs, checked with and without the allowance). Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
 The operators covered are `+ - * / %`, the comparisons, `&& || !`,
@@ -247,10 +251,92 @@ read through; and reads through a pointer to `int` converted to `const
 int *` (C17 6.3.2.3p2) as the argument of `dt_cread` and of `dt_csum`,
 whose parameters are `const int *restrict`, or by a cast. The lexical
 check admits the qualifiers only with `--allow const` (`difftest.py`
-passes it for `+const`). The quick mode runs the compiler under test on
-all six (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`,
-`+bits,+loops,+switch`, `+memcpy,+loops,+switch` and
-`+const,+loops,+switch`). `gen_slice.py --list-features` lists all
+passes it for `+const`). Feature `voidptr` reaches an `int` through
+`void *` and back, by casts, and, with nested declarations (the
+default), also implicitly through a `void *` local declared in a block
+of its own; with `-nested` only the cast forms are generated
+(`--allow voidptr`). The opt-in
+feature `+strinit` adds `char` and `unsigned char` arrays, local and
+global, initialised from string literals (in the first slice since
+milestone 4): `char s[] = "..."` (the size from the literal, its null
+included), `char s[N]` with `N` the literal's length (the null dropped,
+C17 6.7.9p14), its length plus one (the null fits exactly) or larger
+(the rest zero-filled, 6.7.9p21), the literals made of
+letters, digits, spaces, three-digit octal escapes and two-digit hex
+escapes (each followed by `""`: the first quote closes the
+string-literal token containing the escape and the second opens the next adjacent literal, `"\x41""F"`, so that a
+hex digit after it is not part of it, an empty one at the run's end,
+`"\x41"""`). The arrays are only
+read. The reads in generated expressions go through `dt_idx`, which
+keeps their random indices in bounds. The observation reads use
+constant subscripts, chosen in range from the array's length: each local
+array's elements (see `Gen.str_decl` and `Gen.observed`) are passed to `dt_out` right after its declaration, and each global one's at
+the end of `main`, whenever the run reaches the declaration (for a
+local) or the end of `main`. `dt_out` folds every value into the
+checksum but prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c): a
+wrong byte whose dedicated observation is among the printed values shows
+directly, and one whose dedicated observation comes later contributes
+there only to the 32-bit checksum, which may collide (a generated
+expression reading the byte may still change an earlier printed value). `sizeof` of a literal
+is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
+(a small value, so the conversion keeps it). With `--allow strinit`
+(`difftest.py` passes it for `+strinit`), the lexical check admits the
+token patterns below, which cover the generator's output for the
+feature mixes the self-tests generate (not a unit whose headers are
+another feature's, `+fnptr`'s say) and some sources it never writes
+(`char a[9999] = "\000";` say), matched token by
+token (see `check_slice.strinit_ok`; for what that admits in contexts
+the intake refuses, and reduction, see `difftest.Config.lexical_unreducible`):
+- `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
+  after `;`, `{` or `}` or at the file's start, `static` before it
+  at file scope only, with `N` a positive decimal constant of at most
+  four digits, no leading zero, at least the literal's number of
+  decoded code units (explicit zero units included, the appended null
+  not), and a file-scope `NAME[]` only as
+  `check_slice.declarators` allows;
+- `sizeof LIT` opening a call's arguments in a function body (whose
+  outermost brace follows a header the generator writes, see
+  `check_slice.fn_header`; braces nested inside the body, a compound
+  literal's say, do not change it),
+  the token prefix `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`;
+  `f(sizeof LIT)` is refused);
+
+where `LIT` is a run of adjacent unprefixed literals, each of letters,
+digits, spaces and three-digit octal escapes up to `\377`, and an
+optional final two-digit hex escape. Every other string or character literal, and every
+other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
+refused, as is every such literal in a unit outside the allowance's
+allowlist (see `check_slice.PLAIN_BYTES`, `check_slice.headers_ok`,
+`check_slice.nested_def`, `check_slice.block_fn_decl` and
+`check_slice.ALT_SPELLING`),
+including many forms the real intake accepts (`signed char`,
+`const`, braces, later declarators, other escapes, prefixed literals):
+the check over-refuses rather than parse C. Not parsing, it may also
+take a sequence of these tokens that is not C (`g(sizeof "ab",)`, say):
+difftest's `classify` compiles with the compiler under test first, then
+checks membership, then compiles the reference with gcc, and agreement
+needs that reference compile to succeed. Gcc rejects such a sequence,
+so in a generated run whose lexical membership check succeeds it is
+classified `invalid` or `cut-compile-fail` (see `difftest.classify` and
+`REFUSAL_EXIT`; for reduction see `difftest.Config.lexical_unreducible`);
+it never counts as agreement. Corpus mode
+(`difftest.py corpus`) passes no feature allowances, so its lexical
+fallback is the base check and excludes even `char a[] = "ok";`, which
+the real check admits. A program the active check refuses is excluded
+from the comparison (an `out-of-slice` failure, a `not-in-slice` corpus
+file, an uninteresting reduction candidate), never counted as agreeing.
+The corpus summary reports, for each corpus with candidates, its excluded count and the check
+that excluded them (`dir: 3 of 4 in the slice (1 excluded by the lexical
+slice check)`, `not_in_slice` in summary.json), so a growing exclusion
+rate shows. The base check's known acceptances of out-of-slice
+programs, which predate `strinit`, are listed in #276; for those of the
+`strinit` allowance see `check_slice.strinit_ok` and
+`difftest.Config.lexical_unreducible`. The lexical check is a stand-in
+for the real slice check, not its equal.
+The quick mode runs the compiler under test on all eight (`+loops`,
+`+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
+`+memcpy,+loops,+switch`, `+const,+loops,+switch`,
+`+voidptr,+loops,+switch` and `+strinit,+loops,+switch`). `gen_slice.py --seed 0 --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -429,7 +515,7 @@ program complete on its own (no `rt.c`):
 - `--dir D`: every `.c` file under `D`;
 - `--frontend`: the frontend corpus, the files of lean-c-frontend's
   `tests/` listed in its `tests/MANIFEST` record (from
-  `.lake/packages/CFrontend`, present once lean-c-frontend is a
+  `.lake/packages/LeanCFrontend`, present once lean-c-frontend is a
   dependency; none from its `fail/` directories of rejection tests);
 - `--c-testsuite`: c-testsuite's `tests/single-exec`, fetched by
   `bench/fetch.sh c-testsuite` at the revision, checksum and licence
@@ -525,8 +611,11 @@ compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 PLAN.md requires comparison with the frontend's reference interpreter.
 Exact equality is required only where the interpreter shows the
 observation is unique; elsewhere the result must be in the permitted set.
-Until the interpreter exists, the hook is unused and the coverage is
-reported as pending (*One seed*). `--interp CMD` (or
+The pinned frontend has the interpreter (`LeanCFrontend.Interp`,
+`lean-cfront --run`), and the hook already runs any command that
+speaks the protocol below; what is missing is an adapter from
+`lean-cfront --run` to it (see the end of this section). Until a run
+passes one, the coverage is reported as pending (*One seed*). `--interp CMD` (or
 `$INTERP_UNDER_TEST`) names a command run as `CMD prog.c rt.c` (`CMD
 FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
@@ -551,8 +640,12 @@ on the interpreter, never a verdict about the program. The interpreter has to mo
 `rt.c`'s functions. `rt.c` is plain C, so an interpreter that takes
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
-interpreter's external-contract format. Writing that adapter is part of
-connecting the interpreter, once `CFrontend.Interp` exists.
+interpreter's external-contract format. That adapter, from
+`lean-cfront --run`'s output to the JSON object above, is still to be
+written; `--interp` takes it as `CMD` once it is. It gives `unique` or
+`set` only from a `complete` report whose entries are all normal exits
+and that has no `floating: free` result (the frontend's docs/INTERP.md,
+*The report*).
 
 ### Reproducers
 
@@ -565,7 +658,13 @@ hold:
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
   under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice;
+  program the compiler rightly rejects for being outside the slice (a
+  `+voidptr` case is reduced only under the real check: the lexical one
+  cannot tell an identity pointer cast from a permitted pointer
+  conversion, as it does not know the operand's type (for the
+  operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
+  `*(int *)&x`, which the intake refuses, would pass it; so is a
+  `+strinit` case, see `difftest.Config.lexical_unreducible`);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted
@@ -912,6 +1011,35 @@ found one, so the same workflow passed on a host without it and failed
 in CI. Its pyflakes integration is always off (no workflow has a
 `shell: python` step).
 
+## Daily local run of main
+
+A PR's gate runs only the areas its change touches (decision 57:b), so
+`scripts/daily-main.sh` runs the full suite on main every day at 03:00
+Sydney time (AEDT in summer), by cron on the dev host. It refreshes a
+dedicated worktree at origin/main (`/var/tmp/daily-main/wt`) and runs
+`bench/fetch.sh c-testsuite`, `bench/fetch.sh actionlint`, `lake build`,
+the gate's checks (statement-deps, check-axioms, audit, spec-imports,
+pipefail-lint, the mutation-check and tracker unit tests) and
+`tests/run.sh` with every area (a failed build skips the rest), in one
+user scope capped at 64G and 32 CPUs. It compares the failures with the
+last run that observed each check: a gate check by its name only (new if
+it fails now and there is no earlier result for it, or the last one
+passed; a run that stopped before the check leaves the earlier result in
+place), the tests one by one, by the names on tests/run.sh's FAIL lines,
+against the last run in which tests/run.sh ran every area and finished
+with a summary that agrees with its exit status, passed some test, had a
+FAIL line for each failure it counted and no more than 5000 FAIL lines. When there are new ones it files
+one issue, "Daily main run DATE TIME AEDT: N new failures" (AEST in
+winter), with the failing names, the last lines of a failing check's log
+or a failing test's FAIL line, as far as the body holds them, and main's
+revision, unless an open issue of the script's already lists them all.
+Failures it could not file (GitHub down, or more than one issue holds)
+go first in the next run's issue. `scripts/daily_main.py` is that report
+step, and `tests/daily_main_test.py` tests it. The log is
+`/var/tmp/daily-main/cron.log`; each run's check logs (and, once
+reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
+newest 30 kept, and any not yet reported kept until it is.
+
 ## Exit criteria for milestone 3
 
 These are the proposed numbers for milestone 3, with `CC_UNDER_TEST` =
@@ -972,7 +1100,9 @@ both programs are in the slice), and its own test runner (`make check`,
 `ctest`, `meson test`). Each is built with gcc (the control) and with
 lean-cc. With lean-cc it must configure with the configuration header
 gcc's gets, build with every object lean-cc's (listed), pass its tests,
-keep the dependency information gcc's gives and rebuild after a header
+keep the dependency information gcc's gives, but gcc's implicit
+`<stdc-predef.h>`, which the frontend does not read (issue #540; the
+sources include no system header), and rebuild after a header
 changes (Autoconf and Meson only: Automake's `.deps`, Ninja's deps log;
 CMake writes no `-MD` files for a compiler it does not identify, so its
 dependency tracking is not compared), and both programs must pass
@@ -985,13 +1115,16 @@ separate links*). The harness runs it again from the records alone
 host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
-The default is tried first, and must fail as an expected rejection; then
-the documented workaround is used:
+The defaults are tried first: Autoconf's configure must succeed or fail
+as an expected rejection, and the workaround is used if it failed;
+Meson's setup with its defaults must succeed, its build must succeed or
+fail on exactly the expected refusals, and the workaround tree is always
+set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Autoconf >= 2.70 | "checking whether we are cross compiling" runs a program with `FILE *` | a pointer to a structure is outside the slice | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which skips that one run | the structs slice |
-| Meson | `b_staticpic` compiles static libraries with `-fPIC`; the default `debug` build type passes `-g` | `-fPIC` arrives in milestone 6; the verified backend emits no debug information (milestone 11) | `-Db_staticpic=false -Ddebug=false` | milestones 6 and 11 |
+| Autoconf >= 2.70 | "checking whether we are cross compiling" compiles, links and runs a program that calls `fopen ("conftest.out", "w")`: lean-cc refuses it at compilation | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which neither compiles nor runs that probe | the strings slice |
+| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler
@@ -1013,7 +1146,7 @@ what each project waits for. At milestone 4:
 |---|---|---|
 | expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
 | zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
-| inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
+| inih | the build: `ini.c` outside the slice (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | structs, `for`, `const`, strings, attributes |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and
@@ -1060,8 +1193,8 @@ lean-cc invocation; and every object must carry lean-cc's local `__vcc_`
 symbols. So a gcc object (even with `-fno-ident`), a copied object, a link
 to a gcc object, or an executable no recorded invocation made, fails. The
 negative configure-time probes (`mini_no_such_function`) must compile and
-be refused by the linker, not the compiler. Meson's default build must
-fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
+be refused by the linker, not the compiler. Meson's default build, if it
+fails, must fail exactly on its `-g` refusals. Every source tree a build
 uses is a private copy made with `cp -RL` that must contain no symbolic
 link, and nothing is written through the cache: each real project's
 cached record is first copied to a private snapshot, which is verified

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Rules.Baseline
+import VerifiedCC.Backend.X64.Rules.Opt
 import VerifiedCC.IR.Cfg.Live
 
 /-!
@@ -29,8 +30,9 @@ holes' operands from the scratch index after them. A match binds strict
 subterms (`matchTop_size`), so the tiler is well-founded on the
 expression's size, with no fuel. An instruction is tiled the same way
 (no instruction pattern is a hole, so every match is at the top), with
-its destination temporary's register as the rule's destination. `select` has no optional rules: its code is the
-baseline's, today's tiles.
+its destination temporary's register as the rule's destination. `select` runs the
+optional rules `Rules.opt` (`Backend/X64/Rules/Opt.lean`) before the
+baseline.
 
 **Registers.** Each temporary of `Cfg` becomes one virtual register
 (`tempReg`, injective in the temporary's type and index), block
@@ -294,7 +296,7 @@ def selBody (opt : List Rule) : List Cfg.Inst → Nat → List Mx.Instr × Nat
 theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
     (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
     selInstr opt (.call dst (.direct f) sig args) k =
-      ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst dst)],
+      ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args k).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 
@@ -302,7 +304,7 @@ theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr)
     (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
     selInstr opt (.call dst (.indirect p) sig args) k =
       ((toReg (ET opt _ p k)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).1 ++
-        [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst dst)],
+        [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 
@@ -536,10 +538,12 @@ wrong code: a jump to a missing label, or a placeholder for a node of a
 refused signature (`Rules.Sigs.refused`: a floating operation, a call
 returning a floating value, a floating return). -/
 def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
-  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt) }
+  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt),
+    visAttrs := u.visAttrs }
 
-/-- Select one unit: the baseline rules only (see `selectWith` for the
-premises of its correctness). -/
-def select (u : Cfg.Unit) : Mx.Unit := selectWith [] u
+/-- Select one unit: with the optional rules `Rules.opt`
+(`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its
+correctness). -/
+def select (u : Cfg.Unit) : Mx.Unit := selectWith Rules.opt u
 
 end VerifiedCC.Backend.X64

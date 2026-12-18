@@ -11,8 +11,10 @@ import VerifiedCC.Proof.Emit.SimCallIn
 From the functions' labels (`FuncLabels`, proved of the link's
 placement by `funcLabels`):
 
-* **direct calls** (`callDirect_of`): the callee `Mx.findDirect` finds
-  has the call's label (`symLabel`), which resolves to its entry;
+* **direct calls** (`callDirect_of`): the call's label (`callLabel`:
+  the alias of a function of its own unit that has one, otherwise the
+  callee's `symLabel`) resolves to the entry of the callee
+  `Mx.findDirect` finds;
 * **indirect calls** (`callIndirect_of`): the function symbol at the
   called address (`Mx.symAt`) of a function the units define is at its
   label's address under `Emit.layout`, which is its entry's.
@@ -57,16 +59,35 @@ theorem symLabel_of_symOfRef (opts : Nat → Opts) {u u' : Nat} {g f : SymRef}
 
 /-! ## Direct calls -/
 
-/-- **`CallPlaced.direct`** from the functions' labels. -/
+/-- **`CallPlaced.direct`** from the functions' labels: the call's label
+(`callLabel`) is the callee's label, or the alias of the unit's own
+function, at the same entry. -/
 theorem callDirect_of {E : ECtx} (hFL : FuncLabels E) :
     ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
-        E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn))) := by
+        E.I.base.exe.labels.label? (callLabel (E.opts u) (E.fns u) f) =
+          some (E.addr (E.pl.entry u' (un.funcs.idxOf fn))) := by
   intro u f u' fn h
   obtain ⟨⟨un, hu, hf⟩, hs⟩ := mx_findDef_spec h
   refine ⟨un, hu, hf, ?_⟩
-  rw [← symLabel_of_symOfRef E.opts hs]
-  exact hFL u' un _ fn hu (getElem?_idxOf hf)
+  have hsym : E.I.base.exe.labels.label? (symLabel (E.opts u) f) =
+      some (E.addr (E.pl.entry u' (un.funcs.idxOf fn))) := by
+    rw [← symLabel_of_symOfRef E.opts hs]
+    exact (hFL u' un _ fn hu (getElem?_idxOf hf)).1
+  unfold callLabel
+  split
+  · next hc =>
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
+    obtain ⟨hA, hm⟩ := hc
+    cases hU : E.P[u]? with
+    | none => simp [ECtx.fns, fnsOf, hU] at hm
+    | some uu =>
+      rw [ECtx.fns_of hU] at hm ⊢
+      obtain ⟨f', hget, hname⟩ := funcNames_idxOf hm
+      have hfl := hFL u uu _ f' hU hget
+      rw [hname] at hfl
+      exact (hfl.2 hA).trans (hfl.1.symm.trans hsym)
+  · exact hsym
 
 /-! ## Indirect calls -/
 
@@ -126,16 +147,18 @@ theorem perm_sortBy {α : Type} (key : α → Nat) : ∀ l : List α, (Link.sort
     show (Link.insertBy key x (Link.sortBy key xs)).Perm (x :: xs)
     exact (perm_insertBy key x _).trans ((perm_sortBy key xs).cons x)
 
-/-- A function's code starts with its symbol's label. -/
-theorem emitFunc_head (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
-    ∃ rest, emitFunc o fi f a = .label (symLabel o f.name) :: rest := ⟨_, rfl⟩
+/-- A function's code defines its symbol's label. -/
+theorem symLabel_mem_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    (.label (symLabel o f.name) : Directive) ∈ emitFunc o fns fi f a := by
+  unfold emitFunc entryLabels; simp
 
-theorem sublist_map_flatMap {α β : Type} (h : α → β) (t : α → List β) :
-    ∀ l : List α, (l.map h).Sublist (l.flatMap fun x => h x :: t x)
-  | [] => .slnil
-  | x :: xs => by
-    simp only [List.map_cons, List.flatMap_cons, List.cons_append]
-    exact (sublist_map_flatMap h t xs |>.trans (List.sublist_append_right _ _)).cons_cons _
+theorem sublist_map_flatMap {α β : Type} (h : α → β) (F : α → List β) :
+    ∀ l : List α, (∀ x ∈ l, h x ∈ F x) → (l.map h).Sublist (l.flatMap F)
+  | [], _ => .slnil
+  | x :: xs, hm => by
+    simp only [List.map_cons, List.flatMap_cons]
+    exact (List.singleton_sublist.mpr (hm x (.head _))).append
+      (sublist_map_flatMap h F xs fun y hy => hm y (.tail _ hy))
 
 /-- **The labels of a unit's functions, in order, among its `.text`
 section's labels.** -/
@@ -149,7 +172,7 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
   refine ⟨s, hs, ?_⟩
   -- the `.text` section is the lowering of the functions' code
   have hsec : s.dirs = (EItem.lower 0 (.dir (.label (startLabel o .text)) ::
-        (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o x.2 x.1 (alloc x.1))).flatMap
+        (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))).flatMap
           fun (x : Mx.Func × Code) => EItem.ofCode x.2)).2 := by
     simp only [emitUnit, List.mem_map, List.mem_filter] at hs
     obtain ⟨⟨k, lw⟩, ⟨⟨k', es⟩, ⟨hk', -⟩, hkl⟩, rfl⟩ := hs
@@ -160,7 +183,7 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
     rcases hk' with ⟨-, rfl⟩
     rfl
   rw [hsec]
-  generalize hC : (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o x.2 x.1 (alloc x.1))) = C
+  generalize hC : (u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))) = C
   rw [show (EItem.dir (.label (startLabel o .text)) :: C.flatMap fun (x : Mx.Func × Code) => EItem.ofCode x.2) =
     EItem.ofCode ([.label (startLabel o .text)] ++ C.flatMap (·.2)) by simp [EItem.ofCode, List.map_flatMap],
     lower_ofCode, sized_append]
@@ -168,25 +191,21 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
   rw [show ∀ (l : Kraken.Label) (n : Nat) (post : List Link.SDir), dirLabels (⟨.label l, n⟩ :: post) = l :: dirLabels post
     from fun _ _ _ => by simp [dirLabels]]
   refine List.Sublist.cons _ ?_
-  have hlab : ∀ (x : Mx.Func × Nat), dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩) =
-      symLabel o x.1.name :: (dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩)).tail := by
-    intro x
-    obtain ⟨rest, hr⟩ := emitFunc_head o x.2 x.1 (alloc x.1)
-    rw [hr]; simp [dirLabels]
   have hflat : dirLabels ((C.flatMap (·.2)).map fun d => ⟨d, dirSize d⟩) =
-      u.funcs.zipIdx.flatMap fun (x : Mx.Func × Nat) => symLabel o x.1.name ::
-        (dirLabels ((emitFunc o x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩)).tail := by
+      u.funcs.zipIdx.flatMap fun (x : Mx.Func × Nat) =>
+        dirLabels ((emitFunc o (funcNames u) x.2 x.1 (alloc x.1)).map fun d => ⟨d, dirSize d⟩) := by
     rw [← hC]
     simp only [List.flatMap_map, List.map_flatMap]
     unfold dirLabels
     rw [List.filterMap_flatMap]
-    exact congrArg (fun F => List.flatMap F u.funcs.zipIdx) (funext hlab)
   rw [hflat]
   have hm : (u.funcs.map fun f => symLabel o f.name) = u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => symLabel o x.1.name := by
     conv => lhs; rw [← List.zipIdx_map_fst 0 u.funcs]
     rw [List.map_map]; rfl
   rw [hm]
-  exact sublist_map_flatMap _ _ _
+  refine sublist_map_flatMap _ _ _ fun x _ => ?_
+  unfold dirLabels
+  exact List.mem_filterMap.mpr ⟨⟨_, _⟩, List.mem_map_of_mem (symLabel_mem_emitFunc o (funcNames u) x.2 x.1 (alloc x.1)), rfl⟩
 
 /-- A function's label is a label of its unit's object. -/
 theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {fn : Mx.Func}
@@ -220,7 +239,7 @@ theorem callIndirect_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
   obtain ⟨⟨un, hu, hf⟩, rfl⟩ := mx_findDef_spec hdef
   refine ⟨un, hu, hf, ?_⟩
   have ha := mx_symAt_addr hsym
-  have hlab := hFL u' un _ fn hu (getElem?_idxOf hf)
+  have hlab := (hFL u' un _ fn hu (getElem?_idxOf hf)).1
   have hu' : ms[u']? = some un := hu
   change ((Emit.symName objs (Cfg.symOfRef u' fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _ at ha
   rw [symName_of he hl hu' _ (fun _ o ho => by
@@ -352,8 +371,20 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   have := hld.order
   omega
 
+/-- The read-only ranges of a link with its RELRO ranges set to `r` (as
+`Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
+theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (st : Link.Linked.Stack) :
+    (({ L with relro := r } : Link.Linked).toImage st).readOnly =
+      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+
+/-- Setting the RELRO ranges moves no label. -/
+theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (l : Kraken.Label) :
+    ({ L with relro := r } : Link.Linked).addr l = L.addr l := rfl
+
 /-- An object one of our units may modify lies outside the image's
-read-only data (`Link.LinkError.readOnlyObject`). -/
+read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
+the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
+every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
@@ -370,19 +401,33 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
   have hro := he.2
   subst hL
+  have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
+  rw [relro_set_addr] at ha
   rintro ⟨r, hr, h1, h2⟩
-  simp only [Link.Linked.toImage] at hr
-  split at hr
-  · simp at hr
-  · rename_i hne
-    simp only [List.mem_singleton] at hr
-    subst hr
-    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-    have := hro (l, n) (List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩)
-    simp only [ha] at this
-    split at this
-    · omega
-    · cases this
+  rw [relro_set_readOnly] at hr
+  simp only [List.mem_append] at hr
+  rcases hr with hr | hr
+  · split at hr
+    · simp at hr
+    · rename_i hne
+      simp only [List.mem_singleton] at hr
+      subst hr
+      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+      have := hro (l, n) hmem
+      simp only [ha] at this
+      split at this
+      · omega
+      · cases this
+  · -- A kept range meets no object our units may modify
+    -- (`Linked.relroKept`).
+    rw [Link.Linked.relroKept_eq] at hr
+    obtain ⟨-, hk⟩ := List.mem_filter.mp hr
+    simp only [List.all_eq_true] at hk
+    rw [Link.Linked.writableExtents_eq] at hk
+    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
+      (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
+    omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
@@ -461,5 +506,43 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     simp only [Bridge.Flat.inHeap, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hin
     obtain ⟨r, hr, h1, h2⟩ := hin
     exact hH r hr y h1 h2 hro
+
+/-- **A function the flat layout finds at an address is placed there**
+(`EntryIface.entry`): its label is at its entry (`FuncLabels`), and the
+layout puts it at its label's address. -/
+theorem findByAddr_entry_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hFL : FuncLabels (ctxOf os ms al objs L st F pl)) :
+    let E := ctxOf os ms al objs L st F pl
+    ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
+      ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := by
+  intro E pc u fn h
+  obtain ⟨un, hu, hf⟩ := mx_mem_funcsOf (List.mem_of_find?_eq_some h)
+  refine ⟨un, hu, hf, ?_⟩
+  have ha : E.FL.symAddr (Cfg.symOfRef u fn.name) = some pc.toBitVec.toNat := by
+    simpa using List.find?_some h
+  have hlab := (hFL u un _ fn hu (getElem?_idxOf hf)).1
+  have hu' : ms[u]? = some un := hu
+  change ((Emit.symName objs (Cfg.symOfRef u fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _ at ha
+  rw [symName_of he hl hu' _ (fun _ o ho => by
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu'
+    rw [ho] at ho'; cases ho'; exact func_label_mem heo hf), Option.bind_some] at ha
+  change L.exe.labels.label? _ = _ at hlab
+  rw [L.addr_eq] at hlab
+  change L.addr (symLabel (optsOf os u) fn.name) = _ at hlab
+  rw [hlab, Option.map_some, Option.some.injEq] at ha
+  exact Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq ha.symm)
+
+/-- **The ABI relation's addresses are the image's** (`ExtIntercepted.addr`). -/
+theorem abiAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) :
+    let E := ctxOf os ms al objs L st F pl
+    ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat := by
+  intro E l pc h
+  change L.exe.labels.label? l = _ at h
+  rw [L.addr_eq] at h
+  show Open.addrNat L l = _
+  simp [Open.addrNat, h]
 
 end VerifiedCC.Proof.Emit

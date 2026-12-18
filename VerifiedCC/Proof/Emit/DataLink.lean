@@ -13,8 +13,7 @@ import VerifiedCC.Proof.Emit.Run
 it): in a loaded linked program, the initial bytes of each defined global
 of an emitted unit, at the global's address in the flat layout
 (`Emit.layout`), are the encodings of its `DataItem`s, zero-padded to its
-size; a `.bss` global is zero; `.rodata` is read-only and `.data`/`.bss`
-writable.
+size; a `.bss` global is zero.
 
 The steps:
 
@@ -64,7 +63,7 @@ theorem ofInt_toInt_emod (i : Int) : (Int64.ofInt i).toInt % 2^64 = i % 2^64 := 
   simpa using this
 
 theorem symValue_eq (L : Link.Linked) (l : Kraken.Label) : L.symValue l = (L.addr l).map Int64.toInt := by
-  simp [Link.Linked.symValue, X86Asm.Link.LinkModel.symValue, X86Asm.Link.LinkModel.bind,
+  simp [Link.Linked.symValue, X86Asm.Link.LinkModel.symValue, VerifiedAsm.Link.LinkCore.bind,
     Link.Linked.model, Option.map_map]
   rfl
 
@@ -81,7 +80,7 @@ theorem wordBytes_abs (L : Link.Linked) (l : Kraken.Label) (c : Int) (A : Int64)
   rw [signed64_emod, signed64_emod]
 
 def itemBytesAt (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
-    CFrontend.Ast.DataItem → Option (List UInt8)
+    LeanCFrontend.Ast.DataItem → Option (List UInt8)
   | .addr s off => (sym (refLabel o u s)).map fun (S : Nat) => X86Asm.Encode.leBytes 8 ((S : Int) + off)
   | it => itemBytes it
 
@@ -109,14 +108,14 @@ theorem dirBytes_addr (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Un
 /-! ## Items -/
 
 /-- The model directive emission gives an item. -/
-def itemSd (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : CFrontend.Ast.DataItem) : Link.SDir :=
+def itemSd (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : LeanCFrontend.Ast.DataItem) : Link.SDir :=
   match dataItem o u it with
   | .dir d => ⟨d, dirSize d⟩
   | .zero n => Link.blank n
   | .align _ => Link.blank 0
 
 theorem lower_items (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
-    ∀ (items : List CFrontend.Ast.DataItem) (pos : Nat),
+    ∀ (items : List LeanCFrontend.Ast.DataItem) (pos : Nat),
       (EItem.lower pos (items.map (dataItem o u))).2 = items.map (itemSd o u)
   | [], _ => rfl
   | it :: its, pos => by
@@ -127,14 +126,14 @@ theorem itemSd_addr (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (s : String) (of
     itemSd o u (.addr s off) = ⟨(match dataItem o u (.addr s off) with | .dir d => d | _ => .label ""), 8⟩ := by
   by_cases h : off < 0 <;> simp [itemSd, dataItem, dirSize, h]
 
-theorem itemSd_size (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : CFrontend.Ast.DataItem) :
+theorem itemSd_size (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : LeanCFrontend.Ast.DataItem) :
     (itemSd o u it).size = DataItem.size it := by
   cases it with
   | addr s off => rw [itemSd_addr]; rfl
   | _ => simp [itemSd, dataItem, dirSize, DataItem.size, Link.blank, VerifiedAsm.Item.leBytes, ByteArray.size]
 
 theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
-    (it : CFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytesAt (symNat L) o u it = some bs) (a : Nat) :
+    (it : LeanCFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytesAt (symNat L) o u it = some bs) (a : Nat) :
     L.dirBytes (itemSd o u it) a = some bs := by
   cases it with
   | addr s off =>
@@ -150,6 +149,9 @@ theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
   | int w v | float32 v | float64 v | float80 v | float128 v =>
     simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
     simp [itemSd, dataItem, Link.Linked.dirBytes, dirSize]
+  | labelAddr =>
+    simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
+    simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty]
 
 /-! ## Runs of directives in a piece -/
 
@@ -322,11 +324,11 @@ theorem lower_append : ∀ (pos : Nat) (xs ys : List EItem),
       rw [lower_append (pos + (2 ^ k - pos % 2 ^ k) % 2 ^ k) xs ys, Nat.add_assoc]; rfl
 
 /-- The length of a global's initialiser. -/
-def initLen (items : Array CFrontend.Ast.DataItem) : Nat := (items.toList.map DataItem.size).sum
+def initLen (items : Array LeanCFrontend.Ast.DataItem) : Nat := (items.toList.map DataItem.size).sum
 
 /-- The directives of a defined global after its label: its data (zero
 fill for `.bss`) and the padding to its size. -/
-def globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
+def globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
     (bss : Bool) : List Link.SDir :=
   (if bss then [Link.blank (initLen items)] else items.toList.map (itemSd o u)) ++
     (if initLen items < g.size then [Link.blank (g.size - initLen items)] else [])
@@ -342,7 +344,7 @@ theorem pad_aligned (pos q : Nat) (hq : 0 < q) : (pos + (q - pos % q) % q) % q =
     rw [this, Nat.mul_mod_right]
 
 theorem lower_emitGlobal (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
-    (items : Array CFrontend.Ast.DataItem) (bss : Bool) (pos : Nat) :
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) (pos : Nat) :
     ∃ pad, (EItem.lower pos (emitGlobal o u g items bss)).2 =
       Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ :: globalSds o u g items bss ∧
       (pos + pad) % 2 ^ Nat.log2 g.align = 0 := by
@@ -365,7 +367,7 @@ theorem lower_emitGlobal (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Glo
 /-- The initial bytes of a defined global, its address words resolved by
 `sym`: the encodings of its items, then zeros to its size. -/
 def globalBytes (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
-    (items : Array CFrontend.Ast.DataItem) : Option (List UInt8) :=
+    (items : Array LeanCFrontend.Ast.DataItem) : Option (List UInt8) :=
   (items.toList.mapM (itemBytesAt sym o u)).map fun bs => bs.flatten ++ List.replicate (g.size - initLen items) 0
 
 theorem runBytes_blank (L : Link.Linked) (a n : Nat) : runBytes L a [Link.blank n] = some (List.replicate n 0) := by
@@ -374,7 +376,7 @@ theorem runBytes_blank (L : Link.Linked) (a n : Nat) : runBytes L a [Link.blank 
   · simp [runBytes, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty, Ne.symm hn, bind, Option.bind]
 
 theorem runBytes_items (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
-    ∀ (items : List CFrontend.Ast.DataItem) (bss : List (List UInt8)) (a : Nat),
+    ∀ (items : List LeanCFrontend.Ast.DataItem) (bss : List (List UInt8)) (a : Nat),
       items.mapM (itemBytesAt (symNat L) o u) = some bss →
       runBytes L a (items.map (itemSd o u)) = some bss.flatten
   | [], bss, a, h => by simp at h; subst h; rfl
@@ -395,7 +397,7 @@ theorem runBytes_items (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.U
 /-- **A global's bytes**: the directives after a defined global's label in
 `.rodata` or `.data` have as bytes `globalBytes`. -/
 theorem runBytes_global (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
-    (items : Array CFrontend.Ast.DataItem) (bs : List UInt8)
+    (items : Array LeanCFrontend.Ast.DataItem) (bs : List UInt8)
     (h : globalBytes (symNat L) o u g items = some bs) (a : Nat) :
     runBytes L a (globalSds o u g items false) = some bs := by
   simp only [globalBytes, Option.map_eq_some_iff] at h
@@ -409,7 +411,7 @@ theorem runBytes_global (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
 
 /-! ## A global in its section -/
 
-theorem globalKind_ne_text (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) :
+theorem globalKind_ne_text (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) :
     globalKind g items ≠ .text := by
   unfold globalKind; split
   · simp
@@ -418,7 +420,7 @@ theorem globalKind_ne_text (g : Lc.Global) (items : Array CFrontend.Ast.DataItem
 /-- A defined global is placed as `blank pad`, its label, then
 `globalSds`, inside the model section of its kind. -/
 theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
     ∃ s ∈ (emitUnit o u alloc).sections, s.kind = globalKind g items ∧ s.align = secAlign u (globalKind g items) ∧
       ∃ pre post pad, s.dirs = pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ ::
         (globalSds o u g items (globalKind g items == .bss) ++ post) ∧
@@ -431,11 +433,11 @@ theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : M
   generalize hD : u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) = D at hdef
   have hmem : (g, items, k) ∈ D.filter (·.2.2 == k) := List.mem_filter.mpr ⟨hdef, by simp⟩
   obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
-  let es := (D.filter (·.2.2 == k)).flatMap fun (x : Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind) =>
+  let es := (D.filter (·.2.2 == k)).flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
     emitGlobal o u x.1 x.2.1 (k == .bss)
-  have hes : es = (A.flatMap fun (x : Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind) =>
+  have hes : es = (A.flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
       emitGlobal o u x.1 x.2.1 (k == .bss)) ++ emitGlobal o u g items (k == .bss) ++
-      (B.flatMap fun (x : Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind) =>
+      (B.flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
         emitGlobal o u x.1 x.2.1 (k == .bss)) := by
     simp only [es, hAB, List.flatMap_append, List.flatMap_cons, List.append_assoc]
   have hne : es ≠ [] := by
@@ -517,7 +519,7 @@ theorem erase_dirs_noLabel (cs : List Link.Component) (i : Nat) (c : Link.Compon
   · rfl
 
 theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
-    (items : Array CFrontend.Ast.DataItem) (bss : Bool) : ∀ d ∈ globalSds o u g items bss, NoLabel d := by
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) : ∀ d ∈ globalSds o u g items bss, NoLabel d := by
   intro d hd l
   simp only [globalSds, List.mem_append] at hd
   rcases hd with hd | hd
@@ -551,7 +553,7 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
     (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
     (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧
       (∃ (j : Nat) (s : ObjSection), obj.sections[j]? = some s ∧ bases[j]? = some p.base ∧ s.align = secAlign u (globalKind g items)) ∧
@@ -607,7 +609,7 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
 
 /-- A defined global goes to `.rodata` exactly when it is read-only and
 its initialiser holds no address (`hasAddr`). -/
-theorem globalKind_rodata_iff (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) :
+theorem globalKind_rodata_iff (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) :
     globalKind g items = .rodata ↔ g.readOnly = true ∧ hasAddr items = false := by
   unfold globalKind
   cases g.readOnly <;> cases hasAddr items
@@ -709,15 +711,20 @@ theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linke
       simp only; omega
 
 /-- **Writable data**: in a well-formed linked program, no byte of a
-`.data` or `.bss` piece is read-only in its image. -/
+`.data` or `.bss` piece outside the kept ranges (`Linked.relro`) is
+read-only in its image. -/
 theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
-    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a) :
+    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a)
+    (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :
     ¬ (L.toImage st).ReadOnlyAt a := by
   rintro ⟨r, hr, hr1, hr2⟩
+  simp only [Link.Linked.toImage, List.mem_append] at hr
+  rcases hr with hr | hr
+  case inr => rcases hrel r hr with h' | h' <;> omega
   have hs := wf_sorted h
   by_cases hne : L.ofKind .rodata = []
-  · simp [Link.Linked.toImage, hne] at hr
-  · simp only [Link.Linked.toImage, hne, ite_false, List.mem_singleton] at hr
+  · simp [hne] at hr
+  · simp only [hne, ite_false, List.mem_singleton] at hr
     subst hr
     unfold Link.Linked.hull at hr2
     revert hr2
@@ -745,8 +752,8 @@ theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Lin
 /-- `globalBytes` is defined when every name the initialiser's address
 words refer to has an address. -/
 theorem globalBytes_isSome (sym : String → Option Nat) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
-    (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
-    (h : ∀ s off, CFrontend.Ast.DataItem.addr s off ∈ items.toList → (sym (refLabel o u s)).isSome) :
+    (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
+    (h : ∀ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → (sym (refLabel o u s)).isSome) :
     (globalBytes sym o u g items).isSome := by
   simp only [globalBytes, Option.isSome_map]
   generalize items.toList = l at h
@@ -779,7 +786,7 @@ theorem layout_symAddr (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Sta
     (Emit.layout L objs st).symAddr s = (Emit.symName objs s).bind (symNat L) := rfl
 
 theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Global)
-    (items : Array CFrontend.Ast.DataItem) (bss : Bool) :
+    (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
     sizeOf (globalSds o u g items bss) = max (initLen items) g.size := by
   have hi : sizeOf (items.toList.map (itemSd o u)) = initLen items := by
     simp only [sizeOf, initLen, List.map_map]
@@ -816,7 +823,7 @@ theorem Emit.data_of {cs : List Link.Component} {envRet : Kraken.Label} {L : Lin
     (hplace : LabelPlacement L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
     (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
@@ -1039,7 +1046,7 @@ theorem not_preempted {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
     simp
 
 theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
-    (hobj : emit o u alloc = .ok obj) {g : Lc.Global} {items : Array CFrontend.Ast.DataItem}
+    (hobj : emit o u alloc = .ok obj) {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : g.init = some items) (hext : g.name.internal = false) :
     ∃ d ∈ obj.defs, d.weak = false ∧ d.name = symLabel o g.name := by
   rw [(emit_ok_eq hobj).2.2.1]
@@ -1065,8 +1072,11 @@ machine memory from `A` is
   `globalBytes_isSome`);
 * in `.bss`, `max (initLen items) g.size` zero bytes.
 
-`.rodata` is read-only in the image and `.data`/`.bss` is not
-(`rodata_readOnly`, `data_not_readOnly`; `globalKind_rodata_iff`).
+Separately, `.rodata` is read-only in the image (`rodata_readOnly`),
+and an address of `.data`/`.bss` is not, given that it lies in no kept
+`PT_GNU_RELRO` range (`data_not_readOnly`, whose premise that is;
+`globalKind_rodata_iff`): these are lemmas beside this theorem, not
+among its conclusions.
 
 The one hypothesis beyond the pipeline's: for a symbol of internal
 linkage, no external symbol of the same unit is named as its label
@@ -1078,7 +1088,7 @@ theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.L
     (hld : Link.LinkLoaded L st s₀) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
     (hint : g.name.internal = true → ∀ d ∈ obj.defs, d.name ≠ symLabel o g.name) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →

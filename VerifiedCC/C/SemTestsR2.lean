@@ -47,7 +47,7 @@ fixtures they reuse), one or more per finding of the review;
 
 namespace VerifiedCC.C.SemTestsR2
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 -- The trace before a step: the tests hold after any.
@@ -63,8 +63,8 @@ def orNode : ExprNode := .logOr (ex (.intConst 1)) (ex (.intConst 1))
 point after the left one (C11 6.5.13p4) still settles its accesses, so
 the assignment to `x` does not clash with the increment. -/
 theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
-      r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
+    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) m r m' →
+      r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩] := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -72,8 +72,8 @@ theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
 
 /-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
 theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
-      r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
+    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) m r m' →
+      r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩] := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -89,7 +89,7 @@ def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0
 read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
 6.5.16.2p3): undefined. -/
 theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -98,6 +98,7 @@ theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -110,7 +111,7 @@ def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
 
 /-- The same for `p += (p = q, 1)` on a pointer. -/
 theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -124,20 +125,18 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 
 /-! ### Callbacks whose parameters cannot be placed -/
 
-/-- The only steps from the environment's control to undefined behaviour
-are a callback that was made, a return from an external `_Noreturn`
-function (`extRetNoreturnUB`), and the end of an `asm` block whose output
-cannot be stored (`asmStoreUB`): each has its event (PLAN.md, *The
+/-- Every step from `.wait` to `.wrong` has its event (PLAN.md, *The
 correctness theorems*: undefined behaviour after the trace prefix that
-includes it). -/
+includes it); see the proof's cases. -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) :
     (∃ f args ops, l = some (.callIn f args ops)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨
-      ∃ outs ops, l = some (.asmRet outs ops none) := by
+      (∃ outs ops, l = some (.asmRet outs ops none)) ∨ ∃ ev ops, l = some ev ∧ envRespOps ev = some ops := by
   cases h with
   | callInUB => exact .inl ⟨_, _, _, rfl⟩
   | extRetNoreturnUB => exact .inr (.inl ⟨_, _, rfl⟩)
-  | asmStoreUB => exact .inr (.inr ⟨_, _, rfl⟩)
+  | asmStoreUB | asmRetVolUB => exact .inr (.inr (.inl ⟨_, _, rfl⟩))
+  | envPlaceUB h => exact .inr (.inr (.inr ⟨_, _, rfl, h⟩))
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
 
@@ -190,6 +189,7 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
   rintro ⟨r', m', hr⟩
   cases hr with
+  | vmStride hk => simp [vmStride, plus3] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp =>
     cases hp with
@@ -225,13 +225,13 @@ theorem addr_deref_null_ok (m : Mem) :
 
 def boolTy : QualType := .mk (.int .bool) {} none
 
-def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy, false⟩
+def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy, false, none⟩
 
 /-- The promoted argument 2 is converted to `_Bool` on entry (C11
 6.9.1p10, 6.3.1.2): `b` holds 1, a value its type can be read with. -/
 theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
     (h : BindParams L2 a m [boolParam] [.int 2] a' m' bs) :
-    ∃ blk, m'.blocks (m.alloc 1 1).2 = some blk ∧ blk.contents 0 = .int 1 := by
+    ∃ blk, m'.blocks (m.alloc 1 1 []).2 = some blk ∧ blk.contents 0 = .int 1 := by
   cases h with
   | consFlt _ _ _ _ hty => cases hty
   | cons hn hacc _ hs hrest =>
@@ -373,7 +373,7 @@ theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk 
   refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
     (.blk (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
-        ⟨_, consistent_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
+        ⟨_, placement_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))
     (by decide))
   simp [intObj, mem1, hne] at hb
 
@@ -408,7 +408,7 @@ theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object 
 
 def sF : FunctionDecl := { fd "f" .internal .none none with type := .mk intTy [] false true }
 
-def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true)
+def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true) false
 
 def unitSF : Program where
   target := "x86_64-linux"
@@ -430,14 +430,16 @@ theorem static_fn_undefined_unlinkable : ¬ LSF.WF := by
 /-! ### Impossible reads are no violation -/
 
 /-- A contract that allows nothing. -/
-def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
 
 /-- The environment returns from `f` after reading 5 at 16, where the
 units' shared object holds 0: the response is impossible, so it is not a
-contract violation, although the contract forbids every response. -/
+contract violation, although the contract forbids every response. The
+result has the shape of `f`'s `int` (`RetShape`), so only the read makes
+the response impossible. -/
 theorem impossible_read_not_envbad :
     ¬ EnvViolation L2 noneSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] sharedUnitObj
-      (.extRet none [.read 16 5]) := by
+      (.extRet (some (.mk 32 0)) [.read 16 5]) := by
   have hread : ∀ m₁, ¬ Mem.ReadOK sharedUnitObj 16 5 m₁ := by
     rintro m₁ ⟨b, blk, base, m₂, ⟨hb, -⟩, -, hv, -⟩
     by_cases h0 : b = 0
@@ -446,7 +448,7 @@ theorem impossible_read_not_envbad :
       subst hb
       simp [blk0, Mem.intByte] at hv
     · simp [sharedUnitObj, mem1, h0] at hb
-  rintro (hbad | ⟨m₁, hops, -⟩)
+  rintro ⟨-, hbad | ⟨m₁, hops, -⟩⟩
   · cases hbad with
     | readBad hn => exact hn 0 _ 16 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
     | read hr => exact hread _ hr
@@ -457,7 +459,7 @@ theorem impossible_read_not_envbad :
 
 /-- `exit` terminates with status 0, and may not compute forever. -/
 def exitSpec : EnvSpec :=
-  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ => False }
+  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- During the `exit` that returning from `main` is, even though its
@@ -483,7 +485,7 @@ theorem exit_idle_stays (r : AbiVal) (a : Act) (m : Mem) :
 /-- `putchar('A')` writes `A` to standard output and returns it. -/
 def putcharSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
+      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
 
 def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (.hole []) .discard k actA
 
@@ -500,6 +502,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
   | extRet hal | extRetNoreturnUB hal => simp [putcharSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, putcharFrame, putcharSpec] at hc
 
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/
@@ -511,7 +514,7 @@ theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
 /-! ### A call's operands are kept in its hole: `x += add(40, x = 2)` -/
 
 /-- The write of `x = 2`, `x` the `int` at block 0. -/
-def wX : Touch := ⟨true, 0, 0, 4, false, false, false⟩
+def wX : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 
 /-- `x += add(40, x = 2)` with the call's operands evaluated (the second
 argument's footprint is `x`'s write). -/
@@ -521,6 +524,7 @@ def compCallE : RExpr :=
 /-- No conflict yet: only one operand has touched anything. -/
 theorem compCallE_no_conflict : ¬ ExprConflict compCallE := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
@@ -545,10 +549,10 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op compNode intTy [.loc (.blk 0 0) [], .hole [wX]]) c k actA :: stk) m') := by
   have h₁ := small_alloc mC 4 4 mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call compCallE_no_conflict (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") (fty := addTyI) (ty := intTy)
     (fn := ex (.var (.global "add"))) (args := #[ex (.intConst 40), ex (.intConst 2)]) (kids := [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) [wX]])

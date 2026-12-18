@@ -14,7 +14,7 @@ to stay target-neutral above instruction selection, with the target an
 explicit parameter from milestone 3. Everything above `Cfg` (the
 lowering, linearisation, the milestone-7 SSA passes and the milestone-8
 optimisations) and the memory bridge are target-neutral: they depend on
-the target only through the frontend's data layout (`CFrontend.Target`,
+the target only through the frontend's data layout (`LeanCFrontend.Target`,
 sizes and alignments) and the flat layout's stack convention. A
 `Backend` is everything below `Cfg`: its machine language, selection,
 assignment and emission, and its artifact. Milestone 3 has one, `x64`

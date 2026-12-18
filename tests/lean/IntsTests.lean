@@ -14,7 +14,7 @@ Each theorem is the named test of a mutation of `scripts/mutation_check.py`
 
 namespace VerifiedCC.IntsTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
 def pos0 : SrcPos := { file := "t.c", line := 1, col := 1 }
 def qt (k : IntKind) : QualType := .mk (.int k) {} none

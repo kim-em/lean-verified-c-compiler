@@ -93,8 +93,9 @@ inductive Expr : Sty → Type where
   | ftruth {f : C.FFmt} (a : Expr (.flt f)) : Expr .cint
   /-- Integer to floating (C11 6.3.1.4p2; `C.intToFlt`): always defined. -/
   | itof {w : Bits} {s : Bool} {f : C.FFmt} (a : Expr (.int w s)) : Expr (.flt f)
-  /-- Floating to integer (C11 6.3.1.4p1; `C.fltToInt`): undefined when
-  the truncated value is out of the type's range, a NaN or an infinity.
+  /-- Floating to integer (`C.fltToInt`): undefined for a NaN or an
+  infinity (outside 6.3.1.4p1's finite values; C11 4p2), and when the
+  truncated value is out of the type's range (C11 6.3.1.4p1).
   Not for a conversion to `_Bool`, whose IR type `.int .b8 false` is
   `unsigned char`'s: that conversion is `ftruth` (C11 6.3.1.2p1, 0.5 and
   a NaN give 1), an `int`, narrowed by `conv` to `.int .b8 false`;

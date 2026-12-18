@@ -47,7 +47,7 @@ Owner: lane T.
 
 namespace VerifiedCC.Frontend.Names
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
 /-- A first character of an ASCII identifier. -/
@@ -116,8 +116,8 @@ namespace VerifiedCC.Frontend
 /-- **`Names`**, the first slice's symbol names as a source predicate:
 every symbol of the unit is an ASCII identifier that is not reserved, and
 the unit's objects and functions have distinct symbols. -/
-def Names (p : CFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
+def Names (p : LeanCFrontend.Ast.Program) : Prop := (Names.check p).isEmpty = true
 
-instance (p : CFrontend.Ast.Program) : Decidable (Names p) := inferInstanceAs (Decidable (_ = true))
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Names p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

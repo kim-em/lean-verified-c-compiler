@@ -229,10 +229,11 @@ def rejection_ids(text):
     return ids, tagged
 
 
-# lean-cc's own refusals of a C input that lean-c-frontend accepted (a
-# constant it folded that could hide undefined behaviour, a pointer
-# converted to _Bool in a static initialiser, a folded '%'; Driver/
-# Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
+# lean-cc's own refusals of a C input (a constant lean-c-frontend folded
+# that could hide undefined behaviour, a pointer converted to _Bool in a
+# static initialiser, a folded '%', after the frontend accepted it; and,
+# before elaboration, a C99 unit that read the system <threads.h>;
+# Driver/Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
 # not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
 # with this summary line. Only these messages, in full, are subset
 # refusals; the driver's other errors (a failed preprocessor probe, a
@@ -261,6 +262,11 @@ INCOMPLETE = re.compile(
     r"the check for overflowing constant expressions \(C11 6\.6p4\) could not be completed: "
     r"the program depends on the leniency the frontend gives system headers, and elaborated "
     r"without it, it is rejected \(.*\); outside the verified subset")
+# A C99 unit that reads the system <threads.h> (decision 70(b);
+# Driver/Frontend.lean, `threadsRefusal`): a subset refusal.
+THREADS_C99 = re.compile(
+    r"<threads\.h> \(.+\) is not supported in a C99 unit: it is the thread support library of C11 "
+    r"\(C11 7\.26\), which C99 does not have; compile with -std=c11 or -std=c17 \(or gnu11, gnu17\)")
 # Those located at a source position, FILE:L or FILE:L:C:
 FOLDED_REM_MSG = (
     "a '%' (or '%=') that the program does not evaluate at run time is outside the verified "
@@ -308,7 +314,8 @@ def driver_failed(err, path=None):
 
 def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
-    PATH? `lean-cc: PATH: ` and one of the overflow messages, or
+    PATH? `lean-cc: PATH: ` and one of the overflow messages or the
+    <threads.h> refusal of a C99 unit (`THREADS_C99`), or
     `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
     or _Bool-initialiser message, to the end of the line."""
     if not line.startswith("lean-cc: "):
@@ -317,7 +324,7 @@ def subset_reason(line, path):
     if path and rest.startswith(path + ": "):
         msg = rest[len(path) + 2:]
         if (msg == OVERFLOW_MSG or OVERFLOW_SYS.fullmatch(msg)
-                or INCOMPLETE.fullmatch(msg)):
+                or INCOMPLETE.fullmatch(msg) or THREADS_C99.fullmatch(msg)):
             return True
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
@@ -373,9 +380,14 @@ def slice_check(argv, path, timeout=120, exempt=()):
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the
         # slice, such as the ABI harness's stack arguments, Bounds's
-        # `bounds.params`), a rejection for exempt reasons alone is "in".
-        ids, tagged = rejection_ids(err.decode(errors="replace"))
-        if exempt and tagged and ids and ids <= set(exempt):
+        # `bounds.params`), a rejection for exempt reasons alone is "in";
+        # not with a subset refusal of lean-cc's own besides (the
+        # <threads.h> refusal after an exempt diagnostic, say), which
+        # carries no id.
+        text = err.decode(errors="replace")
+        ids, tagged = rejection_ids(text)
+        refused = any(subset_reason(l, path) for l in text.split("\n"))
+        if exempt and tagged and ids and ids <= set(exempt) and not refused:
             return "in", msg
         return "out", msg
     if is_driver_refusal(st, err, path):

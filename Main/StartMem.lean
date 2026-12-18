@@ -31,7 +31,7 @@ from the layout (`FlatLayout.WF.globalAlign`) and the link's
 
 namespace VerifiedCC.Main.StartBuild
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 theorem symOf_unit {u : Nat} {n : String} {l : Linkage} {s : Sym} (h : symOf u n l = s) :
@@ -77,6 +77,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedC
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
+  · rename_i a b
+    obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rename_i a b
     obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
@@ -217,17 +220,18 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
   match S.funDefs s with
   | [(u, _, _)] =>
     { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := revealAt FL sh s, exposed := sh, born := 0,
-      died := none, shared := sh, kind := .function (some u) s.name, owner := .unit }
+      died := none, shared := sh, kind := .function (some u) s.name, owner := .unit, volatile := [] }
   | _ =>
     if S.funDecls s ≠ [] then
       { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := revealAt FL sh s, exposed := sh, born := 0,
-        died := none, shared := sh, kind := .function none s.name, owner := .env }
+        died := none, shared := sh, kind := .function none s.name, owner := .env, volatile := [] }
     else match S.objDefs s with
     | [(u, g)] =>
       let n := (C.objSize S.target (S.comps u) g.type.ty).getD 0
       let bs := (initBytes S u g n).getD []
       { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := revealAt FL sh s, exposed := sh,
-        born := 0, died := none, shared := sh, kind := objKind g.type, owner := .unit }
+        born := 0, died := none, shared := sh, kind := objKind g.type, owner := .unit,
+        volatile := volRanges S.target (S.comps u) n g.type }
     | _ =>
       { size := envSize S s, align := (envDecl S s).align,
         contents := fun i => match FL.symAddr s with
@@ -236,7 +240,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
             | none => .int 0
           | none => .int 0,
         alive := true, addr := revealAt FL sh s, exposed := sh, born := 0, died := none, shared := sh, kind := objKind (envDecl S s).type,
-        owner := .env }
+        owner := .env, volatile := (S.objDecls s).flatMap fun d => volRanges S.target (S.comps d.1) (envSize S s) d.2.type }
 
 /-- The facts of the program the startup blocks need: linking's checks,
 power-of-two alignments (`Bounds.alignPow2`), and a declaration of
@@ -291,7 +295,7 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
   unfold blockFor
   split
   · rename_i u f b hfd
-    exact .fnUnit hfd rfl rfl rfl rfl
+    exact .fnUnit hfd rfl rfl rfl rfl rfl
   · rename_i hfd
     have hfd0 : S.funDefs s = [] := by
       match h : S.funDefs s, hfd with
@@ -300,7 +304,7 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
       | _ :: _ :: _, _ => rw [h] at hone; simp at hone; omega
     split
     · rename_i hdecl
-      exact .fnEnv hdecl hfd0 rfl rfl rfl rfl
+      exact .fnEnv hdecl hfd0 rfl rfl rfl rfl rfl
     · rename_i hdecl
       have hdecl : S.funDecls s = [] := by simpa using hdecl
       split
@@ -308,9 +312,10 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
         have hmem : (u, g) ∈ S.objDefs s := by rw [hod]; exact List.mem_singleton_self _
         obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hF.wf.defTypes s hs (u, g) hmem)
         obtain ⟨bs, hbs, -⟩ := hF.wf.initOK s hs (u, g) hmem n hn
-        refine .objUnit hod hn hbs ?_ rfl rfl rfl ?_
+        refine .objUnit hod hn hbs ?_ rfl rfl rfl ?_ ?_
         · simp [hn]
         · intro i; simp [hn, hbs]
+        · simp [hn]
       · rename_i hod
         have hod0 : S.objDefs s = [] := by
           match h : S.objDefs s, hod with
@@ -324,7 +329,7 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
         obtain ⟨d, hdm⟩ := Option.isSome_iff_exists.1 (maxDecl_isSome hd)
         have he : envDecl S s = d.2 := by unfold envDecl; rw [hdm]; rfl
         obtain ⟨hpos, hsz⟩ := envSize_spec hF hs hd
-        refine .objEnv (u := d.1) (g := d.2) (maxDecl_mem hdm) hod0 (fun d hd n hn => hsz d hd n hn) ?_ (by rw [he]) ?_ (by rw [he]) rfl hpos
+        refine .objEnv (u := d.1) (g := d.2) (maxDecl_mem hdm) hod0 (fun d hd n hn => hsz d hd n hn) ?_ (by rw [he]) ?_ (by rw [he]) rfl hpos rfl
         · intro d' hd' e n hty hn
           refine ⟨hpos, ?_⟩
           obtain ⟨d₀, hd₀, n₀, hn₀, -⟩ := hF.complete s hs hd
@@ -341,9 +346,10 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
 def key (blk : Block) : Owner × Nat × (Nat → AByte) × Bool := (blk.owner, blk.size, blk.contents, blk.alive)
 
 /-- Two memories that agree on what reachability reads. -/
-def Similar (m m' : Mem) : Prop := (∀ b, (m.blocks b).map key = (m'.blocks b).map key) ∧ m.ambChoice = m'.ambChoice
+def Similar (m m' : Mem) : Prop :=
+  (∀ b, (m.blocks b).map key = (m'.blocks b).map key) ∧ m.ambChoice = m'.ambChoice ∧ m.ambRep = m'.ambRep
 
-theorem Similar.symm {m m' : Mem} (h : Similar m m') : Similar m' m := ⟨fun b => (h.1 b).symm, h.2.symm⟩
+theorem Similar.symm {m m' : Mem} (h : Similar m m') : Similar m' m := ⟨fun b => (h.1 b).symm, h.2.1.symm, h.2.2.symm⟩
 
 theorem Similar.block {m m' : Mem} (h : Similar m m') {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     ∃ blk', m'.blocks b = some blk' ∧ key blk' = key blk := by
@@ -361,7 +367,7 @@ theorem Similar.norm {m m' : Mem} (h : Similar m m') : m.norm = m'.norm := by
     have := h.1 b; unfold Mem.aliveB
     cases h1 : m.blocks b <;> cases h2 : m'.blocks b <;> rw [h1, h2] at this <;> simp_all [key]
   funext p
-  cases p <;> simp only [Mem.norm, h.2, hs, ha]
+  cases p <;> simp only [Mem.norm, Mem.choiceOf, h.2.1, h.2.2, hs, ha]
 
 theorem exportReach_similar {S : Linked} {m m' : Mem} (h : Similar m m') {b : BlockId} (hr : ExportReach S m b) :
     ExportReach S m' b := by
@@ -396,6 +402,8 @@ theorem blockFor_alive : (blockFor S FL f₀ sh s).alive = true := by
 theorem blockFor_born : (blockFor S FL f₀ sh s).born = 0 := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_died : (blockFor S FL f₀ sh s).died = none := by
+  unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
+theorem blockFor_regLike : (blockFor S FL f₀ sh s).regLike = false := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
 theorem blockFor_key (sh' : Bool) : key (blockFor S FL f₀ sh s) = key (blockFor S FL f₀ sh' s) := by
   unfold blockFor; split <;> (try split) <;> (try split) <;> rfl
@@ -436,18 +444,18 @@ noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ 
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per symbol, shared (and revealed at
 its address in the layout) if the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => (S.syms[b]?).map fun s => blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s,
-    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
-  refine ⟨fun b => ?_, rfl⟩
+  refine ⟨fun b => ?_, rfl, rfl⟩
   simp only [preMem, startMem]
   cases S.syms[b]? with
   | none => rfl
@@ -486,7 +494,8 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
-    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+    ?_, ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ _ hb => by obtain ⟨_, _, rfl⟩ := startMem_blocks hb; exact blockFor_regLike⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
@@ -519,9 +528,11 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs
       simp only [hs, Option.bind_some, ha, Option.getD_some, hsz, hal]
-      refine ⟨h1, h2, h3, fun a' ha' => ?_⟩
-      rw [blockFor_addr] at ha'; unfold revealAt at ha'
-      split at ha' <;> simp_all
+      have hx : ∀ a', (blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s).addr = some a' → a = a' := by
+        intro a' ha'
+        rw [blockFor_addr] at ha'; unfold revealAt at ha'
+        split at ha' <;> simp_all
+      exact ⟨h1, h2, Block.fits_of_le (by simpa [hal] using h1) h2 (by simpa [hsz] using h3) hx, hx⟩
     · intro b b' blk blk' hne hb hb' _ _
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨s', hs', rfl⟩ := startMem_blocks hb'
@@ -728,7 +739,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
-  obtain ⟨⟨⟨hA, -⟩, -⟩, hD⟩ := hfit
+  obtain ⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩ := hfit
   cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
   | some n =>
     have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf .x86_64_linux units).objs := by
@@ -763,7 +774,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
 unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
 its lowered global's alignment, its definition's; an environment's
 object is aligned to its declarations' (`declsFit_env`). -/
-theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
+theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
     {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map middle))
     (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
       FL.symAddr s = some a → a % d.2.align = 0) :

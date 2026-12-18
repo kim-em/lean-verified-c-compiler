@@ -130,9 +130,29 @@ class Config:
         """The lexical fallback checks the first slice, as the real check
         does: an opt-in future-slice feature (fnptr) is generated but never
         allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy) and the qualifiers
-        const and restrict (const) are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const") if f in self.features)
+        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
+        const and restrict (const), void * (voidptr) and char and
+        unsigned char arrays initialised from string literals, with
+        sizeof of a literal (strinit), are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit") if f in self.features)
+
+    def lexical_unreducible(self):
+        """Why a case of this run cannot be reduced under the lexical
+        check, or None. Under voidptr the lexical check admits a cast to
+        `int *` or `void *` of any operand but a standalone nonzero integer
+        literal:
+        it cannot tell an identity pointer cast from the permitted
+        conversions, so a reducer could
+        turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
+        intake refuses, and keep a cut-compile-fail for the wrong reason:
+        a +voidptr case is reduced under the real slice check only. So is
+        a +strinit case: the strinit allowance admits its forms in
+        contexts the intake refuses (see `check_slice.strinit_ok`; a
+        `sizeof LIT` call in an array bound, a declaration jumped over)."""
+        for f in ("voidptr", "strinit"):
+            if self.slice_argv is None and f in self.features:
+                return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
+        return None
 
 
 def observe(exe, timeout, env=None, merge=False):
@@ -229,7 +249,8 @@ def membership(src, cfg):
     if cfg.slice_argv:
         v, diag = harness.slice_check(cfg.slice_argv, src)
         return v, "" if v == "in" else "slice check (lean-cc -fsyntax-only): " + diag
-    with open(src, errors="replace") as f:
+    # newline="": the byte allowlist sees the file's own line endings.
+    with open(src, errors="replace", newline="") as f:
         errs = check_slice.check(f.read(), cfg.lexical_allow())
     return ("out" if errs else "in"), "; ".join(f"line {ln}: {m}" for ln, m in errs[:5])
 
@@ -620,6 +641,10 @@ def cmd_run(a):
                 # of the tool (the case keeps the original diagnostic).
                 if c in NOT_REDUCIBLE:
                     continue
+                why = cfg.lexical_unreducible()
+                if why:
+                    print(f"difftest: seed {seed} not reduced: {why}")
+                    continue
                 r = reduce_with(case, a.reducer)
                 reduced.append({"seed": seed, "class": c, "reproducer": r})
         n = len(seeds)
@@ -651,9 +676,9 @@ def cmd_run(a):
 
 # ---- corpora ----
 
-# The Lake package of lean-c-frontend is `CFrontend` (its checkout directory and
+# The Lake package of lean-c-frontend is `LeanCFrontend` (its checkout directory and
 # its name in lake-manifest.json); the repository keeps its name.
-FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "CFrontend")
+FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "LeanCFrontend")
 
 
 def bench_cache():
@@ -717,8 +742,8 @@ def frontend_files():
         corpus_die("--frontend: tests/MANIFEST has no [lean-c-frontend-corpus] record with a git revision")
     with open(os.path.join(harness.REPO, "lake-manifest.json")) as f:
         pins = {p.get("name", "").strip("\u00ab\u00bb"): p.get("rev") for p in json.load(f).get("packages", [])}
-    if pins.get("CFrontend") != rev:
-        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package CFrontend) at {pins.get('CFrontend')}, "
+    if pins.get("LeanCFrontend") != rev:
+        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package LeanCFrontend) at {pins.get('LeanCFrontend')}, "
                    f"tests/MANIFEST records {rev}; update the record first")
     st, out, _ = harness.run(["git", "-C", FRONTEND, "rev-parse", "HEAD"], timeout=60)
     if st != 0 or out.decode().strip() != rev:
@@ -853,6 +878,22 @@ def redact(rec):
     return out
 
 
+def corpus_tally(results):
+    """Two mappings of counts per corpus: the candidates and those in the
+    slice (`{'dir': {'candidates': 1, 'in_slice': 0}}`), and the number
+    the slice check excluded (`not-in-slice`, `{'dir': 1}`): the slice check's refusals,
+    of programs outside the slice and, with the lexical fallback, of some
+    inside it (for the verdicts see `membership`; docs/TESTING.md,
+    *Slice restriction*)."""
+    by_corpus, not_in = {}, {}
+    for r in results:
+        b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
+        b["candidates"] += 1
+        b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
+        not_in[r["corpus"]] = not_in.get(r["corpus"], 0) + (r["class"] == "not-in-slice")
+    return by_corpus, not_in
+
+
 def cmd_corpus(a):
     out_dir = os.path.abspath(a.out)
     raw_dir = os.path.abspath(a.raw_out) if a.raw_out else None
@@ -880,12 +921,9 @@ def cmd_corpus(a):
         selected = [(p, r, c) for p, r, c in results if r["class"] != "not-in-slice"]
         counts, failures, three = tally([(os.path.relpath(p, harness.REPO), r, c) for p, r, c in selected], "file")
         nfail = sum(counts.get(c, 0) for c in FAILURES)
-        by_corpus = {}
-        for _, r, _ in results:
-            b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
-            b["candidates"] += 1
-            b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
-        summary = {"harness": "difftest-corpus", "corpora": by_corpus, "counts": counts, "failures": nfail,
+        by_corpus, not_in = corpus_tally([r for _, r, _ in results])
+        summary = {"harness": "difftest-corpus", "corpora": by_corpus, "not_in_slice": not_in,
+                   "counts": counts, "failures": nfail,
                    "three_way": three, "interp_coverage": interp_coverage(cfg, counts, three),
                    "slice_check": "frontend" if sl else "lexical", "config": cfg.to_json(),
                    "seconds": round(time.time() - t0, 1), "init_guard": guard,
@@ -895,11 +933,13 @@ def cmd_corpus(a):
                                 for _, r, _ in selected]}
         with open(os.path.join(out_dir, "summary.json"), "w") as f:
             json.dump(summary, f, indent=1)
-        per = ", ".join(f"{k}: {v['in_slice']} of {v['candidates']} in the slice" for k, v in sorted(by_corpus.items()))
+        checker = "real" if sl else "lexical"
+        per = ", ".join(f"{k}: {v['in_slice']} of {v['candidates']} in the slice ({not_in.get(k, 0)} excluded by "
+                        f"the {checker} slice check)" for k, v in sorted(by_corpus.items()))
         print(f"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing "
               f"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, "
               f"{counts.get('reference-rejects', 0)} rejected by the reference compiler, "
-              f"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded; "
+              f"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded by tests/MANIFEST; "
               f"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s")
         return 1 if nfail else 0
     finally:
@@ -955,6 +995,9 @@ def make_checker(meta_path, scratch, timeout=None):
         # Such a class does not establish slice membership (or anything
         # about the program), so no candidate could be judged by it.
         raise ValueError(f"a {want} case has no interestingness test")
+    why = cfg.lexical_unreducible()
+    if why:
+        raise ValueError(why)
     count = [0]
 
     def check(path, verbose=False):
@@ -1001,7 +1044,13 @@ def cmd_reduce(a):
         print(f"difftest: reduce: a {c} case is a failure of a tool, not of the program; not reduced",
               file=sys.stderr)
         return 2
-    return 0 if reduce_with(os.path.abspath(a.case), a.reducer) else 1
+    try:
+        ok = reduce_with(os.path.abspath(a.case), a.reducer)
+    except ValueError as e:
+        # No interestingness test (see `make_checker`): not reduced.
+        print(f"difftest: reduce: {e}; not reduced", file=sys.stderr)
+        return 2
+    return 0 if ok else 1
 
 
 def cmd_probe(a):

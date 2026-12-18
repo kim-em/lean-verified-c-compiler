@@ -221,10 +221,33 @@ theorem notPending' {stk stk'} (h : StackR stk stk')
   cases h with
   | cons hf _ => cases hf; exact hn _ _ _ _ _ _ _ _ rfl
 
+theorem retShape {stk stk'} (hs : StackR stk stk') {r : Option AbiVal} :
+    Cfg.RetShape stk r ↔ Lc.RetShape stk' r := by
+  match r with
+  | some (.unread ..) => cases hs <;> exact Iff.rfl
+  | none | some (.mk ..) | some (.sse ..) | some (.agg ..) =>
+    cases hs with
+    | nil => exact Iff.rfl
+    | cons hf _ => cases hf <;> exact Iff.rfl
+
+theorem callInShape {m : Mem} {fa : Nat} {args : List AbiVal} :
+    Cfg.CallInShape (us.map linearise) m fa args ↔ Lc.CallInShape us m fa args := by
+  unfold Cfg.CallInShape Lc.CallInShape
+  constructor
+  · rintro (hn | ⟨u, fn, h1, h2⟩)
+    · exact .inl fun ⟨u, lf, h'⟩ => hn ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩
+    · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
+      exact .inr ⟨u, lf, h1', h2⟩
+  · rintro (hn | ⟨u, lf, h1, h2⟩)
+    · exact .inl fun ⟨u, fn, h'⟩ => by obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact hn ⟨u, lf, h''⟩
+    · exact .inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h2⟩
+
 theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Cfg.EnvViolation (us.map linearise) E lg stk m ev) : Lc.EnvViolation us E lg stk' m ev := by
   cases ev with
   | extRet r ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨(retShape hs).1 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, rfl, h2⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending hs h)⟩
@@ -234,12 +257,12 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
-    rcases h with h | ⟨m₁, hm, h | h | ⟨u, fn, h1, h3⟩⟩
-    · exact .inl h
-    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
-    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, fn, h1, h3⟩⟩
+    · exact .inl ⟨callInShape.1 hsh, h⟩
+    · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
+    · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
     · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
-      exact .inr ⟨m₁, hm, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
+      exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
@@ -256,14 +279,19 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim
+  | callInUncovered => exact h.elim
+  | forbidden => exact h.elim
 
 theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Lc.EnvViolation us E lg stk' m ev) : Cfg.EnvViolation (us.map linearise) E lg stk m ev := by
   cases ev with
   | extRet r ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨(retShape hs).2 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, k, a, stk₀, rfl, h2⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending' hs h)⟩
@@ -273,12 +301,12 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
-    rcases h with h | ⟨m₁, hm, h | h | ⟨u, lf, h1, h3⟩⟩
-    · exact .inl h
-    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
-    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, fn, h'⟩ => by
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, lf, h1, h3⟩⟩
+    · exact .inl ⟨callInShape.2 hsh, h⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inl fun ⟨u, fn, h'⟩ => by
         obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact h ⟨u, lf, h''⟩)⟩
-    · exact .inr ⟨m₁, hm, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
@@ -295,9 +323,12 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim
+  | callInUncovered => exact h.elim
+  | forbidden => exact h.elim
 
 /-! ### Calls -/
 
@@ -306,8 +337,8 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l c}
     (hck : a.fn.check = true) (hk : KI a.fn.body (lineariseFunc a.fn) a.slots env k (body, term))
     (hsuf : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk')
-    (h : Cfg.CallStep instrSem (us.map linearise) E lg (cact a k.scopes) dst f sig args body term stk m l c) :
-    ∃ i s', Rel us i c s' ∧ Lc.CallStep us E lg a k stk' m (.call dst f sig args) l s' := by
+    (h : Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c) :
+    ∃ i s', Rel us i c s' ∧ Lc.CallStep us lg a k stk' m (.call dst f sig args) l s' := by
   cases h with
   | @internal p vs b blk u sym fn σ m' bs eb h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
@@ -325,10 +356,10 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
     exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 (bindParams_iff.1 h10)⟩
-  | @external p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h7 h8 h9 h10 =>
+  | @external p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
-    exact ⟨_, _, .wait (.cons (.pending hck hk hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h7 h8 h9 h10⟩
+    exact ⟨_, _, .wait (.cons (.pending hck hk hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10⟩
 
 end VerifiedCC.Compile.Linearise
 
@@ -341,18 +372,18 @@ variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
 theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l s'}
-    (h : Lc.CallStep us E lg a k stk' m (.call dst f sig args) l s') :
-    ∃ c, Cfg.CallStep instrSem (us.map linearise) E lg (cact a k.scopes) dst f sig args body term stk m l c := by
+    (h : Lc.CallStep us lg a k stk' m (.call dst f sig args) l s') :
+    ∃ c, Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c := by
   cases h with
   | internal h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok h4)
     rw [← ctx_cact us a k.scopes] at h1 h2
     exact ⟨_, .internal h1 h2 h3a h3b h3c h3d (by rw [funcIn_linearise, h4]; rfl) h5 h6 (bindParams_iff.2 h7) hentry⟩
-  | external h1 h2 h3 hx h4 h5 h6 h7 =>
+  | external h1 h2 h3 hx h5 h6 h7 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a k.scopes] at h1 h2
-    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h4 h5 h6 h7⟩
+    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7⟩
 
 theorem not_toAbi_undef {m t m' x} : ¬ Cfg.ToAbi m t .undef m' x := by
   intro h; cases h
@@ -391,11 +422,11 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     | cons hf' hs' =>
       cases hf' with
       | internal => exact Goal.pre_star hst (Goal.bad (.retIndetUB hi))
-  | retOut hn hv hT hE =>
+  | retOut hn hv hT hE hsn =>
     obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
     obtain ⟨m₁', hT', hf⟩ := hA _ _ hT
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
-    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE)
+    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hsn
   | retOutUB hn hv hno =>
     obtain ⟨kk, mm, hst, -, -, hB⟩ := hX _ hv
     refine Goal.pre_star hst (Goal.bad (.retOutUB (notInternal hs hn) ?_))

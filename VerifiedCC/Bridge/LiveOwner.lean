@@ -61,7 +61,8 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
     · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) : OwnK m (m.alloc n al k o).1 :=
+theorem alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) {rl : Bool} :
+    OwnK m (m.alloc n al v k o rl).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
@@ -96,6 +97,11 @@ theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m
     · rfl
   · rfl
 
+theorem zeroPick {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : OwnK m m' := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact refl _
+  · exact commit _ q c
+
 theorem commitAdd (m : Mem) (p : Ptr) (k : Int) : OwnK m (m.commitAdd p k) := by
   unfold Mem.commitAdd
   split
@@ -117,6 +123,7 @@ theorem decode {m : Mem} {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h :
   | int he _ => exact ofGrow (exposeFrags_grow he)
   | bool he _ _ => exact ofGrow (exposeFrags_grow he)
   | flt he _ => exact ofGrow (exposeFrags_grow he)
+  | cplx he _ => exact ofGrow (exposeFrags_grow he)
   | indet _ _ he _ => exact ofGrow (exposeFrags_grow he)
   | ptrIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
   | fnWhole => exact refl _
@@ -135,15 +142,26 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
+/-- A flagged load (`LoadAt`): a load, or a character read's pick, which
+rewrites one byte of the block. -/
+theorem loadAt {ch : Bool} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : LoadAt ch m c al p b off m' v) : OwnK m m' := by
+  cases ch
+  · exact load h
+  rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  · exact load h
+  · obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
+    exact (load hl).trans (update hb₀ rfl)
+
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
-  cases h <;> first | exact refl _ | exact commit _ _ _
+  cases h <;> first | exact refl _ | exact commit _ _ _ | exact (commit _ _ _).trans (commit _ _ _) | exact ofEq rfl rfl
 
 theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
   cases h with
   | set => exact refl _
-  | load _ hL => exact load hL
+  | load _ hL => exact loadAt hL
   | store _ _ hS => exact store hS
   | init _ _ hS _ => exact initialise hS
   | ptrAdd => exact commitAdd _ _ _
@@ -156,7 +174,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
-  | copyZero => exact refl _
+  | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -169,9 +187,9 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | nil => exact refl _
   | read hr _ ih => exact (readOK hr).trans ih
   | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
-  | alloc _ _ hb _ _ ih =>
+  | alloc _ _ hb _ _ _ ih =>
     refine OwnK.trans ?_ ih
-    exact (alloc _ _ _ _ _).trans (update hb (by rfl))
+    exact (alloc _ _ _ _ _ _).trans (update hb (by rfl))
   | free hb _ _ _ _ ih => exact (free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
@@ -232,8 +250,8 @@ theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h
 theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
   fun b hb => h b (hs b hb)
 
-theorem good_alloc (m : Mem) (n al : Nat) (k : BlockKind := .object true) :
-    Good (m.alloc n al k).1 [(m.alloc n al k).2] := by
+theorem good_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind := .object true) {rl : Bool} :
+    Good (m.alloc n al v k .unit rl).1 [(m.alloc n al v k .unit rl).2] := by
   intro b hb
   simp only [List.mem_singleton] at hb
   subst hb
@@ -247,8 +265,8 @@ theorem allocSlots {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : L
   | nil => exact ⟨OwnK.refl _, good_nil _⟩
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hg⟩ := ih
-    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk, ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk) hg
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk, ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk) hg
 
 theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
@@ -258,8 +276,8 @@ theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : L
   | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
     obtain ⟨hk, hg⟩ := ih
     have hk' := (OwnK.initialise hS).trans hk
-    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk', ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk') hg
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk', ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk') hg
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
@@ -338,7 +356,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | retOutUB => exact good_nil _
   | retUB => exact good_nil _
   | trap => exact good_nil _
-  | extRet _ hops hor =>
+  | extRet hops hor =>
     refine Good.sub ?_ (h.mono ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)))
     intro x hx
     simp only [liveOf, setDst_live] at hx
@@ -355,7 +373,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | exit => exact good_nil _
   | abort => exact good_nil _
   | envIdle => exact h
-  | envStep _ hops =>
+  | envStep hops =>
     refine Good.sub ?_ (h.mono (OwnK.envOps hops))
     intro x hx
     simpa [liveOf, stkLive_cons, frameAct] using hx

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -28,9 +28,10 @@ statements of `f`:
 They also check the initialisation steps the frontend emits for volatile
 arrays: one zero step for `= {}`, the stores in list order for `{1, 2}`,
 a store and a zero step for `{1}` in strict C17 (which rejects `= {}`, a
-GNU extension in C17), and layout order for designators
-(`frontend_designators_layout_order`), which the driver therefore
-refuses there (`Driver.VolInit`; issue #79).
+GNU extension in C17), and list order for designators
+(`frontend_designators_list_order`; lean-c-frontend#166), which the
+driver still refuses there (`Driver.VolInit`; issue #79), as it did while
+the frontend gave layout order.
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -39,12 +40,12 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsVolatileFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) (dialect : Dialect := Dialect.default) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := { dialect }
+  let opts : LeanCFrontend.Options := { dialect }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -173,37 +174,48 @@ theorem frontend_strict_partial : True := by
     | .error ids => throwError m!"the default dialect rejected an empty list: {ids}"
   trivial
 
-/-- **The frontend orders designated initialisers by layout** (issue #79):
-`volatile int a[2] = { [1] = 2, [0] = 1 };` has its steps for `a[0]`
-first, the reverse of the list's order, in which C17 6.7.9p19 makes the
-volatile writes. The driver therefore refuses a designator in the
-initialiser of an automatic object with a volatile part
-(`Driver.VolInit`; DriverTests). -/
-theorem frontend_designators_layout_order : True := by
+/-- **The frontend orders designated initialisers by the list**
+(issue #79; lean-c-frontend 63fa194, #166): `volatile int a[2] = { [1] =
+2, [0] = 1 };` has its steps for `a[1]` first, in the list's order, in
+which C17 6.7.9p19 orders the explicit initialisations (the evaluations
+of the values are indeterminately sequenced, 6.7.9p23: in an unspecified
+order, not interleaved). The driver still refuses
+a designator in the initialiser of an automatic object whose type is
+volatile-qualified or an array of such (`Driver.VolInit`,
+`volatileHeld`; only in `Program.functions`): the pinned GCC can change
+the order, width and number of the writes (for this `int` array, one
+8-byte store; for `volatile long a[2]`, two stores), so its volatile
+accesses differ from these writes, and the refusal keeps the compiler in
+agreement with GCC (decision 43). -/
+theorem frontend_designators_list_order : True := by
   run_tac do
     match initOf "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }" with
     | .error e => throwError m!"{e}"
     | .ok (ty, steps) =>
       unless volArrOk ty do throwError m!"type {repr ty}"
-      unless stepPaths steps == [(true, [.element 0]), (true, [.element 1])] do
+      unless stepPaths steps == [(true, [.element 1]), (true, [.element 0])] do
         throwError m!"steps {repr steps}"
   trivial
 
 /-- **Explicit and implicit volatile writes mixed** (issue #123):
 `volatile int a[3] = { [0] = 1, [2] = 2 };` stores `a[0]`, zeroes `a[1]`
 and stores `a[2]` (`SemTestsVolatile.vol_mixed_first`,
-`vol_mixed_zero_first`), and `{ [2] = 3, [0] = 1 }` has the same steps,
-in layout order, not the list's. -/
+`vol_mixed_zero_first`), and `{ [2] = 3, [0] = 1 }` has them in the
+list's order: `a[2]`, then `a[0]`, then the zero step of `a[1]`, which
+comes right after the explicit step before it in layout (lean-c-frontend
+63fa194, #166). -/
 theorem frontend_mixed_designators : True := by
   run_tac do
-    for src in ["void f(void) { volatile int a[3] = { [0] = 1, [2] = 2 }; }",
-        "void f(void) { volatile int a[3] = { [2] = 3, [0] = 1 }; }"] do
+    for (src, want) in [("void f(void) { volatile int a[3] = { [0] = 1, [2] = 2 }; }",
+          [(true, [SubobjectStep.element 0]), (false, [.element 1]), (true, [.element 2])]),
+        ("void f(void) { volatile int a[3] = { [2] = 3, [0] = 1 }; }",
+          [(true, [.element 2]), (true, [.element 0]), (false, [.element 1])])] do
       match initOf src with
       | .error e => throwError m!"{e}"
       | .ok (ty, steps) =>
         unless C.hasVolatile ty && (match ty.ty with | .array q (.fixed 3) => q.quals.volatile | _ => false) do
           throwError m!"type {repr ty}"
-        unless stepPaths steps == [(true, [.element 0]), (false, [.element 1]), (true, [.element 2])] do
+        unless stepPaths steps == want do
           throwError m!"steps {repr steps}"
   trivial
 

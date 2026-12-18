@@ -24,7 +24,7 @@ Owner: lane A (`Lower.correct`).-/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 variable {X : ECtx} {fl : Bool} {β : Type}
 
@@ -972,8 +972,8 @@ theorem directOf_some {fn : Ast.Expr} {f : String} (h : directOf fn = some f) :
   · cases h; exact ⟨_, _, _, _, _, _, _, _, rfl⟩
   · cases h
 
-theorem inv_call {fn args fty ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X fl args.toList) :
-    RInvAt X fl (.mk (.call fn args fty) ty c l) := by
+theorem inv_call {fn args fty gen ty c l} (ihf : RInvAt X fl fn) (iha : AInvAt X fl args.toList) :
+    RInvAt X fl (.mk (.call fn args fty gen) ty c l) := by
   intro s r s' h
   rw [rvalue] at h
   cases hd : directOf fn with
@@ -1224,7 +1224,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .ptrCompoundAssign lv i _ _ => inv_ptrCompound (lvalue_inv lv) (rvalue_inv i)
   | _, _, _, .incDec _ _ lv _ _ _ => inv_incDec (lvalue_inv lv)
   | _, _, _, .ptrIncDec _ _ lv _ => inv_ptrIncDec (lvalue_inv lv)
-  | _, _, _, .call fn args _ => inv_call (rvalue_inv fn) (args_inv args)
+  | _, _, _, .call fn args _ _ => inv_call (rvalue_inv fn) (args_inv args)
   | _, _, _, .var _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .deref _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .floatConst _ => inv_floatConst
@@ -1245,6 +1245,9 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .vlaSizeof .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .vmPtrAdd .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .vmPtrDiff .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vlaBoundExpr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vmPtrCompoundAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vmPtrIncDec .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .complexPart .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .intPtrAddAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicLoad .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
@@ -1254,6 +1257,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .atomicCompareExchange .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicSignalFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .labelAddr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
 
 /-- **Designators**: every successful lowering of a designator is
 described by `LowLAt X fl`. -/
@@ -1304,7 +1308,7 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
     (by intro _ _ _ h; cases h)
   | .mk (.ptrIncDec _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
-  | .mk (.call _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+  | .mk (.call _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.builtin _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
@@ -1321,6 +1325,14 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
   | .mk (.vmPtrAdd ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.vmPtrDiff ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vlaBoundExpr ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vmPtrCompoundAssign ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vmPtrIncDec ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.var (.global _ (some _))) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.complexPart ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
@@ -1343,6 +1355,8 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
   | .mk (.sizeofType ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.alignofType ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.labelAddr ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
 
 theorem args_inv : ∀ args : Array Ast.Expr, AInvAt X fl args.toList

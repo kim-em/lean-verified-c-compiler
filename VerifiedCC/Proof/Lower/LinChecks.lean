@@ -287,7 +287,7 @@ end VerifiedCC.Compile.Linearise
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB exprFltFree instrFltFree calleeFltFree
   sigFltFree)
@@ -411,7 +411,7 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 
 @[simp] theorem iOk_set {t} (x : Temp t) (e : Expr t) : IOk N (.set x e) ↔ SlotsLt N e := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
-@[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) : IOk N (.load x p al) ↔ SlotsLt N p := by
+@[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) (ch : Bool) : IOk N (.load x p al ch) ↔ SlotsLt N p := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_store {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOk N (.store p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
@@ -749,6 +749,22 @@ theorem testS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n
 theorem initStep_store_expr {ty path e} (h : Typed.initStep Y ty (.store path e) = true) : Typed.expr Y e = true := by
   revert h; simp only [Typed.initStep]; split <;> simp_all
 
+theorem strSt_ok {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOk N cs := by
+  induction h with
+  | nil => simp [CodeOk]
+  | cons _ _ ho _ ih =>
+    have h3 := offR_ok (N := N) ho (by simpa using hs)
+    simp_all [constOf]
+
+theorem strFill_ok {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFill sl o w count M n cs n') :
+    CodeOk N cs := by
+  cases h with
+  | none => simp [CodeOk]
+  | some _ ho hz =>
+    have h3 := offR_ok (N := N) ho (by simpa using hs)
+    have h4 := zeroL_ok hz h3.2
+    simp_all
+
 theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
     ∀ {steps n sts n'}, LowIs X sl ty steps n sts n' → (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e = true) →
       CodeOk N sts
@@ -765,6 +781,8 @@ theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl 
       have h3 := offR_ok (N := N) ho (by simpa using hs)
       have h4 := zeroL_ok hz h3.2
       exact every_seqList' (by simp_all)
+    | string _ _ hst hf =>
+      exact every_seqList' (codeOk_append.2 ⟨strSt_ok hs hst, strFill_ok hs hf⟩)
   | _, _, _, _, .zrun _ _ _ _ ho hz his, ht => by
     have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ (List.mem_append_right _ hst))
     refine codeOk_cons.2 ⟨?_, h2⟩
@@ -856,7 +874,7 @@ end stmts
 section funcs
 open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
 open SliceCheck (check_local checkFunction_facts check_function slice_size)
-open SF (local_pos func_slot some_of_length slots_length params_length func_param funcVars_param)
+open SF (func_slot some_of_length slots_length params_length func_param funcVars_param)
 open Frontend.Slice (Ty)
 
 variable {p : Ast.Program} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
@@ -911,6 +929,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
        simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
+  | void => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -932,6 +951,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
     cases k <;> first | rfl | cases hk
   | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
   | comp => exact (slice_ne_comp hτ).elim
+  | void => exact (slice_ne_voidTy hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/

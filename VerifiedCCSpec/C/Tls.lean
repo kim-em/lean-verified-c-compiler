@@ -51,7 +51,7 @@ violation, `Mem.EnvBadOps.threadStart`). docs/C-SEMANTICS.md,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- Symbol `s` names a thread-local object: some declaration of it is
 thread-local (by `Linked.WF.tlsAgree`, then every one is). -/
@@ -91,7 +91,7 @@ theorem Linked.resolveIn_main (L : Linked) (u : Nat) (name : String) :
 the thread-local object whose startup block is `b` in the startup memory
 `m₀` (6.2.4p4): a copy of that block as it was at startup, so of the
 object's one definition (C17 6.9p5), whoever defines it: its size,
-alignment, writability and owner, and its initial bytes (for an object a
+alignment, writability, owner and volatile bytes (`Block.volatile`), and its initial bytes (for an object a
 unit defines, its initialiser or zeros, `InitBlock`, 6.7.9p10; for an
 object of the environment, the bytes its definition gives, which every
 thread's instance has, and the size the environment chose once for an
@@ -102,15 +102,20 @@ thread's business, as for any block; the main thread's are fixed by
 structure TlsInstance (L : Linked) (m₀ : Mem) (b : BlockId) (t : Nat) (blk : Block) : Prop where
   tls : L.tlsBlock b = true
   image : ∃ blk₀, m₀.blocks b = some blk₀ ∧ blk.size = blk₀.size ∧ blk.align = blk₀.align ∧
-    blk.kind = blk₀.kind ∧ blk.owner = blk₀.owner ∧ blk.contents = blk₀.contents
+    blk.kind = blk₀.kind ∧ blk.owner = blk₀.owner ∧ blk.contents = blk₀.contents ∧ blk.volatile = blk₀.volatile
   alive : blk.alive = true
   born : blk.born = t
   died : blk.died = none
+  /-- Not `register`-like: a thread-local object has thread storage
+  duration, and C17 6.3.2.1p2's `register` case covers only automatic
+  storage (`InitMem.notRegLike` for the main thread's instances). -/
+  regLike : blk.regLike = false
 
 /-- **A fresh instance's block** of the thread-local object `s` that a
 unit defines, for a thread started at logical time `t`: as its startup
 block (`InitBlock.objUnit`), of the object's size, alignment and
-writability, holding its initialiser (`initBytes`: the initial value in
+writability, with the volatile bytes of its definition's type
+(`volRanges`, as `InitBlock.objUnit`), holding its initialiser (`initBytes`: the initial value in
 every thread, 6.2.4p4, 6.7.9p10), alive from `t`, not yet revealed,
 exposed or shared. `none` for a symbol that is not thread-local, and for
 an object the units do not define: the environment allocates its own
@@ -121,7 +126,8 @@ def Linked.tlsBlockOf (L : Linked) (s : Sym) (t : Nat) : Option Block :=
   | [(u, g)] => match objSize L.target (L.comps u) g.type.ty with
     | some n => (initBytes L u g n).map fun bs =>
         { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := none,
-          exposed := false, born := t, died := none, kind := objKind g.type, owner := .unit }
+          exposed := false, born := t, died := none, kind := objKind g.type, owner := .unit,
+          volatile := volRanges L.target (L.comps u) n g.type }
     | none => none
   | _ => none
 
@@ -174,22 +180,12 @@ def Mem.threadStart (L : Linked) (m : Mem) : Mem × Nat × TlsMap :=
   let r := Mem.startTls L m L.tlsSyms
   ({ r.1 with clock := m.clock + 1 }, m.clock, r.2)
 
-/-- **A thread's start that the memory can hold**: `Mem.threadStart`,
-when some placement of the memory with the new instances is consistent
-(`Mem.Consistent`), from a memory in which no block is born at the
-current time (every allocation but `Mem.allocTls` advances the clock, so
-this holds unless an instance was allocated outside a thread's start). Not at time zero, the main thread's start (`InitMem` starts the clock
-at one): a thread started then could not end (`TlsExit` refuses time
-zero). Nor below the startup blocks (the symbols' and the string
-literals', `InitMem.next`): the instances are allocated at `m.next` and
-after, so none is a startup block, which `TlsExit` never ends. Nor over
-a block: no block is at `m.next` or after (as `InitMem.noOther` and every
-allocation keep), so `Mem.allocTls` replaces none.
-The tick `m.clock` is then the new thread's alone: the blocks born at it
-are exactly its instances, which is what `TlsExit` ends. Instances that
-no placement can hold are an explicit restriction of the supported
-domain, as for automatic objects (`AllocLocals`, "object too large to
-place"): the start is not a step. The relation a multi-threaded
+/-- **A thread's start that the memory can hold**: `Mem.threadStart`
+(see the premises; issue #309). Why the premises: a thread started at
+time zero could not end (`TlsExit` refuses time zero); `TlsExit` never
+ends a startup block (`InitMem.next`); and the blocks born at the new
+tick must be exactly the thread's instances, which is what `TlsExit`
+ends. The relation a multi-threaded
 semantics uses at a thread's start (giving the memory, the start time
 and the instance map); `Mem.threadStart` is the computation.
 

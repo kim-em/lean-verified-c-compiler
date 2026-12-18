@@ -434,18 +434,18 @@ theorem StkEq.envWrong {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {m : FM
     {e : C.Event} (he : Cfg.EnvWrong gs FL stk m sp hp e) : Cfg.EnvWrong gs FL stk' m sp hp e := by
   cases e with
   | extRet r ops =>
-    obtain ⟨a, dst, ret, f, rest, term, s, rfl, hb⟩ := he
+    obtain ⟨a, dst, ret, f, rest, term, s, rfl, hfit, hb⟩ := he
     cases h with
     | cons hf hs =>
       cases hf with
       | pending =>
-        refine ⟨_, _, _, _, _, _, _, rfl, ?_⟩
+        refine ⟨_, _, _, _, _, _, _, rfl, hfit, ?_⟩
         rcases hb with hb | ⟨m', hr, hn⟩
         · exact .inl ((StkEq.cons (.pending ‹_›) hs).envRespBad hb)
         · exact .inr ⟨m', (StkEq.cons (.pending ‹_›) hs).envResp hr, hn⟩
   | callIn fa args ops =>
-    obtain ⟨hn, hb⟩ := he
-    refine ⟨h.notInternal hn, ?_⟩
+    obtain ⟨hn, hsh, hb⟩ := he
+    refine ⟨h.notInternal hn, hsh, ?_⟩
     rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
     · exact .inl (h.envRespBad hb)
     · exact .inr (.inl ⟨m', h.envResp hr, hn⟩)
@@ -671,12 +671,12 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .retInternal ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm hd',
             .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | retOut hn hv hr hm =>
+  | retOut hn hv hr hm hsn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm,
-        .wait hk⟩
+      exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm
+        (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
   | retInternalMissing hr hm hd =>
     cases hS with
     | run hA hk =>
@@ -688,11 +688,11 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .retInternalMissing hr hm hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | retOutMissing hn hr hm =>
+  | retOutMissing hn hr hm hsn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm, .wait hk⟩
+      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
   | @retWrong a v stk m h1 h2 =>
     cases hS with
     | run hA hk =>

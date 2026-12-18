@@ -28,7 +28,7 @@ converted (`ovfVal_store`), and the result is 0 exactly if that fits
 
 namespace VerifiedCC.Compile.Overflow
 
-open VerifiedCC.IR CFrontend.Ast
+open VerifiedCC.IR LeanCFrontend.Ast
 open BitOps (U64 c64)
 
 /-- The `unsigned long` temporary `i`. -/

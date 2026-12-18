@@ -56,7 +56,7 @@ def twice : Mx.Func where
 def sumto : Mx.Func where
   name := { name := "sumto" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 4, align := 4 }]
+  slots := [{ id := 0, size := 4, align := 4, volatile := [] }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [
@@ -112,7 +112,7 @@ def unit1 : Mx.Unit where
               sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
   funcs := [add3, twice, sumto, ops]
 
-def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base }
+def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def emitted1 := emitUnit opts1 unit1 spillAll
 
@@ -136,9 +136,15 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard symLabel opts1 { name := "twice", internal := true } = "u1.twice"
 
 -- The label of an internal symbol carries the tag verbatim (lane G's
--- `Open.localLabel`), so a tag that is not a plain label makes the checker
--- reject a unit with internal symbols, and `emit` fail.
-#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).toOption.isNone
+-- `Open.localLabel`). The tag `unit-1`, which is not a plain label, gives
+-- names the printer quotes in instruction operands (lean-verified-asm
+-- 0c65452, `Arch.quotesInstrNames`), so the checker accepts the unit and
+-- `emit` succeeds. (In a unit where the tag appears in an internal
+-- symbol's name, as here, a tag with a character no symbol name may have,
+-- such as `@`, the checker refuses.)
+#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).toOption.isSome
+#guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
+  "\tcall \"unit-1.twice\""
 #guard encTag "a_b" ≠ encTag "a.b"
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
@@ -184,11 +190,15 @@ theorem large_offsets_sweep : True := by
 #guard (shrink (2 ^ 31 + 7)).length = 3
 
 -- Data words with negative and positive offsets, symbols defined elsewhere,
--- and a function name the checker rejects (not plain: `-`; a `$` after the
--- first character is plain since lean-verified-asm 5982692), so `emit`
--- fails with its one internal error rather than producing a bad program:
--- a call to a name that is not plain (Kraken's printer does not quote names
--- in instructions; `emit_check` needs a predicate on names, see the report).
+-- and calls to names that are not plain (`-`, a leading `$`): the x86-64
+-- printer quotes them in instruction operands (lean-verified-asm 0c65452),
+-- so the checker accepts them; for a direct, unmodified operand such as
+-- these calls, the remaining restriction on quoting a name is a trailing
+-- `\` (`backslashNameInInstr`; under a relocation modifier, `@PLT` say,
+-- the checker also refuses a `,` or `;` in the name, `modifierNameOk`;
+-- its other checks, of reserved symbols say, still apply), and
+-- then `emit` fails with its one internal error rather than producing a
+-- bad program.
 def callBlock (fname : String) : Mx.Block :=
   { params := [], body := [.call { name := fname } [] none], term := .ret none }
 
@@ -202,11 +212,15 @@ def unit2 (fname : String) : Mx.Unit where
               entry := 0, blocks := [(0, callBlock fname)] }]
 
 #guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
-#guard !(emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
-#guard (emit opts1 (unit2 "g-x") spillAll).toOption.isNone
--- `$` is allowed after the first character (lean-verified-asm 076f3f98), not first.
+#guard (emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g-x") spillAll).toOption.isSome
 #guard (emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
-#guard !(emitUnit opts1 (unit2 "$gx") spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 (unit2 "$gx") spillAll).asm.check.isEmpty
+-- The operands as printed, quoted.
+#guard (((emitUnit opts1 (unit2 "g-x") spillAll).asm.print).splitOn "\n").contains "\tcall \"g-x\""
+#guard (((emitUnit opts1 (unit2 "$gx") spillAll).asm.print).splitOn "\n").contains "\tcall \"$gx\""
+#guard !(emitUnit opts1 (unit2 "g\\") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g\\") spillAll).toOption.isNone
 
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.
@@ -446,7 +460,7 @@ def namesUnit : Mx.Unit where
   funcs := []
 
 -- Emission labels `kept` and not `ghost`.
-#guard ((emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll).toOption.map Obj.labels).any
+#guard ((emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
 /-- A unit of tag `g` whose object `t.ghost` (external linkage) is a label
@@ -465,7 +479,7 @@ on the emitted objects of `namesUnit` (tag `t`) and `ghostUnit` (tag
 although unit 0 defines the label `ghost` and unit 1 the label `t.ghost`;
 a unit that does not exist names nothing; the external `ghost` is
 `ghost`. -/
-#guard match emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll, emit { unitTag := "g", profile := VerifiedCC.C.Profile.base } ghostUnit spillAll with
+#guard match emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll, emit { unitTag := "g", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } ghostUnit spillAll with
   | .ok o0, .ok o1 =>
     o0.labels.contains "ghost" && o1.labels.contains "t.ghost" &&
     Emit.symName [o0, o1] ⟨some 0, "kept"⟩ == some "t.kept" &&
@@ -647,7 +661,7 @@ theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
   · exact viaCbAl_valid
   · exact swapAl_valid
 
-def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs", profile := VerifiedCC.C.Profile.base }
+def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def emittedRegs := emitUnit regsOpts regsUnit regsAl
 
@@ -771,12 +785,22 @@ def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
   | .ok o => o.sections.all fun s => noAsMismatch (s.dirs.map (·.directive))
   | .error _ => false
 
-#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base } regsUnit regsAl)
-#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base } regsUnit spillAll)
-#guard objNoAsMismatch (emit { unitTag := "a", profile := VerifiedCC.C.Profile.base } alignUnit spillAll)
-#guard objNoAsMismatch (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit regsAl)
+#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "a", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } alignUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll)
 #guard noAsMismatch (ldRsp .rax (2 ^ 33) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++
   stRsp 8 .rdx ++ ldRsp .rax 0 ++ stRsp 127 .rax ++ ldRsp .rax 128 ++ leaRsp .rcx (2 ^ 31) ++
   ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))
+
+/-! The backend's CFI limits (`cfiFitsN`, docs/TRUST.md, *Call frame
+information*): a frame below `2 ^ 31` bytes, code of `len`
+directives with `15 * len < 2 ^ 31` (at most 143,165,576), at each exact
+cutoff. -/
+
+#guard cfiFitsN (2 ^ 31 - 16) 0
+#guard !cfiFitsN (2 ^ 31) 0
+#guard cfiFitsN 16 143165576
+#guard !cfiFitsN 16 143165577
 
 end VerifiedCC.Proof.Emit.Tests

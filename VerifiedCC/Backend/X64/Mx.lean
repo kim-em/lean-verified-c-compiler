@@ -143,14 +143,20 @@ inductive Instr where
   | setcc (w : Bits) (c : Cond) (dst a : VReg) (b : Opnd)
   /-- A call by the System V convention: arguments of the given widths
   and signedness (at most six integer arguments in the first slice),
-  result if any. -/
-  | call (f : SymRef) (args : List Arg) (ret : Option (Bits × VReg))
+  and the result's width if the callee returns one, with the register
+  it goes to if it is used. The width is kept for a discarded result: it
+  is the shape of what the environment returns (`Mx.resultFits`). -/
+  | call (f : SymRef) (args : List Arg) (ret : Option (Bits × Option VReg))
   /-- A call through the address in `f`, otherwise as `call`. Function
   pointers are outside the slice; this is here so that selection is
   total on every `Cfg` program (`IR.Callee.indirect`), and so that the
   later slice does not change the type. -/
-  | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × VReg))
+  | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Option VReg))
   deriving DecidableEq, Repr
+
+/-- The register a call's result goes to, with its width, if it is used. -/
+def Instr.retReg (ret : Option (Bits × Option VReg)) : Option (Bits × VReg) :=
+  ret.bind fun p => p.2.map fun r => (p.1, r)
 
 structure Edge where
   target : Label
@@ -188,6 +194,13 @@ structure Unit where
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission's input for the
+  visibility of a definition's ELF symbol (`Emit.visOf`) and of an
+  undefined symbol the emitted code or data still refers to
+  (`Emit.undefVis`; one whose every use was discarded stays default).
+  Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 /-! ### Well-formedness

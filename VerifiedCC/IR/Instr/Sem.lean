@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Instr
+import VerifiedCC.IR.Instr.LoadV
 import VerifiedCC.IR.Expr.Sem
 
 /-!
@@ -17,7 +18,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | instruction | C semantics |
 |---|---|
 | `set` | the operators of `Expr.eval` (`C.intArith`, `C.intUnary`, `C.convInt`, comparisons) |
-| `load` | `Mem.Load` (`Red.load`) |
+| `load` | `Mem.Load`, `Mem.LoadV` (`Red.load`) |
 | `store` | `Mem.Store` (`Red.assign`) |
 | `init` | `Mem.Initialise` (`Step.initV`) |
 | `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`; `Red.member` for a member's address) |
@@ -26,7 +27,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `ptrToInt` | `Conv.ptrToInt` |
 | `intToPtr` | `Conv.intToPtr` |
 | `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
-| `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
+| `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
 
 An instruction other than a call with no step is undefined behaviour
 (the languages' `instrUB` rules), as a redex of the C semantics with no
@@ -46,6 +47,13 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C
 
+/-- The read of a `load` (`Instr.load`): a character read
+(`Mem.LoadV`, which may pick an indeterminate (currently `.undef`) byte, `Mem.LoadChar`) when
+flagged, `Mem.Load` otherwise. -/
+def LoadAt : Bool → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
+  | true => Mem.LoadV
+  | false => Mem.Load
+
 /-- One step of an instruction other than a call, in context `X`, with
 temporaries `ρ` and memory `m`: the temporaries and the memory after
 it. -/
@@ -53,11 +61,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
       InstrStep X ρ (.set x e) m (ρ.set ⟨_, x⟩ v) m
-  /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`): undefined for a
-  dead object, out of bounds, misaligned, empty provenance, a `_Bool`
-  holding neither 0 nor 1. -/
-  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      m.Load (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al) m (ρ.set ⟨_, x⟩ v) m'
+  /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`, `Mem.LoadV` for a
+  character read, `LoadAt`): undefined for a dead object, out of bounds,
+  misaligned or with empty provenance. A `_Bool` is loaded with the byte chunk
+  `.int 1 false` (a signed character load uses `.int 1 true`, reading
+  `0xff` as -1), so a `_Bool` load reads its byte as such; the source's check
+  of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
+  (`step_loadBool`). -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
@@ -137,14 +149,19 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
-  /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions):
-  both pointers valid arguments (`Mem.ZeroArg`, into or just past a live
-  object), the destination's object writable; no byte is accessed, so the
-  memory is unchanged and no ambiguous pointer is committed. -/
-  | copyZero {d s m pd ps bd bs blkd} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
-      Mem.ZeroArg m (m.norm pd) bd → Mem.ZeroArg m (m.norm ps) bs →
-      m.blocks bd = some blkd → blkd.isWritable →
-      InstrStep X ρ (.copy d s 0) m ρ m
+  /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
+  checks and picks (the IR has no footprints: a C copy whose operands'
+  accesses conflict is undefined, which the lowering proof handles,
+  `Proof/Lower/ExprMemcpy.lean`): the destination a valid, writable
+  argument (`Mem.ZeroDst`), the source a valid one (`Mem.ZeroArg`),
+  into or just past a live object, each judged after `Mem.norm`; no
+  byte is accessed, and an ambiguous
+  pointer still unresolved after `Mem.norm` and valid under only one
+  candidate records that pick (`Mem.ZeroPick`), the destination's first,
+  then the source's, normalised in the memory after it. -/
+  | copyZero {d s m pd ps bd bs m₁ m₂} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
+      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm pd) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm ps) bs m₂ →
+      InstrStep X ρ (.copy d s 0) m ρ m₂
   -- The floats slice (docs/design/FLOATS.md, F14).
   /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`,
   as `Red.farith`): any result the C view permits; never undefined for
@@ -190,9 +207,9 @@ C's `localKind`). An object no placement can hold is undefined
 inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
-      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
+      AllocSlots decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
@@ -201,10 +218,10 @@ inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId ×
     List BlockId → Prop
   | nil {σ m} : BindParams decls σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
-        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
-      BindParams decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
+        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
+      BindParams decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
 
 end VerifiedCC.IR

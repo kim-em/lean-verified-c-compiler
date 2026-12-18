@@ -33,7 +33,7 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsFltCompoundFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.C.SemTestsFloatFrontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.SemTestsFloatFrontend
 
 def tyN : CType → String
   | .float .float => "float"

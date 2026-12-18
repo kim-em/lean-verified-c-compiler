@@ -15,7 +15,7 @@ the blocks it may keep or those of the continuation it starts from, and
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 theorem mapM_some_mem {α β : Type} {f : α → Option β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ y ∈ ys, ∃ x ∈ xs, f x = some y

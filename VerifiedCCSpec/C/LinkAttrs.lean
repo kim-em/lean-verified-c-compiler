@@ -11,8 +11,12 @@ import VerifiedCCSpec.C.Closed
 linkage, which may not be spelt in Lean source.
 
 The semantics of linked units (`Linked.WF`, `InitMem`, `openLTS`,
-`closedLTS`) is defined for units without symbol attributes and without
-inline-only definitions. This file gives a meaning to units that have
+`closedLTS`) is defined for units without symbol attributes on the
+entries of the link's symbols (`Linked.syms`: `Linked.WF` does not read
+an attribute on a declaration of no symbol of the link; resolution
+keeps one only when the link is `Linked.plain`, whose inert entries are
+also named by no typed initialiser and are no alias), but for a default or hidden visibility (`SymbolAttrs.visOnly`,
+with `Linked.WF.visDef`; #245), and without inline-only definitions. This file gives a meaning to units that have
 them, as the static linker does: by *symbol resolution*
 (`Linked.Resolves`), which maps them to attribute-free units, whose
 semantics is then the existing one. The semantics of `L` is the union,
@@ -79,7 +83,7 @@ docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 
 /-! ### The rest of the link -/
 
@@ -152,13 +156,13 @@ def nullDesig (ty : QualType) (cat : ValueCat) (loc : SrcPos) : Ast.Expr :=
 /-- The function a callee expression names directly: `f` in `f(...)`,
 the function designator decayed to a pointer. -/
 def directCallee : Ast.Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => some f
   | _ => none
 
 /-- The direct callee expression with the function `g` instead. -/
 def setCallee (g : String) : Ast.Expr → Ast.Expr
-  | .mk (.conv .functionDecay (.mk (.var (.global _)) t₁ c₁ l₁) x y) t₂ c₂ l₂ =>
-      .mk (.conv .functionDecay (.mk (.var (.global g)) t₁ c₁ l₁) x y) t₂ c₂ l₂
+  | .mk (.conv .functionDecay (.mk (.var (.global _ none)) t₁ c₁ l₁) x y) t₂ c₂ l₂ =>
+      .mk (.conv .functionDecay (.mk (.var (.global g none)) t₁ c₁ l₁) x y) t₂ c₂ l₂
   | e => e
 
 mutual
@@ -166,7 +170,7 @@ mutual
 that is its address (`nullAddr`), as in `*&xs` or
 `*(volatile int (*)[])&xs`. -/
 def nullArr (r : RefMap) : Ast.Expr → Bool
-  | .mk (.var (.global s)) (.mk (.array _ _) _ _) _ _ => r.null s
+  | .mk (.var (.global s none)) (.mk (.array _ _) _ _) _ _ => r.null s
   | .mk (.deref p _) _ _ _ => nullAddr r p
   | _ => false
 
@@ -184,8 +188,8 @@ end
 mutual
 /-- Rewrite the references of an expression (`RefMap`). -/
 def mapExpr (r : RefMap) : Ast.Expr → Ast.Expr
-  | .mk (.var (.global s)) ty cat loc =>
-      if r.null s then nullDesig ty cat loc else .mk (.var (.global (r.ren s))) ty cat loc
+  | .mk (.var (.global s none)) ty cat loc =>
+      if r.null s then nullDesig ty cat loc else .mk (.var (.global (r.ren s) none)) ty cat loc
   | .mk n ty cat loc => .mk (mapNode r loc n) ty cat loc
 
 /-- Rewrite the references of a node at position `loc`. -/
@@ -197,6 +201,7 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .stringLit s => .stringLit s
   | .sizeofType t v => .sizeofType t v
   | .alignofType t v => .alignofType t v
+  | .labelAddr f l => .labelAddr f l
   | .vlaSizeof t e => .vlaSizeof t (mapExpr r e)
   | .conv .arrayDecay e a b =>
       -- An undefined weak array decays to a null pointer (the ELF linker's
@@ -212,6 +217,9 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .ptrDiff a b n => .ptrDiff (mapExpr r a) (mapExpr r b) n
   | .vmPtrAdd a b c s => .vmPtrAdd (mapExpr r a) (mapExpr r b) (mapExpr r c) s
   | .vmPtrDiff a b c => .vmPtrDiff (mapExpr r a) (mapExpr r b) (mapExpr r c)
+  | .vlaBoundExpr x a b => .vlaBoundExpr x (mapExpr r a) (mapExpr r b)
+  | .vmPtrCompoundAssign a b c d => .vmPtrCompoundAssign (mapExpr r a) (mapExpr r b) (mapExpr r c) d
+  | .vmPtrIncDec p i a b => .vmPtrIncDec p i (mapExpr r a) (mapExpr r b)
   | .logAnd a b => .logAnd (mapExpr r a) (mapExpr r b)
   | .logOr a b => .logOr (mapExpr r a) (mapExpr r b)
   | .cond a b c => .cond (mapExpr r a) (mapExpr r b) (mapExpr r c)
@@ -227,19 +235,20 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .intPtrAddAssign a b n k => .intPtrAddAssign (mapExpr r a) (mapExpr r b) n k
   | .incDec p i e k t f => .incDec p i (mapExpr r e) k t f
   | .ptrIncDec p i e n => .ptrIncDec p i (mapExpr r e) n
-  | .call fn args fty =>
+  | .call fn args fty gen =>
       .call (match (directCallee fn).bind (r.callee loc) with
         | some g => setCallee g fn
-        | none => mapExpr r fn) (mapExprs r args) fty
+        | none => mapExpr r fn) (mapExprs r args) fty gen
   | .builtin b args n f => .builtin b (mapExprs r args) n f
   | .vaArg e => .vaArg (mapExpr r e)
   | .compoundLit n st => .compoundLit n (mapSteps r st)
   | .stmtExpr ls body v => .stmtExpr ls (mapStmts r body) (mapOpt r v)
-  | .atomicLoad e o => .atomicLoad (mapExpr r e) o
-  | .atomicStore a b o => .atomicStore (mapExpr r a) (mapExpr r b) o
-  | .atomicExchange a b o => .atomicExchange (mapExpr r a) (mapExpr r b) o
+  | .atomicLoad e o f => .atomicLoad (mapExpr r e) o f
+  | .atomicStore a b o f => .atomicStore (mapExpr r a) (mapExpr r b) o f
+  | .atomicExchange a b o f => .atomicExchange (mapExpr r a) (mapExpr r b) o f
   | .atomicRMW op a b f o => .atomicRMW op (mapExpr r a) (mapExpr r b) f o
-  | .atomicCompareExchange a b c w s f => .atomicCompareExchange (mapExpr r a) (mapExpr r b) (mapExpr r c) w s f
+  | .atomicCompareExchange a b c w s f bu wb =>
+      .atomicCompareExchange (mapExpr r a) (mapExpr r b) (mapExpr r c) w s f bu wb
   | .atomicFence o => .atomicFence o
   | .atomicSignalFence o => .atomicSignalFence o
 
@@ -277,6 +286,7 @@ def mapStmt (r : RefMap) : Stmt → Stmt
   | .default s => .default (mapStmt r s)
   | .label n s => .label n (mapStmt r s)
   | .goto n => .goto n
+  | .computedGoto e => .computedGoto (mapExpr r e)
   | .break => .break
   | .continue => .continue
   | .ret e => .ret (mapOpt r e)
@@ -397,14 +407,16 @@ def exprPacks : Ast.Expr → Bool
 def nodePacks : ExprNode → Bool
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprPacks e
+  | .atomicLoad e _ _ => exprPacks e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprPacks a || exprPacks b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprPacks a || exprPacks b || exprPacks c
-  | .call f args _ => exprPacks f || exprArrPacks args
+  | .call f args _ _ => exprPacks f || exprArrPacks args
   | .builtin .vaArgPack _ _ _ | .builtin .vaArgPackLen _ _ _ => true
   | .builtin _ args _ _ => exprArrPacks args
   | .compoundLit _ steps => stepArrPacks steps
@@ -482,8 +494,8 @@ to the null address, as the semantics does, an extension: 6.5.3.2p4
 makes the indirection undefined), or a conversion of one of those to an
 integer (`(long)&w`, 6.3.2.3p6, zero on x86-64; `Conv.ptrToInt`). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
-  | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
-  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
+  | .mk (.addrOf (.mk (.var (.global s none)) _ _ _)) _ _ _ => r.null s
+  | .mk (.conv .functionDecay (.mk (.var (.global s none)) _ _ _) _ _) _ _ _ => r.null s
   | .mk (.conv .arrayDecay e _ _) _ _ _ => nullArr r e
   | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullInitOK r p
   | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
@@ -913,14 +925,16 @@ def exprAsms : Ast.Expr → List String
 def nodeAsms : ExprNode → List String
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprAsms e
+  | .atomicLoad e _ _ => exprAsms e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprAsms a ++ exprAsms b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprAsms a ++ exprAsms b ++ exprAsms c
-  | .call f args _ => exprAsms f ++ exprArrAsms args
+  | .call f args _ _ => exprAsms f ++ exprArrAsms args
   | .builtin _ args _ _ => exprArrAsms args
   | .compoundLit _ steps => stepArrAsms steps
   | .stmtExpr _ body v => stmtArrAsms body ++ optAsms v

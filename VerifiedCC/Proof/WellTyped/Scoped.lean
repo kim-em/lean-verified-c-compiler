@@ -32,7 +32,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (checkExpr checkNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 open VerifiedCC.Proof.Progress (scE scN scArgs scList scStep scS scSs scSL convOk)
@@ -167,28 +167,29 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
       exact ⟨rfl, scE_of e hl hc.2⟩
     all_goals
       simp only [checkNode, rej_append, isEmpty_append] at hc
-      exact ⟨convOk_of hc.1, scE_of e hl hc.2⟩
+      exact ⟨convOk_of hc.1.2, scE_of e hl hc.2⟩
   | .unary _ _ e, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
-  | .logNot e, _, _, _, _, hl, hc | .deref e _, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc
-  | .member e _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc => by
+  | .logNot e, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc
-  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc => by
+  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
+  | .deref e _, _, _, _, _, hl, hc | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
   | .arith _ _ a b _, _, _, _, _, hl, hc | .cmp _ _ a b _, _, _, _, _, hl, hc
-  | .compoundAssign _ _ a b _ _ _ _, _, _, _, _, hl, hc | .comma a b, _, _, _, _, hl, hc => by
+  | .compoundAssign _ _ a b _ _ _ _, _, _, _, _, hl, hc | .comma a b, _, _, _, _, hl, hc
+  | .ptrAdd a b _ _, _, _, _, _, hl, hc | .ptrCompoundAssign a b _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
     exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
-  | .ptrAdd a b _ _, _, _, _, _, hl, hc | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc
-  | .assign a b, _, _, _, _, hl, hc | .ptrCompoundAssign a b _ _, _, _, _, _, hl, hc => by
+  | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc
+  | .assign a b, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
@@ -199,7 +200,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [scN, Bool.and_eq_true]
     exact ⟨⟨scE_of x (fun y h => hl y (.inl (.inl h))) hc.1.1, scE_of a (fun y h => hl y (.inl (.inr h))) hc.1.2⟩,
       scE_of b (fun y h => hl y (.inr h)) hc.2⟩
-  | .call fn ⟨args⟩ fty, _, _, loc, _, hl, hc => by
+  | .call fn ⟨args⟩ fty _, _, _, loc, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append, Slice.checkArgs] at hc
     simp only [Typed.nodeLocals, Typed.exprArrLocals, List.mem_append] at hl
     simp only [scN, scArgs, Bool.and_eq_true, scList_iff]
@@ -209,10 +210,10 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     unfold Slice.checkCallee at h1
     split at h1
     · rfl
-    · simp [reject_ne] at h1
+    all_goals simp [reject_ne] at h1
   | .builtin _ ⟨args⟩ _ _, _, _, _, _, hl, hc =>
     scN_builtin hc (by simpa [Typed.nodeLocals, Typed.exprArrLocals] using hl) (scMem_of args) (scInners args)
-  | .var (.global _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
+  | .var (.global _ _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _
   | .alignofType .., _, _, _, _, _, _ | .vlaSizeof .., _, _, _, _, _, _ | .ptrDiff .., _, _, _, _, _, _
   | .vmPtrAdd .., _, _, _, _, _, _ | .vmPtrDiff .., _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _
@@ -220,7 +221,8 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
   | .compoundLit .., _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _ | .atomicLoad .., _, _, _, _, _, _
   | .atomicStore .., _, _, _, _, _, _ | .atomicExchange .., _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _ | .atomicFence _, _, _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _, _, _ => by simp [scN]
+  | .atomicSignalFence _, _, _, _, _, _, _ | .vlaBoundExpr .., _, _, _, _, _, _
+  | .vmPtrCompoundAssign .., _, _, _, _, _, _ | .vmPtrIncDec .., _, _, _, _, _, _ => by simp [scN]
 
 theorem scMem_of : ∀ (es : List Expr) {B : List String}, ∀ a ∈ es, (∀ x ∈ Typed.exprLocals a, x ∈ B) →
     ∀ d, (checkExpr a d).rejections.isEmpty = true → scE B a = true
@@ -289,7 +291,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     | string _ _ _ => rfl
   | .block xs ⟨ss⟩, _, _, _, h, hAB, hc => by
     simp only [Typed.stmtScoped, Typed.stmtArrScoped] at h
-    simp only [Slice.checkStmt, Slice.checkStmts] at hc
+    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
     simp only [scS, scSs]
     refine (scSL_of ss h (fun x hx => ?_) hc :)
     rcases List.mem_append.1 hx with hx | hx

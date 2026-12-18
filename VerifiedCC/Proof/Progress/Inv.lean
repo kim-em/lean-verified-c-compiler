@@ -30,33 +30,56 @@ first slice (`SInv`), from which `C.progress` follows:
 * **activations** (`ActOK`): every bound local's block exists, with the
   size of the local's type; the activation runs a definition of its unit
   (`defn`), and distinct locals have distinct blocks (`inj`);
-* **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
+* **memory** (`C.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
+
+The parts with typing facts take the flag `fl` of the units' typing
+(`SInvAt fl`, `GoodSAt fl`, `GoodKAt fl`, `GoodCAt fl`, `GoodStepAt fl`,
+`UnitsAt fl`, ...; `SInv` is `SInvAt false`): at `true` they are
+`TypedAt true`'s, with floating expressions, controlling expressions,
+returns and initialisation stores. The expression facts (`GE`, `GR`,
+`NodeOK`) and the returning state's clause take no flag: `GE` has the
+floating constants (`GE.floatConst`), `NodeOK` the calls whose
+arguments and result are not excluded from the ABI boundary (`noAbiTy`
+is `false`), and a returning state's result type is not excluded
+either, at both flags. So `SInv` alone does not say a state has no
+floating value: a `.ret` state of a `double` function with the memory's
+facts has it; what rules floats out at `false` is its reachability from
+units with `UnitsAt false`. The steps keep it at either flag
+(`SInvAt.step`); for units with `UnitsAt fl`, a state with it and the
+jump invariant (`JInv`) is final, undefined behaviour, an environment
+violation or a trap, or has a step (`SInvAt.progress`).
 
 Owner: lane A.
 -/
 
 namespace VerifiedCC.Proof.Progress
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 /-! ### Expressions -/
 
 /-- A node the semantics has a rule for, or undefinedness for: one of the
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
-no floating argument or result (whose rules are `CallStep` and
-`Step.callUB`), or `__builtin_trap()`
-(`Step.trap`). -/
+no argument or result of a type without an ABI value (`noAbiTy`: a
+complex type, or a floating one of no ABI format; whose rules are
+`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain), or
+`__builtin_trap()` (`Step.trap`). -/
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
-    (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false) ∨
+    (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
-/-- The operands a sequenced operator evaluates after its first. -/
+/-- The operands a sequenced operator may evaluate after its first: for
+pointer arithmetic on a pointer to a variable length array, the element
+size, after the source operands; for a VLA type name, `rest`, after
+the bound is set (`Red.vlaBoundL`). -/
 def seqRest : ExprNode → List Ast.Expr
   | .logAnd _ b | .logOr _ b | .comma _ b => [b]
   | .cond _ t e => [t, e]
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz | .vmPtrCompoundAssign _ _ sz _ | .vmPtrIncDec _ _ _ sz => [sz]
+  | .vlaBoundExpr _ _ r => [r]
   | _ => []
 
 /-- A source expression every part of which has a rule: locals bound in
@@ -65,6 +88,10 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
   | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
   | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
+  /-- A floating constant of a format of the target, whose bits are a
+  value of it (`Red.floatConst`). -/
+  | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
+      GE L a (.mk (.floatConst n) ty cat loc)
   | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
   | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target n ty → (∀ e ∈ es, GE L a e) →
@@ -94,10 +121,17 @@ def NotLv : RExpr → Prop
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
   | .op (.member _ _ _) _ _ => False
+  | .src (.mk (.complexPart _ _) _ _ _) => False
+  | .op (.complexPart _ _) _ _ => False
   | .src (.mk (.compoundLit _ _) _ _ _) => False
   | .op (.compoundLit _ _) _ _ => False
   | .pend _ e => NotLv e
   | .seqd (.compoundLit _ _) _ _ _ => False
+  -- A type name's bound before its `rest` (an rvalue; conservatively,
+  -- as the node is outside the slice, `slice.vla`).
+  | .src (.mk (.vlaBoundExpr ..) _ _ _) => False
+  | .op (.vlaBoundExpr ..) _ _ => False
+  | .seqd (.vlaBoundExpr ..) _ _ _ => False
   | _ => True
 
 /-! ### Statements, continuations and expression contexts -/
@@ -113,44 +147,60 @@ def stepRefs : InitStep → List String
   | _ => []
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
-the names `B` in scope. -/
-def GoodS (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
+floats slice at `true`). -/
+def GoodSAt (fl : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
+  Typed.stmt (ctxOf P a) a.fn.type.ret s fl = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
-/-- An initialisation step of an object of type `ty`. -/
-def GoodStep (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+/-- `GoodSAt` without the floats slice. -/
+abbrev GoodS := GoodSAt false
+
+/-- An initialisation step of an object of type `ty`, typed at the flag
+`fl`. -/
+def GoodStepAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
+  Typed.initStep (ctxOf P a) ty st fl = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+
+/-- `GoodStepAt` without the floats slice. -/
+abbrev GoodStep := GoodStepAt false
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
-its top. -/
-def GoodK (P : Program) (a : Act) : List String → Cont → Prop
+its top, typed at the flag `fl`. -/
+def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | _, .stop => False
-  | B, .seq rest k => (∀ s ∈ rest, GoodS P a B s) ∧ GoodK P a B k
+  | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl P a B s) ∧ GoodKAt fl P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, ∃ x ∈ xs, a.locals x = some b) ∨ GoodK P a B' k)
-  | B, .loopWhile c body k => GoodS P a B (.while c body) ∧ GoodK P a B k
-  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStep P a B ty st) ∧
-      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodK P a B k
-  | B, .loopDo body c k => GoodS P a B (.doWhile body c) ∧ GoodK P a B k
-  | B, .loopFor cond step body i k => GoodS P a B (.for cond step body i) ∧ GoodK P a B k
-  | B, .endSwitch k => GoodK P a B k
+          ∀ b ∈ bs, ∃ x ∈ xs, a.locals x = some b) ∨ GoodKAt fl P a B' k)
+  | B, .loopWhile c body k => GoodSAt fl P a B (.while c body) ∧ GoodKAt fl P a B k
+  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl P a B ty st) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
+  | B, .loopDo body c k => GoodSAt fl P a B (.doWhile body c) ∧ GoodKAt fl P a B k
+  | B, .loopFor cond step body i k => GoodSAt fl P a B (.for cond step body i) ∧ GoodKAt fl P a B k
+  | B, .endSwitch k => GoodKAt fl P a B k
   | _, .stmtExpr .. => False
 
-/-- An expression context of the activation `a`. -/
-def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
+/-- `GoodKAt` without the floats slice. -/
+abbrev GoodK := GoodKAt false
+
+/-- An expression context of the activation `a`, typed at the flag `fl`. -/
+def GoodCAt (fl : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard | .ret => True
-  | .ite t e => GoodS P a B t ∧ GoodS P a B e
-  | .whileCond c body => GoodS P a B (.while c body)
+  | .ite t e => GoodSAt fl P a B t ∧ GoodSAt fl P a B e
+  | .whileCond c body => GoodSAt fl P a B (.while c body)
   | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
-  | .doCond body c => GoodS P a B (.doWhile body c)
-  | .forCond cond step body i | .forStep cond step body i => GoodS P a B (.for cond step body i)
-  | .switchCond body => GoodS P a B body
+  | .doCond body c => GoodSAt fl P a B (.doWhile body c)
+  | .forCond cond step body i | .forStep cond step body i => GoodSAt fl P a B (.for cond step body i)
+  | .switchCond body => GoodSAt fl P a B body
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
+  -- Variable length arrays are outside the slice: no such context arises.
+  | .vlaBound .. | .vlaAlloc .. => False
+
+/-- `GoodCAt` without the floats slice. -/
+abbrev GoodC := GoodCAt false
 
 /-! ### Activations, frames and scopes -/
 
@@ -166,15 +216,22 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   /-- Distinct locals have distinct blocks. -/
   inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
 
-/-- A suspended full expression, with one call hole. -/
-def SuspOK (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
+/-- A suspended full expression, with one call hole, typed at the flag
+`fl`. -/
+def SuspOKAt (fl : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
-    GoodC L P a B c ∧ GoodK P a B k
+    GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
 
-def FrameOK (L : Linked) (m : Mem) : Frame → Prop
-  | .internal e c k a => SuspOK L m e c k a
-  | .pending _ _ _ _ e c k a => SuspOK L m e c k a
+/-- `SuspOKAt` without the floats slice. -/
+abbrev SuspOK := SuspOKAt false
+
+def FrameOKAt (fl : Bool) (L : Linked) (m : Mem) : Frame → Prop
+  | .internal e c k a => SuspOKAt fl L m e c k a
+  | .pending _ _ _ _ e c k a => SuspOKAt fl L m e c k a
   | .asm .. => False
+
+/-- `FrameOKAt` without the floats slice. -/
+abbrev FrameOK := FrameOKAt false
 
 /-- The blocks a suspended activation frees when it returns. -/
 def Frame.scopes : Frame → List BlockId
@@ -188,29 +245,41 @@ units'. -/
 def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
 
-/-- The memory, scopes and suspended frames of a state. -/
-def MemOK (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
-  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOK L m f
+/-- The memory, scopes and suspended frames of a state, at the flag `fl`. -/
+def MemOKAt (fl : Bool) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
+  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl L m f
+
+/-- `MemOKAt` without the floats slice. -/
+abbrev MemOK := MemOKAt false
 
 /-! ### The invariant -/
 
-/-- **The progress invariant.** -/
-def SInv (L : Linked) : State → Prop
-  | .stmt s k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GoodS P a B s ∧ (GoodK P a B k ∨ (k = .stop ∧ s = .null))
-  | .expr e c k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
+/-- **The progress invariant**, at the flag `fl` of the units' typing
+(`UnitsAt`): the statements and continuations typed at `fl`. -/
+def SInvAt (fl : Bool) (L : Linked) : State → Prop
+  | .stmt s k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl P a B s ∧ (GoodKAt fl P a B k ∨ (k = .stop ∧ s = .null))
+  | .expr e c k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
-        GoodC L P a B c ∧ GoodK P a B k
-  | .ret _ k a stk m => MemOK L m k.scopes stk ∧ isFltTy a.fn.type.ret.ty = false ∧ ∀ c, a.fn.type.ret.ty ≠ .composite c
-  | .wait stk m => MemOK L m [] stk
+        GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
+  | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
+      ∀ c, a.fn.type.ret.ty ≠ .composite c
+  | .wait stk m => MemOKAt fl L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
-  | .emit _ s => SInv L s
+  | .emit _ s => SInvAt fl L s
 
-/-- The units: in the first slice, with the typing facts of `Typed` and
-the scoping of `Scoped`, for the target of the slice. -/
-structure Units (L : Linked) : Prop where
+/-- `SInvAt` without the floats slice. -/
+abbrev SInv := SInvAt false
+
+/-- The units: in the first slice, with the typing facts of `Typed` at
+the flag `fl` (`TypedAt`; the floats slice at `true`) and the scoping of
+`Scoped`, for the target of the slice. -/
+structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, Typed P
+  typed : ∀ P ∈ L.units, TypedAt fl P
   scope : ∀ P ∈ L.units, Scoped P
+
+/-- `UnitsAt` without the floats slice. -/
+abbrev Units := UnitsAt false
 
 end VerifiedCC.Proof.Progress

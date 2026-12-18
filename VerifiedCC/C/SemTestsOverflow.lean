@@ -30,7 +30,7 @@ mutations:
 
 namespace VerifiedCC.C.SemTestsOverflow
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 def boolTy : QualType := .mk (.int .bool) {} none
@@ -103,8 +103,8 @@ theorem ovf_values :
 the value is 1 (it did not fit), the store makes `i` `INT_MIN`, and the
 operands' accesses are settled when the builtin returns. -/
 theorem ovf_add_step :
-    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0) [⟨false, 0, 4, 4, false, false, false⟩]) intObj
-        (.val (.int 1) [⟨false, 0, 4, 4, true, true, false⟩]) m' ∧
+    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) intObj
+        (.val (.int 1) [⟨false, 0, 4, 4, true, true, false, .plain⟩]) m' ∧
       ∃ m'', m'.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int (-2147483648)) := by
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
@@ -139,7 +139,7 @@ theorem ovf_unfolds (o : OverflowOp) :
 /-- `__builtin_add_overflow(i++, i, p)` is undefined (C17 6.5p2): the
 operands are unsequenced with each other, as a call's arguments are. -/
 theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩],
+    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩],
       .val (.ptr (.blk 0 4)) []]) m r m' := by
   intro h
   cases h with
@@ -151,8 +151,8 @@ theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
 evaluating the destination reads `i`, unsequenced with the increment's
 write of it. -/
 theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 1) [],
-      .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, false, false⟩]]) m r m' := by
+    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [],
+      .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m r m' := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -221,7 +221,7 @@ def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 /-- The read of `i`. -/
 def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
 
-def rdI : Footprint := [⟨false, 0, 0, 4, false, false, false⟩]
+def rdI : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- `i + __builtin_add_overflow(1, 2, &i)`, with `&i` evaluated. -/
 def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0)]
@@ -255,11 +255,11 @@ theorem ovf_both_orders :
       (noConflict_first _)
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
   refine ⟨⟨.kid (i := 0) rfl .here, ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-        (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp [WriteClash]), rfl⟩,
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+        (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), rfl⟩,
     .kid (i := 1) rfl .here, hov, .arith rfl (noConflict_nil_right _) rfl⟩,
     .kid (i := 1) rfl .here, .kid (i := 0) rfl .here, _, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-        (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp [WriteClash]), .arith rfl (noConflict_nil_right _) rfl⟩
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+        (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), .arith rfl (noConflict_nil_right _) rfl⟩
 
 end VerifiedCC.C.SemTestsOverflow

@@ -68,6 +68,7 @@ python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all fo
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
+python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev, clean, with origin configured as its URL
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
 TMPDIR=/var/tmp scripts/kernel-check.sh  # the main theorems' closure, rechecked by con-leche, con-ron and Lean
@@ -75,6 +76,22 @@ TMPDIR=/var/tmp scripts/kernel-check.sh  # the main theorems' closure, rechecked
 ```
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.
+
+`scripts/dep_pins.py`'s threat model is accidental staleness only, meaning a
+checkout left at an old revision, an uncommitted edit, or a wrong remote. Nobody
+is crafting a hostile .lake/packages or git config. For each package of
+`lake-manifest.json` it checks five things:
+- the package directory exists;
+- `git rev-parse HEAD` is the pinned rev;
+- origin is configured as the manifest's URL;
+- `git status --porcelain` is empty, ignoring `.lake/build`;
+- the package's own requirements are locked in the manifest (skipped, with a
+  note, for a Lean configuration or on Python older than 3.11; it needs Python 3.7
+  or later).
+
+Whether a build used stale outputs is out of scope: only a clean build settles that. When Lake's artifact cache is on
+(`LAKE_ARTIFACT_CACHE`), it keys each output by its inputs, which already guards
+against most staleness.
 
 ## Licence
 

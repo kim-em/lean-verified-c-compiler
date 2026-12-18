@@ -19,8 +19,9 @@ import VerifiedCCSpec.C.Step
 `docs/design/COMPILER-ARCH.md`, *Lowering*. `lower` is the only pass
 that may reject a unit: it first decides the source predicates
 (`sourceCheck`: `Slice.check`, `Bounds.check`, `Names.check`) and returns `rejected` with every
-reason; otherwise it must succeed (`Lower.total`, in the design
-document). It is total by structural recursion over the AST.
+reason; otherwise it checks `Typed` and `Scoped` (an internal error if
+either fails) and succeeds on the units of `Lower.total`'s premises
+(see it). It is total by structural recursion over the AST.
 
 What it does, for each construct (the C semantics' rule it follows in
 parentheses, `docs/C-SEMANTICS.md`):
@@ -81,7 +82,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Compile
 
-open CFrontend CFrontend.Ast VerifiedCC.IR
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR
 
 namespace Lower
 
@@ -198,6 +199,14 @@ def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   match sigOf? T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
+
+/-- Whether a read through an lvalue of type `q` is a character read
+(`C.Mem.LoadV`: its chunk is a one-byte integer's, which a `_Bool`'s is
+not), so that its `load` is flagged (`Instr.load`). -/
+def charRead (T : Target) (q : QualType) : Bool :=
+  match C.accessOf T q with
+  | some (.int 1 _, _) => true
+  | _ => false
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
@@ -428,7 +437,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T e.ty))
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -613,7 +622,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
@@ -627,7 +636,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
@@ -660,7 +669,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
@@ -670,7 +679,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
@@ -684,7 +693,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -709,14 +718,14 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
-  | .call fn args fty, fl => do
+  | .call fn args fty _, fl => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
@@ -779,10 +788,10 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
-  | .vmPtrDiff .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
-  | .atomicFence _, _ | .atomicSignalFence _, _ =>
+  | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
@@ -794,7 +803,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
     match X.slotOf x with
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
-  | .var (.global s), _ => do pure (.sym (← symRef X s))
+  | .var (.global s none), _ => do pure (.sym (← symRef X s))
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
     -- The member at its offset in the unit's composite table
@@ -862,7 +871,7 @@ def nlabels : Ast.Stmt → Nat
   | .ite _ t e => nlabels t + nlabels e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => nlabels b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => 0
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => 0
 
 def nlabelsArr : Array Ast.Stmt → Nat
   | ⟨ss⟩ => nlabelsList ss
@@ -882,7 +891,7 @@ def labs : Ast.Stmt → List (Option String)
   | .ite _ t e => labs t ++ labs e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labs b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => []
 
 def labsArr : Array Ast.Stmt → List (Option String)
   | ⟨ss⟩ => labsList ss
@@ -975,6 +984,54 @@ def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat �
   | some (n, es) => if (bitsOf (8 * es)).isSome then some (n, es) else (C.objSize T cs q.ty).map ((·, 1))
   | none => (C.objSize T cs q.ty).map ((·, 1))
 
+/-- The element kind and length of an array of a non-enumerated integer
+type (the AST's `.int`; C17 6.2.5p17 counts enumerated types as integer
+types too) of known length: the array shape `C.Step.initString` reads
+(for its other premises see there). -/
+def strArr? : CType → Option (IntKind × Nat)
+  | .array (.mk (.int k) _ _) (.fixed n) => some (k, n)
+  | _ => none
+
+/-- The bytes of the first `count` code units of a string step, each `w`
+bytes, little-endian (for its relation to `C.strInitBytes` see
+`Proof.Lower.strInitBytes_split`). -/
+def strData (w : Nat) (units : Array Nat) (count : Nat) : List (BitVec 8) :=
+  (List.range count).flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)
+
+/-- The size of the next store when `n` bytes are left (`n > 0`): 8, 4
+or 2 bytes while that many are left, else 1. `strStores` emits no store
+when none are left, so `pieceLen 0` is never used. -/
+def pieceLen (n : Nat) : Nat := if 8 ≤ n then 8 else if 4 ≤ n then 4 else if 2 ≤ n then 2 else 1
+
+theorem pieceLen_pos (n : Nat) : 0 < pieceLen n := by unfold pieceLen; split <;> (try split) <;> (try split) <;> omega
+
+/-- The size of the next piece depends only on the first 8 bytes, so
+`strStores` need not count the rest (which would be quadratic). -/
+theorem pieceLen_take {α : Type} (bs : List α) : pieceLen (bs.take 8).length = pieceLen bs.length := by
+  rw [List.length_take]; unfold pieceLen
+  by_cases h8 : 8 ≤ bs.length
+  · rw [Nat.min_eq_left h8]; simp [h8]
+  · rw [Nat.min_eq_right (by omega)]
+
+/-- The stores of the bytes `bs` from offset `off` of the object of slot
+`s`: pieces of 8, 4, 2 and 1 bytes (`pieceLen` of at most the first 8,
+`pieceLen_take`, so the lowering is linear in the bytes), each an integer
+constant of its bytes (`C.natOfBytes`), stored at its offset with
+alignment 1. -/
+def strStores (s : SlotId) (off : Nat) (bs : List (BitVec 8)) : LM Unit :=
+  if _h : bs = [] then pure () else do
+    let k := pieceLen (bs.take 8).length
+    let some w := bitsOf (8 * k) | fail "a string initialisation piece of an unsupported size"
+    let a ← offsetAddr (.slot s) off
+    emitI (.init a (constOf w false (C.natOfBytes (bs.take k) : Nat)) 1)
+    strStores s (off + k) (bs.drop k)
+termination_by bs.length
+decreasing_by
+  have := pieceLen_pos (bs.take 8).length
+  rw [pieceLen_take] at this ⊢
+  have : bs.length ≠ 0 := by simpa using _h
+  simp only [List.length_drop]; omega
+
 /-- One initialisation step of the automatic object `x` (slot `s`, type
 `ty`). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
@@ -997,7 +1054,22 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
       let base ← offsetAddr (.slot s) off
       zeroLoop base es n
     pure st
-  | .string _ _ _, _ => fail "string initialisers are outside the lowering's scope"
+  -- An array initialised from a string literal (`C.Step.initString`): the
+  -- bytes of the units copied, in pieces (`strStores`), then the zero
+  -- fill of the elements left over (`zeroLoop`: one store for one
+  -- element, a loop for more).
+  | .string path units count, _ => do
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
+      | fail "a string initialisation of a subobject outside the lowering's scope"
+    let some (k, n) := strArr? sty.ty
+      | fail "a string initialisation of other than an array of a known length of a non-enumerated integer type"
+    let w := C.unitSize X.E.T k
+    let (st, _) ← sub do
+      strStores s off (strData w units count)
+      if count < n then do
+        let base ← offsetAddr (.slot s) (off + count * w)
+        zeroLoop base w (n - count)
+    pure st
 
 /-- An initialisation step, or a run of zero initialisations of adjacent
 subobjects lowered as one: from offset `off`, `k` elements of `es` bytes. -/
@@ -1116,7 +1188,7 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
-  | .asm .., _ | .pragma _, _ => fail "a statement outside the lowering's scope"
+  | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
 
 def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
@@ -1150,14 +1222,17 @@ def retFnPtr (q : QualType) : Bool :=
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`), of the alignment of the
+`const` object's read-only (`C.localKind`), one with a volatile part
+volatile (`C.volRanges`, which looks only at the structures and unions
+the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+(`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
@@ -1204,6 +1279,16 @@ def unitRefs (P : Program) : List SymRef :=
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
 
+/-- The external symbols of a unit that have a `visibility` attribute,
+with whether it is hidden (`Lc.Unit.visAttrs`): the intake admits only
+the default and hidden ones (`Slice.checkAttrs`). GCC ignores the
+visibility of an internal symbol, and so does emission. -/
+def visAttrs (P : Program) : List (String × Bool) :=
+  (P.globals.toList.filterMap fun g => if g.linkage == .external then
+      g.attrs.visibility.map fun v => (g.symbol, v == .hidden) else none) ++
+    P.functions.toList.filterMap fun f => if f.linkage == .external then
+      f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
+
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
 def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
@@ -1225,7 +1310,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats
     | none => pure none
-  pure { target := P.target, syms, globals, decls, funcs }
+  pure { target := P.target, syms, globals, decls, funcs, visAttrs := visAttrs P }
 
 end Lower
 
@@ -1240,15 +1325,17 @@ driver's `-fsyntax-only` call (`Driver.frontendSlice`), so that the two
 cannot drift apart: `.ok` exactly on the units of the totality premise
 `Main.TotalIntakeStatement` (`Intake ∧ Bounds ∧ Names`, with `Intake`
 the first slice, `Typed` and `Scoped`; `Main.sourceCheck_ok_iff`).
-A unit outside the source domain is rejected with every reason
-(`sourceRejections`). A unit without the typing and scoping facts the
+A unit failing `Slice.check`, `Bounds.check` or `Names.check` is
+rejected with every reason of the three (`sourceRejections`), which
+take precedence: only when there is none, a unit without the typing and scoping facts the
 lowering and the pipeline rely on (`Frontend.Typed` and
-`Proof.Progress.Scoped`, which the frontend's `WellTyped` is to imply)
-is an internal error: the lowering's correctness is proved for `Typed`
-units only, so that a successful lowering carries them.
+`Proof.Progress.Scoped`, which the frontend's `WellTyped` implies with
+`InSlice`: `Proof.WellTyped.typed_of` and `scoped_of_wt`) is an internal error: the lowering's correctness is proved for
+`Typed` and `Scoped` units only (`Proof.Lower.CorrectStatement`), so
+that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first
-(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
+(`LeanCFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
 check all of C's constraints on `switch` (a promoted controlling
 expression, `case` and `default` only inside a `switch`, distinct `case`
 values, at most one `default`; docs/TRUST.md, *Callers of the AST API

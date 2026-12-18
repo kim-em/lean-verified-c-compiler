@@ -4,10 +4,16 @@ name: Software tracker
 # Pages with the Pages actions: there is no gh-pages branch, and the
 # collected data is published with the page, never committed to main.
 #
-# It runs after CI has passed on main, and on demand on main. It builds
-# nothing CI has not built: CI's Lake cache is restored (never saved), so
-# `lake build lean-cc` is a no-op on that commit. Hosted CI is main-only
-# (ci.yml); this workflow adds no pull-request or other push trigger.
+# It runs after CI has passed on main and on demand on main, and on no
+# schedule (ledger decision 74): a failed CI run starts no build (a
+# tracker run for an earlier, passing CI run may still publish its own
+# revision afterwards). It restores CI's Lake cache:
+# on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
+# builds what the restored cache lacks, up to the whole compiler, and
+# saves the result under a key of its own (`tracker-` and CI's key), so
+# the next tracker run on that commit restores it; CI never does, and its
+# own key stays free for its full build. Hosted CI is main-only (ci.yml); this workflow adds no
+# pull-request or other push trigger.
 on:
   workflow_run:
     workflows: [CI]
@@ -18,21 +24,153 @@ on:
 permissions:
   contents: read
 
-# A newer eligible run (a successful CI run on main, or a manual run)
-# cancels an older one. A run that publishes nothing (CI failed or was
-# cancelled) gets a group of its own, so it cannot cancel a deployment.
-concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') && 'publish' || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  build:
+  # An eligible run (a successful CI run on main, or a manual run on
+  # main) builds and publishes only if its revision is on main, read
+  # through the API (step `newer`, the same script in each job,
+  # tests/tracker_test.py): first here, then before the upload, in
+  # `ready`, and last inside the deploy job, just before deploy-pages,
+  # where (FINAL) it also requires main's head or a revision that follows
+  # the page's, read from the github-pages deployment records. Main need
+  # not still be at the revision: hosted CI on main takes longer than the
+  # gap between merges, so a rule requiring main's head starved the page
+  # for a day. When the page's revision cannot be read, only main's
+  # current head publishes; an API error otherwise publishes nothing. The
+  # page usually lags main by about one CI run, and never goes back
+  # (given the premises in docs/TRACKER.md, Deployment: a complete,
+  # newest-first deployment history, and each Pages deployment settled
+  # before its job ends).
+  current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.newer.outputs.publish }}
+    steps:
+      - id: newer
+        env:
+          FINAL: false
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        shell: bash
+        run: |
+          # Publish only a revision on main (docs/TRACKER.md, Deployment):
+          # main's head, or an ancestor of it. In the deploy job (FINAL),
+          # an ancestor publishes only if it follows the page's revision,
+          # read from the github-pages deployments, newest first, each by
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
+          # the URL's revision= (the URL alone, from before it carried
+          # one: its own sha); a success with no URL deployed nothing and
+          # is passed over, as is the newest record when it is this run's
+          # own, unfinished; anything else (a failure, an error, another
+          # unfinished record, a malformed one, an API error) leaves the
+          # page's revision unknown, and then only main's head publishes.
+          hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
+          ahead() {
+            gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
+          }
+          publish=false; why=""; page=""
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
+            and .object.type == "commit" and (.object.sha | type) == "string"
+            and (.object.sha | test("\\A[0-9a-f]{40}\\z")) then .object.sha else "bad" end') || head=""
+          if ! hex "$SHA" || ! [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            why="the collected revision or the repository is malformed: nothing to publish"
+          elif ! hex "$head"; then
+            why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
+            publish=true
+          else
+            on_main=$(ahead "$SHA" "$head") || on_main=""
+            if [ "$on_main" != ahead ]; then
+              why="not an ancestor of main's head $head (${on_main:-API error}): nothing to publish"
+            elif [ "$FINAL" != true ]; then
+              publish=true
+            else
+              owner=${REPO%%/*}
+              url="https://${owner,,}.github.io/${REPO#*/}/"
+              [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
+              deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
+                if type == "array" then .[] | if type == "object" and (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
+                  then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
+              first=true
+              while read -r id dsha; do
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
+                rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
+                  def wellformed: type == "object" and (.state | type) == "string"
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
+                  if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
+                  else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
+                        else .[0] end) as $s
+                    | if $s == null then "bad"
+                      elif $s.state == "success" and $s.environment_url == "" then "noop"
+                      elif $s.state == "success" and $s.environment_url == "'"$url"'" then "legacy"
+                      elif $s.state == "success" and ($s.environment_url | startswith("'"$url"'?revision="))
+                        and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
+                        then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
+                      elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
+                        then "self"
+                      else "bad" end
+                  end') || break
+                if [ "$rec" = noop ] || { [ "$rec" = self ] && [ "$first" = true ]; }; then
+                  first=false
+                  continue
+                elif [ "$rec" = legacy ]; then
+                  page=$dsha
+                elif [[ "$rec" =~ ^deployed\ ([0-9a-f]{40})$ ]]; then
+                  page=${BASH_REMATCH[1]}
+                fi
+                break
+              done <<< "$deps"
+              if ! hex "$page"; then
+                why="main has moved on to $head and the page's revision could not be read: nothing to publish"
+              elif [ "$page" = "$SHA" ]; then
+                publish=true
+              else
+                rel=$(ahead "$page" "$SHA") || rel=""
+                if [ "$rel" = ahead ]; then
+                  publish=true
+                else
+                  why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+                fi
+              fi
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
+
+  build:
+    needs: current
+    if: needs.current.outputs.publish == 'true'
+    # One build per revision: a newer run of the same revision cancels an
+    # older one, and no run can cancel another revision's build. Which
+    # revision publishes is settled by the `newer` checks, not by
+    # cancellation.
+    concurrency:
+      group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.newer.outputs.publish }}
+    # Room for a cold build of lean-cc, when no usable cache is restored.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,10 +178,13 @@ jobs:
           persist-credentials: false
 
       # The key is ci.yml's, on the same commit, so this restores the cache
-      # CI's build saved. Restore only: this workflow never writes a cache.
-      # ci.yml caches .lake on its own (and elan apart, which this runner
-      # installs itself), so the path list matches its cache's.
+      # CI's build saved; or else this workflow's own cache of the commit
+      # (below); or else the newest cache of the same toolchain and
+      # manifest, CI's first; or none. ci.yml caches .lake on its own (and
+      # elan apart, which this runner installs itself), so the path list
+      # matches its cache's (a cache's version includes its path list).
       - name: Restore CI's Lake cache
+        id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .lake
@@ -53,7 +194,9 @@ jobs:
           # glibc at run time, so the cached lean-cc runs here.
           key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
+            tracker-lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            tracker-lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -63,8 +206,27 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: lean-cc (from CI's cache)
+      # A no-op on a commit CI built; otherwise this builds what the
+      # restored cache lacks.
+      - name: Build lean-cc
         run: lake build lean-cc
+
+      # Saved straight after the build, so a later failure does not lose
+      # it, under a key of its own: `tracker-` and CI's key, as the restore
+      # computed it on the fresh checkout (recomputing it here would also
+      # hash the .lean files the build fetched into .lake/packages). It
+      # holds lean-cc's build only, so it must never take CI's key, which
+      # is immutable and would then stop CI from saving its full build.
+      # CI's restore-keys (`lean-...`) never match it. Skipped when the
+      # restore hit CI's key or this one (cache keys are immutable).
+      - name: Save the Lake cache (lean-cc's build only)
+        if: >-
+          steps.cache.outputs.cache-hit != 'true' &&
+          steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .lake
+          key: tracker-${{ steps.cache.outputs.cache-primary-key }}
 
       # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's
       # clang; collect.py records both versions.
@@ -72,32 +234,409 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-11 clang
 
       - name: Fetch the programs (tests/MANIFEST, checksums verified)
-        run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih
+        run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih nauty quake glibc-libm linux-lib lean4-compile-bench b-con-crypto wjcryptlib siphash blake2 monocypher tiny-aes tiny-regex heatshrink jsmn branchless-utf8 sha-2
 
       - name: Collect
         run: python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --gcc gcc-11 --clang auto --out "$RUNNER_TEMP/tracker/results.json"
 
       # Runtimes and sizes: the benchmark protocol's results files on main.
+      # An unblocker that blocks at least one program but is the only
+      # blocker of none, and an only-blocker demo off target, are flagged
+      # on the page and get a warning annotation here, never a failure: a
+      # failing step would stop the page from publishing.
       - name: Generate the pages
         run: |
-          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
+          rc=0
+          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site" --check-witnesses || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::warning::some unblockers that block programs are the only blocker of none, or some only-blocker demos are off target (flagged on the page)"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      # Main may have moved while this built: check again that the revision
+      # is on main (the decision to publish is the deploy job's).
+      - id: newer
+        env:
+          FINAL: false
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        shell: bash
+        run: |
+          # Publish only a revision on main (docs/TRACKER.md, Deployment):
+          # main's head, or an ancestor of it. In the deploy job (FINAL),
+          # an ancestor publishes only if it follows the page's revision,
+          # read from the github-pages deployments, newest first, each by
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
+          # the URL's revision= (the URL alone, from before it carried
+          # one: its own sha); a success with no URL deployed nothing and
+          # is passed over, as is the newest record when it is this run's
+          # own, unfinished; anything else (a failure, an error, another
+          # unfinished record, a malformed one, an API error) leaves the
+          # page's revision unknown, and then only main's head publishes.
+          hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
+          ahead() {
+            gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
+          }
+          publish=false; why=""; page=""
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
+            and .object.type == "commit" and (.object.sha | type) == "string"
+            and (.object.sha | test("\\A[0-9a-f]{40}\\z")) then .object.sha else "bad" end') || head=""
+          if ! hex "$SHA" || ! [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            why="the collected revision or the repository is malformed: nothing to publish"
+          elif ! hex "$head"; then
+            why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
+            publish=true
+          else
+            on_main=$(ahead "$SHA" "$head") || on_main=""
+            if [ "$on_main" != ahead ]; then
+              why="not an ancestor of main's head $head (${on_main:-API error}): nothing to publish"
+            elif [ "$FINAL" != true ]; then
+              publish=true
+            else
+              owner=${REPO%%/*}
+              url="https://${owner,,}.github.io/${REPO#*/}/"
+              [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
+              deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
+                if type == "array" then .[] | if type == "object" and (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
+                  then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
+              first=true
+              while read -r id dsha; do
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
+                rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
+                  def wellformed: type == "object" and (.state | type) == "string"
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
+                  if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
+                  else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
+                        else .[0] end) as $s
+                    | if $s == null then "bad"
+                      elif $s.state == "success" and $s.environment_url == "" then "noop"
+                      elif $s.state == "success" and $s.environment_url == "'"$url"'" then "legacy"
+                      elif $s.state == "success" and ($s.environment_url | startswith("'"$url"'?revision="))
+                        and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
+                        then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
+                      elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
+                        then "self"
+                      else "bad" end
+                  end') || break
+                if [ "$rec" = noop ] || { [ "$rec" = self ] && [ "$first" = true ]; }; then
+                  first=false
+                  continue
+                elif [ "$rec" = legacy ]; then
+                  page=$dsha
+                elif [[ "$rec" =~ ^deployed\ ([0-9a-f]{40})$ ]]; then
+                  page=${BASH_REMATCH[1]}
+                fi
+                break
+              done <<< "$deps"
+              if ! hex "$page"; then
+                why="main has moved on to $head and the page's revision could not be read: nothing to publish"
+              elif [ "$page" = "$SHA" ]; then
+                publish=true
+              else
+                rel=$(ahead "$page" "$SHA") || rel=""
+                if [ "$rel" = ahead ]; then
+                  publish=true
+                else
+                  why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+                fi
+              fi
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
+
+      - if: steps.newer.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/site
 
-  deploy:
+  # The check once more, after the upload and outside the deploy group.
+  # GitHub keeps one pending job per concurrency group and replaces it with
+  # the newest to arrive, whatever its revision, so a build of a revision
+  # not on main should not reach the group, where it would displace a
+  # pending deploy job. An older revision's job can still replace a newer
+  # one's pending deploy, which then waits for another run; that can never
+  # move the page back (docs/TRACKER.md).
+  #
+  # Its verdict holds for its own attempt only: re-running just a failed
+  # deploy job would reuse a verdict of an earlier attempt, made when main
+  # may have been another revision, so deploy runs only in the attempt in
+  # which this job ran (`attempt`). To retry a deploy, dispatch a new run
+  # (docs/TRACKER.md).
+  ready:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.newer.outputs.publish }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - id: newer
+        env:
+          FINAL: false
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        shell: bash
+        run: |
+          # Publish only a revision on main (docs/TRACKER.md, Deployment):
+          # main's head, or an ancestor of it. In the deploy job (FINAL),
+          # an ancestor publishes only if it follows the page's revision,
+          # read from the github-pages deployments, newest first, each by
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
+          # the URL's revision= (the URL alone, from before it carried
+          # one: its own sha); a success with no URL deployed nothing and
+          # is passed over, as is the newest record when it is this run's
+          # own, unfinished; anything else (a failure, an error, another
+          # unfinished record, a malformed one, an API error) leaves the
+          # page's revision unknown, and then only main's head publishes.
+          hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
+          ahead() {
+            gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
+          }
+          publish=false; why=""; page=""
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
+            and .object.type == "commit" and (.object.sha | type) == "string"
+            and (.object.sha | test("\\A[0-9a-f]{40}\\z")) then .object.sha else "bad" end') || head=""
+          if ! hex "$SHA" || ! [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            why="the collected revision or the repository is malformed: nothing to publish"
+          elif ! hex "$head"; then
+            why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
+            publish=true
+          else
+            on_main=$(ahead "$SHA" "$head") || on_main=""
+            if [ "$on_main" != ahead ]; then
+              why="not an ancestor of main's head $head (${on_main:-API error}): nothing to publish"
+            elif [ "$FINAL" != true ]; then
+              publish=true
+            else
+              owner=${REPO%%/*}
+              url="https://${owner,,}.github.io/${REPO#*/}/"
+              [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
+              deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
+                if type == "array" then .[] | if type == "object" and (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
+                  then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
+              first=true
+              while read -r id dsha; do
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
+                rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
+                  def wellformed: type == "object" and (.state | type) == "string"
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
+                  if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
+                  else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
+                        else .[0] end) as $s
+                    | if $s == null then "bad"
+                      elif $s.state == "success" and $s.environment_url == "" then "noop"
+                      elif $s.state == "success" and $s.environment_url == "'"$url"'" then "legacy"
+                      elif $s.state == "success" and ($s.environment_url | startswith("'"$url"'?revision="))
+                        and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
+                        then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
+                      elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
+                        then "self"
+                      else "bad" end
+                  end') || break
+                if [ "$rec" = noop ] || { [ "$rec" = self ] && [ "$first" = true ]; }; then
+                  first=false
+                  continue
+                elif [ "$rec" = legacy ]; then
+                  page=$dsha
+                elif [[ "$rec" =~ ^deployed\ ([0-9a-f]{40})$ ]]; then
+                  page=${BASH_REMATCH[1]}
+                fi
+                break
+              done <<< "$deps"
+              if ! hex "$page"; then
+                why="main has moved on to $head and the page's revision could not be read: nothing to publish"
+              elif [ "$page" = "$SHA" ]; then
+                publish=true
+              else
+                rel=$(ahead "$page" "$SHA") || rel=""
+                if [ "$rel" = ahead ]; then
+                  publish=true
+                else
+                  why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+                fi
+              fi
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
+
+  # One deploy job at a time (group `pages`), never cancelled midway.
+  # Inside the job, just before deploy-pages, the `newer` check requires
+  # the collected revision to be main's head, or on main and following
+  # the page's (an earlier deploy job's record that is not final leaves
+  # the page's revision unknown). Since deploy jobs are serialised and the
+  # check runs inside the job, a job that passes deploys before any later
+  # job starts its own check, and the page only ever moves forward along
+  # main (docs/TRACKER.md, with its premises: each Pages deployment
+  # settled when its job ends, and a complete history). A pending job may be replaced by a later one
+  # (GitHub's default for a group); the later one checks for itself.
+  deploy:
+    needs: ready
+    if: needs.ready.outputs.publish == 'true' && needs.ready.outputs.attempt == format('{0}', github.run_attempt)
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    # pages and id-token (write) for deploy-pages; deployments (read)
+    # for the `newer` check, which reads the records only here.
     permissions:
+      contents: read
+      deployments: read
       pages: write
       id-token: write
+    # The URL carries the revision deployed, and only when deploy-pages
+    # ran: the `newer` check reads the page's revision from it.
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url && format('{0}?revision={1}', steps.deployment.outputs.page_url, github.event.workflow_run.head_sha || github.sha) || '' }}
     steps:
-      # Here rather than in build, which runs with read-only permissions.
+      # Here rather than in build, which runs with read-only permissions;
+      # before the last check, so that no API call comes between that
+      # check and deploy-pages.
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      # The last check, inside the deploy slot, immediately before
+      # deploy-pages: another run may have deployed while this waited.
+      - id: newer
+        env:
+          FINAL: true
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        shell: bash
+        run: |
+          # Publish only a revision on main (docs/TRACKER.md, Deployment):
+          # main's head, or an ancestor of it. In the deploy job (FINAL),
+          # an ancestor publishes only if it follows the page's revision,
+          # read from the github-pages deployments, newest first, each by
+          # its latest status (or, when that is `inactive`, its newest
+          # status that is not): a success with this repository's page URL deployed
+          # the URL's revision= (the URL alone, from before it carried
+          # one: its own sha); a success with no URL deployed nothing and
+          # is passed over, as is the newest record when it is this run's
+          # own, unfinished; anything else (a failure, an error, another
+          # unfinished record, a malformed one, an API error) leaves the
+          # page's revision unknown, and then only main's head publishes.
+          hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
+          ahead() {
+            gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
+          }
+          publish=false; why=""; page=""
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
+            and .object.type == "commit" and (.object.sha | type) == "string"
+            and (.object.sha | test("\\A[0-9a-f]{40}\\z")) then .object.sha else "bad" end') || head=""
+          if ! hex "$SHA" || ! [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            why="the collected revision or the repository is malformed: nothing to publish"
+          elif ! hex "$head"; then
+            why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
+            publish=true
+          else
+            on_main=$(ahead "$SHA" "$head") || on_main=""
+            if [ "$on_main" != ahead ]; then
+              why="not an ancestor of main's head $head (${on_main:-API error}): nothing to publish"
+            elif [ "$FINAL" != true ]; then
+              publish=true
+            else
+              owner=${REPO%%/*}
+              url="https://${owner,,}.github.io/${REPO#*/}/"
+              [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
+              deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
+                if type == "array" then .[] | if type == "object" and (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
+                  then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
+              first=true
+              while read -r id dsha; do
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
+                rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
+                  def wellformed: type == "object" and (.state | type) == "string"
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
+                  if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
+                  else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
+                        else .[0] end) as $s
+                    | if $s == null then "bad"
+                      elif $s.state == "success" and $s.environment_url == "" then "noop"
+                      elif $s.state == "success" and $s.environment_url == "'"$url"'" then "legacy"
+                      elif $s.state == "success" and ($s.environment_url | startswith("'"$url"'?revision="))
+                        and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
+                        then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
+                      elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
+                        then "self"
+                      else "bad" end
+                  end') || break
+                if [ "$rec" = noop ] || { [ "$rec" = self ] && [ "$first" = true ]; }; then
+                  first=false
+                  continue
+                elif [ "$rec" = legacy ]; then
+                  page=$dsha
+                elif [[ "$rec" =~ ^deployed\ ([0-9a-f]{40})$ ]]; then
+                  page=${BASH_REMATCH[1]}
+                fi
+                break
+              done <<< "$deps"
+              if ! hex "$page"; then
+                why="main has moved on to $head and the page's revision could not be read: nothing to publish"
+              elif [ "$page" = "$SHA" ]; then
+                publish=true
+              else
+                rel=$(ahead "$page" "$SHA") || rel=""
+                if [ "$rel" = ahead ]; then
+                  publish=true
+                else
+                  why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+                fi
+              fi
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
       - id: deployment
+        if: steps.newer.outputs.publish == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -18,7 +18,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 
 /-- Entry `c` holds entry `c'` by value: as a member, or as the element
 type of an array member, at any depth of arrays (`QualType.heldComp?`). -/

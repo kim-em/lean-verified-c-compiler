@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Machine
 import X86Asm.Link.Relocs
+import Std.Data.TreeMap
 
 /-!
 # Linked programs (milestone 3: non-PIC static linking)
@@ -37,13 +38,18 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   opaque), `Linked.model` is the asm library's `LinkModel` of it (nothing
   indirect, every reference binds to the label's address), and
   `Linked.toImage` is the process image `X64.Image` the target semantics
-  runs, with the text range as the code, the `.rodata` range read-only
-  and the stack of the loader (`Stack`). The executable runs past the
-  code: after `.text` come the labels and data directives of `.rodata`,
-  `.data` and `.bss`, which give the data labels their addresses and are
-  never fetched (`X64.Fetch` asks for the code range); their bytes are
-  data memory (`InitMem`). `X64.Loaded.extent` bounds the executable by
-  the canonical lower half, not by the code's end (PR 10's first review:
+  runs, with the text range as the code, the `.rodata` range and the
+  `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`) read-only, and the
+  stack of the loader (`Stack`). The executable is the pieces in
+  address order, so it may extend past the code on either side: the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses; only an instruction does work when
+  fetched (`X64.Fetch` asks, of the group of directives at `pc`, for an
+  instruction of positive size, every instruction of positive size, every
+  other directive inert, and every directive's extent inside the code
+  range); their bytes are data memory (`InitMem`).
+  `X64.Loaded.extent` bounds the executable only by the canonical lower
+  half, not by the code's range (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, and
   `fixture_loaded` in `Target/LinkTests.lean` now shows one is).
 * `LinkLoaded` is the loader assumption for a linked program: the linked
@@ -70,16 +76,21 @@ namespace VerifiedCC.Target.Link
 
 open VerifiedCC.Target.X64
 
-/-- The output sections of a non-PIC static link, in address order. TLS
-(`.tdata`, `.tbss`), the GOT and the PLT come with later milestones. -/
+/-- The model's four kinds of piece, which `SecKind.rank` orders (`.text`
+and `.rodata` share a rank). They are kinds, not ELF output sections:
+the image check reads, say, a foreign `.init` or `.plt` as a `.text`
+piece and a `.got` as a `.data` piece (`LinkCheck`). -/
 inductive SecKind where
   | text | rodata | data | bss
   deriving DecidableEq, Repr, Inhabited
 
-/-- The place of each output section in the address space: `.text`, then
-`.rodata`, `.data`, `.bss`. -/
+/-- The place of each kind of piece in the address space: `.text` and
+`.rodata` share the first rank, so their pieces may come in any order,
+interleaved too (by default lld places `.rodata` before `.text`, GNU ld
+after it; issue #244), then `.data`, then `.bss`. The image check still
+refuses any non-executable section meeting the code range. -/
 def SecKind.rank : SecKind → Nat
-  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
+  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2
 
 /-- A laid-out directive: Kraken's directive with its size. -/
 abbrev SDir := Kraken.Sized Directive
@@ -113,6 +124,14 @@ def labels (p : Piece) : List Label :=
   p.dirs.filterMap fun d => match d.directive with
     | .label l => some l
     | _ => none
+
+/-- The names the directives of `p` refer to (instruction operands and
+branch targets, data words). -/
+def mentions (p : Piece) : List Label :=
+  p.dirs.flatMap fun d => match d.directive with
+    | .instr i => X86Asm.X86.instrRefs i
+    | .word _ e => X86Asm.X86.constRefs e
+    | _ => []
 
 /-- Each directive with its load address. -/
 def withAddrs (p : Piece) : List (Nat × SDir) :=
@@ -159,8 +178,8 @@ structure Component where
   pieces : List Piece
   defs : List SymDef
   /-- For one of our units: the objects it defines or declares that its
-  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
-  Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
+  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes;
+  see `LinkError.readOnlyObject` and `Linked.relroKept`. -/
   writable : List (Label × Nat) := []
   /-- For one of our units, its table of volatile accesses: for each
   instruction of its code that makes a volatile access, a label of the
@@ -169,6 +188,11 @@ structure Component where
   the layout like every other, so the table follows the code through
   relocation. Ignored for a foreign component. -/
   vols : List (Label × VolAcc) := []
+  /-- The component's candidate `PT_GNU_RELRO` ranges `[lo, hi)`
+  (docs/design/CODE-MODELS.md, D5); none for one of our units. See
+  `Linked.relroKept` for the ones the link keeps, and `X64.Loaded.readOnly`
+  for their bounds, which the link does not check. -/
+  relro : List (Nat × Nat)
 
 namespace Component
 
@@ -176,11 +200,7 @@ def labels (c : Component) : List Label := c.pieces.flatMap Piece.labels
 
 /-- The names the directives of `c` refer to (instruction operands and
 branch targets, data words). -/
-def mentions (c : Component) : List Label :=
-  c.pieces.flatMap fun p => p.dirs.flatMap fun d => match d.directive with
-    | .instr i => X86Asm.X86.instrRefs i
-    | .word _ e => X86Asm.X86.constRefs e
-    | _ => []
+def mentions (c : Component) : List Label := c.pieces.flatMap Piece.mentions
 
 /-- The names `c` refers to and does not define: its undefined symbols. -/
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)
@@ -225,10 +245,14 @@ inductive LinkError where
   symbols of different units must have distinct names; the compiler
   qualifies them per unit). -/
   | duplicateLabel (name : Label)
-  /-- The piece at `base` overlaps the previous one, or is out of section
-  order (`.text`, `.rodata`, `.data`, `.bss`). -/
+  /-- The piece at `base` comes after one (the previous in the list)
+  whose exclusive end exceeds `base` (an overlap, a decreasing address,
+  or an empty piece inside the previous one: every piece, empty or not,
+  must start at or after the previous one's end), or whose kind's rank
+  exceeds its own (`SecKind.rank`:
+  `.text` and `.rodata`, then `.data`, `.bss`). -/
   | layout (base : Nat)
-  /-- The image does not end in the canonical lower half (at most
+  /-- A piece does not end in the canonical lower half (at most
   `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/
   | tooHigh
   /-- The environment's return label is not a label of a foreign `.text`
@@ -257,7 +281,7 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the read-only data (the `.rodata` hull, `Linked.toImage`):
+  overlaps the `.rodata` hull (`Linked.toImage`):
   for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
   foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
@@ -283,8 +307,10 @@ structure Linked where
   definitions), checked against the produced image. -/
   symbols : List SymDef := []
   /-- The table of our units' volatile accesses (`Component.ownVols`, in
-  link order): the open process's `Open.Image.vol`. -/
+  link order). -/
   vols : List (Label × VolAcc) := []
+  /-- The candidate ranges the link keeps; see `Linked.relroKept`. -/
+  relro : List (Nat × Nat)
 
 /-! ## Symbol resolution -/
 
@@ -515,7 +541,7 @@ theorem model_wf : L.model.Wf where
 unit's definitions (the hypothesis `hplace` of the asm library's lowering
 theorems). -/
 theorem model_place (l : Label) : L.exe.labels.label? l = L.model.defAddr l := by
-  simp only [X86Asm.Link.LinkModel.defAddr, model, Option.map_map, addr_eq]
+  simp only [VerifiedAsm.Link.LinkCore.defAddr, model, Option.map_map, addr_eq]
   cases L.addr l <;> rfl
 
 /-- `S` for a relocation: the address the name binds to. -/
@@ -559,9 +585,12 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
   | .instr _ => none
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
-formed): the pieces are in address order and do not overlap, the output
-sections come in the order `.text`, `.rodata`, `.data`, `.bss`, the image
-ends in the canonical lower half (at most `2 ^ 47`), no label is defined
+formed): of each two consecutive pieces, the first ends at or before
+the second's base (address order, no overlap) and its kind's
+`SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
+rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
+sections: a foreign `.init` or `.plt` gives `.text` pieces), each
+piece ends in the canonical lower half (at most `2 ^ 47`), no label is defined
 twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no
 instruction, so control enters foreign code only at an intercepted label,
@@ -607,7 +636,7 @@ foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
 the code, the `.rodata` range as read-only data (the hull of the
 `.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), and the loader's stack. -/
+12), with `relro`, and the loader's stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
@@ -618,9 +647,123 @@ def toImage (st : Stack) : Image where
   guardLo := st.guardLo
   stackLo := st.stackLo
   top := st.top
-  readOnly := if L.ofKind .rodata = [] then [] else [L.hull .rodata]
+  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro
 
 end Linked
+
+/-- The first address of every label among the directives `ds` laid out
+from `a`, added to `m` (a label already in `m` keeps its address): one
+pass over the directives, by tail recursion, into a search tree
+(`labelIndex_get`; an ordered map, which the kernel evaluates, as the
+tests' `decide` needs). -/
+def Linked.labelIndex (m : Std.TreeMap Label Int64) : Int64 → List SDir → Std.TreeMap Label Int64
+  | _, [] => m
+  | a, d :: ds => Linked.labelIndex
+      (match d.directive with
+        | .label l => m.insertIfNew l a
+        | _ => m)
+      (a + Int64.ofNat d.size) ds
+
+theorem Linked.labelIndex_get (l : Label) :
+    ∀ (ds : List SDir) (m : Std.TreeMap Label Int64) (a : Int64),
+      (Linked.labelIndex m a ds)[l]? = (m[l]?).or (Linked.labelFrom l a ds)
+  | [], m, _ => by simp [Linked.labelIndex, Linked.labelFrom]
+  | d :: ds, m, a => by
+    rw [Linked.labelIndex, Linked.labelIndex_get l ds, Linked.labelFrom]
+    cases hd : d.directive with
+    | label l' =>
+      simp only [Std.TreeMap.getElem?_insertIfNew, Kraken.Directive.isLabel]
+      by_cases h : l' = l
+      · subst h
+        by_cases hm : l' ∈ m <;> simp [hm]
+      · simp [h]
+    | _ => simp [Kraken.Directive.isLabel]
+
+theorem Linked.labelIndex_append (xs : List SDir) :
+    ∀ (ys : List SDir) (m : Std.TreeMap Label Int64) (a : Int64),
+      Linked.labelIndex m a (xs ++ ys) =
+        Linked.labelIndex (Linked.labelIndex m a xs) (a + Int64.ofNat (xs.map (·.size)).sum) ys := by
+  induction xs with
+  | nil => intro ys m a; simp [Linked.labelIndex]
+  | cons x xs ih =>
+    intro ys m a
+    simp only [List.cons_append, Linked.labelIndex, ih, List.map_cons, List.sum_cons, Int64.ofNat_add,
+      Int64.add_assoc]
+
+/-- `labelIndex` of the layout of the pieces `ps` from `pos` at the
+address `a` (`Linked.layoutFrom`), read piece by piece by tail recursion
+over the pieces, building no layout (`pieceIndex_eq`). -/
+def Linked.pieceIndex (m : Std.TreeMap Label Int64) (a : Int64) (pos : Nat) :
+    List Piece → Std.TreeMap Label Int64
+  | [] => m
+  | p :: ps =>
+    let g := if pos < p.base then p.base - pos else 0
+    Linked.pieceIndex (Linked.labelIndex m (a + Int64.ofNat g) p.dirs)
+      (a + Int64.ofNat g + Int64.ofNat p.size) p.hi ps
+
+theorem Linked.pieceIndex_eq :
+    ∀ (ps : List Piece) (m : Std.TreeMap Label Int64) (a : Int64) (pos : Nat),
+      Linked.labelIndex m a (Linked.layoutFrom pos ps) = Linked.pieceIndex m a pos ps
+  | [], m, a, pos => by simp [Linked.layoutFrom, Linked.labelIndex, Linked.pieceIndex]
+  | p :: ps, m, a, pos => by
+    rw [Linked.layoutFrom, Linked.pieceIndex, List.append_assoc, Linked.labelIndex_append,
+      Linked.labelIndex_append, Linked.pieceIndex_eq ps]
+    by_cases h : pos < p.base
+    · simp [h, Linked.labelIndex, blank, Piece.size]
+    · simp [h, Linked.labelIndex, Piece.size]
+
+/-- The extents `[a, a + n)` in `L` of the objects our units may modify
+(`Component.writable`), those with an address (`Linked.addr`, read off
+one index of the labels of `L`'s pieces, `pieceIndex`;
+`writableExtents_eq`). -/
+def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
+  match (cs.filter (!·.foreign)).flatMap Component.writable with
+  | [] => []
+  | ws =>
+    let idx := match L.pieces with
+      | [] => ∅
+      | p :: ps => Linked.pieceIndex ∅ (Int64.ofNat p.base) p.base (p :: ps)
+    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+
+theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
+    L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := by
+  unfold Linked.writableExtents
+  generalize (cs.filter (!·.foreign)).flatMap Component.writable = ws
+  cases ws with
+  | nil => rfl
+  | cons w ws =>
+    dsimp only
+    congr 1
+    funext ⟨l, n⟩
+    simp only [Linked.addr, Linked.exe]
+    split
+    · simp [Linked.labelFrom]
+    · simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
+
+/-- The first filter of `Linked.relroKept`: the candidates that meet no
+other component's piece. -/
+def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
+  cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
+    lo < hi &&
+      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
+
+/-- **The candidate ranges the link keeps** (docs/design/CODE-MODELS.md,
+D5). The image check refuses an image whose model dropped one
+(`ImageCheck.modelWith`). The extents are computed only when a candidate
+remains; `relroKept_eq` states the filter. -/
+def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
+  match Linked.relroCandidates cs with
+  | [] => []
+  | rs =>
+    let ws := L.writableExtents cs
+    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
+
+theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
+    Linked.relroKept cs L =
+      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by
+  unfold Linked.relroKept
+  split <;> simp_all
 
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in
@@ -633,7 +776,8 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the read-only data (`LinkError.readOnlyObject`). Fails with
+overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -651,7 +795,8 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
       envRet
       symbols := wins.map (·.2)
-      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
+      relro := [] }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -667,7 +812,8 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
-  if errs.isEmpty then .ok L else .error errs
+  -- No check above reads `relro`.
+  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs
 
 /-! ## The loader assumption for a linked program -/
 
@@ -722,6 +868,7 @@ def Linked.single (code : Program) [l : Kraken.WellFormedLayout code] (externs :
   externs
   exported
   envRet
+  relro := []
 
 theorem int64_ofNat_toNat (x : Int64) : Int64.ofNat x.toBitVec.toNat = x := by
   apply Int64.toBitVec_inj.mp

@@ -20,7 +20,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
@@ -143,7 +143,7 @@ theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
   rcases Bool.or_eq_true_iff.1 hty with hty | hty
   · exact valOk_ptr hty _
-  · exact fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
+  · exact valOk_voidPtr hty _
 
 theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
     (h : Typed.node' Y ty (.conv k e cf fe) = true) : Succ (rvalueNode X ty (.conv k e cf fe)) (ValOk ty) := by
@@ -358,7 +358,7 @@ theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr}
   refine Succ.bind (Succ.pure (P := fun w : AExpr => w.1 = .ptr) rfl) fun w hw => ?_
   refine Succ.bind (succ_asTy hw) fun _ _ => ?_
   exact Succ.bind (succ_emitI _) fun _ _ =>
-    Succ.pure fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
+    Succ.pure (valOk_voidPtr hty _)
 
 /-- A builtin with three operands: an overflow-checking one. -/
 theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)
@@ -642,8 +642,8 @@ def ArgsOk (qs : List QualType) (vs : List AExpr) : Prop :=
 abbrev IHA (X : ECtx) (Y : Typed.Ctx) (args : Array Ast.Expr) : Prop :=
   ∀ qs, Typed.argList Y args.toList qs = true → Succ (rvalueArgs X args) (ArgsOk qs)
 
-theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y args)
-    (h : Typed.node' Y ty (.call fn args fty) = true) : Succ (rvalueNode X ty (.call fn args fty)) (ValOk ty) := by
+theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (iha : IHA X Y args)
+    (h : Typed.node' Y ty (.call fn args fty gen) = true) : Succ (rvalueNode X ty (.call fn args fty gen)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨hcal, hft, hret, -, hargs, -⟩ := h
   obtain ⟨f, t, c, l, cf, fe, t', c', l', rfl, hf⟩ := callee_inv hcal
@@ -760,7 +760,7 @@ theorem node_succ (hc : Compat X Y) :
   | _, .ptrCompoundAssign l i _ _, h => node_ptrCompoundAssign hc (lvalue_succ hc l) (rvalue_succ hc i) h
   | _, .incDec _ _ l _ _ _, h => node_incDec hc (lvalue_succ hc l) h
   | _, .ptrIncDec _ _ l _, h => node_ptrIncDec hc (lvalue_succ hc l) h
-  | _, .call _ args _, h => node_call hc (args_succ hc args) h
+  | _, .call _ args _ _, h => node_call hc (args_succ hc args) h
   | _, (.var _), h => by simp [Typed.node'] at h
   | _, (.floatConst _), h => by simp [Typed.node'] at h
   | _, (.stringLit _), h => by simp [Typed.node'] at h
@@ -822,7 +822,7 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.incDec _ _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrIncDec _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.call _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.call _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.builtin _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.vaArg _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.compoundLit _ _) _ _ _, h => by simp [Typed.lvalue] at h

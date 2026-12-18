@@ -15,7 +15,7 @@ the definitions.
 
 namespace VerifiedCC.C.SemTestsInts
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -62,13 +62,39 @@ theorem llong_min_div_ub :
   decide
 
 /-- A shift of a 64-bit value: by 63 defined, by 64 undefined (6.5.7p3);
-the left shift of a negative value is undefined (6.5.7p4); unsigned left
-shifts discard the high bits. -/
+unsigned left shifts discard the high bits. -/
 theorem shift_64 :
     intArith .shl false 64 1 63 = some 9223372036854775808 ∧ intArith .shl false 64 1 64 = none ∧
-      intArith .shl true 64 (-1) 1 = none ∧ intArith .shl true 64 1 63 = none ∧
       intArith .shl false 64 3 63 = some 9223372036854775808 ∧
       intArith .shr true 64 (-9223372036854775808) 63 = some (-1) := by
+  decide
+
+/-- **A signed left shift is GCC's two's complement** (c17-137): of a
+negative value and past the sign bit, at 32, 64 and 128 bits
+(`__int128`, in the semantics though not in the intake), the result
+reduced into the type's range from either sign; a count of 0 is the
+identity. A count that is negative, the width or above it is undefined
+whatever the left operand's value, sign or signedness (6.5.7p3). -/
+theorem shift_signed_gcc :
+    intArith .shl true 64 (-1) 1 = some (-2) ∧ intArith .shl true 64 1 63 = some (-9223372036854775808) ∧
+      intArith .shl true 64 3 63 = some (-9223372036854775808) ∧ intArith .shl true 64 (-1) 63 = some (-9223372036854775808) ∧
+      intArith .shl true 32 1 31 = some (-2147483648) ∧ intArith .shl true 32 0x40000000 1 = some (-2147483648) ∧
+      intArith .shl true 32 (-1) 1 = some (-2) ∧ intArith .shl true 32 0x7fffffff 1 = some (-2) ∧
+      intArith .shl true 32 (-2147483648) 1 = some 0 ∧ intArith .shl true 32 0x40000001 2 = some 4 ∧
+      intArith .shl true 32 (-2147483647) 1 = some 2 ∧ intArith .shl true 32 (-1) 0 = some (-1) ∧
+      intArith .shl true 32 1 30 = some 1073741824 ∧
+      intArith .shl true 64 1 64 = none ∧ intArith .shl true 64 1 65 = none ∧ intArith .shl true 64 1 (-1) = none ∧
+      intArith .shl true 64 (-1) 64 = none ∧ intArith .shl true 32 1 32 = none ∧
+      intArith .shl false 32 1 (-1) = none ∧ intArith .shl false 32 1 33 = none ∧
+      intArith .shl true 32 0 32 = none ∧ intArith .shl true 32 (-1) (-1) = none ∧
+      intArith .shl true 32 0 31 = some 0 ∧ intArith .shl true 32 0 (-1) = none ∧
+      intArith .shl true 128 1 127 = some (-170141183460469231731687303715884105728) ∧
+      intArith .shl true 128 (-1) 127 = some (-170141183460469231731687303715884105728) ∧
+      intArith .shl true 128 1 128 = none ∧
+      intArith .shl true 64 9223372036854775807 1 = some (-2) ∧
+      intArith .shl true 64 (-9223372036854775808) 1 = some 0 ∧
+      intArith .shl true 128 170141183460469231731687303715884105727 1 = some (-2) ∧
+      intArith .shl true 128 (-170141183460469231731687303715884105728) 1 = some 0 := by
   decide
 
 /-- Negation: of `LLONG_MIN` undefined (6.5p5); of an unsigned `long`,

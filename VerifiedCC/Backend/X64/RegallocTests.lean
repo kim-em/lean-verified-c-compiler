@@ -108,7 +108,9 @@ def incAlloc : List (IR.Label × Mx.Block) :=
 #guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
+-- 36 registers: the optional `ptrAddImm` rule (`Rules.opt`) tiles `allB`'s
+-- `ptrAdd` by a constant as one `add`, with no scratch register (the baseline: two).
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(36, 6), (4, 1)]
 
 /-! ## Dominance order -/
 
@@ -764,7 +766,7 @@ registers than before, and the allocator must save some. Returns the sources che
 and each function's counts (`FuncCounts`).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
-def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
+def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.Program))
     (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc", "tests/regalloc/iso"])
     (saves : Bool := true) : IO (List String × List FuncCounts) := do
   let mut before := 0
@@ -791,7 +793,7 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
           -- (`prepare m`, by `prepare_eq`, without allocating again).
           let m'' := Destruct.unit m'
           unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base } m'' place).isOk do
+          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
             throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn
@@ -816,8 +818,8 @@ theorems are about (which runs the allocator between selection and
 emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
-def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
-  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } p with
+def allocAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
+  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -859,7 +861,7 @@ def twoCalls : Mx.Func where
 /-- For tests/regalloc-corpus.sh: the allocated `use` of a preprocessing
 fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
-def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
+def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   let m0 := select (Compile.middle lc)
   let m := prepare m0
@@ -871,7 +873,7 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } m place with
+  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
@@ -902,7 +904,7 @@ def frameTables (src : String) : Except String
     (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
       List (String × Nat × List (Option Nat)) × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
-  let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base }
+  let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
   let m := select (Compile.middle lc)
@@ -936,7 +938,7 @@ it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
   let m := prepare mxUnit
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "mx", profile := VerifiedCC.C.Profile.base } m place with
+  match emit { unitTag := "mx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

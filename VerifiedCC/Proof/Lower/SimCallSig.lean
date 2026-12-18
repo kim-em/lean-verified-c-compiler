@@ -14,20 +14,23 @@ import VerifiedCC.Proof.Common.CompatSig
 function type to be compatible with the definition's and the arguments
 to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 `ArgsOK`). Compatibility alone does not fix the lowered parameter types
-(a type without a prototype is compatible with one of any parameters),
-so the agreement goes through the arguments (`call_sig`): with the typing
-facts of `Typed`, the call's parameter types are those of its
-arguments (`Typed.argList`), which agree with the definition's received
-parameter types (`ArgsOK`), which slice as its declared ones (`Slice.check`, `DefSlice`),
-whose slice types are those of its function type (`Typed.func`); the
-result types are compatible, hence of the same lowered type.
+(a type without a prototype is compatible with a prototype without an
+ellipsis whose parameter types are unchanged by the default argument
+promotions and whose result type is compatible, C17 6.7.6.3p15), but
+both types are prototyped here (`Typed.funTypeOk`, and `Typed.func`
+for the definition's), and compatible prototyped function types have
+compatible parameter and result types (C17 6.7.6.3p15), so the same
+lowered signature (`call_sig`, `Common.sigOf?_compatIn`, across units
+through their enumerated types' tables). It holds at the flag `fl` of
+the floats slice (`sigOf?` and the typing at `fl`): compatible floating
+types are the same floating type.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 
 /-- The slice type of a qualified type is that of its unqualified type. -/
@@ -46,27 +49,53 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
       obtain rfl := IntKind.eq_of_beq' hc; rfl
     · simp [C.tyCompat] at hc
     · simp [C.tyCompat] at hc
-    · rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩ <;>
-        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩ <;> cases he₁ <;> cases he₂
-      · simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true, beq_iff_eq] at hc
-        rw [hc.2]
-      · obtain ⟨t', qs', w'⟩ := q'
+    · -- A slice type compatible with a pointer to `void` (or a
+      -- structure) has the same target, and no other slice type does.
+      have noS₂ : ∀ {t qs w σ₂}, Slice.QualType.slice? q' = some σ₂ →
+          C.qtCompat (.mk t qs w) q' = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
+        intro t qs w σ₂ h₂ hc ht hp
+        obtain ⟨t', qs', w'⟩ := q'
         have h₂' := slice_ctype h₂
         simp only [QualType.ty] at h₂'
-        rcases ctype_slice h₂' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
-          simp [C.tyCompat, C.qtCompat] at hc
-      · obtain ⟨t, qs, w⟩ := q
+        rcases ctype_slice h₂' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
+          cases t <;> simp_all [C.tyCompat, C.qtCompat]
+      have noS₁ : ∀ {t qs w σ₁}, Slice.QualType.slice? q = some σ₁ →
+          C.qtCompat q (.mk t qs w) = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
+        intro t qs w σ₁ h₁ hc ht hp
+        obtain ⟨t', qs', w'⟩ := q
         have h₁' := slice_ctype h₁
         simp only [QualType.ty] at h₁'
-        rcases ctype_slice h₁' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
-          simp [C.tyCompat, C.qtCompat] at hc
-      · obtain ⟨t, qs, w⟩ := q
-        obtain ⟨t', qs', w'⟩ := q'
-        have h₁' := slice_ctype h₁
-        have h₂' := slice_ctype h₂
-        simp only [QualType.ty] at h₁' h₂'
-        simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
-        rw [slice_compat _ h₁' h₂' hc.2]
+        rcases ctype_slice h₁' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
+          cases t <;> simp_all [C.tyCompat, C.qtCompat]
+      rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · cases he₂
+          simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true, beq_iff_eq] at hc
+          rw [hc.2]
+        · simp [C.tyCompat, C.qtCompat] at hc
+        · simp only [C.tyCompat] at hc
+          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · simp [C.tyCompat, C.qtCompat] at hc
+        · cases he₂; rfl
+        · simp only [C.tyCompat] at hc
+          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · simp only [C.tyCompat] at hc
+          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+        · simp only [C.tyCompat] at hc
+          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+        · cases he₂
+          obtain ⟨t, qs, w⟩ := q
+          obtain ⟨t', qs', w'⟩ := q'
+          have h₁' := slice_ctype h₁
+          have h₂' := slice_ctype h₂
+          simp only [QualType.ty] at h₁' h₂'
+          simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
+          rw [slice_compat _ h₁' h₂' hc.2]
 
 /-- `argList`: the arguments have the parameters' slice types. -/
 theorem argList_slices {Y : Typed.Ctx} :
@@ -150,29 +179,21 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
     rcases ctype_slice this with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [C.tyCompat] at hc
   · exact .inl ⟨void_of_isVoidTy hr, void_of_isVoidTy hr'⟩
 
-/-- **The lowered signatures agree.** A call through the function type
-`fty` with the typing facts of `Typed` (`argList`, `funTypeOk`) to a
-definition with those of `Typed.func`, whose received parameter types
-slice as the declared ones (`DefSlice.params`), with C's conditions for the call
-(compatible types, `ArgsOK`): the lowered definition's signature is the
-call's. -/
-theorem call_sig {Y : Typed.Ctx} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    {cargs : List Ast.Expr} {fty : FunType} {sig : Sig} {exc : Bool} {vs : List C.Val} {L : C.Linked} {u₁ u₂ : Nat}
-    (htf : Typed.func Target.x86_64_linux P d body = true) (hf : Lower.func Target.x86_64_linux P d body = .ok fn)
-    (_hpi : ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type)
-    (_hal : Typed.argList Y cargs fty.params = true) (hft : Typed.funTypeOk fty = true)
-    (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
-    (_hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) exc false (cargs.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty)) vs)
-    (_hexc : exc = false) :
+/-- **The lowered signatures agree.** A call through the prototyped
+function type `fty` (`funTypeOk`) to a definition with the typing facts
+of `Typed.func` (so prototyped too), with C's compatibility of the two
+types: the lowered definition's signature is the call's. -/
+theorem call_sig {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
+    (htf : Typed.func Target.x86_64_linux P d body fl = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hft : Typed.funTypeOk fty fl = true)
+    (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf
-  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
-  have hdp : d.type.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1.2
-  have hfp : fty.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
+  have proto : ∀ {f : FunType}, Typed.funTypeOk f fl = true → f.prototyped = true := fun h => by
+    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
+  have hdp : d.type.prototyped = true := proto (Progress.func_funType htf)
+  have hfp : fty.prototyped = true := proto hft
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
   exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp hfs hsig
