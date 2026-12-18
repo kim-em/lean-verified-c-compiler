@@ -514,7 +514,14 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
        ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "
-        "outside the slice", "flexible-init")]
+        "outside the slice", "flexible-init"),
+       # Since lean-c-frontend 92db4912 (#283): labels as values, which the
+       # intake refuses until lvcc's semantics has them (#565).
+       ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice",
+        "computed-goto"),
+       ("slice.label-address", "the initialiser of the global 't' takes the address of a label ('&&label', a GNU "
+        "extension), outside the slice", "computed-goto"),
+       ("slice.computed-goto", "a computed goto ('goto *', a GNU extension) is outside the slice", "computed-goto")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
       + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
@@ -522,16 +529,17 @@ check("unblockers: the frontend's named unblockers link their lean-c-frontend is
       ubs["computed-goto"]["frontend_issues"] == [229] and ubs["flexible-init"]["frontend_issues"] == [214]
       and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["frontend_issues"] == [231]
       and ubs["math-builtins"]["issues"] == [536] and ubs["flexible-init"]["issues"] == [537]
+      and ubs["computed-goto"]["issues"] == [565]
       and all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>'
               in gen.ub_links("https://github.com/x/y", ubs[u_])
               for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
                              ("return-void-expr", 231)))
-      # Only the two with lvcc work since lean-c-frontend f8a2f9da link an
-      # lvcc issue too.
+      # Only the three with lvcc work (since lean-c-frontend f8a2f9da and
+      # 92db4912) link an lvcc issue too.
       and all("https://github.com/x/y/issues" not in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_ in ("computed-goto", "return-void-expr"))
+              for u_ in ("return-void-expr",))
       and all(f'href="https://github.com/x/y/issues/{n_}">#{n_}</a>' in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536)))
+              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536), ("computed-goto", 565)))
       and "note" not in ubs["return-void-expr"]
       and "ledger decision" not in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
       and ubs["frontend"]["title"] == "Other lean-c-frontend rejections")

@@ -181,6 +181,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
     | vmStatic => exact absurd hg.1 (by simp [Typed.stmt])
     | asm => exact absurd hg.1 (by simp [Typed.stmt])
     | pragma => exact absurd hg.1 (by simp [Typed.stmt])
+    | computedGoto => exact absurd hg.1 (by simp [Typed.stmt])
     | ret e =>
       cases e with
       | some e => exact ⟨_, _, .retSome⟩
