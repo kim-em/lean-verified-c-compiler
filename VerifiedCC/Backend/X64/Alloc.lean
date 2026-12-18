@@ -68,6 +68,8 @@ def Instr.vregs : Instr → List VReg
   | .alu _ _ d a b | .shift _ _ d a b | .setcc _ _ d a b => d :: a :: b.vregs
   | .neg _ d a | .not _ d a => [d, a]
   | .div _ _ q r a b => q.toList ++ r.toList ++ [a, b]
+  | .fbin _ _ d a b | .fsetcc _ _ d a b => [d, a, b]
+  | .fneg _ d a | .fcvt _ _ d a | .itof _ _ _ d a | .ftoi _ _ _ d a | .ftest _ d a => [d, a]
   | .call _ args ret => args.map (·.reg) ++ (ret.bind (·.2)).toList
   | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2)).toList
 

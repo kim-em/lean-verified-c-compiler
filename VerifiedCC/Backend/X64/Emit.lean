@@ -543,7 +543,10 @@ a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
 floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
-again here so that `emit` refuses such a unit on its own). Each
+again here so that `emit` refuses such a unit on its own), and no
+function has a floating instruction (`Mx.Instr.isFlt`: emission has no
+sequence for one yet; the pipeline's `funcFltFree` keeps them out of a
+compiled unit). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
@@ -556,7 +559,8 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
     (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
-  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
+  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) &&
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (!·.isFlt))
 
 /-! ### The model is the program's (`Object.Models`)
 

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
+import VerifiedCC.IR.Expr.Flat
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -38,8 +39,12 @@ to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
 read-only data are not, and the machine faults there), a division by zero or a signed quotient that
-overflows (where the hardware faults), and a call whose argument widths
-are not the callee's. Every other instruction is defined, so `Mx` is
+overflows (where the hardware faults), a conversion of a floating value
+to an integer type that cannot represent it, a NaN or an infinity
+(`ftoi`: undefined in C, C17 6.3.1.4p1, so the source has no behaviour
+there; the hardware gives the integer indefinite value), and a call
+whose argument widths are not the callee's. Every other instruction is
+defined, so `Mx` is
 more defined than the flat `Cfg` semantics wherever selection's tiles
 compute a defined result from a defined source.
 
@@ -374,6 +379,13 @@ def readOp (R : Nat → Bool) (a : Act) (m : FMem) (w : Bits) : Opnd → Res (Bi
       let bs ← loadBytes R m p w.bytes
       pure (ofBytes bs)
 
+/-- The bits of format `f` a register holds: its low `f.bits` bits. -/
+def fget (f : C.FFmt) (v : BitVec 64) : BitVec f.bits := v.setWidth f.bits
+
+/-- A value of format `f` in a register: zero-extended to 64 bits (a
+binary32 value's upper half is zero, docs/design/FLOATS.md, section 9). -/
+def fput {f : C.FFmt} (x : BitVec f.bits) : BitVec 64 := x.setWidth 64
+
 /-- One instruction other than a call, in activation `a` with the
 reserved bytes `R`: the new registers and memory. -/
 def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
@@ -414,6 +426,26 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .setcc w c dst x y => do
       let v ← readOp FL R a m w y
       pure (a.regs.setW .b32 dst (if c.eval (low w (a.regs x)) (low w v) then 1 else 0), m)
+  | .fbin f op dst x y =>
+      pure (a.regs.set dst (fput (farithBits op f (fget f (a.regs x)) (fget f (a.regs y)))), m)
+  | .fneg f dst x => do
+      let v ← Res.ofOption ((C.fltNeg f (fltVal f (fget f (a.regs x)))).bind (fltBits f))
+      pure (a.regs.set dst (fput v), m)
+  | .fcvt f f' dst x => pure (a.regs.set dst (fput (fconvBits f f' (fget f (a.regs x)))), m)
+  | .itof w s f dst x => do
+      let v ← Res.ofOption (fltBits f (intToFltS s f (ival s (low w (a.regs x)))))
+      pure (a.regs.set dst (fput v), m)
+  | .ftoi f w s dst x => do
+      -- Out of the type's range, a NaN or an infinity: undefined in C
+      -- (C17 6.3.1.4p1), so the source has no behaviour there either.
+      let r ← Res.ofOption (fltToIntS w s f (fltVal f (fget f (a.regs x))))
+      pure (a.regs.setW w dst (BitVec.ofInt w.n r), m)
+  | .fsetcc f op dst x y => do
+      let c ← Res.ofOption (C.fltCmp f op.op (fltVal f (fget f (a.regs x))) (fltVal f (fget f (a.regs y))))
+      pure (a.regs.setW .b32 dst (boolBits c), m)
+  | .ftest f dst x => do
+      let c ← Res.ofOption (C.fltTruth (fltVal f (fget f (a.regs x))))
+      pure (a.regs.setW .b32 dst (boolBits c), m)
   | .call .. | .callInd .. => .stuck
 
 /-- Assign values to parameters simultaneously. -/
