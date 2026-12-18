@@ -376,6 +376,19 @@ run_meta do
           let rs := (src.filter (·.1 == x)).map (·.2)
           if rs.isEmpty then pure true else rs.anyM relReachesWrong
         unless lifted do throwError "{c} is in the table but reaches no `.wrong`"
+  -- A rule that passes on a state another classified relation gives has
+  -- every class of that relation's entries.
+  for (c, cl) in table do
+    if [``Step, ``CStep].contains c.getPrefix then
+      let (_, st, src) ← targetInfo c
+      for x in st do
+        for (y, r) in src do
+          unless y == x do continue
+          let some (.inductInfo iv) := (← getEnv).find? r | continue
+          for d in iv.ctors do
+            if let some dl := table.lookup d then
+              unless cl == .both || dl == .neither || dl == cl do
+                throwError "{c} lifts {d}, so it must cover the class {repr dl}"
   for c in excluded do
     unless [``Step, ``CStep].contains c.getPrefix do
       throwError "{c} is excluded, but every constructor of its relation is UB"

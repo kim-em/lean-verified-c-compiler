@@ -4882,9 +4882,8 @@ For when a call is undefined, see `CallStep`, `Step.callUB` and
 `VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
 a contract's precondition; *Restrictions*, 1).
 
-For returns, see `retInternal`, `retOut` (as the spike's
-`retTop`/`retOut`), `retOutUB`, `retOutShareUB` and `retNoreturnUB`
-(for a local's lifetime, C17 6.2.4p2).
+For returns, see the `ret` constructors of `Step` (for a local's
+lifetime, C17 6.2.4p2).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -9830,8 +9829,8 @@ numbers here are C17's (unchanged from C11).
   `void_main_boot_defined` and
   `params_place_beyond` (a placement witness; a full boot witness is
   #350). For a `volatile int argc`, see `volEntry` and `initVolUB`.
-* **Returning.** For a `return` from `main`, see `CStep.mainRet` and
-  `Step.retInternal` (5.1.2.2.3); reaching the `}` of `main` returns 0, since the frontend
+* **Returning.** For a `return` from `main`, see `CStep.mainRet`
+  (5.1.2.2.3); reaching the `}` of `main` returns 0, since the frontend
   appends `return 0;` to the body of `main` with parameters as without
   (`frontend_main_returns_zero`).
 * **Intake.** Unchanged. Closing is not in the main theorems (they are
