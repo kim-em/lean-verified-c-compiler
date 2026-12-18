@@ -17,10 +17,11 @@ of exactly the inputs it links (archive members and partial links
 included), so a linked executable lists its lean-cc units, and the driver
 checks a separate link by recompiling each recorded source unit
 (`Driver/Main.lean`, `CheckImage`); a frozen unit's note is recognised
-there and refused. A frozen object and its record are checked today by
-`lean-cc --check-ast-record` (docs/LVCC-COMPILE.md, *Frozen units*); the
-AST-only image check of a link with frozen units is IMAGE-CHECK.md's
-PR 6 (section 6).
+there: refused by a checked link, and replayed from its AST record by
+`CheckImage` (`--ast-record=`, docs/LVCC-COMPILE.md, *Checking an image
+of frozen units*; IMAGE-CHECK.md section 6). A frozen object and its
+record alone are checked by `lean-cc --check-ast-record`
+(docs/LVCC-COMPILE.md, *Frozen units*).
 
 A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 `FrozenNote`, carries its tag's logical inputs instead, and no source
@@ -127,12 +128,14 @@ def Record.encode (r : Record) : String :=
 AST without its source. -/
 def frozenVersion : String := "vcc-unit-frozen-1"
 
-/-- Why a frozen unit's record is not a source unit's: the driver's link
-and `--check-image` replay a unit from its source (`CUnit.compileRecorded`),
-which a frozen unit does not have; the replay of frozen units in images is
-not implemented yet (docs/design/IMAGE-CHECK.md, section 9, PR 6). -/
+/-- Why a frozen unit's record is not a source unit's (`decode`'s
+refusal of one): the driver's checked link replays a unit from its
+source (`CUnit.compileRecorded`), which a frozen unit does not have, and
+does not replay frozen units yet (docs/design/IMAGE-CHECK.md, section 9,
+PR 6's second part); `--check-image` tells a frozen note apart before
+`decode` and replays it from its AST record (`CheckImage`). -/
 def frozenRefusal : String :=
-  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: the automatic replay of this note (by a checked link, or --check-image from the image's notes) is not supported yet; lean-cc --check-ast-record checks a frozen unit's object against its AST record"
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: a checked link's replay of this note is not supported yet; lean-cc --check-image replays it from its AST record (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
 of the printed assembly (as `Record`'s), the PIE level, and what the tag

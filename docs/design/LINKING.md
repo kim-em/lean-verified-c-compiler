@@ -534,7 +534,9 @@ before it). It runs after a link `lean-cc` performs of C units it compiled in
 the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
 discarded*) and the foreign functions their prototyped declarations name with their
-arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
+arities (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
+50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
+PR C3 removes them), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the

@@ -180,13 +180,13 @@ the image view at `β` (`Elf.dataByteAt`, `Elf.codeByteAt`) in the state
 after relocation. -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    (h : checkFile b listing units foreign envRet start iface = []) :
+    {protos : List (Label × Nat)} (h : checkFile b listing units foreign envRet start iface protos = []) :
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (ours ++ [fc]) envRet = .ok L ∧
       (f.isPie = true → ∀ β, f.BiasOk β → AtBias f R L units ours fc envRet start iface β) := by
   obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, -, -, -, hpie, hwf, hinit, hcu, hseg, hro, hb, hx,
-    he1, he2, he3, hz, hif, -⟩ := checkFile_nil h
+    he1, he2, he3, hz, -, hif, -⟩ := checkFile_nil h
   refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hf, hl, fun hpi β hβ => ?_⟩
   simp only [Elf.File.BiasOk, hpi, ite_true] at hβ
   obtain ⟨hβa, hβl⟩ := hβ
@@ -259,7 +259,7 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
     obtain ⟨h1, h2⟩ := hif F rfl
     obtain ⟨ha1, ha2⟩ := biasAlign_iface hal
     exact ⟨by rw [Rebase.objsFit_rebase]; exact h1,
-      Rebase.declsFit_rebase hwf hfits (fun x hx => dvd_bias hβa (ha1 x hx)) (fun x hx => dvd_bias hβa (ha2 x hx)) h2.1⟩
+      Rebase.declsFit_rebase hwf hfits (fun x hx => dvd_bias hβa (ha1 x hx)) (fun x hx => dvd_bias hβa (ha2 x hx)) h2⟩
 
 /-- The transfer's interface for a shared object: a passing check, `isPie`
 and `BiasOk` alone give `AtBias` (no `isShared = false` premise). -/
