@@ -699,7 +699,7 @@ anyway; section 5.3 and 7.2 give the argument.
    another function (observed: the first thread
    exits inside its initialiser, and a second `call_once` reruns it).
    The design follows it (2.2). It binds only the runtime. An execution
-   that takes this reset is outside the C17 corollary (6.2). The other
+   that takes this reset is outside the C17 corollary (6.2), and a race of the rerun initialiser's accesses with a peer's, `wrong` where C17 runs no rerun, is a decision-72 blocker (12, round 124). The other
    reset, by a program write of `ONCE_FLAG_INIT`'s bytes, was removed by
    the round-124 ruling: a unit uses a flag's address only as
    `call_once`'s literal first argument and never accesses its bytes
@@ -716,7 +716,7 @@ anyway; section 5.3 and 7.2 give the argument.
    not have. The design follows the runtime (2.1). It binds only the
    runtime. The nested call may also skip destructors the interrupted
    pass had not invoked (2.1). An execution in which a destructor calls
-   `thrd_exit` is outside the C17 corollary (6.2).
+   `thrd_exit` is outside the C17 corollary (6.2), and a race of a restarted invocation's accesses with a peer's, `wrong` where C17 makes no such invocation, is a decision-72 blocker (12, round 124).
 31. **The destructor passes clear a null-destructor key's value (follows
    the pinned runtime, decision 43).** 7.26.5.5p2 describes the passes
    for keys with non-null destructors only, so a key created with a null
@@ -1921,7 +1921,7 @@ thread is started". So:
   into a thread-local object that no unit declares (a function returning
   `&x` for its own `_Thread_local int x`) is outside the model, the
   environment's (`envBad`), an environment restriction (`errno` excepted,
-  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to a foreign private object is instead an integer of no provenance, outside the guarantee as a foreign data pointer is, 6.2, `docs/TRUST.md`). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). The block is created with the bytes the slot holds at
+  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to a foreign private object is instead an integer of no provenance, outside the guarantee as a foreign data pointer is, 6.2, `docs/TRUST.md`). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to `strerror`: for an unknown error number the pinned glibc returns a buffer it frees when the calling thread ends (POSIX.1-2017 `strerror` allows this; C17 7.24.6.2p4 does not), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
   that point as the acting thread sees them, its own still-buffered
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
@@ -2116,7 +2116,7 @@ stays excluded until `Event.exit` (6.2.4p4 gives each thread its own
 initialised object, which only source operations change). The rest of
 a thread's TLS area belongs to the library and is private to the
 environment **acting on that thread**, which may write it silently; no
-other thread's environment step may touch the library's part, while a
+other thread's environment step may touch the library's part, except a thread-library contract's (2.2) access to the thread's descriptor at and above `fsBase` (the pinned glibc's `struct pthread`: a joiner waits on its thread-id futex), while a
 foreign component's own thread-local objects, which no unit declares,
 are foreign storage any thread's environment step may access (6.2.4p4);
 which bytes are which is the loaded image's static TLS layout (6.2's
@@ -2460,7 +2460,7 @@ gives:
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
-  `srand` (7.22.2.1p3, 7.22.2.2p3), `strerror` (7.24.6.2p3), `tmpnam`
+  `srand` (7.22.2.1p3, 7.22.2.2p3), `strerror` (7.24.6.2p3; refused, 2.3), `tmpnam`
   with a null argument (7.21.4.4p4: such calls "may introduce a data
   race with each other"; the pinned glibc writes the result into one
   static buffer, so those writes have origin `prog` when the call is made for the program, while `tmpnam` with
@@ -4964,7 +4964,7 @@ execution only under these hypotheses, each stated in 3.1:
   a byte copy of one before an initialisation, or a write into or end of one's storage while 2.2 counts a call on it pending, #414; a race on a published `errno` slot with any `errno` access an allocator call makes, which C17 leaves out of race determination (7.22.3p2), #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
-  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); each foreign action it replays needs a C17 witness, an access of the kind, type and order C17 permits for that object (6.5p7, 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2), every C17 access and ordering operation of foreign code that affects the execution's C17 graph, in its sequencing (a foreign call's, or an `envTop` step's on foreign `main` or a foreign start routine; a write a unit's read can take, a fence, a lock or unlock of a mutex private to the component), is among them, since the edge-removal test cannot see an absent action or edge (7.17.4p3, 7.26.4.3p2), and an execution with one that has none is outside the corollary;
+  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); **a foreign call's replay** (likewise an `envTop` step's, on foreign `main` or a foreign start routine) is the list, in its sequencing, of every action of it that the 3.1 graph or the 7.1 mapping observes: its accesses, a write a unit's read can take included (3.1, the 6.5p7 witness); its ordering operations, fences (3.5) and the lock and unlock of a mutex private to the component (3.1's foreign channels); its `envTop` steps (2.1, under 2.5's `topLevel`); its thread-handle lifecycle steps (2.2's handle-to-`TId` map); and its TLS initialisers (2.3, `ConcImageStart` above). Each action in it needs a C17 witness, an action of the kind, type and order C17 permits for that object (6.5p7, 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2), and an execution whose model replay omits one or has one with no witness is outside the corollary, since the edge-removal test cannot see an absent action or edge (7.17.4p3, 7.26.4.3p2);
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -5677,10 +5677,10 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); the accesses of a TSS destructor invocation past C17's budget (1.2.30) and of a `call_once` initialiser run after a reset (1.2.29) left out of race determination; a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
-  exclusion; an intake refusal in its place would discharge the
+  exclusion (the 1.2.29 and 1.2.30 item lifts only the race verdict; the departures' 6.2 exclusions stay); an intake refusal in its place would discharge the
   decision-72 blocker but not the exclusion, which goes only when the
   corollary's domain is the admitted units' or the semantics changes.
 
