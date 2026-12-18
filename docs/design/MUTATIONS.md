@@ -1,6 +1,6 @@
 # Mutation checks of the trusted code
 
-PLAN.md (*Validation*) asks for mutation testing of the semantics and the
+PLAN.md (*Testing*, item 10) asks for mutation testing of the semantics and the
 target lifting: deliberate bugs, injected one at a time, that the
 regression tests must catch. `scripts/mutation-check.sh` does this.
 
@@ -49,7 +49,9 @@ replaces a short distinctive piece of text in one definition, runs
   never reached);
 * `SURVIVED`: the build succeeds;
 * `NOPATCH`: the text to replace does not occur exactly once (the
-  definition changed; update the mutation; normally refused as a setup
+  definition changed; update the mutation; a mutation's file holding a
+  CR is refused too, since hunks are written with LF and `apply` keeps
+  every byte outside them; normally refused as a setup
   error, `hunk_errors`: before the baseline build for the repository's
   files, after it for a package's, which the build checks out at the
   manifest's pin; and caught on the merge path by
@@ -73,13 +75,15 @@ replaces a short distinctive piece of text in one definition, runs
   check reads the package's working tree, which Lake leaves as it is
   when it is at the pin with local edits, so the two can disagree on a
   locally edited package);
+* `ENVCHANGED`: the build fails inside the named test, but a module
+  between the mutated one and the test adds something different to the
+  parser or elaborator than in the baseline (an entry or constant added
+  or removed, an import's flags changed), or its code reaches something
+  different, or code it already reached has changed (its hash;
+  `env_recheck`, below);
+* `ENVFAIL`: that check could not be run on the mutant's build;
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
-  files (see below);
-* `NOSPAN`: the named test's span cannot be determined (see below;
-  normally refused as a setup error before any mutant runs);
-* `NOTEST`: the file cannot be read, or a scan of it that completes
-  finds the named test declared nowhere (a scan that refuses first
-  gives `NOSPAN`; likewise normally a setup error).
+  files (see below).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -95,177 +99,347 @@ of the run (the baseline's build and each mutant's) runs with
 scratch copy and are removed with it, instead of filling the shared
 artifact cache (`~/.cache/lake`) with outputs no other build reuses.
 
-"Inside the named test" means inside its span: from the line declaring it
-(after any attributes and modifiers such as `@[simp] private`, at any
-indentation) to the next line, outside block comments and string
-literals, that starts a command. Lean ignores indentation between
-commands, so two kinds of line end a span:
+"Inside the named test" means inside its range as Lean records it
+(#417): building a module writes its `.ilean` under
+`.lake/build/lib/lean/`, whose `decls` map gives the range of each
+declaration Lean records (from its doc comment, attributes and
+modifiers to the end of its last token, a `deriving` clause,
+`termination_by` and structure fields included; most declarations,
+not all: a literal-only `def` may have none) in 0-based lines and
+UTF-16 columns, and its name's position. The baseline build rebuilds
+the named tests' modules (their ilean and trace are removed from the
+private copy first, `drop_test_metadata`), so their ileans are the
+current text's, and after it the script reads each named test's range
+from its module's ilean (`decl_range`), and a mutant is a candidate
+kill if Lake reports an error in the test's file that starts inside that range, compared by line and
+code-point column, as Lean's messages count them; the range is
+half-open, so an error at its end (a command written right after the
+test's last token) is not the test's. A candidate kill is `KILLED` if
+the environment recheck (below) finds the baseline's records,
+`ENVCHANGED` if it finds others, and `ENVFAIL` if it cannot be made. Only an error in the test's own
+file counts: a failed build with no error inside the named test is
+`ELSEWHERE`, wherever its errors are, as before. The baseline's
+ranges are used for every mutant's build, whose test module may not
+elaborate far enough to write an ilean of its own. They hold for a
+mutant that passes the checks below, within those checks' scope (the
+mutated module and the repository's modules between it and the test; a
+pinned package's modules between them are not compared, so a package
+parser changed by a mutant of an earlier package module is not seen)
+and up to the limits recorded after them (code of the mutated module
+run at elaboration time, #507; a change in which scoped syntax is
+active, #497): a mutation whose
+named test is in the file it changes is a setup error before the build (name a test in another
+file). Any edit there, even a line-preserving one on earlier lines (an
+unclosed string, say) or one after the test (an indented tactic), could
+move the test's extent away from the baseline's range, and Lean writes
+no ilean for the mutant's file, which fails, to read the mutant's own.
+For the same reason, code that runs while the test is parsed and
+elaborated may not depend on the mutated module. A test's module is
+parsed with the syntax its imports declare and elaborated with their
+macros and elaborators. Their compiled code runs during the test's
+build, so a mutant that changes what it does could move the test's
+extent away from the baseline's range. For example, a tactic's keyword
+respelt can end the test early, and an error in what was its last
+tactic then lies inside the baseline's range though it is now a command
+of its own.
 
-* a line in column 0 that is not a continuation of the declaration (a `|`
-  match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--`
-  comment or a plain `/-` comment). Any other column-0 line, a
-  `deriving` line aside (it has its own rule, below), starts a command
-  (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
-  `set_option`, a modifier, `macro`, ...), so no list of commands is
-  needed there (twenty-first review; before it, a list of commands missed
-  `opaque` and others, and `/--` doc comments);
-* an indented line whose first token, after any `@[...]` attributes and
-  modifiers, is a keyword that only starts a command: `theorem`, `def`,
-  `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
-  `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, ...
-  (`COMMAND` in the script). No term, tactic or clause of a declaration
-  starts with one (twenty-second review: an indented `opaque` after the
-  named theorem used to stay in its span, so an error there was
-  `KILLED` instead of `ELSEWHERE`).
+`scripts/mutation_env.lean`, run with `lake env lean --run` (`env_report`),
+imports the built modules without running their initializers or
+attribute handlers, once per named test's module (`env_reports`; each
+mutation is checked against its own test's report: two tests that do
+not import each other may declare the same name, which one environment
+importing both refuses, and a module's record can differ between two
+tests' reports: for a constant two modules declare alike, the import
+order decides which declaration is kept and which module it is
+attributed to). It imports a test's whole
+closure, as Lean does for a file that is not a `module` file, and so
+refuses a test module that is one (a setup error; none of the
+repository's is): Lean elaborates such a file over only what its
+imports export, which could hide a module the full import would load.
+For every module in the closure it reads:
 
-No list of commands is complete (twenty-fourth review: an indented
-`register_option` was not in it, so an error there was credited to the
-named test). So an indented line inside the span whose first token is
-shaped like a command keyword (ASCII lowercase letters and `_`, possibly
-ending in `!`, `?` or `%`, as every command of Lean, its standard library
-and this project begins, if it does not begin with one of the ambiguous
-tokens below; the project declares no command syntax) is refused unless
-the word is a known term or tactic word (`CONT_WORDS`: `have`, `simp`,
-`exact`, `fun`, ..., none a command keyword) or is followed on the line
-by an operator, a closing bracket or `:=` (`s = ...`, `h ▸ ...`,
-`forall_eq]`, `aux := 0`), which no command keyword is followed by.
-Identifiers with an uppercase letter, a digit, a dot or a subscript
-(`X64.Step`, `letI`, `ret32_plain`) are never command keywords. A word not
-known is not guessed at: the span is refused (setup error, `NOSPAN`) and,
-if the word is not a command, it is added to `CONT_WORDS` by hand. The
-first token is a maximal run of identifier characters (letters, digits,
-`_`, `'`, `!`, `?`, `%`, `#`, `.`): any other character ends it, a comment
-delimiter (`/-`, `--`) or an operator written directly after the word
-included (twenty-fifth review: `run_cmd/- c -/` was taken as one token,
-not shaped like a keyword, so the line was accepted), and what follows
-is then judged like any other following character. A
-command beginning in the middle of a line, after another token, is not
-detected; the test files begin every command on its own line.
+- its direct imports, with their flags (public or private, `all`,
+  `meta`), which decide what syntax an importer that is a `module` file
+  receives (a plain file, as every named test is, sees the whole
+  closure whatever they say; they are compared all the same);
+- what it adds to the parser extension (tokens, kinds, categories with
+  their leading-identifier behaviour, parsers with their first tokens),
+  to the macro and elaborator attributes (`macro`, `term_elab`,
+  `command_elab`, `tactic`, `doElem_elab`, `doElem_control_info`,
+  `quot_precheck`, `inductive_elab`, `try_tactic`, `grind_tactic` and the
+  `sym` simproc, dsimproc and discharger elaborators), and to the
+  `initialize` registrations;
+- its constants whose type is one of those handlers' (a `local`
+  handler's registration leaves no exported entry, though the syntax
+  kind a `local syntax` declares is still recorded as one), and which of them are compiled parser code
+  (type `Parser` or `TrailingParser`, not a `ParserDescr`);
+- for each of those constants, each handler an entry names, and each
+  initializer (the roots), the modules its code can reach, and a hash of
+  every reached constant's name, type and value. Reach follows the
+  value's constants transitively, plus a `partial` definition's
+  `_unsafe_rec` and an `implemented_by` target, and stops at `Init`,
+  `Std`, `Lean` and `Lake`;
+- its entries that add or expand a command (`commands`, below).
 
-A line is judged by its first token after any leading plain block
-comments (nested, possibly several, possibly closing on a later line),
-as if that token began the line: in column 0 if the line where the
-comments began does, indented otherwise. So `/- note -/ opaque other`
-ends the span (twenty-third review: before it, such a line was read as a
-comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it.
+A mutation of module M is refused (`env_errors`, a setup error after the
+baseline build) if a root reaches M from M itself or from a module of
+the repository in the test's import closure that imports M. A mutation
+whose module the test does not import is refused too. So is any mutation
+whose named test's own module declares syntax (an entry or a syntax
+constant): that module fails in a `KILLED` mutant, so its parse cannot be
+checked there. So is any mutation whose test's closure holds compiled
+parser code outside Lean's own modules: it runs while the test is
+parsed and can read the environment by a name it holds as data
+(`ctx.env.contains `M.x`), which reach does not follow; `syntax` and
+`macro` declare a `ParserDescr`, which Lean's own code interprets. No
+module in a registered named test's closure holds such code (a package's
+other modules may: Kraken.Parser's `asmIdentToken` is one). So is any
+mutation whose test's closure adds or expands a command outside Lean's
+own modules (`command_syntax`): a parser of the `command` category, a
+command elaborator, or a macro whose syntax kind is a command's, or one
+no parser is registered for at all, Lean's built-in parsers and the
+atomic kinds of literals and identifiers (`num`, `str` and the like)
+included, unless a parser constant of that name exists (a helper's
+`local syntax`, whose registration stayed in its module, so no parser
+makes such a node where the test is parsed) (a `macro_rules` for `#check` is one; one for the term
+`show ... from`, or for a numeral, is not). The report classifies them (`commands`). A declaration such a command emits shares
+the invocation's range with every other command it emits, a `#guard` or
+an `example`, and a macro can start with `theorem ` itself, which the
+declaration-head check below cannot tell from a theorem. No module in a
+registered named test's closure adds or expands a command (a package's
+other modules may: Kraken.SyntaxAffixed and LeanCFrontendEmbed.Freeze
+do). The compiled-parser check
+is by type, of a module's constants: a parser an initializer builds
+inline and registers itself (`Lean.Parser.registerAlias`, then named
+from a `syntax` declaration) has no such constant and is not seen; no
+module of the repository or its packages does this. The repository's test-only macros therefore live in
+helper modules the tests import (`VerifiedCC/C/SemTestsVolatileTactics.lean`
+and seven others). A root that only quotes syntax
+(`macro "vdecide" : tactic => ...`) reaches its own module, so a
+mutation of that module is refused, and a mutation of another module is
+not.
 
-Four forms are refused rather than lexed (#411; no test file uses
-any). If a file holds one anywhere, every span in it is refused, naming
-the form and its line:
+A `KILLED` mutant counts only if the same report on the mutant's build
+(`env_recheck`, importing the test's imports in its header's order: the
+test failed, so it has no `.olean`) gives the modules between M and the
+test the baseline's records: imports and their flags, entries,
+constants, commands, roots, reach and hashes. Any difference counts, an addition,
+a removal or a changed flag alike, but the order of the constant lists
+(syntax constants, parsers, roots), which is the `.olean` constant
+table's hash order and which an unrelated declaration can change.
+The hashes catch a root whose value changes with no reference to M (a
+parser chosen by a tactic reading M's definition). They detect changes,
+with a hash's collision limit: Lean's `Expr` hashes are mixed, so
+two values with equal hashes (the repository's statement-deps collision
+fixture, 116525 and 190205, is one pair) are not told apart. Otherwise the mutant
+is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 
-* a raw string literal: an `r"`, `r#"`, ... outside comments and strings
-  as the quote toggling reads them, whatever precedes the `r` (so an
-  identifier ending in `r` directly before a string is refused too), or
-  the text `r#"`, `r##"`, ... anywhere, comments and strings included
-  (the error names the text found). A hashless `r"` inside a string
-  (`"+r"`, an asm constraint), outside an interpolation's `{...}`, is
-  text to the toggling and is not detected;
-* a block comment still open at the end of the line where it opened, if
-  a token comes before it on that line (`trivial /- note` followed by
-  `-/ theorem u`) or the line began inside a comment or a string (at
-  any depth: an inner `/-` in a comment counts). The line-based scan
-  would not see a command after it, or would take a constructor named
-  after a keyword for one. Outside a block comment, a doc comment's
-  opener `/--` or `/-!` is three characters (`/--/` does not close
-  itself); inside one, `/--/` is a nested `/-` and its closer, as in
-  Lean. A leading comment,
-  alone on its lines, is judged as above;
-* a `'"'` (or `'\"'`) after anything but a space, an opening bracket (`(`, `[`, `{`,
-  `⟨`), a comma, a semicolon or `=`: it is a
-  character literal after a prefix operator or notation (`!'"'`,
-  `²'"'`) but an identifier's apostrophe before a string after an
-  identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
-  which, so a string may be misplaced;
-* a `/-`, `--`, `r#`, a `'"'` or `'\"'`, or an `r"` after no identifier character, inside
-  the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
-  as the toggling reads it (a conservative text trigger, best effort:
-  #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
-  comment or a raw string, or holds a quote, which the toggling takes for string text, so
-  a quote in it would be misread. An ordinary string holding C code
-  (`"{ n--; }"`) is no interpolation and is not refused.
+On the merge path, `tests/mutation_check_test.py` asserts that every
+registered mutation passes `env_errors`. It needs the build, and it
+restores the test modules' `.olean` files into `.lake/build`
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2997 registered at this revision; 46
+constants of the repository are roots, all the parser descriptors and
+macro handlers that its quoting macros generate.
 
-A line beginning with `deriving`, in column 0 or indented, is judged
-alone: `deriving instance` and `deriving noncomputable instance`, with
-only spaces between the words, are commands and end the span. A
-clause `deriving C, ...` continues it in column 0 and is refused when
-indented, both as on main. The rule decides the `deriving` line only:
-the lines after it are judged by the rules above, as on main (so a
-class list continued on an indented line continues the span if that
-line passes the usual continuation checks, and one continued in
-column 0, `deriving Repr,` then `BEq`, ends it there).
-A column-0 identifier such as `deriving.x` or `deriving'` continues the
-span, as before; a non-ASCII character next to `deriving` or
-`deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
-`deriving instanceα`) may continue an identifier and is refused.
-Any other spelling (a comment, a line break or whitespace other than
-spaces after `deriving` or `noncomputable`) is refused. This rule
-comes before the column-0 rule above: a column-0 `deriving` line that it
-refuses is not taken for a command.
+The static reach cannot see code that evaluates a mutated definition by
+name or by reduction at elaboration time and adds declarations. So, as a
+checked restriction, `eval_errors` (on the merge path) refuses every line
+of a root-package `.lean` file that holds one of the raw substrings
+`run_cmd`, `run_elab`, `run_meta` or `#eval`, comments and strings
+included, except the lines `EVAL_EXEMPT` lists, each with its reason.
+Today it lists five `#eval`s and one `run_meta` (#351's table check),
+all of which only check and throw. A new one fails the merge path until
+it is listed or moved. `run_tac`, which also
+evaluates a term while its proof elaborates, is outside this invariant:
+it is used throughout the tests, and the guard above already covers
+syntax registered in the test's own module, which is how a tactic block
+could change the test's parse. Other elaboration-time changes to the
+environment or the parser state are a recorded limit, issue #507: code
+of the mutated module run while the test file is elaborated, by a
+tactic block (one that evaluates a mutated definition and then opens a
+namespace with scoped syntax, say; a command elaborator would do the
+same, but a test whose closure holds one is refused, above) or a hook
+like these, can change how a later command parses without
+any change the recheck sees. The way out is a check of the mutant's own
+command boundaries (#497). So, too, is a change in which scoped syntax
+or notation is active, through what an `open`, `open scoped`, `hiding`
+or `export` resolves to (a namespace a mutation adds, a homonym, a
+renamed declaration an `open ... hiding` names), even one caused by
+declarations alone. The report records no namespaces: a namespace a
+declaration's auxiliaries create (`foo.match_1` makes `foo` one) comes
+and goes with a body change, so a record of them would turn real kills
+into `ENVCHANGED`, while no record catches every resolution. The only
+exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
+`Σ₁`), the one non-core scoped syntax in any named test's closure; no
+`.lean` file of the repository uses `open scoped`, and no registered
+mutation adds or removes a namespace.
 
-Strings are lexed as by main's parser: outside a recognised character
-literal (`'"'` after a space or bracket), a quote opens one and the next
-unescaped quote closes it, whatever introduces it (`s!"..."` included;
-its `{...}` terms are not lexed). That toggling misplaces text in an
-escaped identifier `«...»`, in an interpolation's `{...}`, in a
-syntax quotation `` `(...) `` and in a `raw⟦...⟧` term, where the `deriving` rules could act on
-text; and a file may declare syntax that makes a command's spelling a
-term (a notation `deriving noncomputable instance ...`, a
-`@[term_parser]`). So main's parser before #411, kept verbatim in the
-script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
-below), referees the files the whole-file refusals above leave (they
-are checked first, so a raw string refuses a file that also declares a
-name twice). Its refusal of a duplicate declaration always stands. In a file that holds a `«`, a `` `( `` or a
-`⟦` (anywhere, comments included), a `{` inside an ordinary string as the
-toggling reads it (not in a comment), or a word that declares syntax
-(`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
-`declare_syntax_cat`, an attribute such as `term_parser` or
-`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
-`parserExtension` or `Parser`, which may register syntax; anywhere,
-with no left boundary: comments, qualified names (`Lean.Parser.node`)
-and a word glued to a literal (`0notation`) included), a span other
-than main's is refused. So the `deriving` rules give a span of their
-own only in files the toggling reads as Lean does, with Lean's own
-syntax; elsewhere the result is main's or a refusal. Syntax a file
-imports is not seen: no module of the repository declares a notation
-spelled like a command.
+A named test's file may not hold a dynamic quotation ``` `(p| ...) ```
+(`quotation_errors`, a setup error before the build; comments and
+strings count, and so do comments inside the quotation's head and an
+escaped name, `«foo bar»`). Lean resolves `p` as a global name at the quotation,
+through the file's own `namespace`, `open` and `export` commands, and
+falls back to a parser alias, or to none, when a nearer declaration that
+is no parser stops it. A mutation that changes no syntax can so change
+where the quotation ends: a declaration added nearer it, made
+unprotected, or with an alias's spelling, or one deleted that an `open
+Outer (num gone)` or `export` names, which then fails and installs none
+of its names. No record of the imported modules catches every such
+resolution, and no named test's file holds one, so they are
+refused. A category's quotation, ``` `(term| ...) ```, is refused too, though
+Lean resolves a category by its exact name first.
 
-Lines are counted as Lean counts them, by both parsers: a line ends at
-LF (CRLF is one break), not at a lone CR inside a string.
+Recorded restrictions (P3, over-refusal): a mutation whose module such
+code does reach is refused even if the code would not change, a test
+module may not declare its own syntax, and a comment or string holding
+one of those words needs an exemption. The way out of all of these and
+the same-file rule is to read the mutant's own ranges (#497).
 
-A span that runs into a block comment (or string) never closed by the
-end of the file has no determinable end and is refused like an
-ambiguous line.
+The recorded ranges are exact for the forms Lean accepts (which names
+a mutation may give, and which test modules the environment check
+accepts, are restricted as described here and above): strings,
+interpolations, escaped identifiers, comments, raw strings, syntax
+quotations, a file's own syntax and two commands on one line (a
+column-precise range separates them). Before #417 a line-based scan
+guessed the spans and refused the forms it could not read (#409, #410,
+#411); it is gone. A named test is matched by its name's last
+components (a namespace or private prefix before them is allowed), as
+Lean prints it, or, spelled `_root_.X`, as exactly X (a private prefix
+aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
+match (a name spelled with `«` or `»` is refused; names that need `«»` are
+not supported; components are compared whole, so `t` does not match
+`«A.t»`; the source from the range's start to the name must be a
+declaration's head: an optional doc comment, attributes `@[...]`,
+modifiers (`private`, `noncomputable` and the like), then a declaration
+keyword, `theorem`, `def`, `class inductive` and the like, with an
+`instance`'s priority allowed, so not a macro's name or an earlier
+command's text before the keyword): a declaration a command macro emits has the
+whole invocation's range, which every other command it emits, a
+`#guard` or an `example`, shares, so it is refused as a named test),
+against every declaration the
+module defines (the ilean's `references`, so a duplicate whose other
+declaration has no recorded range is still found); a declaration whose
+range lies strictly inside another's (a `where` or `let rec` helper)
+is no candidate (one sharing its range with a generated declaration,
+as `Lean.Level` does with `Lean.Level.data`, or `register_option` with
+its initializer, is), nor is one defined in this module whose
+`references` definition lies inside the declaration it names as its
+parent: inside that parent's range when it has one, and always when it
+has none (a constructor, a structure field; a `mutual` block's later
+declarations name the first as their parent, outside its range, and
+stay candidates). A malformed `references` entry (a tag other than 0 or
+1, no `definition` member, a location that is not four naturals with
+an optional parent, or does not fit the source, a key recorded twice;
+for a definition in this module, a parent it does not define) is
+refused, as is an ilean repeating a JSON member (which would hide the
+others). The test's range may not cross another declaration's, and its
+name's range must lie inside it (another declaration's need not: a
+`macro_rules` command's auxiliaries have the whole command as theirs).
+Every record must fit the source, and the source at the test's recorded
+name position must spell the name, component by component (a `«»`
+component whole, so `«N.t»` is not `N.t`; a spelling `_root_.X` must
+be exactly the name, a private prefix aside; the name may span lines
+inside a `«»` component), and the characters either side must end it
+(an identifier character continues it, except that `«` after it or `»`
+before it starts another token, as does anything but `.` beside a `«»`
+edge), which also catches some ileans left from an older text.
+The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
+version stops the run, so a toolchain that changes the format fails
+loudly instead of being misread. After a baseline build that passes, a
+named test with no recorded range or more than one candidate, a test
+file that cannot be read or is not UTF-8 (already refused before the
+build, when the quotation check reads it, unless it has gone since), or
+an ilean that is missing,
+not JSON (`NaN` and `Infinity` included), of another module, without `decls`, `references` or a
+`directImports` list of `[module, isPrivate, isAll, isMeta]` entries,
+with a malformed record (eight natural numbers, each range non-empty)
+or not matching the source is a setup error (exit 2), before any
+mutant is built. A named-test file that Lean cannot parse (an
+unterminated string, say) makes the baseline build itself fail
+(`BASELINE FAIL`, exit 1) if setup reaches the build. Before the
+build, setup errors (exit 2) are a mutation's file or test file that
+is not a path in normal form (relative, with no empty, `.` or `..`
+component, as `trusted` requires; the same-file rule compares them as
+strings), a named-test file that is not an existing `.lean` file with
+no other `.` in its path (so it is the source of the module built for
+it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), or
+whose module has another source (`X.lean` beside `tests/lean/X.lean`,
+both module `X`), or that is in no library of `lakefile.toml` (a root
+of the library whose source directory holds it must be a prefix of its
+module, whose components must be plain ASCII identifiers, letters,
+digits, `_` and `'`, not starting with a digit: `Smoke-Test.lean` would
+need `«»`, and `Check!.lean`, which Lake would accept, is refused too; a
+library that sets `globs` is refused, none of the repository's does;
+only the source directories `.` and `tests/lean` are supported, and a
+file under another library's source directory is refused), or whose
+module's first component is also a package's (`lean --run` finds a
+module's `.olean` by the search-path directory holding its first
+component, so the report could look in the package's; the check
+inspects each package's Lean output directory,
+`.lake/packages/<p>/.lake/build/lib/lean`, for `<top>` or `<top>.olean`,
+before the baseline build and again after it, when a package built
+by it could have gained one; only the named test's own module is
+checked: another module of its closure whose first component a
+package's output also has can make the report miss its `.olean`, which
+fails the report, a setup error or `ENVFAIL`, not a wrong verdict; or,
+when the package's output already holds a module of that name and the
+root package also has its source, the report can read the package's
+`.olean` while the build uses the root's, an unsupported layout; no
+registered test's closure has either), a mutated file whose module's
+components are not all plain identifiers (`Pointer-Rules.lean`, or a
+dotted basename: Lean escapes such a name, `«Pointer-Rules»`, which the
+environment check would not match to the file), a mutation of
+its named test's own file, and a stale
+hunk in a repository file: one whose text occurs other than exactly
+once, overlapping occurrences counted, or that replaces the empty text
+(exit 2), and so does a named test's earlier ilean or trace that cannot
+be removed from the private copy; a package's hunks are checked after
+the baseline build, as under `NOPATCH`.
 
-An indented line that may start either a command or a part of the
-declaration (`open ... in` and `set_option ... in`, which are also
-tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
-alone, which may begin a structure field; a `#` command such as
-`#guard`, which may also be a tactic) is not guessed at: if one occurs
-inside a named test's span, or the test's name is declared more than
-once or not at all, or the span check finds its file missing,
-unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
-before any mutant is built), and a mutant's classification reports
-`NOSPAN` (`NOTEST` for a file that cannot be read, or a completed scan
-that finds the name nowhere). The test files are written so that this does not happen (none
-of the current named tests needs it). An error in the following
-declaration, whatever it is, is thus never attributed to the named test.
-`tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
-classifier (an `opaque` after the named theorem, in column 0 and
-indented; every kind of command, in column 0 and indented; the
-continuations, comments and strings; commands, continuations and
-ambiguous tokens after leading block comments; the refused ambiguous
-lines, duplicate names and unterminated comments; indented uncommon
-commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
-`initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
-comment delimiter or other non-identifier character written directly
-after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
-tactic, term and identifier lines that continue a span; the refused
-forms, the referee against main's parser, the `deriving` command
-spellings, Lean's line counting and an unreadable named-test file) and the private copies (a symlinked `.lake/build`, a
-dangling symlink).
+`tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
+reader on synthetic ileans (private and namespaced names, a duplicate,
+a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
+each refused ilean and name), the same-file refusal, the classifier by
+position (the range's ends, the same line before and after it,
+another file, errors in both), the driver (its selection of the baseline range that matches each
+mutant's test),
+and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
+fixtures holding the forms the scan misread (fields and `deriving`
+clauses, indented `termination_by`, two commands on a line, a command
+right after a range's end, a string closed before a command, a `'"'`
+in an interpolation, `--` in an escaped identifier, a raw string, an
+astral character, a command quotation holding a `deriving` command, a
+declared token holding a quote, a raw string in an interpolation, and
+#410's declaration heads: `public`, `meta`, `class inductive`, `class
+abbrev`, `coinductive`, a doc comment on the line, `decreasing_by`),
+with Lean's messages for a copy with errors placed after another
+declaration's end on the same line; the environment check
+(`env_errors`, `env_recheck` and `env_report` on synthetic reports, and,
+end to end, `scripts/mutation_env.lean` on fixtures built with
+`lean -o`: a mutation of a module that a tactic elaborator reads, r9's
+case, is refused, as is one of a quoting macro's own module; a direct
+`env_recheck` of a parser chosen by a tactic (setup refuses its test as
+compiled parser code, so no mutant of it runs): rebuilt unchanged, no
+difference; rebuilt for the mutant, `ENVCHANGED`; a test whose closure
+adds or expands a command is refused, and one with a built-in term's
+`macro_rules` is not) and `eval_errors`, `quotation_errors`; and the
+private copies (a symlinked `.lake/build`, a dangling symlink). The
+end-to-end checks need
+`lean` on PATH, and it must be lean-toolchain's version (through elan;
+no build): otherwise they FAIL, with a message saying so, rather than
+being skipped.
+
+The ranges can also be read outside a run, in the checkout itself:
+`mc.test_ranges(".", mc.MUTATIONS)` from `scripts/` on the path (the
+one-off sweep of #468, which gave every named test one range and no
+setup error). Build the test modules first (`lake build` of them): the
+checkout's ileans are whatever its last build left, and the sweep's
+ranges are only as fresh as they are. The stale checks (a record that
+does not fit, or a name position that does not spell the name) catch
+some ileans older than their source, not all: an edit that keeps the
+name's position and the file's extent (a test's body shortened, its
+namespace renamed) passes them. A run itself needs no such step, since
+it rebuilds the named tests' modules in its private copy.
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a
@@ -277,9 +451,13 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list takes about two hours
-of four cores (about 40 s per mutant per core), so locally one runs the
-mutations of the definitions one changed (by identifier) or a shard.
+It is not part of `tests/run.sh`. The whole list, about 3,000 mutations at
+about 40 s per mutant per core for its build, takes about 8.3 hours of
+four cores for the builds alone, and about 9.1 hours with each `KILLED`
+mutant's `env_recheck` (about 4 s; nearly every mutant is `KILLED`), on
+top of the harness's own baseline build, so
+locally one runs the mutations of the definitions one changed (by
+identifier) or a shard.
 
 CI runs it weekly, off the critical path (no pull request or push runs
 it): `.github/workflows/mutation-weekly.yml` (hosted `ubuntu-latest`, on
@@ -290,22 +468,31 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 90 mutants takes about 15 minutes on a hosted runner's four cores,
-after a `lake build` of about 15 minutes with a warm cache.
+about 375 of the about 3,000 mutations takes about 62 minutes of mutant
+builds on a hosted runner's four cores, about 68 with the rechecks, after
+a `lake build` of about 15 minutes with a warm cache and the harness's
+own baseline build: more than the timeout, so at that rate a shard does not
+finish (the shard count was sized for about 710 mutations; #476).
 
 ## Where the tests live
 
 The bridge proofs (`Spike/Bridge/*`) reject nearly every change to the
 source definitions, so a test behind them (`Spike/Examples.lean` imports
 `Bridge.Proof`) is never reached by a source mutant: in a first run every
-source mutation named against `Examples.lean` was `ELSEWHERE`. The tests
-the source mutations name are therefore in `Spike/SemTests.lean`, which
-imports only `Spike.Lang`, and checks the definitions directly. Likewise
-`Spike/TargetTests.lean` imports only `Target.X64`. The machine-level
+source mutation named against `Examples.lean` was `ELSEWHERE`. The
+Spike source mutations therefore name tests in `Spike/SemTests.lean`,
+which imports only `VerifiedCCSpec.Spike.Lang`, and checks the
+definitions directly, except `lang-no-retout-ub`, which names
+`progress` in `Spike/Progress.lean`; these were the first examples, and later
+mutations name tests the same way beside their definitions' own tests
+(the C semantics' in `C/SemTests*.lean`, for example `se-void-value`
+in `C/SemTestsCompLit.lean`). Likewise `Spike/TargetTests.lean`
+imports only `VerifiedCCSpec.Target.X64.Machine`. The machine-level
 guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
 which survive the X64 mutations named against them.
 
-A mutation must keep the mutated file itself compiling: `Spike/Mem.lean`
+A mutation must keep the mutated file itself compiling (its named test
+is never in that file: the harness refuses that): `Spike/Mem.lean`
 proves `reveal_of_consistent` from `Consistent` and `ValidAddr`, so a
 change to one of their clauses that this proof does not survive (for
 example making overlapping live blocks need not be disjoint) is rejected
@@ -937,7 +1124,7 @@ loaded).
 ### PR 10, first review: linking
 
 The fixes of PR 10's first review to the linking model have their own
-block at the end of the list (`# --- PR 10 review 1, linking ---`). Two
+block at the end of the list as it then was (`# --- PR 10 review 1, linking ---`). Two
 existing mutations follow the new text: `tgt-loaded-extent` now weakens
 the bound `2 ^ 47` of `Loaded.extent` (it was `codeHi`) to the start
 address alone, and `tgt-ro-onstack` keeps the new bound `2 ^ 47` of
@@ -961,7 +1148,7 @@ directives run past `.text`), so the fixture is not loaded; the two
 ### Milestone 3, C semantics
 
 The first-slice C source semantics (`VerifiedCC/C/`, docs/C-SEMANTICS.md)
-has its own block at the end of the list. Each mutation breaks one rule
+has its own block at the end of the list as it then was. Each mutation breaks one rule
 the document states, with the clause it follows, and is killed by a
 definitions-only test in `VerifiedCC/C/SemTests.lean`; no proof uses the
 C semantics yet, so nothing else rejects them. In the `--keep` logs each
@@ -1022,7 +1209,7 @@ killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
 ### PR 10 review 1, C semantics
 
 The fixes of the first review of the C semantics (PR 10, "Codex review of
-408934b") have their own block at the very end of the list, each killed
+408934b") have their own block at the end of the list as it then was, each killed
 by a definitions-only test in `VerifiedCC/C/SemTestsR1.lean` on its
 meaning: a `decide` evaluating to `false`, or a step or proof whose
 premise no longer holds. The span rules needed `stk` and `h` in
@@ -1075,7 +1262,7 @@ the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
 ### PR 10 review 2, C semantics
 
 The fixes of the second review of the C semantics (PR 10, round 2) have
-their own block at the very end of the list, each killed by a
+their own block at the end of the list as it then was, each killed by a
 definitions-only test in `VerifiedCC/C/SemTestsR2.lean`. Three earlier
 hunks follow the new text: `c-callext-defined` (`CallStep.external` now
 checks `ExtCallOK`), `c-r1-openinit-wf` (`openInit` checks `StartupOK`)
@@ -1107,7 +1294,7 @@ on the whole list kills 171/171 mutants by their named tests.
 ### PR 10 review 3, C semantics
 
 The fixes of the third review of the C semantics (PR 10, round 3) have
-their own block at the very end of the list, each killed by a
+their own block at the end of the list as it then was, each killed by a
 definitions-only test in `VerifiedCC/C/SemTestsR3.lean`. Six earlier
 hunks follow the new text: `c-contract-extret` and `c-r2-idle-contract`
 (the contracts now see the trace, `allowed log ...`, `diverge log ...`),
@@ -1139,7 +1326,7 @@ parameter test `const_param_readonly` guards the same definition as
 
 The open target semantics with the C events (`VerifiedCCSpec/Target/X64/Open.lean`,
 docs/TARGET-SEMANTICS.md, *The open semantics with the C events*) has the
-last block of the list. Each mutation breaks one rule of the boundary and
+last block of the list as it then was. Each mutation breaks one rule of the boundary and
 is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
 (on meaning: an equation evaluating to `false`, a case analysis left
 open, or a step whose premise no longer holds). The run `-j 4` of the
@@ -1184,7 +1371,7 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 The fixes of the fourth review (PR 10, round 4), and the requests of the
 bridge lanes (forbidden silent divergence, call-ins by address,
 environment allocations over the units' objects), have their own block at
-the very end of the list, each killed by a definitions-only test in
+the end of the list as it then was, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsR4.lean` (or, for linking, `Target/LinkTests.lean`).
 Four earlier hunks follow the new text: `c-callin-shared` (`CallInTarget`
 identifies the callee by its address), `c-r1-ext-type` (the declarations
@@ -1225,7 +1412,7 @@ the new mutants are rejected by their own test, not before it.
 The open target semantics after PR 10's fourth review (call-ins by
 address) and lane E's findings (the environment's return addresses, the
 guard size, the fit of foreign objects, old-style declarations) has the
-last block of the list, each killed by a definitions-only test in
+last block of the list as it then was, each killed by a definitions-only test in
 `VerifiedCC/Target/OpenTests.lean`. The hunk of `open-boot-name` follows
 the new boot event (the address of `main`).
 
@@ -1275,11 +1462,12 @@ contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 The ELF reader (`Target/Elf.lean`), the model of a linked file
 (`Target/ImageCheck.lean`) and the read-back of our code by the asm
 library's decoder and by `objdump` (`Target/Disasm.lean`) have their own
-block at the very end of the list, killed by `Target/ElfTests.lean` and
+block at the end of the list as it then was, killed by `Target/ElfTests.lean` and
 `Target/ImageTests.lean`. Most of those tests compare strings or parse
 bytes with functions the kernel does not reduce, so they are proofs of
 `True` whose `run_tac expectEq a b` fails the elaboration unless `a == b`;
-`run_tac` (a tactic; the command is `run_cmd`) is in `CONT_WORDS`.
+`run_tac` (a tactic; the command is `run_cmd`) was in `CONT_WORDS`, the
+scanner's list then (the ranges are now Lean's own, #417).
 `img-subtract` changes two hunks: with only one, the mutant is
 equivalent (the guard `b ≤ cur` makes `max cur b` equal to `b`).
 
@@ -2440,7 +2628,7 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
-`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg`, `Mem.ZeroDst` and `Mem.ZeroPick` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
 by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
 since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
@@ -2459,19 +2647,47 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
 | `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
 | `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
-| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an extra commit of the raw destination after the checks forces the upper choice when its class is still unchosen (killed on a destination valid under both candidates) | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
-| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined (the destination is checked as a source, `ZeroArg`, not `ZeroDst`) | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
 | `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
 | `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
 | `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `mz-lo-wrong-side` | C/Mem | Mem.ZeroPick.lo: a pointer valid only as just past its lower block records the upper choice | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-hi-wrong-side` | C/Mem | Mem.ZeroPick.hi: a pointer valid only at the start of its upper block records the lower choice | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-both-one-premise` | C/Mem | Mem.ZeroPick.both: a pointer valid under its lower candidate only may also keep both, leaving the choice unrecorded | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-no-pick` | C/Expr | Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-src-writable` | C/Expr | Red.memcpyZero: the source must be writable too (ZeroDst), so a source with one read-only candidate is picked and one with two is rejected | C/SemTestsMemcpy `memcpy_zero_src_keeps_amb` | not measured |
 | `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+Two changes to the empty copy's picks have no mutation. Giving the
+source's pick, still run in `m₁` after the destination's, the pointer
+`m.norm s` rather than `m₁.norm s` is equivalent: a destination pick is
+valid for the source too (`ZeroDst` implies `ZeroArg`; a source linked
+to the destination has the same ordered pair of candidates, since a link
+joins only ambiguities at the same boundary, `SameObj.ambLink`), and
+`Mem.commit` keeps an existing choice, so both record the same choices
+and have the same steps (`memcpy_zero_same_amb` checks the result). Running the
+source's pick itself in `m` drops the destination's pick; on reachable
+inputs a source's pick records nothing (after `Mem.norm` an unresolved
+ambiguity's candidates are both live objects, so `ZeroArg` holds for
+both and the pick is `both`), so it returns the memory `mz-no-pick` does, so it is not a separate
+mutation, and `memcpy_zero_pick_result` is a further regression of
+`mz-no-pick`. And `InstrStep.copyZero`
+(`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks
+as `Red.memcpyZero` is what the lowering proof
+(`Proof/Lower/ExprMemcpy.lean`) uses in both directions, and
+`IR/Lc/SemTests.lean` `lc_copyZero_pick` checks it on a fixture. A
+commit keyed on the identifier rather than its representative is
+`c440-commit-key-self` (#440 PR 2); `memcpy_zero_linked_alias` fails
+under that edit too, and is a regression of it for the empty copy
+rather than a second mutation.
 
 ## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
 
@@ -3055,7 +3271,7 @@ After PR #441 (issue #418) removed `arrayBase`, the hunk follows
 | `cx-slice-bool` | C/Value | CplxConvInSlice: a truncating complex to _Bool conversion is in the slice | C/SemTestsComplex `slice_convs` | not measured |
 | `cx-scalar` | C/Value | IsScalar: a complex type is not a scalar type (no toBool conversion in the slice) | C/SemTestsComplex `slice_convs` | not measured |
 | `cx-const-fmt` | C/Expr | Red.complexConst: the constant's patterns may be of either format | C/SemTestsComplex `complexConst_double` | not measured |
-| `cx-part-offset` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 0 | C/SemTestsComplex `complexPart_lvalue` | not measured |
+| `cx-part-offset` | C/Expr | Red.complexPartLoc: the parts' offsets are swapped (the imaginary part at 0, the real at `f.bytes`) | C/SemTestsComplex `complexPart_lvalue` | not measured |
 | `cx-part-offset8` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 8 whatever the format | C/SemTestsComplex `complexPart_lvalue_f32` | not measured |
 | `cx-part-whole` | C/Expr | Red.complexPartLoc: the operand need not designate a whole complex object | C/SemTestsComplex `complexPart_small_ub` | not measured |
 | `cx-partval` | C/Expr | Red.complexPartVal: __imag__ of an rvalue is its real part | C/SemTestsComplex `complexPart_rvalue` | not measured |
@@ -3298,7 +3514,6 @@ not look at other declarations).
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
 | `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
 | `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
-| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
 | `la-section-dead` | C/LinkAttrs | sectionUses: a block-scope static GCC does not emit counts as a section's contents | C/SemTestsLinkAttrs `section_dead_static` | not measured |
 | `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
@@ -3397,6 +3612,13 @@ not look at other declarations).
 | `la-used-ext-live` | C/LinkAttrs | Linked.usedExt: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-space-syms` | C/LinkAttrs | symChar: a space is kept in a symbol | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-sym-spell-glob` | C/LinkAttrs | ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
+
+Removed, same-file: `la-section-decls` (sectionUses: a declaration counts
+as a section's contents). Its only kill was `resolveOK_plain`, in the
+file it changes, and the harness now refuses a mutation of its named
+test's own file (#468). `section_uses_defs` imports that file, so it is
+not built once that proof fails. #478 restores the coverage with a test
+in another module.
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 
@@ -3712,8 +3934,6 @@ add.
 | `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
 | `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
 | `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
-| `fabi-agree-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/ClassifyAgree `xmmReg_read` | not measured |
-| `fabi-retval-xmm1` | Target/X64/Open | retVal: an SSE result read from %xmm1 | Target/ClassifyAgree `retVal_agree` | not measured |
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
 | `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
@@ -4381,12 +4601,12 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
-| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (only one starting strictly inside the range is still refused; one at its start passes) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
-| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
+| `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |
+| `m6-relro-dso-pie` | Target/ImageCheck | retired (issue #244, foreign RELRO): a non-PIE's unmentioned `__dso_handle` is exempt too | — | — |
 
 ## Milestone 6, PIC PR 4a (shared objects)
 
@@ -4466,6 +4686,217 @@ tell it from a walk per export; it is not tested.
 | `so-ranges-empty` | Target/ImageCheck | rangesOf: empty pieces are kept | Target/ImageTests `shared_ranges` | |
 | `so-ranges-bisect` | Target/ImageCheck | lastAtOrBelow: a range starting at the address is passed over | Target/ImageTests `shared_ranges` | |
 | `so-ranges-end` | Target/ImageCheck | inRanges: a range's end is inside it | Target/ImageTests `shared_ranges` | |
+
+## Milestone 6, PIC PR 4b (a shared object's relocations, protection and initialisers)
+
+The rules PIC PR 4b adds to the check of a shared object
+(`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
+`R_X86_64_JUMP_SLOT` only for a name with no definition in `.dynsym`, no `R_X86_64_64` taken
+for a bias relocation, and the initialiser and finaliser tags at most
+once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
+loader metadata meeting no writable load's pages or wholly on the
+protected ones (`sharedLoadProblems`, in the full check and `--loader-only`) and the
+initialiser and finaliser targets (`initFiniProblems`) in
+`Target/ImageCheck`. At least one mutation per rule. `Elf.File.BiasOk`, now a
+multiple of `biasAlign`, has one (`sb-bias-ok`, back to `loadAlign`),
+which `ImageTests.shared_bias_ok` kills by deciding the `Prop` at a
+page bias of a shared object; `PieTransfer.checkFile_nil_at` is what
+uses it. tests/link-image.sh links and
+loads shared objects with GCC's toolchain. Its real files cover the
+unprotected slot (`-z norelro`), the initialiser and finaliser targets
+(`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
+and `.fini_array` entry), the `R_X86_64_64` address word, the
+defined slot (`callplt`) and, under `--loader-only`, an unprotected
+`.dynamic` (`norelro`), and a missing `DT_INIT_ARRAYSZ` (`initnosz`:
+refused by the full check, passed by `--loader-only`), and each of the
+six tags repeated (`tagN`, refused in both modes). The writable lookup
+and version tables, the `R_X86_64_COPY` and an unrelocated entry are
+covered by the Lean tests alone.
+
+After the first 40, a sweep of narrowings of each of these guards
+(first-only, last-only, one-type-only, one-section-only, a dropped
+conjunct or case, a bound moved by one byte, and some endpoint and
+rounding cases) added the 136 rows from `sb-copy-weak` on, all killed by
+their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sb-copy` | Target/Elf | dynRelocErrors: an R_X86_64_COPY passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-slot-defined` | Target/Elf | dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own (by its symbol or by its name) | Target/ElfTests `shared_relocs` | |
+| `sb-self-objects` | Target/Elf | selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation | Target/ElfTests `shared_relocs` | |
+| `sb-initfini-once` | Target/Elf | dynamicErrors: a shared object's initialiser and finaliser tags may repeat | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relro` | Target/ImageCheck | sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-end` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, need only start on the protected pages (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot and every metadata range counts as protected (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-load-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's slots and metadata are not checked | Target/ImageTests `shared_slots` | |
+| `sb-load-loader` | Target/ImageCheck | loaderFileProblems: the loader's view does not check a shared object's slots and metadata | Target/ImageTests `shared_slots` | |
+| `sb-meta` | Target/ImageCheck | sharedLoadProblems: the loader metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
+| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: initially writable loader metadata is refused even on the protected pages | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-ours` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser may be our code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser need not be in an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc` | Target/ImageCheck | initFiniProblems: a table entry without one relative relocation passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-size` | Target/ImageCheck | initFiniProblems: a table size need not be a multiple of 8 | Target/ImageTests `shared_init_fini` | |
+| `sb-init-section` | Target/ImageCheck | initFiniProblems: a table need not lie inside one section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-table-ours` | Target/ImageCheck | initFiniProblems: a table may meet our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-pair` | Target/ImageCheck | initFiniProblems: a table without its size tag (or the reverse) passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini` | Target/ImageCheck | initFiniProblems: DT_FINI is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-finiarray` | Target/ImageCheck | initFiniProblems: DT_FINI_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-slot-name` | Target/Elf | dynRelocErrors: a JUMP_SLOT is checked by its own symbol, not by every definition of its name | Target/ElfTests `shared_relocs` | |
+| `sb-slot-lower` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, may start below the protected pages (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-slot-first` | Target/ImageCheck | sharedLoadProblems: only the first slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-sysv-hash` | Target/ImageCheck | sharedLoadProblems: .hash is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-versym` | Target/ImageCheck | sharedLoadProblems: .gnu.version is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verdef` | Target/ImageCheck | sharedLoadProblems: .gnu.version_d is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verneed` | Target/ImageCheck | sharedLoadProblems: .gnu.version_r is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynamic` | Target/ImageCheck | sharedLoadProblems: the dynamic section is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays` | Target/ImageCheck | sharedLoadProblems: the initialiser and finaliser tables are not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser or finaliser table is loader metadata too | Target/ImageTests `shared_meta` | |
+| `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-alloc` | Target/ImageCheck | initFiniProblems: an executable section need not be allocated to hold a target | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-empty-load` | Target/ImageCheck | sharedLoadProblems: an empty writable load maps no page, even at an unaligned address | Target/ImageTests `shared_meta` | |
+| `sb-meta-empty-pages` | Target/ImageCheck | sharedLoadProblems: an aligned empty writable load counts as writable pages | Target/ImageTests `shared_meta` | |
+| `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
+| `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-weak` | Target/Elf | dynRelocErrors: only a COPY of a weak symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-name` | Target/Elf | dynRelocErrors: only a COPY in .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-first` | Target/Elf | dynRelocErrors: only a COPY first in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-bss` | Target/Elf | dynRelocErrors: only a COPY into file-backed storage is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-slot-first-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first slot | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-func` | Target/Elf | dynRelocErrors: the defined-name slot rule only for an STT_FUNC slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-strong` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-weak slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-object` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-object slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-default` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a default-visibility slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-defn-global` | Target/Elf | dynRelocErrors: only global definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-func` | Target/Elf | dynRelocErrors: only function definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-default` | Target/Elf | dynRelocErrors: only default-visibility definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-nonzero` | Target/Elf | dynRelocErrors: only nonzero-valued definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notabs` | Target/Elf | dynRelocErrors: an SHN_ABS definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notcommon` | Target/Elf | dynRelocErrors: an STT_COMMON definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-last` | Target/Elf | dynRelocErrors: a name's last .dynsym entry decides | Target/ElfTests `shared_relocs` | |
+| `sb-once-two` | Target/Elf | dynamicErrors: a callback tag is refused only when it occurs exactly twice | Target/ElfTests `shared_relocs` | |
+| `sb-once-nonzero` | Target/Elf | dynamicErrors: only nonzero entries of a repeated tag count | Target/ElfTests `shared_relocs` | |
+| `sb-once-sizes` | Target/Elf | dynamicErrors: the two size tags may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-fini` | Target/Elf | dynamicErrors: DT_FINI may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-jmprel` | Target/Elf | dynamicErrors: the callback tags are checked only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-relacount-shared` | Target/Elf | relaCountOk: any DT_RELACOUNT passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-bias-first` | Target/Elf | BiasOk: only the first load's end bounds the bias | Target/ImageTests `shared_bias_ok` | |
+| `sb-prot-first` | Target/ImageCheck | sharedLoadProblems: the first PT_GNU_RELRO range protects | Target/ImageTests `shared_slots` | |
+| `sb-prot-empty` | Target/ImageCheck | sharedLoadProblems: an empty protected range protects everything | Target/ImageTests `shared_slots` | |
+| `sb-slots-name` | Target/ImageCheck | sharedLoadProblems: only .rela.plt's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-lastsec` | Target/ImageCheck | sharedLoadProblems: only the last relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-last` | Target/ImageCheck | sharedLoadProblems: only the last slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-load-early` | Target/ImageCheck | sharedLoadProblems: nothing is checked with no PT_GNU_RELRO and no slot | Target/ImageTests `shared_slots` | |
+| `sb-meta-name` | Target/ImageCheck | sharedLoadProblems: the tables by their conventional names | Target/ImageTests `shared_meta` | |
+| `sb-meta-alloc` | Target/ImageCheck | sharedLoadProblems: unallocated table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-size` | Target/ImageCheck | sharedLoadProblems: empty table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-file` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC by its file size | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-init` | Target/ImageCheck | sharedLoadProblems: only the initialiser table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-first` | Target/ImageCheck | sharedLoadProblems: only the first present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-last` | Target/ImageCheck | sharedLoadProblems: only the last writable load counts | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-first` | Target/ImageCheck | sharedLoadProblems: only the first writable load counts | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-segments` | Target/ImageCheck | sharedLoadProblems: every writable program header counts as a load | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-file` | Target/ImageCheck | sharedLoadProblems: a writable load's file extent, not its memory extent | Target/ImageTests `shared_meta` | |
+| `sb-meta-start` | Target/ImageCheck | sharedLoadProblems: only a range's first byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-first` | Target/ImageCheck | initFiniProblems: only the first piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-last` | Target/ImageCheck | initFiniProblems: only the last piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-text` | Target/ImageCheck | initFiniProblems: only text pieces of ours count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-pf` | Target/ImageCheck | initFiniProblems: code by an executable load, not an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-nobits` | Target/ImageCheck | initFiniProblems: an executable section without file contents is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-first` | Target/ImageCheck | initFiniProblems: only the first executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-nobits` | Target/ImageCheck | initFiniProblems: a table may lie in a section without file contents | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-alloc` | Target/ImageCheck | initFiniProblems: a table may lie in an unallocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-start` | Target/ImageCheck | initFiniProblems: only a table's first byte is tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-first` | Target/ImageCheck | initFiniProblems: only a table's first entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-last` | Target/ImageCheck | initFiniProblems: only a table's last entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc-any` | Target/ImageCheck | initFiniProblems: the first of several relative relocations at an entry decides | Target/ImageTests `shared_init_fini` | |
+| `sb-init-negative` | Target/ImageCheck | initFiniProblems: a negative target is not refused | Target/ImageTests `shared_init_fini` | |
+| `sb-init-orphan-zero` | Target/ImageCheck | initFiniProblems: a size tag of 0 without its table passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-addr-zero` | Target/ImageCheck | initFiniProblems: a table at address 0 is no table | Target/ImageTests `shared_init_fini` | |
+| `sb-init-init` | Target/ImageCheck | initFiniProblems: DT_INIT is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-initarray` | Target/ImageCheck | initFiniProblems: DT_INIT_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-tags` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with a direct tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-relocs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with dynamic relocations | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-last` | Target/Elf | dynRelocErrors: only a COPY last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-object` | Target/Elf | dynRelocErrors: only a COPY of an STT_OBJECT symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-size8` | Target/Elf | dynRelocErrors: only a COPY of an 8-byte symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-last-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's last slot | Target/ElfTests `shared_relocs` | |
+| `sb-slots-firstsec` | Target/ImageCheck | sharedLoadProblems: only the first relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-end` | Target/ImageCheck | sharedLoadProblems: only a range's last byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-last` | Target/ImageCheck | sharedLoadProblems: only the last present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-first` | Target/ImageCheck | sharedLoadProblems: only the first lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-last` | Target/ImageCheck | sharedLoadProblems: only the last lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-code-last` | Target/ImageCheck | initFiniProblems: only the last executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-first` | Target/ImageCheck | initFiniProblems: a table must lie in the first allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-last` | Target/ImageCheck | initFiniProblems: a table must lie in the last allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-hdrname` | Target/Elf | dynRelocErrors: only a COPY in a section headed .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-hdrname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a section headed .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-defn-symtab-name` | Target/Elf | dynRelocErrors: defined names only from a section named .dynsym | Target/ElfTests `shared_relocs` | |
+| `sb-copy-target0` | Target/Elf | dynRelocErrors: only a COPY in a table with sh_info 0 is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-target` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a table with a nonzero sh_info | Target/ElfTests `shared_relocs` | |
+| `sb-defn-version` | Target/Elf | dynRelocErrors: only definitions of version index 0 or 1 name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-copy-jmprel` | Target/Elf | dynRelocErrors: a COPY is refused only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-slot-rela` | Target/Elf | dynRelocErrors: the defined-name slot rule only with a DT_RELA table | Target/ElfTests `shared_relocs` | |
+| `sb-slots-func` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-tables-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last lookup table sections are metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last writable loads count | Target/ImageTests `shared_meta` | |
+| `sb-init-walk-type` | Target/ImageCheck | initFiniProblems: entries are checked only in an SHT_INIT_ARRAY or SHT_FINI_ARRAY section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-zero-target` | Target/ImageCheck | initFiniProblems: an entry relocated to 0 is an empty callback | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last entries are checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-noinitarray` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or DT_FINI_ARRAY | Target/ImageTests `shared_init_fini` | |
+| `sb-init-short` | Target/ImageCheck | initFiniProblems: a table shorter than one entry is empty | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-ends` | Target/Elf | dynRelocErrors: only a COPY first or last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first or last record | Target/ElfTests `shared_relocs` | |
+| `sb-copy-sec-ends` | Target/Elf | dynRelocErrors: only a COPY in the first or last relocation section is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-sec-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only in the first or last relocation section | Target/ElfTests `shared_relocs` | |
+| `sb-defn-ends` | Target/Elf | dynRelocErrors: defined names only from the first and last definitions | Target/ElfTests `shared_relocs` | |
+| `sb-copy-le8` | Target/Elf | dynRelocErrors: only a COPY of at most 8 bytes is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slots-functype` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC or STT_NOTYPE symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-endpoints` | Target/ImageCheck | sharedLoadProblems: a range meets a writable load only if an end byte is on it | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-round8` | Target/ImageCheck | sharedLoadProblems: an array's range rounded down to whole entries | Target/ImageTests `shared_meta` | |
+| `sb-loader-noarr` | Target/ImageCheck | loaderFileProblems: the arrays are not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-init-wired-pairs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or a size tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini0` | Target/ImageCheck | initFiniProblems: a DT_FINI of 0 is no finaliser | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last bytes are tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-dynseg-last` | Target/ImageCheck | sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC | Target/ImageTests `shared_slots` | |
+| `sb-full-noarr` | Target/ImageCheck | dynamicProblemsWith: the arrays are not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-prot-lo-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's lower bound one byte lower | Target/ImageTests `shared_slots` | |
+| `sb-prot-hi-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's upper bound one byte higher | Target/ImageTests `shared_slots` | |
+| `sb-meta-tab-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte lookup table is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-by1` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC's range one byte short | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte array is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-lo-by1` | Target/ImageCheck | sharedLoadProblems: a range starting on a writable load's last byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-hi-by1` | Target/ImageCheck | sharedLoadProblems: a range ending on a writable load's first byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-size1` | Target/ImageCheck | initFiniProblems: a one-byte piece of ours does not count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-lo-by1` | Target/ImageCheck | initFiniProblems: the byte before an executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-neg-by1` | Target/ImageCheck | initFiniProblems: a target of -1 is not negative | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-lo-by1` | Target/ImageCheck | initFiniProblems: a table may start one byte before its section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-hi-by1` | Target/ImageCheck | initFiniProblems: a table may end one byte past its section | Target/ImageTests `shared_init_fini` | |
+| `sb-full-nodynseg` | Target/ImageCheck | dynamicProblemsWith: PT_DYNAMIC is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynseg` | Target/ImageCheck | loaderFileProblems: PT_DYNAMIC is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynsym` | Target/ImageCheck | dynamicProblemsWith: .dynsym is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynsym` | Target/ImageCheck | loaderFileProblems: .dynsym is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nostrtab` | Target/ImageCheck | dynamicProblemsWith: the string table is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nostrtab` | Target/ImageCheck | loaderFileProblems: the string table is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nohash` | Target/ImageCheck | dynamicProblemsWith: .hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nohash` | Target/ImageCheck | loaderFileProblems: .hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nognuhash` | Target/ImageCheck | dynamicProblemsWith: .gnu.hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nognuhash` | Target/ImageCheck | loaderFileProblems: .gnu.hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noversym` | Target/ImageCheck | dynamicProblemsWith: .gnu.version is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noversym` | Target/ImageCheck | loaderFileProblems: .gnu.version is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverdef` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_d is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverdef` | Target/ImageCheck | loaderFileProblems: .gnu.version_d is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverneed` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_r is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverneed` | Target/ImageCheck | loaderFileProblems: .gnu.version_r is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynamic` | Target/ImageCheck | dynamicProblemsWith: .dynamic is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynamic` | Target/ImageCheck | loaderFileProblems: .dynamic is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-once-drop1` | Target/Elf | dynamicErrors: the tag-once count skips the first dynamic record | Target/ElfTests `shared_relocs` | |
+| `sb-init-ours-empty` | Target/ImageCheck | initFiniProblems: an empty piece of ours meets a table around it | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 
@@ -5389,7 +5820,9 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 |---|---|---|---|---|
 | `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
 | `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
-| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m247-items-cfi-refused` | Target/X64/Obj | itemsModel: a CFI directive is an item with no model directive, so a program with CFI has no model | Target/ObjModelsTests `cfi_skipped` | not measured |
+| `m247-items-cfi-bytes` | Target/X64/Obj | itemsModel: a CFI directive moves the offset by a byte | Target/ObjModelsTests `cfi_no_bytes` | not measured |
 | `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
 | `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
 | `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
@@ -6399,6 +6832,72 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
 
+## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
+
+A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
+(here and below: a byte whose current contents are `.undef`, never
+written or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or a
+declaration reached again, `Step.initIndet`)
+of an object that is not `register`-like picks the byte and writes it
+back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
+(`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
+and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+makes a redex undefined when some pick of the byte it reads as a
+character (`RedReadsChar`, `readTarget`) leaves it no step.
+
+The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
+mutations (`eo-compoundread-call` and `eo-compoundread-noexpose`, whose rule C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+`cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
+`sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
+`cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
+`cm-load-clash-repr`, `cm-load-clash-member`,
+`cm-fcompound-read-member`, `cm-volrmw-compound-read-flagged`, and
+`m4vc1-alloc-locals`, which follows `AllocLocals`' new `regLike`
+argument). The first two were rerun on the branch and killed (their
+rows' tests unchanged). The other 16 mutate rules otherwise unchanged;
+they follow the move and were not rerun.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
+| `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
+| `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-readtarget-intptradd` | C/Expr | readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged | C/SemTestsSmallGaps `intPtrAdd_char_picked_ub` | not measured |
+| `ix-pick-writable` | C/Mem | LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not | C/SemTestsIndet `const_pick` | not measured |
+| `ix-picked-before` | C/Expr | RedUB.picked: the redex is judged in the memory before the pick | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-reglikein-addr` | C/AddrTaken | regLikeIn: a local whose address is taken is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-decay` | C/AddrTaken | ExprNode.addrTaken: an array's decay takes no address | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-addrof` | C/AddrTaken | ExprNode.addrTaken: & takes no address of its operand's object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-member` | C/AddrTaken | Expr.baseLocalOf: a member's address is not its object's | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
+| `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
+| `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
+| `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
+| `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
+| `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
+| `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
+| `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-initmem-reglike` | C/Program | InitMem: a startup block may be register-like (drops notRegLike's content) | C/SemTestsTls `regLike_not_init` | not measured |
+| `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_copy_read_picks` | not measured |
+| `ix-tlsinstance-reglike` | C/Tls | TlsInstance: a later thread's instance may be register-like (drops regLike's content) | C/SemTestsTls `regLike_not_instance` | not measured |
+| `ix-volrmw-compound-load` | C/VolRMW | VolRMW.compound: the read is a Load, so c += 1 on a never-written volatile character has no step | C/SemTestsVolRMW `uadd_pick_steps` | not measured |
+| `ix-volrmw-incdec-load` | C/VolRMW | VolRMW.incDec: the read is a Load, so c++ on a never-written volatile character has no step | C/SemTestsVolRMW `uinc_pick_steps` | not measured |
+| `ix-volrmwread-load` | C/VolRMW | VolRMWRead: the read is a Load, so c /= 0 on a never-written volatile character goes wrong with no read event | C/SemTestsVolRMW `udiv_not_empty` | not measured |
+| `ix-fcompoundback-load` | C/Expr | RedUB.fcompoundBack: the read is a Load, so a picked character's NaN result is not judged | C/SemTestsFltCompound `fcompound_pick_snan_ub` | not measured |
+| `ix-intptradd-load` | C/Expr | Red.intPtrAdd: the read is a Load, so GNU c += p on a never-written character has no step | C/SemTestsSmallGaps `intPtrAdd_char_pick` | not measured |
+| `ix-chunkof-bits` | C/Value | chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type | C/SemTestsIndet `bits_no_access` | not measured |
+| `ix-volrmwub-evs-orig` | C/Step | Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong | C/SemTestsVolRMW `sadd_no_read0_ub` | not measured |
+
 ## Issue #244: lld's `.relro_padding`
 
 The ELF reader leaves lld's zero-filled padding at the end of
@@ -6469,6 +6968,34 @@ read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
 | `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
 | `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
 | `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
+
+## Issue #244: foreign objects under `PT_GNU_RELRO`
+
+`ImageCheck.dynamicProblemsWith` refuses a candidate `PT_GNU_RELRO`
+range (a nonempty page-rounded range a header describes, read
+independently of the model's kept ranges, `Linked.relro`) that meets an
+object our units mention (or, for one of modeled size 0, starts below
+the range's end), and no longer one our units do not mention
+(docs/TRUST.md, *The dynamic loader*). This retires `m6-relro-objects`,
+`m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
+`__dso_handle` exemption is subsumed). Two mutants change the mention
+filter: one widens the exemption to every object, one removes the
+filter. The mention filter's removal is close to the rule before this
+PR but not the same: that rule also exempted an unmentioned 8-byte
+`__dso_handle` in an `ET_DYN` file (`f.isPie`), and refused an unmentioned object of size 0 only when
+it started in the range. Three more move a boundary by one (#550's
+fourth review): the last protected byte for each kind of extent, and
+the size-0 cutoff (a mentioned one-byte object taken as of unknown
+extent); one drops the function exclusion (#550's fifth review).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-funcs` | Target/ImageCheck | dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 refuses a range above it | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-last-byte` | Target/ImageCheck | dynamicProblems: an object of positive size our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-unknown-last-byte` | Target/ImageCheck | dynamicProblems: an object of size 0 our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_unknown_extent` | not measured |
+| `relro-unknown-size-one` | Target/ImageCheck | dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at the range's start is refused | Target/ElfTests `relro_foreign_objects` | not measured |
 
 ## Milestone 14: function specifications
 
@@ -6542,7 +7069,7 @@ mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
 test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
 callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
-fixtures stacked on it.
+fixtures (below).
 `cs-minv-bounded` mutates `MInv` itself, its
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
@@ -6647,3 +7174,173 @@ each killed by the named test.
 | `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
 | `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
 | `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
+
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): a yield of a later invocation does not count;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
+
+## The switch to machine events (decision 50, PR C2c)
+
+`Target/X64/Open.lean` labels its steps with machine events
+(`Abi.X64Event`): a call out, a call in and the returns carry the
+machine data, an instruction of ours its data accesses (`memLabel`,
+`.mem`), and which C events they are is `Abi.EvMatch`'s (PR B, C1, C2a).
+The interface lists the foreign functions by name (`Iface.extNames`),
+with no signatures and no entries, and `declsFit` (c) asks of each used
+foreign function a label in a foreign `.text` piece, a function symbol
+and an address, and (e) an address for every label our placed pieces
+mention (instruction operands, branch targets and data words).
+
+Retired, with the signature-driven events (`abiOf`, `argVals`, `sseOf`,
+`retVal`, `xmmArgs`, `AbiSig.fitsRegs`, `abiSlot`, `entriesOf`,
+`mainEntry`, `Boundary.arity` and `entryArity`), whose ABI reading is now
+`Abi.ArgsAt` and `Abi.RetAt`'s (the `m50-*` mutants, Target/AbiTests):
+`open-arg-width`, `open-extcall-width`, `open-ret-width`,
+`open-local-label`, `open-boot-int`, `open-ext-proto`, `extof-arity`,
+`entries-external-local`, `so-entry-iface`, and every `fabi-*` mutant on
+`Target/X64/Open.lean` (`fabi-sse-from-gpr`, `fabi-shared-count`,
+`fabi-sse-class`, `fabi-sse-high`, `fabi-xmm-order`, `fabi-ret-rax`,
+`fabi-fits-total`, `fabi-fits-sse`, `fabi-fits-width`,
+`fabi-extcall-fits`, `fabi-callin-fits`, `fabi-slot-float`,
+`fabi-slot-width`, `fabi-slot-ldouble`, `fabi-xmm-alias`,
+`fabi-extcall-total`, `fabi-callin-total`, `fabi-extof-variadic`,
+`fabi-entries-variadic`, `fabi-entries-fit`, `fabi-entries-declared`,
+`fabi-callin-ret-int`, `fabi-sse-ok-width`, `fabi-arity-total`,
+`fabi-entryarity-total`, `fabi-entries-total`). `fabi-agree-xmm-order` and
+`fabi-retval-xmm1` went with the signature-driven events in C2c (their
+tests were in `Target/ClassifyAgree.lean`, deleted with
+`Target/OpenIface.lean` by ABI-MATCH section 11); their rows above are
+removed. Retired with the open step rules that consulted the volatile
+table (`Image.vol`, `Ordinary`, `FaultOk`, `Step.vol`, `VolMatch`,
+`loadLE`; the table itself, `Object.vols`, `Component.vols` and
+`Linked.vols`, stays until PR E moves it out of the trusted link text), now that every access is
+in its step's event and `Abi.AccsMatch` decides which are volatile
+events and which are forbidden (the `m50-accs-*`, `c2a-xchg-*`,
+`c2a-forbidden-*` and `c2a-lift-*` mutants): `m4vb-ordinary-table`,
+`m4vb-faultok-tagged`, `m4vb-vol-entry`, `m4vb-vol-match`,
+`m4vb-volmatch-kind`, `m4vb-volmatch-width`, `m4vb-vol-single`,
+`m4vb-vol-value`, `m4vb-loadle-order` and `m4vb-image-vol`;
+`m4vb-touches-edge` and `m4vb-touches-empty` with `Open.Touches`
+(`m50-touches-hi`, `m50-touches-lo` and `m50-touches-range` mutate
+`Abi.Touches`); `snap-open-label` with the return's snapshot in the
+event (`Abi.AbiMatch`'s `retOut` case asks `mem = byte d.dmem`).
+
+Retargeted to the C2c text, with the intent kept: `open-retout-anywhere`, `open-retout-df`, `open-retout-saved`, `open-intercept-ra`, `open-idle-any`, `open-boot-name`, `open-boot-addr`, `open-mainret`, `open-exit-returns`, `open-ext-defined`, `extof-unused`, `open-envstep-any`, `open-envstep-pops`, `open-callin-addr`, `open-ra-ext`, `open-ra-envcode`, `decls-extern`, `decls-ext`, `ifaceof-objaligns`, `r6-exit-frame-rsp`, `r6-extcall-no-slot`, `r7-cc-iface-ext`, `m4-trap-open-step`, `m4vb-ordinary-touch`, `m4vb-fault-touch`, `img-arity-zero`, `img-arity-ignored` and `so-entry-def`.
+`fabi-slot-ldbl64` (on `C/Float.lean`, unchanged) is now killed by
+`abiFmt_ldouble_ldbl64`, as `abiSlot` is gone. The four
+new mutants of `declsFit` (c) and (e) (`c2c-decls-func`,
+`c2c-decls-label`, `c2c-decls-none`, `c2c-decls-mention`), the 28
+retargeted ones and `fabi-slot-ldbl64` were run once in one batch
+(`scripts/mutation_check.py -j 4`, without the artifact cache), each
+killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
+`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
+second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
+same review's two fixes to the open model) in a third, the same way,
+each killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c2c-decls-func` | Target/X64/Open | declsFit (c): a used foreign function's label may be an object symbol's | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-label` | Target/X64/Open | declsFit (c): a used foreign function's address may lie in a foreign piece that does not define its label | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-mention` | Target/X64/Open | declsFit (e): a label our placed pieces mention (an instruction operand, a branch target or a data word) need have no address | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-none` | Target/X64/Open | declsFit (c): a used foreign function with no address fits | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-xchg-never` | Target/X64/Open | xchgAt: no instruction is a memory xchg, so an xchg's read and write never match one volatile write | Target/OpenVolTests `xchg_tags` | not measured |
+| `c2c-xchg-always` | Target/X64/Open | xchgAt: every instruction is tagged as a memory xchg | Target/OpenVolTests `xchg_tags` | not measured |
+| `c2c-hwfault-silent` | Target/X64/Open | Step.hwFault: a hardware fault's step is silent, dropping the accesses granted before it | Target/OpenVolTests `hwFault_keeps_read` | not measured |
+| `c2c-ourrefs-symmods` | Target/X64/Open | ourRefsOf: only modified references (symMods) count, so a plain reference of our code to a foreign label is no relocation target | Target/OpenTests `ourRefs_plain_label` | not measured |
+| `c2c-noreturn-any-exit` | Target/X64/Open | NoReturn: a call out at the address of any label exit never returns, even when the units do not use exit | Target/OpenTests `exitAlias_returns` | not measured |
+| `open-retout-anywhere` | Target/X64/Open | Step.retOut: the unit returns to the environment at any address, not at the return address of the call in | Target/OpenTests `retOut_only_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity) | Target/OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut (target): the saved registers need not be restored (the premise sv.Holds s.data.regs becomes True, same arity) | Target/OpenTests `retOut_needs_saved` | not measured |
+| `open-intercept-ra` | Target/X64/Open | InnerRet: the return address of the innermost call in is not intercepted, so the unit may execute there | Target/OpenTests `ra_intercepted` | not measured |
+| `open-idle-any` | Target/X64/Open | Step.envIdle: the environment steps silently also when no external call is pending | Target/OpenTests `idle_needs_pending` | not measured |
+| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not at main's address | Target/OpenTests `boot_calls_main` | not measured |
+| `open-boot-addr` | Target/X64/Open | CStep.boot: the startup code may call in anywhere, not at the label main | Target/OpenTests `boot_calls_main` | not measured |
+| `open-mainret` | Target/X64/Open | CStep.mainRet: the exit status is taken from rdi, not from main's result in eax | Target/OpenTests `mainRet_exits` | not measured |
+| `open-exit-returns` | Target/X64/Open | CStep.step: a call of exit may return | Target/OpenTests `exit_never_returns` | not measured |
+| `open-ext-defined` | Target/X64/Open | extNamesOf: a function another unit defines is foreign | Target/OpenTests `iface_two_units` | not measured |
+| `extof-unused` | Target/X64/Open | extNamesOf: an unused declaration is a foreign function of the interface | Target/OpenTests `iface_two_units` | not measured |
+| `open-envstep-any` | Target/X64/Open | Step.envStep: the environment makes operations and keeps control also with no external call pending | Target/OpenTests `envStep_needs_pending` | not measured |
+| `open-envstep-pops` | Target/X64/Open | Step.envStep: the environment's operations end the pending call | Target/OpenTests `envStep_stays_pending` | not measured |
+| `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the address of our code called | Target/OpenTests `callIn_ours` | not measured |
+| `open-ra-ext` | Target/X64/Open | ForeignRet: the environment's return address may be a foreign function's address, so a call to that function there is taken for the return (InnerRet disables callOut) or is stuck | Target/OpenTests `callIn_ra_not_ext` | not measured |
+| `open-ra-envcode` | Target/X64/Open | ForeignRet: the environment's return addresses lie only in the image's foreign code, not in a shared library outside the image (the real return of main in a dynamic link is no behaviour) | Target/OpenTests `fixture_libc_ret` | not measured |
+| `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
+| `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack) | Target/OpenTests `exit_bound` | not measured |
+| `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
+| `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
+| `m4vb-ordinary-touch` | Target/X64/Open | Step.exec: an instruction's data accesses are not in its event (a volatile access is silent) | Target/OpenVolTests `exec_lists_accesses` | not measured |
+| `m4vb-fault-touch` | Target/X64/Open | Step.guard: the accesses before a stack fault are not in its event | Target/OpenVolTests `fault_lists_accesses` | not measured |
+| `img-arity-zero` | Target/ImageCheck | arityProblems: a declaration of no arguments is refused even when the prototype has none (the proof arityProblems_nil rejects the weakening direction) | Target/ImageTests `arity_checked` | not measured |
+| `img-arity-ignored` | Target/ImageCheck | checkFile: the declared arities are not compared with the prototypes (retargeted in #558's second review: the comparison moved from `ifaceProblems` to `checkFile`, which runs it with or without the interface) | Target/ImageTests `checkFile_arity` | not measured |
+| `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | not measured |
+| `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 long double has an ABI format (an SSE slot) | Target/OpenFloatTests `abiFmt_ldouble_ldbl64` | not measured |

@@ -2776,8 +2776,13 @@ union is zeroed first (`C.Step.initS`), the choice this semantics makes
 for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
 bytes beyond its member stored), which a character-typed lvalue or a
 union's other members can read. An object never initialised would leave
-them indeterminate in this semantics, and reading them undefined, where
-C has unspecified values (an explicit restriction of the step). Member
+them indeterminate in this semantics: a character read of such a byte
+picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
+`register`-like object, whose character member read loads `.undef`
+(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
+other member, a `_Bool`) gives an indeterminate value whose use is
+undefined, where C has unspecified values (an explicit restriction of
+the step). Member
 stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
 the padding stays defined. -/
 def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
@@ -2934,7 +2939,7 @@ address or pointer it starts from (`(char *)&q` gives `char` and `q`'s
 type). The chain ends at any other node: a pointer read from an object
 (also just after an assignment to it in the operand, `(v = (char *)&q,
 v)`) or returned by a call (`id((char *)&q)`) is not followed, and such
-a view is docs/C-SEMANTICS.md's *Not yet kept out* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
+a view is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
 of them agree with the type it checks. -/
 def memcpyChain : Expr → List QualType
   | .mk n ty _ _ =>
@@ -3074,7 +3079,7 @@ sizeof s)`). `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on
 through `p` (`&*` cancels, 6.5.3.2p3). Conservative: an offset that is
 not a constant is refused (issue #369). A pointer read from an object,
 or returned by a call, aimed at the subobject is not seen
-(docs/C-SEMANTICS.md, *Not yet kept out*). -/
+(docs/C-SEMANTICS.md, *Kept in since #440 PR 2*). -/
 def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
   copyWithin cs (memcpyLen? n) x (some 0)
 

@@ -123,6 +123,7 @@ theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl' hwc' =>
     rw [hacc] at hacc'; cases hacc'
+    obtain ⟨_, _, hl'⟩ := hl'.toLoad
     cases hl with
     | mk hres _ _ => cases hl' with
       | mk hres' _ _ => obtain ⟨rfl, rfl⟩ := resolve_det hres hres'; exact hwc' hc
@@ -134,16 +135,18 @@ conversion. -/
 theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (charRead L.target e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
   cases h with
-  | @load _ _ _ _ _ q b off _ v hp hl =>
+  | @load _ _ _ _ _ _ q b off _ v hp hl =>
+    replace hl := loadAt_charRead hacc hl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
     by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e, C.touchKind (Cfg.chunkOf t) e⟩
-    · exact CUm.loadClash hv hacc hl hc
-    · exact CUm.red (.load hv hacc hl hc) (valR_set (load_tyOK hl))
+    · obtain ⟨_, _, hl'⟩ := hl.toLoad
+      exact CUm.loadClash hv hacc hl' hc
+    · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
 
 /-! ### `-` and `~` -/
 
