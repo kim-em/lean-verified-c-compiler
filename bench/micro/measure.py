@@ -71,9 +71,11 @@ before the launch and covers the output and the exit together: output
 or an exit observed after it, or bytes read after it, are a timeout.
 An empty `--cc`, `--base-cc` or `--out` operand is refused. If the report cannot be
 written, no comparison is printed (exit 1).
-`gcc`, `perf` and `size` must be on PATH, and gcc must build
-waitstatus.c: otherwise the script stops before measuring (exit 1, no
-report).
+`gcc`, `perf` and `size` must be on PATH, gcc must build
+waitstatus.c, and Python and the kernel must provide pidfds
+(`os.pidfd_open`: Python 3.9 or later on Linux 5.3 or later; the
+script waits for a child's exit without reaping it): otherwise the
+script stops before measuring (exit 1, no report).
 A row that is not `ok` has no measurements, enters no comparison, and
 makes the script exit 1, so a partial report is never a successful one.
 
@@ -306,7 +308,9 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
             # still kill the group.
             fd = os.pidfd_open(p.pid)
             try:
-                if not select.select([fd], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                pl = select.poll()  # not select(): the descriptor may be 1024 or more
+                pl.register(fd, select.POLLIN)
+                if not pl.poll(max(0, math.ceil((deadline - time.monotonic()) * 1000))):
                     failure = late
             finally:
                 os.close(fd)
@@ -541,6 +545,12 @@ def run(a, ap):
     # Each tool by the path PATH gives it now (`shutil.which`), so that
     # one that cannot be started fails as such, and is not passed over
     # for another of the same name later on PATH.
+    # The exit waits use pidfds (`run_group`): probed here, before any
+    # work, on this process (Python 3.9+, Linux 5.3+).
+    try:
+        os.close(os.pidfd_open(os.getpid()))
+    except (AttributeError, OSError) as e:
+        sys.exit(f"measure: this Python or kernel has no pidfds (os.pidfd_open: {e}); Python 3.9+ on Linux 5.3+ is needed")
     for tool in ("gcc", "perf", "size"):
         found = shutil.which(tool)
         if found is None:

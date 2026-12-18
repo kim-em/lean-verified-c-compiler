@@ -1132,6 +1132,7 @@ BODY
 # MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 # MPERF_NOSTATUS runs the workload without the wrapper (no status file).
+# MPERF_TRUNC leaves a truncated status record (`0`, no newline).
 # MPERF_HELPER leaves a process of its own (`sleep 1000`, its PID in
 # $MM/helper.pid) in the group, independent of the wrapper and workload.
 # MPERF_NPROC runs the wrapper with a process limit of 1 (RLIMIT_NPROC),
@@ -1148,6 +1149,7 @@ o=$5; shift 7
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
 [ -n "${MPERF_HELPER:-}" ] && { sleep 1000 & echo $! > "$MM/helper.pid"; }
 if [ -n "${MPERF_NOSTATUS:-}" ]; then "$3"; rc=$?
+elif [ -n "${MPERF_TRUNC:-}" ]; then "$@"; rc=$?; printf 0 > "$2"
 elif [ -n "${MPERF_NPROC:-}" ]; then (ulimit -u 1 && exec "$@"); rc=$?
 else "$@"; rc=$?; fi
 n=1000; b=${3##*/}
@@ -1232,7 +1234,8 @@ while IFS=$'\t' read -r p b s i c w x; do
     fib:*) ei=1000; ex=$(tx "$mm/fib-o0") ;; *) continue ;; esac
   [ "$s" = ok ] && [ "$i" = "$ei" ] && [ "$c" = "$((ei+7))" ] && [ "$w" -gt 0 ] && [ "$x" = "$ex" ] || { fields_ok=0; echo "  row: $p $b $s $i $c $w $x (expected $ei, $((ei+7)), $ex)"; }
 done < <(sed 1d "$mm/fewer.tsv")
-[ $fields_ok -eq 1 ] && pass "micro measure: every field of a row (instructions, distinct cycles, a positive wall time, the build's .text size)" \
+[ "$(head -n 1 "$mm/fewer.tsv")" = "$(printf 'program\tbuild\tstatus\tinstructions\tcycles\twall_ns_median_indicative\ttext_bytes')" ] || { fields_ok=0; echo "  header: $(head -n 1 "$mm/fewer.tsv")"; }
+[ $fields_ok -eq 1 ] && pass "micro measure: the header, and every field of a row (instructions, distinct cycles, a positive wall time, the build's .text size)" \
   || fail "micro measure: row fields"
 # The verdicts, each over the whole suite (no programs named; a verdict
 # is given only there). vrun OUT COUNTS... runs it at the given counts
@@ -1641,6 +1644,12 @@ MPERF_NOSTATUS=1 mrun nost --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: no wait status recorded (perf exit 0))" "$mm/nost.err" \
   && grep -q $'^fib\tlean-cc-O1\tmismatch\t\t\t\t$' "$mm/nost.tsv" \
   && pass "micro measure: a profiled run with no recorded wait status is 'mismatch', with empty fields" || fail "micro measure: no wait status (rc=$mrc): $(tail -n 2 "$mm/nost.err")"
+# A truncated record (`0` without its newline), all else right (exact
+# output, full counts, perf's exit 0): no status, not exit 0.
+MPERF_TRUNC=1 mrun trunc --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: no wait status recorded (perf exit 0))" "$mm/trunc.err" \
+  && grep -q $'^fib\tlean-cc-O1\tmismatch\t\t\t\t$' "$mm/trunc.tsv" \
+  && pass "micro measure: a truncated wait-status record (no newline) is no status: 'mismatch', with empty fields" || fail "micro measure: truncated status (rc=$mrc): $(tail -n 2 "$mm/trunc.err")"
 # Under an inherited SIGCHLD of SIG_IGN (the kernel would reap children
 # unasked, and their statuses read as 0), a timed run's exit 3 is still
 # seen.

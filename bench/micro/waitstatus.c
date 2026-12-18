@@ -8,9 +8,11 @@
    child could not be created (pipe2 or fork failing, before EXE runs),
    and exit as it did (128 + the signal for a signal; 127 for a failed
    exec; 125 for a failed spawn), each word followed by a newline.
-   Failing after EXE ran (wait4, or writing the status) exits 125 and
-   leaves no complete record (at most part of one, without its newline,
-   which measure.py does not read as a status). measure.py runs the
+   Failing after EXE ran exits 125: a failed wait4 writes nothing, and a
+   failed or short write leaves at most part of a record, without its
+   newline, which measure.py does not read as a status; a failed close
+   after a full write can leave a complete record beside exit 125, which
+   measure.py refuses on the exit status (perf passes it through). measure.py runs the
    profiled workload under it, since perf stat exits 0 for a workload
    killed by a signal. Without the C library (x86-64 Linux system calls
    only), so the instructions it adds to the profiled count are a few
