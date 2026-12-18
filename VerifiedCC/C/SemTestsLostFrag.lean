@@ -73,8 +73,8 @@ the pointer's address under the run's placement). When C2 lands,
 `own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
-comparison and of the boundary's agreement (a foreign read of `saved`
-accepts `0x34` and rejects `0x35`). The replacements of `own_bytes_dead`
+comparison, of the boundary's agreement (a foreign read of `saved`
+accepts `0x34` and rejects `0x35`) and of the wider load. The replacements of `own_bytes_dead`
 and `own_copy_dead` should also cover a pointee that had no address
 when it died (`localBlk0` here has one).
 -/
@@ -146,7 +146,8 @@ theorem lf_consistent : Mem.Consistent lfMem0 lfPl ∧ Mem.Bounded lfMem0 lfPl :
 /-- `unsigned char`. -/
 def ucQT : QualType := .mk (.int .uchar) {} none
 
-/-- `saved` as an lvalue (only its type matters to the rules). -/
+/-- `saved` as an lvalue: it gives the access's type, and as a direct
+variable read it fixes the read's footprint (`lvRepr`). -/
 def savedL : Ast.Expr := .mk (.var (.local "saved")) ucQT .lvalue default
 
 /-- `saved` as an `unsigned char` operand. -/
@@ -571,7 +572,8 @@ theorem own_copy_dead :
 `unsigned u = 0; { int local = 0; int *p = &local; unsigned char *q =
 (unsigned char *)&p; __builtin_memcpy(&u, q, 1); } return u != 0;`: in
 C17 `u` holds the copied byte and three zero bytes, a value of
-`unsigned` (6.2.6.1p4, 6.2.6.2p1, 7.24.2.1p2). Here, once `local` is
+`unsigned` on the pinned target, whose `unsigned int` has no padding
+bits (6.2.6.1p4, 6.2.6.2p1, 7.24.2.1p2). Here, once `local` is
 dead, the load of `u` decodes a dead fragment among integer bytes
 (`Decode.indet`) and gives a `mixed` value. In the fixture, block 1 is
 `u`, in place of `saved`. -/

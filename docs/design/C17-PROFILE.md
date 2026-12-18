@@ -84,7 +84,7 @@ implementation-defined choices, docs/PROFILE.md), ends with
 (or *forbids no optimisation* (<why>)), and the less-defined part of
 an inventoried entry names the tested intake refusal that keeps such
 programs out, or a blocking follow-up (a refusal PR, or a semantic
-fix while the programs stay admitted), or, for a case no
+fix while the spellings already admitted stay admitted), or, for a case no
 syntactic refusal short of refusing common programs keeps out, says it
 is not yet kept out (decision 72: "*Less defined than C17 (clause):
 kept out by*", "*: blocking*" or "*: not yet kept out*", the last
@@ -1146,12 +1146,15 @@ each:
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
-  fragment into character data outside any pointer object keeps the
+  fragment into non-pointer storage (character data, or an `unsigned`
+  or a `_Bool` copied into directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
   ends (today it is lost while the byte still holds the fragment, once
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character and wider integer loads and on the boundary reads (`Mem.ReadOK`,
+  character, `_Bool` and wider integer loads (a resolved `_Bool` byte
+  of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
+  the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
   `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load ("unless #267's
@@ -1260,8 +1263,8 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among th
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
-from a pointer's fragment into character data outside any pointer
-object, which loses its value while it still holds the fragment, once
+from a pointer's fragment into non-pointer storage (character data, or
+an `unsigned` or a `_Bool` copied into directly), which loses its value while it still holds the fragment, once
 the fragment's pointer, normalised, is into a dead block), blocked
 on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
 tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
