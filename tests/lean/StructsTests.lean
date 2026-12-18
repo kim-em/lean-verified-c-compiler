@@ -699,6 +699,18 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "long n; int f(int k) { int *q; __builtin_memcpy((k, (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "long n; int f(void) { int *q; char *c; __builtin_memcpy((c = (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
+-- c17-140 (#514): one byte of a pointer copied into an `unsigned char`
+-- is refused when the copy names the pointer object, and when the
+-- source is a pointer read from an object whose type still shows a
+-- pointer pointee (`int **q`), but admitted when that type has erased it
+-- (`unsigned char *q`), the case docs/C-SEMANTICS.md's `c17-140` entry
+-- documents as not kept out.
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &p, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; int **q = &p; __builtin_memcpy(&saved, q, 1); return 0; }" ==
+  some ["slice.ptr-bytes"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, q, 1); return 0; }" ==
+  some []
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 -- A nested compound assignment it may reach, too (Codex round 20).
