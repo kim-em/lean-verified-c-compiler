@@ -213,6 +213,19 @@ theorem ifaceOfC_objs : True := by
   run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
   trivial
 
+/-- The declared foreign functions of `unused-decl.c`'s source: none, since
+`unused` is only declared (`C.usedSyms`). tests/link-image.sh links the
+unit, where `unused` has no address, and the image check passes. -/
+def unusedDeclExt : IO (Option (List String)) := do
+  let src ← IO.FS.readFile "tests/link-image/unused-decl.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("unused-decl.c", p)]).extNames
+    | .error _ => none
+
+theorem ifaceOfC_extNames_unused : True := by
+  run_tac do expectEq (← unusedDeclExt) (some [])
+  trivial
+
 /-! Milestone 3, lane F: C input through the verified pipeline in the
 driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 
@@ -292,7 +305,7 @@ theorem for_decl_functions : True := by
   trivial
 
 /-- The foreign functions of the units, with their contracts' arities
-(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+(`CUnit.foreignOf`, from `ImageCheck.protosOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/
 def foreignUnits : List LeanCFrontend.Ast.Program :=
   ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",

@@ -382,8 +382,7 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
 /-- A direct call of a function with external linkage the unit does not
 define calls one it declares, with the declaration's widths: its
 arguments' widths are the declaration's parameters', and its result's
-the declaration's result's (`IfaceMx.callDecl`: the environment
-intercepts the call at the declaration's widths, `Open.extOf`). The
+the declaration's result's (`IfaceMx.callDecl`). The
 lowering gives a direct call the signature of its function type
 (`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
 callee's declaration in the unit, and so of its lowered declaration's

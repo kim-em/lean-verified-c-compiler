@@ -739,7 +739,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
-  obtain ⟨⟨⟨hA, -⟩, -⟩, hD⟩ := hfit
+  obtain ⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩ := hfit
   cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
   | some n =>
     have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf .x86_64_linux units).objs := by

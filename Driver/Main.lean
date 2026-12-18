@@ -1030,7 +1030,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))) (display := out))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
+            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag))) (display := out))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
           if free then
