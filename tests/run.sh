@@ -4112,8 +4112,9 @@ else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 # steps: and the setup step) are one block between two marker comments,
 # and the two blocks must be the same bytes. ci.yml's copy is exercised
 # by CI on main, so the same bytes in nightly.yml are a working setup that
-# runs first. The check finds each job's two-space key under the top-level
-# jobs: and requires one pair of markers in it; it catches accidental
+# runs first. The check finds each job's two-space key in the top-level
+# jobs: mapping (up to the next top-level key) and requires one pair of
+# markers in it; it catches accidental
 # drift between the copies, and is not a YAML parser.
 cat > "$out/same-setup.py" <<'PY'
 import re, sys
@@ -4121,10 +4122,12 @@ B = b"    # >>> The pinned container: this block is the same, byte for byte, in 
 E = b"    # <<< The pinned container (end)."
 def region(path, job):
     lines = open(path, "rb").read().split(b"\n")
-    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"jobs:[ \t]*(#.*)?\r?", l)]
+    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"jobs[ \t]*:[ \t]*(#.*)?\r?", l)]
     if len(j) != 1:
         return "no single jobs: key"
-    h = [k for k in range(j[0] + 1, len(lines)) if re.fullmatch(rb"  %s:[ \t]*(#.*)?\r?" % re.escape(job.encode()), lines[k])]
+    # jobs: runs to the next top-level key.
+    jend = next((k for k in range(j[0] + 1, len(lines)) if re.match(rb"[^\s#]", lines[k])), len(lines))
+    h = [k for k in range(j[0] + 1, jend) if re.fullmatch(rb"  %s[ \t]*:[ \t]*(#.*)?\r?" % re.escape(job.encode()), lines[k])]
     if len(h) != 1:
         return "no single job %s under jobs:" % job
     end = next((k for k in range(h[0] + 1, len(lines)) if re.match(rb"(  )?[^\s#]", lines[k])), len(lines))
@@ -4164,7 +4167,9 @@ for m in "differ at line 2||/$open/{n;s/\$/ x/;}" \
          "|/$open/a\\    # a comment in both|" \
          "|/$open/i\\\\n    # a blank line and a comment before the block|" \
          "|s/^  long:\$/  long:  # a key comment/; s/^  build-and-test:\$/  build-and-test:  # a key comment/|" \
-         "|/^jobs:/i\\env:\\n  long: x|"; do
+         "|/^jobs:/i\\env:\\n  long:\\n    before|" \
+         "|\$a\\env:\\n  long:\\n    after|" \
+         "|s/^jobs:\$/jobs :/; s/^  long:\$/  long :/; s/^  build-and-test:\$/  build-and-test :/|"; do
   want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
   wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
   if [ -n "$want" ]; then
