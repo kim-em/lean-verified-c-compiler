@@ -6088,7 +6088,7 @@ def run_env(cmd):
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
     (run_env), with TMPDIR set to TMPDIR if given. The output is read as
-    UTF-8, a byte that is not replaced."""
+    UTF-8, an undecodable byte replaced (U+FFFD)."""
     env = run_env(cmd)
     if tmpdir:
         env = dict(env or os.environ, TMPDIR=tmpdir)
@@ -6313,6 +6313,11 @@ def _location(d, lines):
     return True
 
 
+DECL_KEYWORDS = ("theorem", "lemma", "def", "abbrev", "instance", "opaque", "structure", "inductive", "coinductive",
+                 "class", "axiom", "register_option", "register_builtin_option")
+DECL_HEAD = re.compile(r"(?<![\w'!?.»])(?:" + "|".join(DECL_KEYWORDS) + r")(?![\w'!?])")
+
+
 def decl_range(base, tfile, name):
     """The range ((line, column), (line, column)), start included and end
     excluded (Lean's ranges are half-open), of the declaration NAME in the
@@ -6447,6 +6452,14 @@ def decl_range(base, tfile, name):
             or (rooted and plain != word) or runs_on or runs_in):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
+    # A declaration keyword must come before the name on its line: a
+    # declaration a command macro emits has the whole invocation's range,
+    # shared with every other command it emits (a `#guard`, an `example`),
+    # whose errors would count for the test.
+    if not DECL_HEAD.search(line[:sel[1]]):
+        raise SpanError(f"{rel}: no declaration keyword ({', '.join(DECL_KEYWORDS)}) comes before the name of {full} "
+                        f"on its line: a declaration a macro emits is not supported as a named test (its range is "
+                        f"the whole invocation's, which other commands it emits share)")
     return start, end
 
 
@@ -6617,8 +6630,9 @@ def env_report(base, modules, mode="test"):
     tree BASE: module name to its record (ENV_KEYS). MODE `test` (MODULES
     are test modules; one that is a `module` file is refused) or `imports`
     (MODULES are a test's imports, for env_recheck, in its header's order,
-    duplicates kept: the order decides which module a constant two
-    modules declare alike is taken from). Run with a TMPDIR of
+    duplicates kept: for a constant two modules declare alike, the order
+    decides which declaration is kept and which module it is attributed
+    to). Run with a TMPDIR of
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
@@ -6681,8 +6695,9 @@ def env_reports(base, tests):
     ENV_SLOTS at once: test module to its report. They are kept apart:
     two tests that do not import each other may declare the same name,
     which one environment importing both refuses, and a module's record
-    may differ between two tests' reports (a constant two modules declare
-    alike is taken from the first one imported)."""
+    may differ between two tests' reports (for a constant two modules
+    declare alike, the import order decides which declaration is kept
+    and which module it is attributed to)."""
     tests = sorted(set(tests))
     with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
         futs = [ex.submit(env_report, base, [t]) for t in tests]
@@ -7044,12 +7059,15 @@ def setup_errors(base, muts, built):
         else:
             # `lean --run` (env_report) finds a module's .olean by the
             # search-path directory holding its first component; one a
-            # package's modules also use may be found in the package's.
+            # package's built modules also use may be found in the
+            # package's (its Lean output directory, which Lake puts on the
+            # search path; a source file Lake does not build is no matter).
             top = module_of(tfile).split(".")[0]
             pkgs = os.path.join(base, ".lake", "packages")
+            out = os.path.join(".lake", "build", "lib", "lean")
             shared = sorted(p for p in (os.listdir(pkgs) if os.path.isdir(pkgs) else [])
-                            if os.path.exists(os.path.join(pkgs, p, top))
-                            or os.path.exists(os.path.join(pkgs, p, top + ".lean")))
+                            if os.path.exists(os.path.join(pkgs, p, out, top))
+                            or os.path.exists(os.path.join(pkgs, p, out, top + ".olean")))
             if shared:
                 bad.append(f"the named test file {tfile}'s module begins with {top}, as the package {shared[0]}'s "
                            f"modules do: name a test whose module's first component is the repository's own")

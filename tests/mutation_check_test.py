@@ -191,7 +191,19 @@ try:
     b = tree("r6", "def q := \"a\rb\" theorem t : True := trivial\n", {"t": [0, 15, 0, 42, 0, 23, 0, 24]})
     check("decl_range: a lone CR before the test on its line counts as a column", rng(b) == ((1, 15), (1, 42)))
     one = "theorem t : True := trivial\n"
+    for src in ("theorem t : True := trivial\n", "private  theorem t : True := trivial\n", "theorem«x» t := 0\n",
+                "@[simp] def t : Nat := 0\n", "noncomputable instance t : Inhabited Nat := ⟨0⟩\n"):
+        col = src.index(" t ") + 1
+        r = rng(tree("kw", src, {"t": [0, 0, 0, len(src) - 1, 0, col, 0, col + 1]}))
+        check(f"decl_range: a name after a declaration keyword is accepted ({src.split(' t ')[0]!r})",
+              r == ((1, 0), (1, len(src) - 1)))
     for label, b, want in [
+            ("a declaration a command macro emits (r13's P1: its range is the invocation's, shared with what else "
+             "it emits)", tree("mac", "checkPair t other True.intro Gate.ok\n", {"t": [0, 0, 0, 36, 0, 10, 0, 11]}),
+             "no declaration keyword"),
+            ("a declaration a macro named like a keyword emits", tree("mac2", "mk_theorem t\n",
+                                                                      {"t": [0, 0, 0, 12, 0, 11, 0, 12]}),
+             "no declaration keyword"),
             ("a missing ilean", os.path.join(work, "nowhere"), "cannot be read"),
             ("an ilean of another version", tree("v5", one, {"t": T0}, version=5), "has ilean version 5, not 6"),
             ("an ilean without a version", tree("v0", one, {"t": T0}, version=ABSENT),
@@ -409,11 +421,22 @@ try:
                                                      ["Tst.mac"])), [em])
     check("env_errors: a named test's module declaring syntax itself is refused (r10's P1-1 guard), whatever it "
           "reaches", len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
+    for label, own in [("an entry only", rec(["Mid", "Side"], entries=["token k"])),
+                       ("a syntax constant only (a local one)", rec(["Mid", "Side"], {"Tst.mac": ["Tst"]},
+                                                                    consts=["Tst.mac"]))]:
+        e = errs(dict(report(), Tst=own), [em])
+        check(f"env_errors: a named test's module declaring syntax, {label}, is refused (r13's P2)",
+              len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
     check("env_errors: a module the mutated one does not reach the test through (Side) is outside the scope",
           errs(report(side_reach={"s": ["M"]}), [em]) == [])
     check("env_scope: the mutated module and the repository's modules between it and the test, the test included "
           "(Pkg, with no source in the tree, and Side, which does not import M, are not)",
           mc.env_scope(envt, report(), "M", "Tst") == {"M", "Mid", "Tst"})
+    sp = report()
+    sp["PkMid"] = rec(["M"])  # a package's module between M and the test: no source in the tree
+    sp["Tst"] = rec(["Mid", "Side", "PkMid"])
+    check("env_scope: a package's module between the mutated one and the test is outside the scope (r13's P2)",
+          mc.env_scope(envt, sp, "M", "Tst") == {"M", "Mid", "Tst"})
     e = errs(report(), [dict(em, file="Side2.lean")])
     check("env_errors: a mutated module its test does not import is refused",
           e == ["e: Side2.lean (module Side2) is not imported by its named test's module Tst"])
@@ -477,11 +500,13 @@ try:
     import time as _time  # noqa: E402
     try:
         for label, text in [
-                ("not JSON", "{"), ("NaN", '{"modules": {"X": NaN}}'), ("a repeated member", '{"modules": {}, "modules": {}}'), ("nested past the recursion limit", "[" * 200000 + "]" * 200000),
-                ("another member", '{"modules": {}, "x": 1}'),
+                ("not JSON", "{"), ("NaN", '{"modules": {"X": NaN}}'), ("a repeated member", ('{"modules": {"X": %s}, "modules": {"X": %s}}' % (json.dumps(rec([])), json.dumps(rec([]))),
+                                     "is repeated")), ("nested past the recursion limit", "[" * 200000 + "]" * 200000),
+                ("another member", ('{"modules": {"X": %s}, "x": "y"}' % json.dumps(rec([])), "one member, `modules`")),
                 ("a malformed record", '{"modules": {"X": {"imports": []}}}'),
                 ("a record whose imports are a number", json.dumps({"modules": {"X": dict(rec([]), imports=5)}})),
-                ("a record whose import flags are numbers", json.dumps({"modules": {"X": dict(rec([]), import_flags=[1])}})),
+                ("a record whose import flags are numbers",
+                 (json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=[1]), "Init": rec([])}}), "is malformed")),
                 ("an import with no record", json.dumps({"modules": {"X": rec(["Y"])}})),
                 ("a syntax constant with no reach (r10's P2-6)", json.dumps({"modules": {"X": rec([], consts=["X.p"])}})),
                 ("a reach naming an unknown module (r10's P2-6)",
@@ -497,6 +522,8 @@ try:
                 ("a parser that is no syntax constant", json.dumps({"modules": {"X": dict(rec([]), parsers=["X.p"])}})),
                 ("a core module with roots",
                  json.dumps({"modules": {"X": rec(["Lean.A"]), "Lean.A": rec([], {"Lean.A.p": ["Lean.A"]})}}))]:
+            text, want = text if isinstance(text, tuple) else (text, "")
+
             def fake(cmd, cwd, tmpdir=None, text=text):
                 with open(cmd[6], "w", encoding="utf-8") as fh:
                     fh.write(text)
@@ -505,9 +532,9 @@ try:
             try:
                 mc.env_report(envt, ["X"])
                 ok = False
-            except mc.EnvError:
-                ok = True
-            check(f"env_report: a report that is {label} is refused", ok)
+            except mc.EnvError as e:
+                ok = want in str(e)
+            check(f"env_report: a report that is {label} is refused{f' ({want})' if want else ''}", ok)
         runs = []
 
         def fake_ok(cmd, cwd, tmpdir=None):
@@ -1045,6 +1072,26 @@ try:
             "q9": ((16, 0), (16, 28))}
     for n in want:
         check(f"end to end (#417): the range of {n}", p.returncode == 0 and rng(e2e, n, "T/Q.lean") == want[n])
+    # A command macro emitting two theorems (r13's P1): Lean gives both the
+    #     invocation's range, so an error in `other` would count for
+    #     `named`; the named test is refused.
+    with open(os.path.join(e2e, "T", "Hm.lean"), "w", encoding="utf-8") as f:
+        f.write("import Lean\nopen Lean\nmacro \"checkPair \" a:ident b:ident pa:term:max flag:term:max : command => do\n"
+                "  let c1 \u2190 `(command| theorem $a : True := $pa)\n"
+                "  let c2 \u2190 `(command| theorem $b : $flag = true := by rfl)\n"
+                "  return \u27e8mkNullNode #[c1.raw, c2.raw]\u27e9\n")
+    with open(os.path.join(e2e, "T", "Hu.lean"), "w", encoding="utf-8") as f:
+        f.write("import T.Hm\ndef okFlag : Bool := true\ncheckPair named other True.intro okFlag\n")
+    hm_ok = lean_run(["-R", e2e, "-o", os.path.join(e2e, "T", "Hm.olean"), os.path.join(e2e, "T", "Hm.lean")]).returncode == 0
+    ilu = mc.ilean_path(e2e, "T/Hu.lean")
+    os.makedirs(os.path.dirname(ilu), exist_ok=True)
+    pu = subprocess.run(["lean", "-R", e2e, "-i", ilu, os.path.join(e2e, "T", "Hu.lean")], cwd=ROOT,
+                        capture_output=True, text=True, env=dict(lenv, LEAN_PATH=e2e)) if hm_ok else None
+    if pu is not None and pu.returncode != 0:
+        print(pu.stdout + pu.stderr)
+    check("end to end: a theorem a command macro emits, sharing the invocation's range with another (r13's P1), is "
+          "refused as a named test", pu is not None and pu.returncode == 0
+          and "no declaration keyword" in str(rng(e2e, "named", "T/Hu.lean")))
 
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.
@@ -1403,7 +1450,9 @@ try:
     check("setup_errors: a library with `globs` (r10's P2-8; none of the repository's has them) is a setup error",
           any("sets `globs`, which this check does not support" in x for x in e))
     sharet = os.path.join(work, "sharet")
-    os.makedirs(os.path.join(sharet, ".lake", "packages", "Front", "LeanX"), exist_ok=True)
+    os.makedirs(os.path.join(sharet, ".lake", "packages", "Front", ".lake", "build", "lib", "lean", "LeanX"),
+                exist_ok=True)
+    os.makedirs(os.path.join(sharet, ".lake", "packages", "Src", "LeanX"), exist_ok=True)  # sources only: no matter
     os.makedirs(os.path.join(sharet, "LeanX"), exist_ok=True)
     with open(os.path.join(sharet, "lakefile.toml"), "w", encoding="utf-8") as f:
         f.write('name = "s"\n[[lean_lib]]\nname = "LeanX"\n')
@@ -1412,7 +1461,10 @@ try:
     e = mc.setup_errors(sharet, [dict(id="sh", file="LeanX/F.lean", hunks=[], test=("LeanX/Test.lean", "t"))],
                         built=False)
     check("setup_errors: a named test whose module's first component is also a package's is a setup error "
-          "(r12's P2-6)", any("as the package Front's modules do" in x for x in e))
+          "(r12's P2-6)", any("as the package Front's modules do" in x for x in e) and not any("Src" in x for x in e))
+    pre = mc.setup_errors(ROOT, mc.MUTATIONS, built=False)
+    check(f"setup_errors: every registered mutation passes the checks before the build (r13's P2: Kraken's unbuilt "
+          f"Main.lean is no package module){'' if not pre else ': ' + '; '.join(pre[:5])}", pre == [])
     libt = os.path.join(work, "libt")
     os.makedirs(libt, exist_ok=True)
     with open(os.path.join(libt, "lakefile.toml"), "w", encoding="utf-8") as f:

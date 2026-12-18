@@ -144,8 +144,8 @@ def main (args : List String) : IO UInt32 := do
       if d.isModule then
         throw (IO.userError s!"the test module {m} is a `module` file: this check imports a test's closure as \
           Lean does for a file that is not one (docs/design/MUTATIONS.md, *How it runs*)")
-  -- In the order given, duplicates kept: the order decides which module a constant
-  -- that two modules declare alike is taken from.
+  -- In the order given, duplicates kept: for a constant two modules declare alike, the
+  -- order decides which declaration is kept and which module it is attributed to.
   let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
   let mut res : Array (String × Json) := #[]
   for h : i in [0:env.header.moduleNames.size] do

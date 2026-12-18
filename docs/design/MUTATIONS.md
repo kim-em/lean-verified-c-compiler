@@ -144,8 +144,9 @@ attribute handlers, once per named test's module (`env_reports`; each
 mutation is checked against its own test's report: two tests that do
 not import each other may declare the same name, which one environment
 importing both refuses, and a module's record can differ between two
-tests' reports, since a constant two modules declare alike is taken
-from the first one imported). It imports a test's whole
+tests' reports: for a constant two modules declare alike, the import
+order decides which declaration is kept and which module it is
+attributed to). It imports a test's whole
 closure, as Lean does for a file that is not a `module` file, and so
 refuses a test module that is one (a setup error; none of the
 repository's is): Lean elaborates such a file over only what its
@@ -182,7 +183,11 @@ parser code outside Lean's own modules: it runs while the test is
 parsed and can read the environment by a name it holds as data
 (`ctx.env.contains `M.x`), which reach does not follow; `syntax` and
 `macro` declare a `ParserDescr`, which Lean's own code interprets. None
-of the repository's or its packages' modules holds such code. The repository's test-only macros therefore live in
+of the repository's or its packages' modules holds such code. The check
+is by type, of a module's constants: a parser an initializer builds
+inline and registers itself (`Lean.Parser.registerAlias`, then named
+from a `syntax` declaration) has no such constant and is not seen; no
+module of the repository or its packages does this. The repository's test-only macros therefore live in
 helper modules the tests import (`VerifiedCC/C/SemTestsVolatileTactics.lean`
 and six others). A root that only quotes syntax
 (`macro "vdecide" : tactic => ...`) reaches its own module, so a
@@ -203,7 +208,8 @@ On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
 (`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2869 today; 46
-constants of the repository are roots, all quoting macros.
+constants of the repository are roots, all the parser descriptors and
+macro handlers that its quoting macros generate.
 
 The static reach cannot see code that evaluates a mutated definition by
 name or by reduction at elaboration time and adds declarations. So, as a
@@ -239,7 +245,11 @@ Lean prints it, or, spelled `_root_.X`, as exactly X (a private prefix
 aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
 match (a name spelled with `«` or `»` is refused; names that need `«»` are
 not supported; components are compared whole, so `t` does not match
-`«A.t»`), against every declaration the
+`«A.t»`; a declaration keyword, `theorem`, `def` and the like, must
+come before the name on its line: a declaration a command macro emits has the
+whole invocation's range, which every other command it emits, a
+`#guard` or an `example`, shares, so it is refused as a named test),
+against every declaration the
 module defines (the ilean's `references`, so a duplicate whose other
 declaration has no recorded range is still found); a declaration whose
 range lies strictly inside another's (a `where` or `let rec` helper)
