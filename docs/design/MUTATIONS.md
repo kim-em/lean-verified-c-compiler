@@ -6194,7 +6194,8 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 
 The C-level function specifications (#239; `C/CallSpec.lean`, and the
 environment-progress premise in `Sem/Progress.lean`): the invocation's
-extent (`invDepth`, `InCall`), the fields of `CallInTotal`,
+extent (`invDepth`, `InCall`), the depth and turns of a state
+(`State.depth`, `State.IsWait`), the fields of `CallInTotal`,
 `KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
 `SymAddr` and each of its three clauses, `CallAdmits` and its
 `DefCovered` premise, the precondition, the invariant after the call's
@@ -6231,10 +6232,11 @@ violation of their own, and has no step where an operation has neither.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
 mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
-test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. The 23
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
+callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
+fixtures stacked on it. The 25
 identifiers of the table were run together (`python3
-scripts/mutation_check.py -j 4` followed by the 23 identifiers, with
+scripts/mutation_check.py -j 4` followed by the 25 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6249,6 +6251,8 @@ scripts/mutation_check.py -j 4` followed by the 23 identifiers, with
 | `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
+| `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |

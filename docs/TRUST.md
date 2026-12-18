@@ -923,11 +923,12 @@ are written to be read.
     per-unit profile is part of `Linked`): the statements are
     about a supplied `Linked` under `openLTS`, with no `Linked.WF`
     premise; the plain link `srcOf` takes no configuration (it copies
-    the units' ASTs and the profiles their options select), and its
-    `Linked` starts only under the plain-link conditions plain
-    `openInit` checks (`Linked.WF`, with the attribute guards
-    `noFunAttrs` and `noObjAttrs`); for units with attributes the
-    statements are about the resolved `Linked` (`Linked.Resolves`).
+    the units' ASTs and the profiles their options select), and a plain
+    start is one whose `Linked` meets the plain-link conditions
+    (`Linked.WF`, with the attribute guards `noFunAttrs` and
+    `noObjAttrs`); a start through `openInitA` carries one of the
+    resolutions `Linked.Resolves` permits, and an application to such
+    starts needs the statements of the `Linked` each carries.
 
   Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
   return 7; }` is proved; a wrong specification, a `_Noreturn` return,
