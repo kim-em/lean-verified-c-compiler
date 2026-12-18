@@ -1251,7 +1251,8 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 plain multi-byte integer read, not volatile, atomic, of a bit-field or
 of an enumerated type, of an object with an indeterminate byte gives
 `mixed`, so a use that needs a determinate value is undefined where C17
-6.2.6.1p5 gives an unspecified value and defines the use; a copy into a
+gives an unspecified value (6.2.6.1p5, no trap representation; 3.19.2,
+3.19.3) and the use's own conditions define it; a copy into a
 non-volatile object of the same type, or a discard, is not).
 
 **Resolved by #440 PR 2**: relational comparisons of distinct unresolved

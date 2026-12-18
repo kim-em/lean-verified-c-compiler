@@ -428,12 +428,14 @@ char *)&x; p[1] = 0; p[2] = 0; p[3] = 0; unsigned saved = x; return
 saved + 1u; }`, where the read of `x` gives `mixed`, the copy into
 `saved` is defined, and `saved + 1u`, which C17 defines, has no step
 (`Step.exprUB`); `return saved` instead goes `wrong` at the return
-(`Step.retIndetUB`). The tests pin each part on a synthetic fixture
-(`SemTestsIndetScalar.x_read_mixed`, `saved_copy`,
-`add_saved_no_step`, `return_saved_wrong`). #574's own program, whose
+(`Step.retIndetUB`). On a synthetic fixture the tests pin the read
+(`SemTestsIndetScalar.x_read_mixed`), a step of the assignment `saved =
+x` that keeps the bytes (`saved_copy`), and the two uses
+(`add_saved_no_step`, `return_saved_wrong`). #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, goes `wrong` earlier in
 this semantics: the compound assignment's character read of the
-never-written `p[0]` gives `undef`, and its arithmetic has no step, a
+never-written `p[0]` gives `undef`, whose promotion to `int` has no
+step, so the compound assignment does not complete, a
 loss of its own (*Using an indeterminate value*), so it reaches the
 return only once that is lifted. The lift of this entry is #574: #267's
 C3 widened to scalars, or a dedicated follow-up.

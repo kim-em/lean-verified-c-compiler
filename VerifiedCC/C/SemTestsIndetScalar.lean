@@ -39,7 +39,8 @@ loss (docs/C-SEMANTICS.md, *Using an indeterminate value* of *Not yet
 kept out*, which #267's C1 lifts). These tests pin the scalar read
 alone.
 
-Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
+Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 holding 1, 2 and 3 in place of the
+program's zeros, so the copy is seen to keep each), block 1 is
 `saved`.
 
 * `x_read_mixed`: the lvalue conversion of `x` gives
@@ -48,8 +49,8 @@ Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
   which writes `x`'s bytes into `saved` unchanged;
 * `return_saved_wrong`: returning that value into `main` goes `wrong`,
   and that is the return's only step;
-* `return_saved_control`: returning a determinate value (0, one of
-  those C17 allows) has the return step into `main`, so
+* `return_saved_control`: returning a determinate value (0, one C17
+  allows for the C example) has the return step into `main`, so
   `return_saved_wrong` is not vacuous;
 * `add_saved_no_step`: `saved + 1u` on that value has no step, where on
   an integer it has one (`add_saved_control`).
@@ -57,7 +58,8 @@ Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
 These pin today's behaviour. When #574 is lifted (#267's C3 widened to
 scalars, or a dedicated follow-up) by changing the load's result,
 `x_read_mixed` fails; a lift that keeps `mixed` at the load and resolves
-it at the use leaves it passing, and fails the consumer tests instead. The consumer
+it at the use leaves it passing, and fails a consumer test only where it
+changes the relation at the state that test asserts. The consumer
 tests take `xVal` as given, so they may still pass: they are then
 reassessed against the chosen fix and replaced by tests of the defined
 uses.
@@ -180,7 +182,8 @@ theorem x_read_mixed :
 def savedTouch : Touch := ⟨true, 1, 0, 4, false, false, lvRepr savedL, touchKind (.int 4 false) savedL⟩
 
 /-- **The copy**: `saved = x` with the value the read gave has a step,
-which writes `x`'s bytes into `saved` unchanged (6.5.16.1p2; a copy needs
+which writes `x`'s abstract bytes into `saved` unchanged (`Red.assign`,
+`Mem.encode`; the assignment is C17 6.5.16.1p2's, and a copy needs
 no determinate value). -/
 theorem saved_copy (a : Ast.Expr) :
     ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val xVal [xTouch]]) isMem r m' ∧
@@ -208,7 +211,7 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **The control**: returning a determinate value into `main` (0, one of
-the values C17 allows here) has the return step, so the refusal in
+the values C17 allows for the C example) has the return step, so the refusal in
 `return_saved_wrong` is the value's. -/
 theorem return_saved_control (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
