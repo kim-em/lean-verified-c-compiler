@@ -480,12 +480,13 @@ pointer (frames are addressed from `%rsp`); it gives every definition
 default visibility in `.text`, `.rodata`, `.data` or `.bss`; it emits no debug
 information, no `.ident` and no path; and it gives no library
 function its library semantics. It always emits CFI (every function
-whose frame is below `2 ^ 31` bytes and whose code is below `2 ^ 31 / 15`
-directives; docs/TRUST.md, *Call frame information*), from which the
+whose frame is below `2 ^ 31` bytes and whose code has `len` directives with `15 * len < 2 ^ 31`,
+at most 143,165,576; docs/TRUST.md, *Call frame information*), from which the
 assembler writes an `.eh_frame` FDE for each such function, precise at every
 instruction (asynchronous unwind tables), so that unwinders
 (`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown
-through C frames) can pass through its frames. The CFI is not verified
+through C frames) can pass through its frames (in a link that keeps
+the linker's `.eh_frame_hdr`, `ld`'s default). The CFI is not verified
 (docs/TRUST.md, *Call frame information*), and a function whose frame or
 code is past the backend's CFI limits (`cfiFits`) gets none. So:
 

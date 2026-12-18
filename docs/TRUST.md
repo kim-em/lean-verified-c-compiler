@@ -2962,7 +2962,11 @@ relocations against `.text`. These unwind tables are
   the exact return addresses, nor check the recovered values of the
   saved registers, nor the rows between a prologue's or an epilogue's
   instructions.
-- **What trusts them.** Only unwinders, at run time: `_Unwind_Backtrace`
+- **What trusts them.** Only unwinders, at run time, in a link that
+  lets them find the FDEs (the linker's `.eh_frame_hdr` and its
+  `PT_GNU_EH_FRAME`, which `ld` makes by default; with
+  `-Wl,--no-eh-frame-hdr` and no frame registration, libgcc finds none,
+  though a debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
   `pthread_exit`'s forced unwind passing through compiled frames to the
   foreign frames below them, and `-fexceptions` code generally. None of
@@ -2983,9 +2987,11 @@ relocations against `.text`. These unwind tables are
   contributed them, our own objects included (whose `.eh_frame` the
   assembler wrote with input relocations against `.text`, which the link
   applies, and may retain), in non-PIE, PIE and Lake links alike. Those
-  relocations are 32-bit PC-relative, so a link that places `.eh_frame`
-  2 GiB or more from `.text` (a custom linker script) fails in `ld` with
-  a relocation overflow, as it does for gcc's objects. It does not
+  relocations are 32-bit PC-relative (`R_X86_64_PC32`, whose value
+  `S + A - P` must lie in `[-2^31, 2^31)`), so a link that places a
+  function more than about 2 GiB from the `.eh_frame` field that refers
+  to it (a custom linker script) fails in `ld` with a relocation
+  overflow, as it does for gcc's objects. It does not
   interpret the FDEs, and no compiled code reads them; their consumers
   are unwinders (and tools that inspect the ELF).
 - **Not every function gets CFI.** A function whose frame's CFA offset
@@ -2995,16 +3001,22 @@ relocations against `.text`. These unwind tables are
   32-bit address range covers the function), gets none, so an unwinder
   is no longer guaranteed to pass its frame (libgcc's stops there, as the
   `unwind` area's control without CFI shows; a debugger may still
-  analyse the prologue). This is an approved narrowing, recorded in the
-  decisions ledger; the `unwind` area covers a frame on each side of the
+  analyse the prologue). This is an approved narrowing (decisions ledger 97); the `unwind` area covers a frame on each side of the
   frame bound, and `cfiFitsN`'s guards in `VerifiedCC/Proof/Emit/Tests.lean`
   both exact cutoffs.
-- **Separate links.** A lean-cc object compiled before CFI was emitted
-  records the hash of its assembly then. If replaying its unit now gives
-  different assembly (it has a function that now gets CFI), the
-  separate-link check refuses the link as stale and asks for the object
-  to be rebuilt; an object with no such function (data only, or only
-  functions past the limits) replays identically.
+- **Separate links.** An object lean-cc compiled from source before CFI
+  was emitted, whose unit record has this lean-cc's format, records the
+  hash of its assembly then. When a checked link or `--check-image`
+  replays its unit with the inputs it records, and the replay gives
+  different assembly (the unit has a function that now gets CFI), the
+  link is refused as stale and the message asks for the object to be
+  rebuilt; a unit with no such function (data only, or only functions
+  past the limits) replays to the same assembly. Two kinds of object
+  never reach that comparison, CFI or not: one whose record has an
+  older format is refused by its format, and a frozen unit's
+  (`--compile-frozen`) is refused because these checks do not replay
+  frozen units (`UnitRecord.frozenRefusal`; `lean-cc --check-ast-record`
+  checks one against its AST record, docs/DRIVER.md, *Frozen units*).
 - **Always on**, for every function within the bounds above. The driver
   accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
   `-fexceptions` (carried out), and `-fno-unwind-tables` with

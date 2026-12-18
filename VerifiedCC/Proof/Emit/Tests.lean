@@ -794,8 +794,9 @@ def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
   ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))
 
 /-! The backend's CFI limits (`cfiFitsN`, docs/TRUST.md, *Call frame
-information*): a frame below `2 ^ 31` bytes, code of fewer than
-`2 ^ 31 / 15` directives, at each exact cutoff. -/
+information*): a frame below `2 ^ 31` bytes, code of `len`
+directives with `15 * len < 2 ^ 31` (at most 143,165,576), at each exact
+cutoff. -/
 
 #guard cfiFitsN (2 ^ 31 - 16) 0
 #guard !cfiFitsN (2 ^ 31) 0
