@@ -1262,8 +1262,9 @@ tag's logical inputs and no source fields: *Frozen units*):
   `-pthread`), as `frontendOptions` reads them.
 
 The check never trusts a record for soundness: it recompiles the unit
-(a source unit from its source; a frozen unit, under `--check-image`,
-from its AST record: docs/LVCC-COMPILE.md, *Checking an image of frozen
+(a source unit from its source; a frozen unit from its AST record,
+`-fvcc-frozen-record=` in a link, `--ast-record=` under `--check-image`:
+*Frozen units*, docs/LVCC-COMPILE.md, *Checking an image of frozen
 units*), and the image must match the recompiled model, as with `--c-unit`. A
 unit that recompiles to assembly of another hash than the recorded one
 is refused (PR 61's third review): the image holds the old object's
@@ -1578,7 +1579,7 @@ is refused before the discards are read, so nothing is listed then; two copies o
   they are):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
   hash HASH, compiled in CWD): ...` for a source unit (a frozen unit's,
-  under `--check-image --ast-record=`, is `lean-cc: IMAGE: discarded
+  replayed from its AST record, in a link or under `--check-image`, is `lean-cc: IMAGE: discarded
   frozen unit ROOT/PATH (namespace NAMESPACE, tag TAG, hash HASH): ...`,
   its logical root and path), where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
@@ -1848,9 +1849,21 @@ assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
 earlier compile of the same inputs, or with other provenance-only
 settings, `-O` or the section flags, can have written such a record. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
-link by lean-cc replays the image's units from their source and refuses
-it by name (its replay of frozen units is PR 6's second part,
-docs/design/IMAGE-CHECK.md section 9). `--check-image` without explicit
+link by lean-cc (*Checking separate links*), hosted or freestanding,
+replays each frozen note the image carries from its AST record, given
+with `-fvcc-frozen-record=FILE` (repeatable; only in a final link), never
+from source: the record whose replay gives exactly the note (its tag,
+assembly hash, PIE level, namespace, root and path), as `--check-image
+--ast-record=` binds it. A frozen note with no such record (none given,
+or a stale one, of a unit rebuilt since) refuses the link, by name,
+before anything is published; a record given twice is refused; a record
+of a unit the link did not include (an archive member it took nothing
+from, say) is not used. The replayed frozen units are then checked with
+the link's source units, as source units are: one tag per unit (two
+frozen units of one package name, manifest and path have one tag, so
+two packages' units of one path link only under distinct manifests), the
+discards (a frozen unit's line is the frozen form above), the C units'
+link (`C.Linked.WF`) and the image's code and data. `--check-image` without explicit
 units (`--unit=`, `--c-unit=`) and without `--loader-only` replays it
 from its AST record (`--ast-record=`), and refuses it, by name, without
 one (docs/LVCC-COMPILE.md, *Checking an image of frozen units*). A partial link (`-r`)

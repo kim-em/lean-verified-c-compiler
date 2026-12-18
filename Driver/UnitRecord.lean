@@ -129,13 +129,12 @@ AST without its source. -/
 def frozenVersion : String := "vcc-unit-frozen-1"
 
 /-- Why a frozen unit's record is not a source unit's (`decode`'s
-refusal of one): the driver's checked link replays a unit from its
-source (`CUnit.compileRecorded`), which a frozen unit does not have, and
-does not replay frozen units yet (docs/design/IMAGE-CHECK.md, section 9,
-PR 6's second part); `--check-image` tells a frozen note apart before
-`decode` and replays it from its AST record (`CheckImage`). -/
+refusal of one): a source unit is replayed from its source
+(`CUnit.compileRecorded`), which a frozen unit does not have; the
+driver's checked link and `--check-image` tell a frozen note apart
+before `decode` and replay it from its AST record (`CheckImage.sidecarOf`). -/
 def frozenRefusal : String :=
-  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: a checked link's replay of this note is not supported yet; lean-cc --check-image replays it from its AST record (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source, so it is not replayed from one: lean-cc's checked link replays it from its AST record (-fvcc-frozen-record=), lean-cc --check-image too (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
 of the printed assembly (as `Record`'s), the PIE level, and what the tag
@@ -204,6 +203,16 @@ def decode (s : String) : Except String Record := do
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
+
+
+/-- A record's unit by a short label, for a diagnostic: a frozen unit's
+logical root and path, a source unit's path, or why the record cannot
+be read. -/
+def recordName (r : String) : String :=
+  match decodeFrozen r, decode r with
+  | .ok fz, _ => s!"the frozen unit {fz.root}/{fz.path}"
+  | _, .ok d => d.path
+  | _, .error e => e
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/
 def bytesAsm (b : ByteArray) : String := Id.run do
