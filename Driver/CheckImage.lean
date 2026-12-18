@@ -365,7 +365,8 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
   -- The CRT routines `_init` and `_fini` (`crti.o`'s prologue, then
   -- `crtn.o`'s epilogue): the output `.init` and `.fini` are those two
   -- nonempty input sections alone, `crti.o`'s first and `crtn.o`'s
-  -- right after it, and `DT_INIT` and `DT_FINI` name their start.
+  -- right after it, filling the output section, and `DT_INIT` and
+  -- `DT_FINI` name their start.
   let routine (sec : String) (tag : Nat) (nm : String) : List String :=
     let rs := rows.toList.filter fun r => r.size > 0 && r.out == some sec
     match rs.filter (fun r => crt r.owner == some "crti.o"), rs.filter (fun r => crt r.owner == some "crtn.o") with
@@ -373,6 +374,9 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
       if rs.length != 2 then [s!"link.shared.foreign: the output {sec} has input sections other than crti.o's and crtn.o's"]
       else if n.addr != i.addr + i.size then [s!"link.shared.foreign: in the output {sec}, crtn.o's part does not follow crti.o's"]
       else if f.tag tag != some i.addr then [s!"link.shared.foreign: {nm} is not the start of crti.o's {sec}"]
+      -- Nor bytes the map names no owner of (a script's data statement).
+      else if !(f.sections.any fun s => s.name == sec && s.addr == i.addr && s.size == i.size + n.size) then
+        [s!"link.shared.foreign: the output {sec} has bytes other than crti.o's and crtn.o's parts"]
       else []
     | _, _ => [s!"link.shared.foreign: the output {sec} does not have exactly one nonempty input section of crti.o and one of crtn.o"]
   cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"

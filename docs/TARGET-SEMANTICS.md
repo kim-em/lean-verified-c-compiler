@@ -1547,7 +1547,9 @@ another object's thread-local storage). It reads a shared object
   every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's
   scope, the driver's post-link check reads a dynamically linked
-  `ET_EXEC` executable or a PIE; a link outside it (`Driver.uncheckedReason`: lazy binding,
+  `ET_EXEC` executable or a PIE, or under `-shared` a shared object
+  (with no start symbol and `_fini` as the return label); an
+  executable's link outside it (`Driver.uncheckedReason`: lazy binding,
   `-static`, …) is not checked, gets a note, and is refused under
   `-fvcc-require-image-check` (docs/DRIVER.md; #169's twenty-third and
   #187's twelfth reviews).

@@ -2783,19 +2783,22 @@ recorded here.
     host gcc names with no option of the invocation and with
     `GCC_EXEC_PREFIX`, `COMPILER_PATH` and `LIBRARY_PATH` cleared
     (`Build.sharedCrtObjects`); `-B`, `--sysroot`, `-nostartfiles`,
-    `-nostdlib`, a linker script of the user's (by option, or as an
-    input that is neither ELF nor an archive), and those variables set,
+    `-nostdlib`, a linker script of the user's (by option, as an input
+    that is neither ELF nor an archive, or named by `-l:FILE` or found
+    by `-lNAME` in a `-L` directory of the user's), and those variables set,
     are refused, so the link selects its CRT objects as that lookup does;
   - each nonempty input section a file with records gives to an
     allocated output section is exactly its units' pieces in the model,
-    one after another: such a file holds no other code or data (a
-    partial link with a foreign object, a common symbol alone);
+    one after another: the link places no other bytes of such a file
+    in the image (a partial link with a foreign object, a common
+    symbol alone, are refused), though the file may hold more in
+    sections the image does not load (debug information, say);
   - each of GCC's four CRT objects gives the link input sections and is
     in it once (by real path); the output `.init` and `.fini` are
-    `crti.o`'s part then `crtn.o`'s right after it, alone, and
-    `DT_INIT` and `DT_FINI` name their start; the entries of
-    `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lie in a CRT object's input
-    sections in executable output sections. The link takes only the
+    `crti.o`'s part then `crtn.o`'s right after it, alone and filling
+    the section, and `DT_INIT` and `DT_FINI` name their start; the
+    target of each entry of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lies in
+    a CRT object's input sections in executable output sections. The link takes only the
     linker options the driver lists (`Build.sharedLdOptions`,
     `Build.sharedZKeywords`; `--defsym`, `--allow-multiple-definition`,
     `-z muldefs`, `--remap-inputs`, `-init` and `-fini` are not among
@@ -3009,9 +3012,11 @@ gcc links by default or as the user's `-pie` or `-no-pie` asks
 (`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
 -Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
 check reads the kind from the image's ELF type, either checked; the environment's
-return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
+return label is then `__vcc_env_ret` if the image defines it, else
+`_start`, `CheckImage.envRetFor`; *The dynamic
 loader* and *Position-independent executables* above). Under `-shared`
-the link with the host C library makes a shared object, with
+the link (with the host C library, or without it under `-nolibc` or
+`-nodefaultlibs`) makes a shared object, with
 `-shared -Wl,-z,relro -Wl,-Bsymbolic-functions` added, checked as one
 (*Shared objects* above; docs/DRIVER.md, *Shared objects*).
 
@@ -3115,7 +3120,10 @@ a row that cannot be read fails the link). A link that includes none of
 the recorded units, or whose units have no code or data, checks nothing,
 which `-fvcc-require-image-check` refuses, as `-shared` always does. A record's options reach no
 subprocess unless the frontend takes them. What stays trusted is that an object without a record
-(gcc's, or a lean-cc object whose note was removed) is foreign, as
+(gcc's, or a lean-cc object whose note was removed) is foreign (in an
+executable's link; under `-shared` such an object's input sections,
+other than GCC's CRT objects', are refused, docs/DRIVER.md, *Shared
+objects*), as
 before. A shared library with a record is refused. A final link for
 which the build plan compiles no C in the invocation and whose inputs
 carry no record is not checked: the driver notes it

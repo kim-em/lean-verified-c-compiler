@@ -707,19 +707,23 @@ mkdir -p "$shd/fake" && gcc -fPIC -c -x c - -o "$shd/fake/crti.o" <<<'int fake_c
 shref "an object named crti.o that is not GCC's" "input sections from '$shd/fake/crti.o'" -shared "$shd/d1g.o" "$shd/fake/crti.o"
 shref "an archive of which the link takes no member" "included none of the lean-cc units" -shared "$shd/libunused.a"
 shref "units of declarations alone" "no code or data" -fPIC -shared "$shd/decl.c"
-shref "-z lazy" "'-z lazy'" -fPIC -shared -Wl,-z,lazy "$shd/d1g.c"
-shref "-z norelro" "'-z norelro'" -fPIC -shared -Wl,-z,norelro "$shd/d1g.c"
+shref "-z lazy" "'-z lazy' is not supported: a checked shared object binds eagerly (-z now)" -fPIC -shared -Wl,-z,lazy "$shd/d1g.c"
+shref "-z lazy then -z now" "binds eagerly (-z now)" -fPIC -shared -Wl,-z,lazy,-z,now "$shd/d1g.c"
+shref "-z norelro" "must lie in its PT_GNU_RELRO range" -fPIC -shared -Wl,-z,norelro "$shd/d1g.c"
 shref "-Bsymbolic" "binds the library's data references locally" -fPIC -shared -Wl,-Bsymbolic "$shd/d1g.c"
-shref "-Bno-symbolic" "'-Bno-symbolic' is not supported" -fPIC -shared -Wl,-Bno-symbolic "$shd/d1g.c"
-shref "--dynamic-list" "'--dynamic-list' is not supported" -fPIC -shared -Wl,--dynamic-list="$shd/s.ld" "$shd/d1g.c"
+shref "-Bno-symbolic" "'-Bno-symbolic' is not supported: it changes the binding" -fPIC -shared -Wl,-Bno-symbolic "$shd/d1g.c"
+printf '{ g; };\n' > "$shd/dl.txt"
+shref "--dynamic-list" "'--dynamic-list' is not supported: it changes the binding" -fPIC -shared -Wl,--dynamic-list="$shd/dl.txt" "$shd/d1g.c"
 shref "-nostdlib" "a freestanding link (-nostdlib)" -fPIC -shared -nostdlib "$shd/d1g.c"
-shref "-static" "linked against the shared C library" -fPIC -shared -static "$shd/d1g.c"
+shref "-s" "keeps its symbol table" -fPIC -shared -s "$shd/d1g.c"
+shref "-static" "a static link is outside the checked shared profile" -fPIC -shared -static "$shd/d1g.c"
 shref "-pie" "select an executable's kind" -fPIC -shared -pie "$shd/d1g.c"
 shref "-no-pie" "select an executable's kind" -fPIC -shared -no-pie "$shd/d1g.c"
 shref "-r" "a partial link (-r)" -shared -r "$shd/d1g.o"
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
-# D1's provenance: a file with records holds its units alone, and the
+# D1's provenance: what a file with records places in the image's
+# allocated sections is its units' pieces alone, and the
 # initialisers and finalisers are the CRT's. Mixed partial links, one
 # with gcc's code and a constructor and one with a common symbol alone,
 # are refused; a partial link of lean-cc's units alone is accepted.
@@ -759,14 +763,21 @@ done
 shref "-nostartfiles" "'-nostartfiles' is not supported" -fPIC -shared -nostartfiles "$shd/d1g.c"
 printf 'SECTIONS { .text : { *(.text) } } INSERT AFTER .init;\n' > "$shd/s.ld"
 shref "a linker script" "a linker script of the link's own" -fPIC -shared -Wl,-T,"$shd/s.ld" "$shd/d1g.c"
-shref "a default script (--dT)" "'--dT' is not supported" -fPIC -shared -Xlinker --dT -Xlinker "$shd/s.ld" "$shd/d1g.c"
-shref "an MRI script" "'-c' is not supported" -fPIC -shared -Wl,-c,"$shd/s.ld" "$shd/d1g.c"
-shref "a section-ordering script" "'--section-ordering-file' is not supported" -fPIC -shared -Wl,--section-ordering-file="$shd/s.ld" "$shd/d1g.c"
+shref "a default script (--dT)" "'--dT' is not supported: a linker script of the link's own" -fPIC -shared -Xlinker --dT -Xlinker "$shd/s.ld" "$shd/d1g.c"
+printf 'ADDLIB %s\n' "$shd/libd1.a" > "$shd/mri.txt"
+shref "an MRI script" "'-c' is not supported: a linker script of the link's own" -fPIC -shared -Wl,-c,"$shd/mri.txt" "$shd/d1g.c"
+shref "a section-ordering script" "'--section-ordering-file' is not supported: a linker script of the link's own" -fPIC -shared -Wl,--section-ordering-file="$shd/s.ld" "$shd/d1g.c"
 printf 'INPUT(-lm)\n' > "$shd/extra.ld"
 shref "a linker script as an input" "neither an ELF file nor an archive" -fPIC -shared "$shd/d1g.c" "$shd/extra.ld"
+# A script a library option names: by -l:FILE, or by -lNAME in a -L
+# directory of the user's (the toolchain's own, libc.so, is read).
+mkdir -p "$shd/sl" && cp "$shd/extra.ld" "$shd/sl/libxs.so"
+shref "a linker script by -l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -l:extra.ld
+shref "a linker script by -Wl,-l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -Wl,-l:extra.ld
+shref "a linker script by -lNAME in a -L directory" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd/sl" "$shd/d1g.c" -lxs
 shref "the linker's -pie" "the linker's -pie" -fPIC -shared -Wl,-pie "$shd/d1g.c"
-shref "-init" "'-init' is not supported" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
-shref "-fini" "'-fini' is not supported" -fPIC -shared -Wl,-fini,g "$shd/d1g.c"
+shref "-init" "'-init' is not supported: it changes the binding" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
+shref "-fini" "'-fini' is not supported: it changes the binding" -fPIC -shared -Wl,-fini,g "$shd/d1g.c"
 # Only the linker options the driver lists (Driver.sharedLdOptions):
 # others can change the inputs or definitions the link uses.
 shref "--remap-inputs" "'--remap-inputs' is not supported" -fPIC -shared '-Wl,--remap-inputs=*crtn.o=/dev/null' "$shd/d1g.c"
@@ -776,8 +787,9 @@ shref "a script given to the linker itself" "an input given to the linker itself
 # A refusal of the shared-object check itself, after the link.
 shref "-z nodlopen (the image check)" "DT_FLAGS_1 0x41" -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c"
 # A refusal after the link leaves an earlier output as it was.
-printf 'sentinel\n' > "$shd/keep.so"
-if ! scc -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c" -o "$shd/keep.so" 2>/dev/null && [ "$(cat "$shd/keep.so")" = "sentinel" ]; then
+printf 'sentinel\n' > "$shd/keep.so" && cp "$shd/keep.so" "$shd/keep.ref"
+if ! scc -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c" -o "$shd/keep.so" 2>"$shd/err" && has -F "DT_FLAGS_1 0x41" < "$shd/err" \
+   && cmp -s "$shd/keep.so" "$shd/keep.ref"; then
   pass "shared: a refused link leaves an earlier output as it was"
 else fail "shared: a refused link changed an earlier output"; fi
 # --gc-sections: a checked shared link with a kept unit.
@@ -787,17 +799,19 @@ fi
 # Without the default libraries: checked, and no libc dependency.
 # The control, with --no-as-needed, has the dependency the options drop.
 if shared_ok "default libraries, control" "$shd/libwlibc.so" -fPIC -shared -Wl,--no-as-needed "$shd/d1g.c" \
-   && readelf -dW "$shd/libwlibc.so" > "$shd/dyn" && has -F 'libc.so' < "$shd/dyn"; then
+   && readelf -dW "$shd/libwlibc.so" > "$shd/dyn" && has -E 'NEEDED.*\[libc\.so' < "$shd/dyn"; then
   for f in -nodefaultlibs -nolibc; do
-    if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared -Wl,--no-as-needed "$f" "$shd/d1g.c" \
-       && readelf -dW "$shd/libnolibc.so" > "$shd/dyn"; then
-      if has -F 'libc.so' < "$shd/dyn"; then fail "shared: $f: a libc dependency"
+    if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared -Wl,--no-as-needed "$f" "$shd/d1g.c"; then
+      if ! readelf -dW "$shd/libnolibc.so" > "$shd/dyn"; then fail "shared: $f: readelf cannot read the library"
+      elif has -E 'NEEDED.*\[libc\.so' < "$shd/dyn"; then fail "shared: $f: a libc dependency"
       else pass "shared: $f links a checked library with no C library dependency"; fi
     fi
   done
 else fail "shared: default libraries control: no libc dependency"; fi
 # The plan -### shows is the checked shared link, with the driver's flags.
-if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl,--emit-relocs" "-shared" "-Wl,-z,relro" "-Wl,-Bsymbolic-functions"'; then
+rm -f "$shd/x.so"
+if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl,--emit-relocs" "-shared" "-Wl,-z,relro" "-Wl,-Bsymbolic-functions"' \
+   && [ ! -e "$shd/x.so" ]; then
   pass "shared: -### shows the checked shared link's flags"
 else fail "shared: -###: the plan lacks the shared link's flags"; fi
 # -shared does not change a compile.

@@ -915,7 +915,8 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     else pure ([], none)
   -- Then the default script's directories, after every `-L` (Codex
   -- round 6 on PR 61).
-  let dirs := driverL ++ (← if needLibs then gccLibraryDirs tools else pure []) ++ ldL ++ defaults
+  let gccDirs ← if needLibs then gccLibraryDirs tools else pure []
+  let dirs := driverL ++ gccDirs ++ ldL ++ defaults
   let mut unmodelled : Option String :=
     (driverL ++ ldL).find? (fun d => d.startsWith "=" || d.startsWith "$SYSROOT") |>.map
       fun d => s!"the library directory '{d}' is read against the sysroot"
@@ -958,7 +959,19 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
             -- link it): with records elsewhere the link is refused, and a
             -- record of its in the image is one the scan did not find.
             if let some w := why then unmodelled := unmodelled <|> some w; pure none
-            else pure f
+            else
+              -- Under `-shared`, a linker script the library options name
+              -- is the link's own unless it is the toolchain's: found by
+              -- `-lNAME` in gcc's or ld's own directories (libc's
+              -- `libc.so`), not in a `-L` directory of the user's or by
+              -- `-l:FILE`; one of the user's is refused, as `-T` is (D1).
+              if let some p := f then
+                if o.shared && !n.startsWith ":" && (gccDirs ++ defaults).any (fun d => (System.FilePath.mk d / s!"lib{n}.so").toString == p) then pure ()
+                else if o.shared then
+                  let b ← try (do (← IO.FS.Handle.mk p .read).read 8) catch _ => pure ByteArray.empty
+                  unless b.isEmpty || isElf b || isArchive b do
+                    throw (IO.userError s!"lean-cc: '{p}' (for -l{n}) is not supported with -shared: it is neither an ELF file nor an archive, so GNU ld reads it as a linker script, and only the toolchain's own (found by -lNAME in gcc's and ld's directories, such as libc.so) is read for a checked shared object: a script of the link's own can place, add or move the bytes of its CRT objects (D1, docs/design/CODE-MODELS.md section 10)")
+              pure f
           | none => pure none
         else pure none
     let some f := file | continue

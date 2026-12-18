@@ -986,7 +986,7 @@ names another, and that PR may refine, merge or replace them.
   foreign executable code outside our pieces). As implemented in PR 6b,
   the driver checks by the link map that the output `.init` and `.fini`
   are `crti.o`'s part then `crtn.o`'s, alone, with `DT_INIT` and
-  `DT_FINI` at their start, and that each table entry is in an
+  `DT_FINI` at their start, and that each table entry's target is in an
   authenticated CRT object's input section in an executable output
   section; the link takes only the linker options the driver lists
   (no `-init`, `-fini`, `--defsym` or multiple definitions), so the
@@ -1008,7 +1008,8 @@ names another, and that PR may refine, merge or replace them.
   target lies in an input section of one of those inputs, by the link
   map. And no other input contributes to the output `.init`, `.fini` or
   the arrays (no foreign object but the CRT's, a file with records
-  exactly its units' pieces, no user linker script). It does not
+  placing exactly its units' pieces in allocated output sections, no
+  user linker script). It does not
   reconcile the map's ranges with the image's sections independently:
   that the map is right is trusted (docs/TRUST.md, *Shared objects*).
   It trusts,
@@ -1498,13 +1499,15 @@ exception or keeps the old interception rule alive.
   object into one input. So each object the link includes must be
   covered by its records. Its loaded contents (every allocatable
   section's bytes) must be exactly the pieces of the units it records,
-  and its symbols and their storage must be the recorded units', or the
-  object is refused. PR 6b checks the first by the link map (each
+  and its symbols and their storage the recorded units'. PR 6b refuses
+  an object that fails the first, by the link map (each
   nonempty input section the file gives to an allocated output section
-  is exactly its units' pieces, one after another), which also catches
+  is exactly its units' pieces, one after another; sections the image
+  does not load, such as debug information, are not checked), which also catches
   a common symbol's storage; it does not inventory the file's symbols,
-  relying on the image's export check for the ones `dlsym` can find
-  (docs/TRUST.md, *Shared objects*). Bytes alone do not suffice: a GCC unit with only
+  relying on the image's export check for the ones `dlsym` can find,
+  and trusts the rest, a local symbol, say (docs/TRUST.md, *Shared
+  objects*). Bytes alone do not suffice: a GCC unit with only
   `int foreign_counter;` under `-fcommon` adds an `SHN_COMMON` symbol
   and no allocatable bytes to an `ld -r` merge. The final link would
   allocate it in `.bss` and could export it outside our pieces. Mixed
@@ -1801,8 +1804,9 @@ Each PR is reported before it starts.
    catch), or an object. The library statement takes its exports from
    the same list.
    
-   Refusing a foreign object other than GCC's CRT objects
-   (`link.shared.foreign`, D1) is PR 6b's, in the driver's `-shared`
+   Refusing a foreign object other than GCC's CRT objects that gives the
+   link an input section (`link.shared.foreign`, D1; a shared library
+   linked against gives none) is PR 6b's, in the driver's `-shared`
    link (`Driver/Main.lean`), with the link map; the
    standalone check accepts a target in other foreign executable code.
 
@@ -2019,7 +2023,8 @@ Each PR is reported before it starts.
    other unit's `g`) with `-fPIC -c`, then make a separate checked
    `-shared` link, and build the same library in one `-fPIC -shared`
    invocation. Both are checked by their own `-shared` link.
-   The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+   The user's effective nondefault `-fvisibility=` and `-Bsymbolic` are
+   refused for now. docs/DRIVER.md.
 
    Status: split in three (#243, #660). **6a, the compile side, is implemented**:
    `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight
@@ -2046,15 +2051,16 @@ Each PR is reported before it starts.
    `--emit-relocs`, `-z relro` and `-Bsymbolic-functions`, takes only
    `pic` units, and checks the image as a shared object, with `_fini` as
    the environment's return label and no start symbol. From the link map
-   (`link.shared.foreign`), as D1 above asks: every foreign object is
-   one of GCC's `crti.o`, `crtbeginS.o`, `crtendS.o` and `crtn.o`, by
+   (`link.shared.foreign`), as D1 above asks: every foreign object that
+   gives the link an input section, kept or discarded, is one of GCC's `crti.o`, `crtbeginS.o`, `crtendS.o` and `crtn.o`, by
    real path against the host gcc's own, found with no option of the
    invocation and the search variables cleared, with `-B`, `--sysroot`,
-   `-nostartfiles`, `-nostdlib`, a linker script of the link's own and
-   the variables refused, each of the four once; each file with records
-   is exactly its units' pieces; the output `.init` and `.fini` are
+   `-nostartfiles`, `-nostdlib`, a user-supplied linker script and
+   the variables refused, each of the four once; what each file with
+   records places in allocated output sections is exactly its units'
+   pieces; the output `.init` and `.fini` are
    `crti.o`'s then `crtn.o`'s, with `DT_INIT` and `DT_FINI` at their
-   start, and the table entries are in the CRT's code
+   start, and the table entries' targets are in the CRT's code
    (`CheckImage.sharedProvenanceProblems`). The link takes only the
    linker options and `-z` keywords the driver lists
    (`Build.sharedLdOptions`, `Build.sharedZKeywords`), and no input

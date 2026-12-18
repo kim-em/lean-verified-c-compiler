@@ -1703,7 +1703,8 @@ before anything runs (milestone 6, PIC PR 6b): a shared object is always
 checked, so each option that would put it outside the check's scope is
 refused, not noted: a partial link (`-r`), a freestanding one
 (`-nostdlib`: no CRT, `crti.o` and the rest, which the check
-authenticates), `-static`, lazy binding (`effectiveLazy`), `-z norelro`
+authenticates), `-static`, any `-z lazy` (even one a later `-z now`
+overrides, unlike an executable's `effectiveLazy`), `-z norelro`
 (the import slots must be protected), an executable kind (`-pie`,
 `-no-pie`), `-Bsymbolic` (it also binds data references locally, which
 D1 does not model; `-Bsymbolic-functions` is the driver's own), and a
@@ -1724,8 +1725,9 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
       some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
     else if ld.any (fun n => ["-pie", "--pie", "-pic-executable", "--pic-executable", "-no-pie", "--no-pie"].contains n) then
       some (rejectMsg "-shared" "the linker's -pie, --pic-executable and -no-pie select an executable's kind, which a shared object is not")
-    else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a shared object is linked against the shared C library")
-    else if effectiveLazy items then some (rejectMsg "-z lazy" "a checked shared object binds eagerly (-z now): its import slots must be filled before the RELRO protection the check relies on")
+    else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a static link is outside the checked shared profile, which links a shared object's dependencies dynamically (with or without the C library)")
+    else if hasDriverFlag items "-s" then some (rejectMsg "-s" "a checked shared object keeps its symbol table, which the image check reads, as the linker's -s, refused here, would remove")
+    else if (zKeywords items).contains "lazy" then some (rejectMsg "-z lazy" "a checked shared object binds eagerly (-z now): its import slots must be filled before the RELRO protection the check relies on")
     else if (zKeywords items).contains "norelro" then some (rejectMsg "-z norelro" "a checked shared object's import slots must lie in its PT_GNU_RELRO range")
     else if (effectivePie o.items).isSome then some (rejectMsg "-shared" "-pie and -no-pie select an executable's kind, which a shared object is not")
     else if ld.contains "-Bsymbolic" || ld.contains "--Bsymbolic" then some (rejectMsg "-Bsymbolic" "it also binds the library's data references locally, which the model does not cover (D1, docs/design/CODE-MODELS.md section 10); the driver's own -Bsymbolic-functions binds its calls")
@@ -1831,7 +1833,7 @@ as the host gcc finds it with no option of the invocation and with
 `-B` both to choose the `crti.o` it links and to answer the query, so a
 query with the user's options would compare a replacement with itself
 (D1); `sharedRefusal` refuses those options. Each is given with its name;
-a name gcc does not find is left out. -/
+one gcc does not find (a bare name, not a path) is a refusal. -/
 def sharedCrtObjects : IO (List (String × String)) := do
   let mut out := []
   for n in ["crti.o", "crtbeginS.o", "crtendS.o", "crtn.o"] do
@@ -1841,8 +1843,10 @@ def sharedCrtObjects : IO (List (String × String)) := do
       IO.eprint r.stderr
       die s!"lean-cc: the host gcc failed to answer '-print-file-name={n}' (exit status {r.exitCode})"
     let p := r.stdout.trimAscii.toString
-    if p.startsWith "/" then
-      try out := out ++ [(n, (← IO.FS.realPath p).toString)] catch _ => pure ()
+    let rp ← if p.startsWith "/" then (try pure (some (← IO.FS.realPath p).toString) catch _ => pure none) else pure none
+    let some rp := rp
+      | die s!"lean-cc: -shared: the host gcc does not find its {n} ('-print-file-name={n}' gives '{p}'), one of the CRT objects a checked shared object is compared with"
+    out := out ++ [(n, rp)]
   return out
 
 def usage : String :=

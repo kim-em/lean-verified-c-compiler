@@ -212,7 +212,8 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
 * the reading of the linker map of the driver's own checked links
   (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`, `UnitRecord.mapRows`;
   #467), which for a `-shared` link also refuses every foreign object
-  but GCC's CRT objects (each once), a file with records whose bytes in
+  that gives the link an input section but GCC's CRT objects (each
+  once), a file with records whose bytes in
   the image are more than its units' pieces, and CRT routines or
   initialiser and finaliser entries other than the CRT's own
   (`link.shared.foreign`, PIC PR 6b; docs/DRIVER.md, *Shared objects*,
