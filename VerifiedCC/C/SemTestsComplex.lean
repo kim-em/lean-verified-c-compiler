@@ -1666,7 +1666,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1693,7 +1693,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1797,11 +1797,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => cases hv with | load _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
     | call _ hcs =>
-      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
-          cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty) ty kids) r' e' := by
-        intro fn args fty ty kids r' e' hp
+      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
+          cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty gen) ty kids) r' e' := by
+        intro fn args fty gen ty kids r' e' hp
         cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
-      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ _ ‹_›
     | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | volRMW _ hp hv =>
       cases hp with
@@ -1850,11 +1850,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => cases hv with | store _ _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hv
     | call _ hcs =>
-      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.assign (ex (.var (.local "z")) vcdTy) r)
-          cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (.op (.call fn args fty) ty kids) r' e' := by
-        intro fn args fty ty kids r' e' hp
+      have noCall : ∀ fn args fty gen ty kids r' e', ¬ Plug (.op (.assign (ex (.var (.local "z")) vcdTy) r)
+          cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (.op (.call fn args fty gen) ty kids) r' e' := by
+        intro fn args fty gen ty kids r' e' hp
         cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
-      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ _ ‹_›
     | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | volRMW _ hp hv =>
       cases hp with
@@ -2513,7 +2513,7 @@ def mF : Mem :=
     next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
-  .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy
+  .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy false
 
 /-- **Variadic definitions of the units** (`CallStep.internalVa`): a
 complex result is allowed (its premise excludes only structure and union
@@ -2537,7 +2537,7 @@ with a complex result. -/
 def fVC : FunType := .mk cdTy [intTy] true true
 def fdVC : FunctionDecl := { fdV with type := fVC }
 def LVC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV with functions := #[fdVC] }] }
-def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC
+def callFC (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fVC false
 
 /-- **A variadic definition returning a complex value is entered** on
 x86-64 (`CallStep.internalVa`, as `SemTestsVarargs.call_va_enters`):
@@ -2991,7 +2991,7 @@ theorem frontend_atomic_cplx_param : True := by
       match p.functions.toList.find? (·.name == "g") with
       | some { body := some { body := .block _ ss, .. }, .. } =>
         match (ss.toList.findSome? fun | .ret (some e) => some e | _ => none : Option Ast.Expr) with
-        | some (.mk (.call _ args _) _ _ _) =>
+        | some (.mk (.call _ args _ _) _ _ _) =>
           unless args.size == 1 && args[0]!.ty.ty == .complex .double do
             throwError "f(1.0): the argument is not converted to double _Complex"
         | _ => throwError "g: no call returned"

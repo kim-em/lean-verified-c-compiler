@@ -1422,7 +1422,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
-  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/
@@ -1449,13 +1449,13 @@ theorem vm_ptr_sub_held (a : Act) :
    _, rfl, by decide⟩
 
 /-- A call with no operands, ready. -/
-def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true)) intTy []
+def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true) false) intTy []
 
 /-- A call ready in the element size gives the held read up. -/
 theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
     Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
-  .vmCompoundDrop ⟨_, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+  .vmCompoundDrop ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩
 
 /-- The held read is a read-modify-write in progress, with its element
 size started too (`heldRead`): no call starts then. -/

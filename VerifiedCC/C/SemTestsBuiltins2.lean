@@ -456,7 +456,7 @@ theorem frontend_chk_call : True := by
     let e ← firstExpr
       "void *f(void *d, const void *s, unsigned long n) { return __builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0)); }"
     match e.node with
-    | .call f args _ =>
+    | .call f args _ _ =>
       unless (strip f).node == .var (.global "__memcpy_chk") do throwError m!"callee {repr f}"
       unless args.size == 4 do throwError m!"{args.size} arguments"
       match (strip args[3]!).node with
@@ -475,7 +475,7 @@ theorem frontend_chk_va_list : True := by
     let e ← firstExpr ("int f(char *d, unsigned long n, const char *fmt, __builtin_va_list ap) " ++
       "{ return __builtin___vsnprintf_chk(d, n, 0, __builtin_object_size(d, 0), fmt, ap); }")
     match e.node with
-    | .call f _ _ =>
+    | .call f _ _ _ =>
       unless (strip f).node == .var (.global "__vsnprintf_chk") do throwError m!"callee {repr f}"
       match (strip f).ty.ty with
       | .function (.mk _ ps _ _) =>
@@ -699,10 +699,22 @@ slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
 theorem fltb_indet_ub (m : Mem) :
     RedInSlice T (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
       ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
-  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  refine ⟨⟨by simp [RExpr.done], rfl⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
+/-- `__builtin_fabsf(x)`, the `fabs` node at `float` (lean-c-frontend#230). -/
+def fabsfN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default]⟩ "" false
+
+/-- `fabsf` has no rule (`Red.fltBuiltin` is on `double`), and its redex is
+not in the slice (`NodeInSlice` asks `fabs` for `double`): stuck, outside
+the semantics, not undefined, whatever its `float` operand. -/
+theorem fabsf_not_in_slice (v : Val) (fp : Footprint) :
+    ¬ RedInSlice T (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) := by
+  rintro ⟨-, h⟩
+  cases h
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
@@ -715,8 +727,11 @@ theorem fltb_kids :
 /-- At the frontend: `__builtin_fabs(f)` of a `float` converts it to
 `double`; `__builtin_inf()`, `__builtin_huge_valf()` and
 `__builtin_nan("")` are constants (positive infinity, the default quiet
-NaN, positive), which `Red.floatConst` evaluates; `__builtin_sqrtf`,
-`__builtin_fmin`, `__builtin_fmax` and `__builtin_copysign` are refused
+NaN, positive), which `Red.floatConst` evaluates; `__builtin_fabsf(f)` is
+the `fabs` node at `float` and `__builtin_copysign` a node of its own
+(lean-c-frontend#230), neither of which `Red.fltBuiltin` steps
+(`NodeInSlice` asks `fabs` for `double`); `__builtin_sqrtf`,
+`__builtin_fmin` and `__builtin_fmax` are refused
 (`unsupported.builtin`). -/
 theorem frontend_float_builtins : True := by
   run_tac do
@@ -738,10 +753,19 @@ theorem frontend_float_builtins : True := by
       match (← firstExpr src).node with
       | .floatConst n => unless n == want do throwError m!"{src}: {repr n}"
       | n => throwError m!"{src}: {repr n}"
+    let e ← firstExpr "float f(float x) { return __builtin_fabsf(x); }"
+    match e.node with
+    | .builtin .fabs args _ _ =>
+      unless e.ty.ty == .float .float && args.size == 1 && (args[0]!).ty.ty == .float .float do
+        throwError m!"types {repr e}"
+    | _ => throwError m!"not fabsf: {repr e}"
+    let e ← firstExpr "double f(double x, double y) { return __builtin_copysign(x, y); }"
+    match e.node with
+    | .builtin .copysign _ _ _ => pure ()
+    | _ => throwError m!"not copysign: {repr e}"
     for src in ["float f(float x) { return __builtin_sqrtf(x); }",
         "double f(double x, double y) { return __builtin_fmin(x, y); }",
-        "double f(double x, double y) { return __builtin_fmax(x, y); }",
-        "double f(double x, double y) { return __builtin_copysign(x, y); }"] do
+        "double f(double x, double y) { return __builtin_fmax(x, y); }"] do
       match SemTestsVolatileFrontend.parse src with
       | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: accepted"

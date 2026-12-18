@@ -373,10 +373,10 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem}
 (`CallStep.external`, `take(get())` with unit 1's table): the event is
 `extCall sym [.mk 32 7]`. -/
 theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ : Mem}
-    {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {ty : QualType} {kids : List RExpr} {p : Ptr}
+    {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType} {knr : Bool}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
-    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
@@ -412,7 +412,7 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
-    (hp : Plug e (.op (.call fn args cbTy) ty kids) (.hole fps.flatten) e')
+    (hp : Plug e (.op (.call fn args cbTy false) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
     (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) :
@@ -459,9 +459,9 @@ theorem get_call_step {m m₂ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr}
     (hn : m.norm pG = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "get")
     (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) :
     CallStep L2e EnvSpec.any log
-      (.op (.call fn args cbTy) ty [.val (.ptr p) [], .op (.call fnG #[] getTy) tyG [.val (.ptr pG) []]]) .discard .stop
+      (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
       act1 [] m (some (.extCall "get" []))
-      (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
+      (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
         (m₂.bindExt "get" 1 getTy false)) := by
   have hnc : NoConflict [[]] := by
     intro i j f g hij hf hg _
@@ -481,10 +481,10 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
     (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) :
     Step L2e EnvSpec.any log
-        (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
+        (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
         (some (.extRet (some (.mk 32 7)) []))
-        (.expr (.op (.call fn args cbTy) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
-      CallStep L2e EnvSpec.any log (.op (.call fn args cbTy) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
+        (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m) ∧
+      CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
         act1 [] m (some (.extCall "take" [.mk 32 7]))
         (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₂.bindExt "take" 1 cbTy false)) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))

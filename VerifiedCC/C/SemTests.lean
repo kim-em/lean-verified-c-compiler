@@ -288,7 +288,7 @@ def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
-def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy false
 
 /-- `counter; add(40, 2);` -/
 def mainBody : FunctionBody :=

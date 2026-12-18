@@ -37,8 +37,8 @@ private def ids? (src : String) : Option (List String) :=
 
 /-- The `defined` masks of `--emit=data`, one per initialised object. -/
 private def masks? (src : String) : Option (List String) :=
-  (elab? src).map fun p =>
-    ((Elab.staticData {} p).splitOn "\n").filterMap fun l =>
+  (elab? src).bind fun p => (Elab.staticData {} p).toOption.map fun d =>
+    (d.splitOn "\n").filterMap fun l =>
       if l.startsWith "  defined " then some (l.drop 10).toString else none
 
 private def allDefined (m : String) : Bool := m.length % 2 == 0 && m.all (· == 'f')
@@ -372,7 +372,7 @@ private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rval
 private def retCall (g : String) : Stmt :=
   .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
       (.mk (.var (.global g)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) #[]
-    (.mk intQ [] false true)) intQ .rvalue (at_ "t.c")))]
+    (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")))]
 
 private def unit (fs : Array FunctionDecl) : Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], globals := #[], functions := fs,
@@ -605,6 +605,16 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
 #guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
   (·.contains "slice.init") == some true
 #guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- GCC's static initialiser of a flexible array member (a GNU extension,
+-- `GlobalInit.flexCount`, lean-c-frontend#214): refused as an initialiser
+-- (`slice.init`), beside the structure's type; with no elements given it
+-- is not (tests/intake/reject/flexarray-static-init.c).
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {3, 4}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.filter (·.id == "slice.init")).map (·.message)))
+  == some ([some 2], ["the initialiser of the global 's' gives its flexible array member elements (a GNU extension), outside the slice"])
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {2};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.map (·.id)).contains "slice.init"))
+  == some ([some 0], false)
 -- The wide case (C17 6.7.9p15): the same refusal.
 #guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
@@ -991,7 +1001,7 @@ names `s`. -/
 private def callS : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "set")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
-    (.mk intQ [] false true)) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
+    (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
 /-- A zero step (`.a = {}`) before a store whose value has a side effect
 naming `s` is refused (also when `s`'s address is a call's argument,
@@ -1430,6 +1440,21 @@ private def has (id : String) (src : String) : Bool :=
 -- GCC's buffer form on `_Bool`, which the pinned frontend elaborates to a
 -- buffer node with no rule (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
 #guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A load whose order is known only at run time: the frontend lowers it to
+-- a call of the generic `__atomic_load` that it flags as generated
+-- (`ExprNode.call`'s `generated`, lean-c-frontend#228, one helper site),
+-- the only node of the body outside the slice; the slice refuses the
+-- flagged call itself (`ExprNode.forbidden?`; tests/intake/reject/atomic-generated-call.c,
+-- which the driver's profile refuses before the slice check).
+#guard (elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map (·.helperSites.size) == some 1
+#guard ((elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map fun p => (check p).toList.map
+  (fun r => (r.id, r.message))) == some [("slice.atomic",
+    "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")]
+-- The flag alone decides: the same call node unflagged is not refused as
+-- generated, flagged it is.
+#guard ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) default .rvalue default) #[] default false) == none
+#guard (ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) default .rvalue default) #[] default true)).map (·.1)
+  == some "slice.atomic"
 -- A statement expression around the value form, whose write before it the
 -- semantics does not settle as a call would (decision 72; *Known
 -- imprecisions*, tests/intake/reject/atomic-stmtexpr-value.c): refused for
@@ -1797,6 +1822,22 @@ private def floatsOnly (src : String) : Bool :=
 #guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+-- `fabsf` and `fabsl` are the same node at `float` and `long double`
+-- (lean-c-frontend#230), refused as `fabs` is (`slice.expr`,
+-- tests/intake/reject/builtin-fabsf.c); `fabs` on `double` keeps its
+-- refusal and no other.
+#guard idsAt? true "float f(float x) { return __builtin_fabsf(x); }" == some ["slice.expr"]
+-- The builtins with nodes the semantics has no rule for: the roundings to
+-- an integral value, `copysign` and Clang's elementwise minimum and
+-- maximum (`slice.builtin`; tests/intake/reject/builtin-rounding.c and
+-- builtin-copysign.c).
+#guard idsAt? true "double f(double x) { return __builtin_floor(x); }" == some ["slice.builtin"]
+#guard idsAt? true "double f(double x) { return __builtin_rint(x); }" == some ["slice.builtin"]
+#guard idsAt? true "double f(double x, double y) { return __builtin_copysign(x, y); }" == some ["slice.builtin"]
+#guard (ExprNode.forbidden? (.builtin (.elementwise .minimum) #[] "__builtin_elementwise_minimum" false)).map (·.1)
+  == some "slice.builtin"
+#guard (ExprNode.forbidden? (.builtin (.toIntegral .trunc) #[] "__builtin_truncf" false)).map (·.1)
+  == some "slice.builtin"
 #guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
 -- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
 -- any state (`fenvPragmas`): the frontend does not flag an implicit truth

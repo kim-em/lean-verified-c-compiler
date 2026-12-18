@@ -173,7 +173,7 @@ the `libatomic` helpers a runtime order or a non-lock-free object
 becomes. -/
 partial def calls (e : Ast.Expr) : List String :=
   (match e.node with
-    | .call fn args _ => (calleeOf fn).toList.map fun n => s!"{n} {args.toList.map constStr}"
+    | .call fn args _ _ => (calleeOf fn).toList.map fun n => s!"{n} {args.toList.map constStr}"
     | _ => []) ++ ((operands e.node).flatMap calls)
 
 /-- The calls of the expression statements and returns of `f`. -/
@@ -628,7 +628,7 @@ theorem frontend_atomic_param : True := by
       | .ok p => match p.functions.toList.find? (·.name == "f") with
         | some { body := some { body := .block _ ss, .. }, .. } =>
           .ok (ss.toList.flatMap fun
-            | .ret (some (.mk (.call _ args ft) _ _ _)) =>
+            | .ret (some (.mk (.call _ args ft _) _ _ _)) =>
                 (ft.params.map (fun q => s!"param {repr q.ty}")) ++ (args.toList.map fun a => s!"arg {repr a.ty.ty}")
             | _ => [])
         | _ => .error "no function f with a block body"

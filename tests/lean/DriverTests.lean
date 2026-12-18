@@ -13,6 +13,7 @@ import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import Lean.Data.Json
+import LeanCFrontend.Elaborate
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -3217,6 +3218,28 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5,\"pic\":0}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The record's identity is its documents' encoding (`identity`,
+-- `checkWith`), so it names one program only if the codec is lossless on
+-- the program (#480, item 1). The pinned codec keeps the width of a
+-- `bits` integer kind outside the type table (lean-c-frontend#276): the
+-- reproduction from #293's review, an enumeration whose compatible type
+-- is a 40-bit bit-field's (C23's fixed underlying type), reads back as
+-- itself, compared structurally, and not as `unsigned long`, whose
+-- program has another encoding.
+def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate { dialect := (LeanCFrontend.Dialect.parse? "gnu23").getD default }
+    "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nextern enum E x;\nint f(void) { return 7; }\n"
+    "bits.c").toOption.map (·.program)
+#guard (bitsEnumProg.map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
+#guard (bitsEnumProg.bind fun p => (do
+    let d ← LeanCFrontend.Ast.JsonCodec.encodeChecked p
+    let q ← (LeanCFrontend.Ast.JsonCodec.decodeString d).mapError (·.msg)
+    return (q == p, q.enums.toList.map (·.compatible)) : Except String _).toOption)
+  == some (true, [.bits false 40])
+#guard (bitsEnumProg.bind fun p => (do
+    let q := { p with enums := p.enums.map fun e => { e with compatible := .ulong } }
+    return (← LeanCFrontend.Ast.JsonCodec.encodeChecked p) != (← LeanCFrontend.Ast.JsonCodec.encodeChecked q)
+      : Except String _).toOption) == some true
 -- A record's writer refuses a code model other than its PIE and PIC
 -- levels' (`AstRecord.toJson`), and takes theirs.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
