@@ -95,6 +95,12 @@ structure SlotDecl where
   /-- The bytes of the object's volatile-qualified subobjects
   (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
   volatile : List (Nat × Nat)
+  /-- The object is in C17 6.3.2.1p2's case, as `C.regLikeIn` takes it
+  (named, not a parameter, with no alignment or initialiser, never
+  addressed nor assigned to), which its block records
+  (`C.Block.regLike`): a character read of its indeterminate byte
+  gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
+  regLike : Bool := false
   deriving DecidableEq, Repr
 
 /-- A reference to a symbol of the translation unit: an object or a

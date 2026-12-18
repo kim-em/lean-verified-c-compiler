@@ -1,0 +1,182 @@
+{
+ "schema": "lvcc-bench-results/1",
+ "tag": "lean-cc-O1",
+ "date": "2026-12-18T12:28:59Z",
+ "cc": "lean-cc",
+ "cc_argv": [
+  "lean-cc"
+ ],
+ "cc_resolved": "lean-cc",
+ "cc_version": "lean-cc 0.1.0 (lean-verified-c-compiler)",
+ "cflags": [
+  "-O1"
+ ],
+ "ldflags": [],
+ "host": {
+  "machine": "x86_64",
+  "kernel": "6.12.120-145.219.amzn2023.x86_64",
+  "cpu_model": "AMD EPYC 9R14",
+  "os": "Amazon Linux 2023.12.20261211",
+  "libc": "glibc 2.34",
+  "libc_release": "glibc-2.34-231.amzn2023.0.8.x86_64",
+  "machine_id": "cca2b18fb3d40396b88369eb59722628",
+  "pinned_cpu": 8,
+  "online_cpus": 192,
+  "loadavg_start": [
+   0.02,
+   0.85,
+   0.79
+  ],
+  "loadavg_end": [
+   0.5,
+   0.88,
+   0.8
+  ]
+ },
+ "protocol": {
+  "version": 4,
+  "mode": "target",
+  "metric": "wall-clock seconds of the whole process",
+  "statistic": "median",
+  "reps": 5,
+  "warmup": 1,
+  "size_only": false,
+  "workloads": "all",
+  "compile_reps": 3,
+  "compile_input": null,
+  "manifest": "tests/MANIFEST",
+  "inputs": {
+   "manifest_sha256": "9ff4b95f4ab10e077bc38b00194a8d8a9e5840e3661270ecf99f64ea196408a6",
+   "repo": {
+    "bench/embench/harness.c": "8cf7ecf296c83006e63e3c5a674fcbae209424b91a73ad7bfeee58bf4f855c55",
+    "bench/embench/support.h": "ee704361a284a55adb1ae753890ba534927986eed811df674a4c897c1c0b0847",
+    "bench/lua/objects.lua": "7f139cc27bed10a579c9dbd0b7aa97ddef021c220a40da9ba2584f37ed0a0599",
+    "bench/lua/tables.lua": "86d2755427d07aa500ce5405fbb87e88a9a6bd8b94dd25330ece45a9a79f516c",
+    "scripts/tracker/classics/fib.c": "07e9c27515f5b172e91308ba15a6b77ff8dd5b4cfc7e81276bba1c5b85804a09",
+    "scripts/tracker/classics/hanoi.c": "7e95531800a286db709cdfcf52861819e70f62422bdec5ae41629df3668e244d"
+   }
+  },
+  "unset_env": [
+   "CCC_OVERRIDE_OPTIONS",
+   "CL",
+   "_CL_"
+  ],
+  "doc": "docs/BENCHMARKS.md"
+ },
+ "workloads": {
+  "fib": {
+   "suite": "Classics",
+   "manifest_record": "repo",
+   "build_id": "810ca96b93f38142",
+   "args": [],
+   "size": {
+    "exe": {
+     "text": 1181,
+     "rodata": 16,
+     "eh_frame": 140,
+     "data": 580,
+     "bss": 8,
+     "load_memsz": 3389,
+     "load_filesz": 3381
+    },
+    "obj": {
+     "text": 879,
+     "rodata": 0,
+     "eh_frame": 0,
+     "data": 0,
+     "bss": 0
+    }
+   },
+   "compile": {
+    "fib.c": {
+     "seconds": 0.1175,
+     "max_rss_kib": 99588
+    }
+   },
+   "link_seconds": 0.1747,
+   "check": "ok",
+   "runtime": {
+    "median": 1.93551,
+    "min": 1.935406,
+    "max": 1.937915,
+    "mean": 1.936032,
+    "stdev": 0.001065,
+    "rel_spread": 0.0013,
+    "cpu_median": 1.934409,
+    "max_rss_kib": 9692,
+    "samples": [
+     1.93551,
+     1.937915,
+     1.935839,
+     1.935489,
+     1.935406
+    ]
+   }
+  },
+  "hanoi": {
+   "suite": "Classics",
+   "manifest_record": "repo",
+   "build_id": "513dd7b3ebcdab07",
+   "args": [],
+   "size": {
+    "exe": {
+     "text": 1453,
+     "rodata": 16,
+     "eh_frame": 140,
+     "data": 580,
+     "bss": 24,
+     "load_memsz": 3677,
+     "load_filesz": 3653
+    },
+    "obj": {
+     "text": 1151,
+     "rodata": 0,
+     "eh_frame": 0,
+     "data": 0,
+     "bss": 16
+    }
+   },
+   "compile": {
+    "hanoi.c": {
+     "seconds": 0.12,
+     "max_rss_kib": 101128
+    }
+   },
+   "link_seconds": 0.1635,
+   "check": "ok",
+   "runtime": {
+    "median": 2.049353,
+    "min": 2.036867,
+    "max": 2.049401,
+    "mean": 2.046871,
+    "stdev": 0.005593,
+    "rel_spread": 0.0061,
+    "cpu_median": 2.048079,
+    "max_rss_kib": 9692,
+    "samples": [
+     2.049401,
+     2.049392,
+     2.049344,
+     2.036867,
+     2.049353
+    ]
+   }
+  }
+ },
+ "failures": {
+  "coremark": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/cache/coremark -I/home/runner/lvcc-bench-lean-cc/cache/coremark/posix -DPERFORMANCE_RUN=1 '-DFLAGS_STR=\"-O1\"' -c -x c /home/runner/lvcc-bench-lean-cc/cache/coremark/core_list_join.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/coremark/main/00-core_list_join.c.o",
+  "embench-md5sum": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/src/bench/embench -DGLOBAL_SCALE_FACTOR=3000 -c -x c /home/runner/lvcc-bench-lean-cc/cache/embench-iot/src/md5sum/md5.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/embench-md5sum/main/00-md5.c.o",
+  "embench-tarfind": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/src/bench/embench -DGLOBAL_SCALE_FACTOR=3000 -c -x c /home/runner/lvcc-bench-lean-cc/src/bench/embench/harness.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/embench-tarfind/main/01-harness.c.o",
+  "embench-depthconv": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/src/bench/embench -DGLOBAL_SCALE_FACTOR=500 -c -x c /home/runner/lvcc-bench-lean-cc/cache/embench-iot/src/depthconv/depthconv.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/embench-depthconv/main/00-depthconv.c.o",
+  "bg-nbody": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/nbody/nbody.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-nbody/main/00-nbody.gcc.o",
+  "bg-fannkuchredux": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/fannkuchredux/fannkuchredux.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-fannkuchredux/main/00-fannkuchredux.gcc.o",
+  "bg-spectralnorm": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/spectralnorm/spectralnorm.gcc-8.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-spectralnorm/main/00-spectralnorm.gcc-8.gcc.o",
+  "bg-mandelbrot": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/mandelbrot/mandelbrot.gcc-8.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-mandelbrot/main/00-mandelbrot.gcc-8.gcc.o",
+  "bg-fasta": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/fasta/fasta.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-fasta/main/00-fasta.gcc.o",
+  "bg-binarytrees": "compile failed (1): lean-cc -O1 -c -x c /home/runner/lvcc-bench-lean-cc/cache/benchmarksgame/unpacked/binarytrees/binarytrees.gcc -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/bg-binarytrees/main/00-binarytrees.gcc.o",
+  "sqlite-speedtest1": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/cache/sqlite/unpacked/sqlite-amalgamation-3550000 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -c -x c /home/runner/lvcc-bench-lean-cc/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/sqlite-speedtest1/main/00-sqlite3.c.o",
+  "lua-tables": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/cache/lua/unpacked/lua-5.4.9/src -DLUA_COMPAT_5_3 -DLUA_USE_LINUX -c -x c /home/runner/lvcc-bench-lean-cc/cache/lua/unpacked/lua-5.4.9/src/lapi.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/lua-tables/main/00-lapi.c.o",
+  "lua-objects": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/cache/lua/unpacked/lua-5.4.9/src -DLUA_COMPAT_5_3 -DLUA_USE_LINUX -c -x c /home/runner/lvcc-bench-lean-cc/cache/lua/unpacked/lua-5.4.9/src/lapi.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/lua-objects/main/00-lapi.c.o",
+  "compile-time": "compile failed (1): lean-cc -O1 -I/home/runner/lvcc-bench-lean-cc/cache/sqlite/unpacked/sqlite-amalgamation-3550000 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -c -x c /home/runner/lvcc-bench-lean-cc/cache/sqlite/unpacked/sqlite-amalgamation-3550000/sqlite3.c -o /home/runner/lvcc-bench-lean-cc/cache/build/lean-cc-O1/compile-time/sqlite3.o"
+ }
+}

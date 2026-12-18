@@ -414,15 +414,16 @@ operands' accesses conflict (with the read of the load), which is
 undefined, or the load is the C load and the stages begin. -/
 theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k o l ct tc fc tl f fo)
     (hp : tl ≠ .ptr) (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
-    (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al) m ρ' m₁) :
+    (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (charRead T l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = fcT₁ ρ n₂ tl x ∧ C.accessOf T l.ty = some (Cfg.chunkOf tl, al) ∧
-      m.Load (Cfg.chunkOf tl) al p b off m₁ x ∧
+      m.LoadV (Cfg.chunkOf tl) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m) := by
   cases h with
-  | @load _ _ _ _ _ _ b off _ _ ha' hl =>
+  | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
     have hacc := accessOf_styT hty.sl hty.nbl hp hal
+    replace hl := loadAt_charRead hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂
     · exact .inl hnc
@@ -440,7 +441,7 @@ theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k 
         | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
         | fcompound _ hacc' hnc' hl' =>
           rw [hacc] at hacc'; cases hacc'
-          obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+          obtain ⟨rfl, rfl⟩ := loadV_resolve hl hl'
           exact hnc hnc'
 
 /-- **An instruction of the stages but the store continues them.** -/
@@ -498,7 +499,7 @@ theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
-    (hl : m.Load (Cfg.chunkOf tl) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (hrd : ReadsBelow n₂ er) (hy : er.eval G ρ = some yv) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : FCompStage ρ n₂ a al tl fo er cy cz yv x cs ρ') (hc : cs = .instr i :: cs')
@@ -555,7 +556,7 @@ theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄
     (hty : FCompTy L.target k o l ct tc fc tl f fo) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf tl, al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂)
-    (hl : m.Load (Cfg.chunkOf tl) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf tl) al p b off m₁ x)
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : FCompStage ρ n₂ a al tl fo er cy cz yv x cs ρ') (hc : cs = [.instr i])

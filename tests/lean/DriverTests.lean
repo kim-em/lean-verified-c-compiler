@@ -245,9 +245,12 @@ theorem tag_sanitized : True := by
   run_tac expectEq (CUnit.sanitizeTag "") "u_"
   run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
   run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
-  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+  -- The stem `__vcc` (or one sanitized to it) with the hash appended does
+  -- not give the reserved prefix: the whole tag is sanitized.
+  run_tac expectEq ((CUnit.tagOf "src/__vcc.c").startsWith "u___vcc_") true
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c", "__vcc.c", "?_vcc.c"].map fun f =>
     let t := CUnit.tagOf f
-    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true, true, true]
   run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
@@ -3404,7 +3407,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
-  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
+  -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
+  return Driver.AstRecord.Source.mk "" "" ik d o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
 #guard (match (recSource .pic 2).map Driver.AstRecord.encode with
@@ -3446,6 +3451,34 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
+-- The source writer runs the round trip (`Frozen.roundTrip`, #480) on
+-- both programs, each by its own diagnostic: the elaborated program over
+-- the type-tree bound (4096 pointer levels, 4097 nodes) ...
+def deepProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate {} ("int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
+    "deep.c").toOption.map (·.program)
+def recDeep : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with elaborated := p } }
+#guard (match recDeep.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the elaborated program has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- ... and, the elaborated program within it, the unit over it.
+def recDeepUnit : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with unit := p } }
+#guard (match recDeepUnit.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the unit has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- The writer refuses a unit document other than the unit's canonical
+-- encoding (here another unit's).
+def recOtherDoc : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked q).toOption
+  return { s with unitDocument := d }
+#guard (match recOtherDoc.map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit document is not the unit's canonical encoding" | _ => false)
 -- `.nonPic` at level 0 is written too.
 #guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
   | some (.ok r) => (do
