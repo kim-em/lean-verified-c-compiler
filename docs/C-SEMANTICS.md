@@ -1271,7 +1271,7 @@ undefined, the semantics' general choice (*Bytes and the uninitialised-read rule
 operations*), pointer arithmetic and comparisons are bounded by the
 complete object (the block), not by the member: `&s.a[0] + 3` may reach
 the next member. 6.5.6p8 bounds an element pointer by its array, so this
-is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate, which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
+is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
 
 **Writability.** A structure with a `const` member is a writable object
 (`objKind`: only a `const`-qualified object type is read-only, 6.7.3p6),
@@ -1774,7 +1774,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the entry for converted-pointer views (*Kept in since #440 PR 2*), where a later relational comparison of distinct unresolved ambiguous pointers that share a candidate is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as under TS 6010.
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the entry for converted-pointer views (*Kept in since #440 PR 2*), where a later relational comparison of distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as under TS 6010.
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -10477,7 +10477,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions](#c17-11) | 6.7.9p10, p23, 6.2.4p6 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it, and, after PR 3, assuming on a re-entry a value other than zero for a byte C17 still leaves indeterminate that the prefill zeroes |
 | [Structures and unions](#c17-12) | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost) |
 | [Structures and unions](#c17-13) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
-| [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate, which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
+| [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
 | [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses |
@@ -10633,7 +10633,7 @@ ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c,
 ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c;
 `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`) kept out a
 later relational comparison of distinct unresolved ambiguous pointers
-that share a candidate, which since #440 PR 2 is defined as TS 6010
+that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which since #440 PR 2 is defined as TS 6010
 does. #440 PR 2 closes the pointer-comparison gap that motivated it: it
 is a retained intake restriction, which #440 PR 3 lifts, and other
 refusals still apply where their predicates overlap (`slice.union-unseq`
@@ -10677,11 +10677,18 @@ justified*):
    `(b, c)`), both still ambiguous after `Mem.norm`, has a common interpretation (both one past `a`, say), but
    the model has no rule for it: it needs a zero-size block that no
    program the intake accepts reaches (the intake refuses zero-length
-   arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that
-   share a candidate are compared as TS 6010 does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs): with the same two
+   arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that,
+   after `Mem.norm` at the comparison, are both still unresolved
+   ambiguities and share a candidate that is a live object block are
+   compared as TS 6010 does (a pair whose shared candidate has died by
+   then normalises away from it and has no step, 6.2.4p2; the
+   subtraction guards of *Pointer operations*, a positive element size,
+   divisibility and representability, still apply) (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs): with the same two
    candidates, at equal offsets, linked so that later uses pick alike
-   (`Mem.SameObj.ambLink`, `Mem.link`), and with exactly one shared,
-   committed to it (`ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean,
+   (`Mem.SameObj.ambLink`, `Mem.link`; both candidates live), and with
+   exactly one shared, the upper of one and the lower of the other, in
+   distinct classes with no recorded choice, committed to it (`ambUpLow`,
+   `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean,
    and the steps of `Red.ptrRel`, `Red.ptrDiff` and their IR forms in
    VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
    `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel`, `lc_amb_alias`).
@@ -11061,7 +11068,7 @@ over-approximation, and refuses more than the programs it is for:
   `Slice.memcpyRangeOk`) follow each operand's pointer value only as far
   as a load or a call result, and still apply to what they see
   (*Kept in since #440 PR 2*: a later relational comparison of distinct
-  unresolved ambiguous pointers that share a candidate is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as
+  unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as
   under TS 6010). The type
   rule is checked at every type the operand is computed through, down
   to a pointer read from an object or returned by a call (`Slice.memcpyChainOk`:
@@ -11144,7 +11151,7 @@ scripts/mutation_check.py (docs/design/MUTATIONS.md).
 
 **Kept in since #440 PR 2.** These three entries were *not yet kept
 out*: the gap of each was a relational comparison of distinct unresolved
-ambiguous pointers that share a candidate, which the semantics now
+ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which the semantics now
 defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
 refuses member accesses to a union with at least two members that contains a pointer at any depth and guarded copies to
@@ -11202,7 +11209,7 @@ environment, has no such refusal.
   (a copied pointer's eight fragments, of one pointer and in order,
   would instead reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
   and a later relational comparison of reloads of `s.p` that are
-  distinct unresolved ambiguous pointers sharing a candidate is defined
+  distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined
   as under TS 6010, at the model's block granularity (*Byte, member and
   union views through converted pointers*, below). *Not less defined than TS 6010's user disambiguation, at the model's block granularity, for the comparison; the copy itself is the model's reading of C17 7.24.2.1p2*
   since #440 PR 2.
@@ -11220,7 +11227,7 @@ environment, has no such refusal.
   that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The form
   left in, which was this entry's gap until #440 PR 2, is a relational
   comparison of two distinct, still unresolved ambiguous pointers that
-  share a candidate under which the comparison is defined (for operands that satisfy 6.5.8p2's constraint, so not
+  share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) under which the comparison is defined (for operands that satisfy 6.5.8p2's constraint, so not
   `&g.i < &g.u` of incompatible pointee types, 6.5.8p4–5: a common block is necessary, not sufficient,
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
@@ -11457,7 +11464,7 @@ profile refusal):
   entry *Byte, member and union views through converted
   pointers* (*Kept in since #440 PR 2*, above): member-aware accesses through them are #455, and
   where they rewrite pointer storage a later relational comparison of
-  distinct unresolved ambiguous pointers that share a candidate is
+  distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is
   defined as under TS 6010, at the model's block granularity.
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,

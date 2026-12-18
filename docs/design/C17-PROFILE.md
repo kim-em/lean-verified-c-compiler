@@ -1250,7 +1250,7 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 `__builtin_expect`'s erased sequencing (#358).
 
 **Resolved by #440 PR 2**: relational comparisons of distinct unresolved
-ambiguous pointers that share a candidate, which a `__builtin_memcpy`
+ambiguous pointers that share a candidate still live after `Mem.norm` at the comparison (docs/C-SEMANTICS.md restriction 3), which a `__builtin_memcpy`
 aimed past a member through a reloaded pointer and the byte, member and
 union views through converted pointers could reach, are defined as TS
 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
