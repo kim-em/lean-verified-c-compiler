@@ -42,7 +42,8 @@ shipped before it.
   the level.
 * **Compile-time caps** (docs/design/OPT.md section 5: all passes at
   most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
-  time). The figures come from `codegen-baseline.sh` runs of the base
+  time; calculated as below by hand until PR 1b's calculator, OPT.md
+  section 3.3). The figures come from `codegen-baseline.sh` runs of the base
   and PR builds at the levels concerned, and of the PR build at
   `--level O0` (`P_0`, the invocation with no optional pass or selection
   rule; the baseline stages still run). A *pipeline* is

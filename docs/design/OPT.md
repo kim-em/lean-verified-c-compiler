@@ -922,7 +922,16 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   measurement mechanics (aggregation, ties and inconclusive timings,
   timing sets, per-level rows and references (measuring a pass at its
   enabling level once pipelines diverge), coverage of diverging
-  pipelines, report keys, runtime-check complexity).
+  pipelines, report keys, runtime-check complexity). *Note (2026-12-18,
+  coordinator's ruling on #424):* PR 1 is split into 1a (the level), 1b
+  (the framework) and 1c (M1). The micro suite's instruction verdict
+  (`bench/micro/measure.py`) landed in 1a. The compile-time cap
+  calculator, which takes the per-file `scripts/codegen-baseline.sh`
+  reports of the base, PR and `P_0` builds and decides each timing set
+  (section 5; docs/OPTIMISATIONS.md, *Compile-time caps*), lands in 1b,
+  before 1c's M1, the first pass a cap governs. 1a enables no pass, so no
+  cap is decided in it, and until 1b the calculation is the prose of
+  *Compile-time caps*.
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
@@ -1154,7 +1163,8 @@ recomputed when `sqlite3.c` compiles:
 * **Each pass** adds at most 5 % net. The caps are calculated as
   docs/OPTIMISATIONS.md, *Compile-time caps*, says (since PR 1a), from
   the per-file timings `scripts/codegen-baseline.sh` gives; the script
-  does not judge them, and its exit status says nothing about a cap.
+  does not judge them, and its exit status says nothing about a cap (PR
+  1b adds the calculator that does, section 3.3).
   That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
