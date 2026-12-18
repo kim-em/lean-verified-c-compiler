@@ -224,8 +224,8 @@ theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVe
     {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) : FrameOK E a := by
   cases h <;> assumption
 
-theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Open.AbiSlot)
-    (ctl : List Open.Ctl) : Open.bound I (.ext g sv ra w :: ctl) = sv.rsp.toNat + 8 := rfl
+theorem bound_ext (I : Open.Image) (sv : Saved) (ra : BitVec 64) (dest : Open.Dest)
+    (ctl : List Open.Ctl) : Open.bound I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 := rfl
 
 /-- The saves of a caller `c` of `a` (`a.base = frameBase c.sp`) are at
 `a.base` or above. -/
@@ -259,10 +259,10 @@ theorem Pend.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.F
     (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     rw [bound_ext] at hM
-    refine .pending hok hcs hra hsp hw (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
+    refine .pending hok hcs hra hsp (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.range hok; omega)) (fun _ _ _ => rfl))
 end
@@ -311,7 +311,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
       E.pl.body a.unit (fidx E a) l (k + 1) := by
     rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length]
     simp [ectxOf]; omega
-  refine Or.inr (ev_of_seqWp hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
   obtain ⟨s', hs', hm⟩ := hQ t.data hq
   refine ⟨s', hs', ?_⟩
   have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by

@@ -352,7 +352,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   let J : MachineState → Prop := fun t' => ∃ d, RegEffect s.data d [.r11, .r10, .rax, .rcx, .rdx] ∧
         t' = ⟨d, if cnd then @Kraken.label! E.I.base.exe.labels (c.edgeLabel t n)
           else @Kraken.label! E.I.base.exe.labels (c.edgeLabel f (n + 1))⟩
-  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) hP.good c0 hi0 rest
+  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quiet h) hP.good c0 hi0 rest
     ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj hpc ?_ ?_ fun t' ht' => ⟨_, hstep, ht'⟩)
   · rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS

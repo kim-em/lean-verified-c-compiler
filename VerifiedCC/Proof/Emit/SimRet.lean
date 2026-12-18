@@ -372,7 +372,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       unfold Bridge.Flat.frameBase Mx.Act.sp; have := hcin.2.1; omega
     have hlt : a.base < 2 ^ 64 := by
       rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
-    refine Or.inr (ev_of_seqJump hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
+    refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
     have hk' : k' < bb.body.length := by
