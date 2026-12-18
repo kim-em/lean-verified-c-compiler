@@ -39,7 +39,9 @@ open LeanCFrontend VerifiedCC
 def formatName : String := "vcc-ast-record"
 
 /-- The record's format version: 2 since the profile names its edition
-(`config.profile.std`), which version 1's did not. -/
+(`config.profile.std`), which version 1's did not. The version is not a
+compatibility discriminator yet (greenfield): this lean-cc's version 2
+also requires the PIC fields (`config.codegen.pic`, `source.pic`). -/
 def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted

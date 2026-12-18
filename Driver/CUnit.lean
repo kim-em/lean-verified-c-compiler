@@ -332,7 +332,7 @@ def resolveHostCC (cc : String) : IO String := do
   return abs r.stdout
 /-- The driver options of the record `r`: its preprocessor arguments, its
 dialect (and so the edition of its profile, `Options.withStd`), `-w`
-and its PIE level. -/
+and its PIE and PIC levels. -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],

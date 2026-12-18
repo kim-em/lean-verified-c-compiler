@@ -555,6 +555,39 @@ if fp -pie "$cc" -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-def.s" 2>"$out/fakep
    && { grep -qE '^\.Lv[^ ]*_a:' "$out/fakepie/pc-last.s"; [ $? = 1 ]; }; then
   pass "code model: without -fpic or -fPIC last, no local aliases (the PIE models)"
 else fail "code model: aliases outside the pic model: $(head -3 "$out/fakepie/err")"; fi
+# The edition and the PIC model together: a -std=c99 -fPIC unit that
+# elaborates only under C99 with __PIC__ 2 (#error otherwise) replays
+# under both (its record's profile and code model), in the checked link,
+# the record-only image check and the AST record; the same unit replayed
+# from its source without -std=c99 is refused (the control).
+cat > "$out/fakepie/c99pic.c" <<'EOF'
+#if !(__STDC_VERSION__ == 199901L && __PIC__ == 2 && __pic__ == 2) || defined(__PIE__) || defined(__pie__)
+#error "not C99 at PIC level 2"
+#endif
+int helper(int v) { return v + 1; }
+int main(void) { return helper(1) - 2; }
+EOF
+app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec"
+if fp -pie "$cc" -std=c99 -fPIC -c "$out/fakepie/c99pic.c" -o "$app.o" -fvcc-ast-record="$app.rec" 2>"$out/fakepie/err" \
+   && [ "$(cm_word "$app.o")" = pic2 ] \
+   && fp -pie "$cc" -std=c99 -fPIC -S "$out/fakepie/c99pic.c" -o "$app.s" 2>>"$out/fakepie/err" \
+   && has -E '^\.Lv[^ ]*_a:' < "$app.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" \
+   && fp -pie "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+   && "$app" \
+   && fp -no-pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -std=c99 -fPIC 2>>"$out/fakepie/err" \
+   && "$cc" --check-ast-record="$app.rec" "$app.o" >/dev/null 2>>"$out/fakepie/err" \
+   && python3 -I -c '
+import json, sys
+j = json.load(open(sys.argv[1]))
+c = j["config"]
+assert c["profile"]["std"] == "c99" and c["codegen"]["pie"] == 0 and c["codegen"]["pic"] == 2
+assert j["source"]["std"] == "c99" and j["source"]["pie"] == 0 and j["source"]["pic"] == 2
+' "$app.rec" \
+   && ! fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -fPIC 2>"$out/fakepie/c99pic.err" \
+   && has 'not C99 at PIC level 2' < "$out/fakepie/c99pic.err"; then
+  pass "code model: a -std=c99 -fPIC unit replays under its edition and the pic model (checked link, record-only image check, AST record); without -std=c99 its source replay is refused"
+else fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err")"; fi
 # The AST record's replay is under the recorded model: the record of a
 # -fPIC compile with its PIC level changed to 0 names other assembly.
 app="$out/fakepie/pc-pie-fPIC"

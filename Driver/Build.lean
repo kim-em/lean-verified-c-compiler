@@ -631,8 +631,9 @@ def pieLevelIn : List (Option String) → Option Nat
   | _ => none
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
-its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0, from
-`pieDump?` of `args`. A default of `-fpic` or
+its `__PIE__` given none of the eight code-model flags (`-f[no-]pie`,
+`-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`), or 0, from `pieDump?` of
+`args`. A default of `-fpic` or
 `-fPIC` without PIE (`__PIC__` without `__PIE__`), which no supported
 host has, is refused, and a failure of gcc's is this driver's. -/
 def hostPieLevel (args : Array String := #[]) : IO Nat := do
