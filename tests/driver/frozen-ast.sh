@@ -167,20 +167,25 @@ case $efns in *" spare "*) es=1 ;; *) es=0 ;; esac
 if [ -s ex.o.vcc.json ] && [ $eu = 1 ] && [ $es = 0 ] && "$cc" --check-ast-record=ex.o.vcc.json ex.o > k2e.log 2>&1; then
   pass "classify: a #line location spelled as the identity (sys/h.h) of a header found only as sys/./h.h is user, its helper kept, the header's unused one pruned, and the pair replays"
 else fail "classify: exact spelling: unit functions:$efns ($(cat fex.fx.log c4e.log k2e.log 2>/dev/null | tail -2))"; fi
-# The fixture tool refuses an elaboration with pinned-environment errors
-# (an absolute name in an optional __has_include query, GNU17), writing
-# neither document.
 # The fixture tool reports a failed write of either document (each
 # flushed before its close): /dev/full as the AST, then as the record,
 # of a unit small enough (`int x;`, no header) that each document fits
 # in one write buffer, so only the flush can report the failure.
+# The control: the tiny unit elaborates and both documents are written.
 mkdir -p tiny/src tiny/sys; cp a/m.json tiny/m.json; printf 'int x;\n' > tiny/src/m.c
-ln -sfn /dev/full fz1.ast.json; rm -f fz1.record.json
-fixture tiny fz1 && fail "fixture: a failed write of the AST reported success" \
-  || { has -i "no space\|error" < fz1.fx.log && pass "fixture: a failed write of the AST document fails the tool" || fail "fixture: AST write: $(tail -1 fz1.fx.log)"; }
-rm -f fz2.ast.json; ln -sfn /dev/full fz2.record.json
-fixture tiny fz2 && fail "fixture: a failed write of the pinned record reported success" \
-  || { has -i "no space\|error" < fz2.fx.log && pass "fixture: a failed write of the pinned record fails the tool" || fail "fixture: record write: $(tail -1 fz2.fx.log)"; }
+if fixture tiny fz0 && [ -s fz0.ast.json ] && [ -s fz0.record.json ]; then
+  ln -sfn /dev/full fz1.ast.json; rm -f fz1.record.json
+  [ "$(readlink fz1.ast.json)" = /dev/full ] && ! fixture tiny fz1 && has "no space left on device" < fz1.fx.log && [ ! -e fz1.record.json ] \
+    && pass "fixture: a failed write of the AST document (ENOSPC) fails the tool, before the record" \
+    || fail "fixture: AST write: $(tail -1 fz1.fx.log)"
+  rm -f fz2.ast.json; ln -sfn /dev/full fz2.record.json
+  [ "$(readlink fz2.record.json)" = /dev/full ] && ! fixture tiny fz2 && has "no space left on device" < fz2.fx.log && cmp -s fz2.ast.json fz0.ast.json \
+    && pass "fixture: a failed write of the pinned record (ENOSPC) fails the tool, after the AST is written" \
+    || fail "fixture: record write: $(tail -1 fz2.fx.log)"
+else fail "fixture: the tiny control does not elaborate: $(tail -2 fz0.fx.log)"; fi
+# The fixture tool refuses an elaboration with pinned-environment errors
+# (an absolute name in an optional __has_include query, GNU17), writing
+# neither document.
 mkpkg pe; sed -i 's/"dialect":"c17"/"dialect":"gnu17"/' pe/m.json
 cat > pe/src/m.c <<'C'
 #if __has_include("/etc/hostname")
@@ -345,7 +350,10 @@ PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-re
 # still be one of the inputs. No gcc runs, no record is written.
 mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' "touch \"$PWD/gcc-ran\"" 'exit 1' > fk-gccmark/gcc; chmod +x fk-gccmark/gcc
 ln -sfn lp.o lp.o; mkdir -p noacc; rm -f lp.rec gcc-ran
-for o in lp.o noacc/x.o; do
+# (The EACCES case only where the mode bits hold: a runner that bypasses
+# them, CAP_DAC_OVERRIDE, can search the directory anyway.)
+chmod 000 noacc; if [ -e noacc/. ]; then nacc=; echo "SKIP refuse: noacc: this runner can search a mode-000 directory"; else nacc=noacc/x.o; fi; chmod 755 noacc
+for o in lp.o $nacc; do
   [ "$o" = noacc/x.o ] && chmod 000 noacc
   PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
     -o "$o" -fvcc-ast-record=lp.rec -fPIE > r16.log 2>&1; rc=$?
@@ -574,6 +582,17 @@ for c in "fk-syncfail could not be synchronised" "fk-syncflip does not read back
          || fail "refuse: $d: $(tail -1 fk.log)"; }
 done
 
+# The object is synchronised by its path as resolved here: an -o under
+# this process's descriptor 0, standard input opened on a directory, is
+# written there, and `sync`, whose descriptor 0 is another file, is given
+# the resolved path, not the spelling; the pair replays.
+mkdir -p pdir; rm -f pdir/pd.o pd.rec
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o /proc/self/fd/0/pd.o -fvcc-ast-record=pd.rec -fPIE < pdir > r18.log 2>&1 && [ -s pdir/pd.o ] \
+  && "$cc" --check-ast-record=pd.rec pdir/pd.o > k18.log 2>&1 && has "matches" < k18.log \
+  && pass "publish: an -o under /proc/self/fd/0 (a directory) is written, synchronised by its resolved path, and replays" \
+  || fail "publish: /proc/self/fd/0 output: $(cat r18.log k18.log 2>/dev/null | tail -1)"
+
 # Refusals of the check: a tampered intake input, a namespace or tag not
 # lean-cc's, a record without its pre-intake AST.
 tamper() { py 'import json,sys
@@ -797,7 +816,8 @@ if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinke
   # run, a note) takes the frozen object the pre-scan found, and keeps
   # its note.
   "$cc" main.o a.o -Wl,-z,lazy -o lazylinked > l2d.log 2>&1 && has "the linked-image check was not run" < l2d.log \
-    && LC_ALL=C readelf -x .note.vcc.unit lazylinked > note-lazy.txt 2>&1 && has "VCC" < note-lazy.txt && ./lazylinked \
+    && LC_ALL=C readelf -x .note.vcc.unit lazylinked > note-lazy.txt 2>&1 && LC_ALL=C readelf -x .note.vcc.unit a.o > note-a0.txt 2>&1 \
+    && differ /dev/null note-a0.txt && cmp -s <(sed 1,2d note-a0.txt) <(sed 1,2d note-lazy.txt) && ./lazylinked \
     && pass "link: an unchecked (-z lazy) final link of a frozen object succeeds, with the note, and keeps the frozen note" \
     || fail "link: unchecked -z lazy: $(tail -1 l2d.log)"
 else fail "check-image: gcc cannot link the fixture"; fi

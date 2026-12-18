@@ -69,8 +69,8 @@ the standard leaves to the implementation that GCC makes selectable by
 flags (`C.Profile`, `Compile.Opts.profile`, set from `Codegen.profile`;
 docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
 theorems relate each unit to its source semantics under that profile
-(`Main.srcOf`). The edition (`std`) is the one `-std=` selects
-(*Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
+(`Main.srcOf`). The edition (`std`) is, for a source compile, the one `-std=` selects
+(a frozen unit's is its manifest dialect's, *Frozen units*; *Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
 C18 modes and without `-std=`. Each choice field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the

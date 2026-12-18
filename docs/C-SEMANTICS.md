@@ -8663,9 +8663,13 @@ union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's recorded alignment (`Member.align`) is not compared
 (`compat_member_align`). The frontend does not keep alignment specifiers
-(`_Alignas(4) int x` and `int x` both have 4), and the driver's source path refuses
-them on members before elaboration (*Structures and unions*; a frozen AST is not refused). So in the
-driver's units the field holds only GNU layout data: what `packed` or
+(`_Alignas(4) int x` and `int x` both have 4, the AST keeping only the
+effective alignment), and the driver's source path refuses them on
+members before elaboration (*Structures and unions*). So in the units
+of the source path the field holds only GNU layout data (a frozen AST's
+can hold a specifier's effective alignment, `_Alignas(8) int x`'s 8,
+which the slice's natural-alignment checks still judge wherever they
+apply): what `packed` or
 `aligned` makes of the type's alignment, or an atomic type's recorded
 alignment, which the frontend can give differently for one type
 (https://github.com/kim-em/lean-c-frontend/issues/162). The
@@ -10420,8 +10424,8 @@ that will read the fields, with their further values, come later
 Each unit's profile records its edition of C (`Profile.std`; decision
 70(b)): `.c99` for ISO/IEC 9899:1999 with its corrigenda (cited from
 WG14 N1256), `.c17` for C11 and C17 (cited from N1570, with C17's
-corrections; docs/SOURCES.md). The driver selects it from `-std=`
-(docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
+corrections; docs/SOURCES.md). For a source compile the driver selects it from `-std=`
+(a frozen unit's is its manifest's dialect's, `Frozen.editionOf`; docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
 C18 modes, and no `-std=`, are `.c17`; C23 is refused with C input).
 `Profile.ofStd` is the profile of an edition, `Profile.base` C17's.
 
