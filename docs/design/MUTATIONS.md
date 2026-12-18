@@ -78,8 +78,7 @@ replaces a short distinctive piece of text in one definition, runs
 * `ENVCHANGED`: the build fails inside the named test, but a module
   between the mutated one and the test adds something different to the
   parser or elaborator than in the baseline (an entry or constant added
-  or removed, an import's flags changed, a homonym of a parser's name
-  added, removed or changed), or its code reaches something
+  or removed, an import's flags changed), or its code reaches something
   different, or code it already reached has changed (its hash;
   `env_recheck`, below);
 * `ENVFAIL`: that check could not be run on the mutant's build;
@@ -158,7 +157,9 @@ imports export, which could hide a module the full import would load.
 For every module in the closure it reads:
 
 - its direct imports, with their flags (public or private, `all`,
-  `meta`), which decide what syntax an importer receives;
+  `meta`), which decide what syntax an importer that is a `module` file
+  receives (a plain file, as every named test is, sees the whole
+  closure whatever they say; they are compared all the same);
 - what it adds to the parser extension (tokens, kinds, categories with
   their leading-identifier behaviour, parsers with their first tokens),
   to the macro and elaborator attributes (`macro`, `term_elab`,
@@ -176,13 +177,7 @@ For every module in the closure it reads:
   value's constants transitively, plus a `partial` definition's
   `_unsafe_rec` and an `implemented_by` target, and stops at `Init`,
   `Std`, `Lean` and `Lake`;
-- its declarations that are no parser but whose name's last component is
-  a parser's (`homonyms`). A dynamic quotation `(num| ...)` resolves the
-  parser's name as a global name, so a plain declaration `num` in a
-  namespace nearer the quotation stops the resolution, and Lean falls
-  back to a parser alias that parses less: a rename changes the test's
-  parse with no syntax changed. The list is stable under a change of a
-  body; only adding, removing or renaming such a declaration changes it.
+- its entries that add or expand a command (`commands`, below).
 
 A mutation of module M is refused (`env_errors`, a setup error after the
 baseline build) if a root reaches M from M itself or from a module of
@@ -223,7 +218,7 @@ A `KILLED` mutant counts only if the same report on the mutant's build
 (`env_recheck`, importing the test's imports in its header's order: the
 test failed, so it has no `.olean`) gives the modules between M and the
 test the baseline's records: imports and their flags, entries,
-constants, homonyms, commands, roots, reach and hashes. Any difference counts, an addition,
+constants, commands, roots, reach and hashes. Any difference counts, an addition,
 a removal or a changed flag alike.
 The hashes catch a root whose value changes with no reference to M (a
 parser chosen by a tactic reading M's definition). Otherwise the mutant
@@ -269,18 +264,19 @@ exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
 `.lean` file of the repository uses `open scoped`, and no registered
 mutation adds or removes a namespace.
 
-A dynamic quotation `(p| ...)` resolves its parser's name `p` as a
-global name: a declaration nearer the quotation that is no parser stops
-that resolution, and Lean falls back to a parser alias, or to none. The
-report records each module's homonyms of a parser's name (by last
-component): its declarations that are no parser and its `export`
-aliases, each with whether it, or the alias's target, is `protected`.
-They are stable under a change of a body; a mutation that adds, removes,
-renames or unprotects one is `ENVCHANGED`. A reserved name is not
-recorded: a definition `pick` reserves `pick.eq_def` before the theorem
-exists, so a quotation naming a parser `X.pick.eq_def` could be stopped
-by it (a recorded limit; no parser of the repository's or its packages'
-has such a name).
+A named test's file may not hold a dynamic quotation `(p| ...)`
+(`quotation_errors`, a setup error before the build; comments and
+strings count). Lean resolves `p` as a global name at the quotation,
+through the file's own `namespace`, `open` and `export` commands, and
+falls back to a parser alias, or to none, when a nearer declaration that
+is no parser stops it. A mutation that changes no syntax can so change
+where the quotation ends: a declaration added nearer it, made
+unprotected, or with an alias's spelling, or one deleted that an `open
+Outer (num gone)` or `export` names, which then fails and installs none
+of its names. No record of the imported modules catches every such
+resolution, and no named test's file holds one, so they are
+refused. A category's quotation, `(term| ...)`, is refused too, though
+Lean resolves a category by its exact name first.
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
 code does reach is refused even if the code would not change, a test
@@ -398,9 +394,12 @@ declaration's end on the same line; the environment check
 (`env_errors`, `env_recheck` and `env_report` on synthetic reports, and,
 end to end, `scripts/mutation_env.lean` on fixtures built with
 `lean -o`: a mutation of a module that a tactic elaborator reads, r9's
-case, is refused, as is one of a quoting macro's own module; and a real
-recheck of a parser chosen by a tactic, rebuilt unchanged, which counts,
-and rebuilt for the mutant, which is `ENVCHANGED`) and `eval_errors`; and the
+case, is refused, as is one of a quoting macro's own module; a direct
+`env_recheck` of a parser chosen by a tactic (setup refuses its test as
+compiled parser code, so no mutant of it runs): rebuilt unchanged, no
+difference; rebuilt for the mutant, `ENVCHANGED`; a test whose closure
+adds or expands a command is refused, and one with a built-in term's
+`macro_rules` is not) and `eval_errors`, `quotation_errors`; and the
 private copies (a symlinked `.lake/build`, a dangling symlink). The
 end-to-end checks need
 `lean` on PATH, and it must be lean-toolchain's version (through elan;

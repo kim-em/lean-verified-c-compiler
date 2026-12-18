@@ -412,13 +412,13 @@ try:
         with open(os.path.join(envt, f), "w", encoding="utf-8") as fh:
             fh.write("\n")
 
-    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=(), homonyms=(), commands=()):
+    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=(), commands=()):
         """A module's record: REACH maps a root to the modules it reaches (its hash 0)."""
         return dict(imports=list(imports), import_flags=list(flags if flags is not None else
                                                              [f"{i} exported=false all=false meta=false"
                                                               for i in imports]),
                     entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
-                    homonyms=list(homonyms), commands=list(commands), roots=list(reach or {}),
+                    commands=list(commands), roots=list(reach or {}),
                     reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
 
     def errs(rep, muts):
@@ -650,23 +650,30 @@ try:
         r = mc.env_reports(envt, ["A", "B"])
         check("env_reports: a module reported differently for two tests is kept in each (r12's P2-3)",
               r["A"]["I"] == rec([]) and r["B"]["I"] == rec(["N"]))
-        live, peak, lock = [0], [0], threading.Lock()
+        live, peak, lock, two = [0], [0], threading.Lock(), threading.Event()
 
         def slow(cmd, cwd, tmpdir=None):
             with lock:
                 live[0] += 1
                 peak[0] = max(peak[0], live[0])
-            _time.sleep(0.05)
+                if live[0] >= 2:
+                    two.set()
+            two.wait(10)  # the first holds its slot until a second runs beside it
+            _time.sleep(0.02)
             with lock:
                 live[0] -= 1
             return fake_ok(cmd, cwd, tmpdir)
         mc.run = slow
-        ts = [threading.Thread(target=mc.env_report, args=(envt, ["X"])) for _ in range(10)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        check(f"env_report: at most 4 run at once, whatever -j is (peak {peak[0]})", 1 < peak[0] <= 4)
+        with mc.ThreadPoolExecutor(max_workers=10) as ex:
+            futs = [ex.submit(mc.env_report, envt, ["X"]) for _ in range(10)]
+        res = []
+        for f in futs:
+            try:
+                res.append(f.result())
+            except Exception as e:  # a worker's failure fails the check
+                res.append(e)
+        check(f"env_report: at most 4 run at once, whatever -j is, and all ten report (peak {peak[0]}; r20's P3)",
+              two.is_set() and 1 < peak[0] <= 4 and all(isinstance(x, dict) for x in res))
     finally:
         mc.run = saved_run
 
@@ -836,7 +843,7 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], homonyms=[], commands=[], roots=[],
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], commands=[], roots=[],
                   reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
@@ -854,7 +861,8 @@ try:
     #     mutant's P (tok false) has another parser, with the same entries
     #     (another precedence), which only the hash shows: the recheck sees
     #     it (ENVCHANGED), while a rebuild of the unchanged G gives the
-    #     baseline's records (the KILLED counts).
+    #     baseline's records (env_recheck, called directly, finds no
+    #     difference; setup refuses this test, so no mutant of it runs).
     env2 = os.path.join(work, "envlean2")
     src2 = {"P": "import Lean\nimport G\nopen Lean Parser\n@[term_parser] def pivotSuffix : TrailingParser := by\n"
                  "  first\n  | (guard_expr G.tok =~ true; exact trailingNode `pivotSuffix 100 100 (symbol \"pivot\"))\n"
@@ -897,13 +905,15 @@ try:
             print(e)
         finally:
             mc.run = saved_run2
-    check("end to end: a compiled parser in the test's closure is refused on the baseline (r12's P1-1); the recheck "
-          "of the same build again counts, and of the mutant's other parser (same entries, another value) is "
-          "ENVCHANGED",
+    check("end to end: a compiled parser in the test's closure is refused on the baseline (r12's P1-1); "
+          "env_recheck, called directly, finds no difference in a rebuild of the same sources, and ENVCHANGED for "
+          "the mutant's other parser (same entries, another value)",
           res2 is not None and len(res2[0]) == 1 and "pivotSuffix, compiled parser code of P" in res2[0][0]
           and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
           and "P" in res2[2][1])
-    # The import flags: `public import K` and `import K` in a `module`
+    # The import flags (what an importer that is itself a `module` file
+    #     receives; a plain file sees the whole closure whatever they
+    #     say): `public import K` and `import K` in a `module`
     #     file differ in the report (r10's P1-2: the private one hides K's
     #     syntax from M's importers).
     env3 = os.path.join(work, "envlean3")
@@ -997,26 +1007,10 @@ try:
     #     a `macro_rules` for Lean's built-in `#check` (H6c) and a command
     #     elaborator (H6d) are refused; a `macro_rules` for the built-in
     #     term `show ... from` and a scoped tactic macro in a namespace
-    #     whose name holds a space (H6b) are not. And what can stop the
-    #     resolution of a dynamic quotation's parser `(num| ...)` (r18's
-    #     P1-2, r19's P1-1 to P1-3): a plain declaration renamed to a
-    #     parser's last component, an `export` alias of one, a homonym
-    #     losing `protected`, an underscore-prefixed homonym; each changes
-    #     the mutated module's `homonyms`, so the recheck is ENVCHANGED.
+    #     whose name holds a space (H6b) are not.
     env6 = os.path.join(work, "envlean6")
     os.makedirs(os.path.join(env6, "out"))
-    m6 = ("def okFlag : Bool := true\nnamespace Source\ndef num : Nat := 0\nend Source\n"
-          "namespace Outer.Inner\ndef ordinary : Nat := 0\nprotected def pnum : Nat := 0\ndef ordinary2 : Nat := 0\n"
-          "end Outer.Inner\n")
-    variants6 = [("a plain declaration renamed to a parser's last component (r18's P1-2)",
-                  m6.replace("def ordinary :", "def num :"), "Outer.Inner.num protected=false"),
-                 ("an `export` alias of a parser's last component (r19's P1-1)",
-                  m6.replace("end Outer.Inner", "export Source (num)\nend Outer.Inner"),
-                  "alias Outer.Inner.num Source.num protected=false"),
-                 ("a homonym losing `protected` (r19's P1-2)", m6.replace("protected def pnum", "def pnum"),
-                  "Outer.Inner.pnum protected=false"),
-                 ("an underscore-prefixed homonym (r19's P1-3)", m6.replace("def ordinary2 :", "def _start :"),
-                  "Outer.Inner._start protected=false")]
+    m6 = "def okFlag : Bool := true\n"
     srcs6 = [("H6", "import Lean\nopen Lean\n"
                     "macro \"theorem \" a:ident \" paired_with \" b:ident \" provided \" p:term:max flag:term:max "
                     ": command => do\n"
@@ -1028,13 +1022,8 @@ try:
                      "end «grammar tools»\n"),
              ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
              ("H6d", "import Lean\nopen Lean Elab Command\nelab \"noop_cmd\" : command => pure ()\n"),
-             ("Q6", "import Lean\nnamespace Outer\nsyntax (name := num) num \"#guard\" term : term\n"
-                    "syntax (name := pnum) num \"#pg\" term : term\nsyntax (name := _start) num \"#st\" term : term\n"
-                    "end Outer\n"),
              ("M6", m6),
-             ("T6", "import H6\nimport Q6\nimport M6\nopen Lean\n"
-                    "theorem named paired_with other provided True.intro okFlag\n"
-                    "namespace Outer.Inner\ndef q : MacroM Syntax := `(num| 1 #guard false)\nend Outer.Inner\n"),
+             ("T6", "import H6\nimport M6\ntheorem named paired_with other provided True.intro okFlag\n"),
              ("T6b", "import H6b\nimport M6\ntheorem named : True := show True from trivial\n"),
              ("T6c", "import H6c\nimport M6\ntheorem named : True := trivial\n"),
              ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n")]
@@ -1056,7 +1045,7 @@ try:
         p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
                            capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
         return p.returncode, p.stdout + p.stderr
-    errs6, homs6, reps6 = None, [], None
+    errs6 = None
     if built6:
         saved_run6 = mc.run
         mc.run = lean_env6
@@ -1064,15 +1053,6 @@ try:
             reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d"])
             errs6 = {t: mc.env_errors(env6, reps6, [dict(id="m6", file="M6.lean", hunks=[], test=(t + ".lean", "named"))])
                      for t in ("T6", "T6b", "T6c", "T6d")}
-            for label, text, want in variants6:
-                if build6([("M6", text)]):
-                    now6 = mc.env_report(env6, reps6["T6"]["T6"]["imports"], mode="imports")
-                    r = mc.env_recheck(env6, dict(id="q6", file="M6.lean", hunks=[], test=("T6.lean", "q")), reps6)
-                    homs6.append((label, want in now6["M6"]["homonyms"] and want not in reps6["T6"]["M6"]["homonyms"],
-                                  r))
-                else:
-                    homs6.append((label, False, None))
-            build6([("M6", m6)])
         except mc.EnvError as e:
             errs6 = str(e)
         finally:
@@ -1086,11 +1066,30 @@ try:
         check(f"env_errors: a test whose closure holds {what} is {'refused' if refused else 'not refused'}",
               e is not None and ((len(e) == 1 and "adds or expands a command" in e[0])
                                  if refused else e == []))
-    check("env_report: the baseline's homonyms of M6 hold the protected one as protected",
-          isinstance(reps6, dict) and "Outer.Inner.pnum protected=true" in reps6["T6"]["M6"]["homonyms"])
-    for label, ok, r in homs6 or [("(not run)", False, None)]:
-        check(f"env_recheck: {label} changes the homonyms and is ENVCHANGED",
-              ok and r is not None and r[0] == "ENVCHANGED" and "M6 (homonyms)" in r[1])
+
+    # A dynamic quotation in a named test's file (r18's P1-2, r19's P1-1
+    #     to P1-3, r20's P1-1 to P1-3): what its parser's name resolves to
+    #     can change with a declaration alone, so the file is refused.
+    qdir = os.path.join(work, "quot")
+    os.makedirs(qdir)
+    for n, text in [("Plain", "theorem t : True := trivial -- a `(x) in a comment is a static quotation\n"),
+                    ("Dyn", "open Lean\ndef q : MacroM Syntax := `(num| 1)\n"),
+                    ("Spaced", "def q := 0\n/- `( Outer.wideName | x) -/\n"),
+                    ("Cat", "open Lean\ndef q : MacroM Syntax := `(term| 1)\n")]:
+        with open(os.path.join(qdir, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    check("quotation_errors: a file with no dynamic quotation (a static one, `(x), aside) is not refused",
+          mc.quotation_errors(qdir, "Plain.lean") == [])
+    e = mc.quotation_errors(qdir, "Dyn.lean")
+    check("quotation_errors: a dynamic quotation is refused, naming it and its line",
+          len(e) == 1 and "holds a dynamic quotation (`(num|, line 2)" in e[0])
+    check("quotation_errors: one in a comment, with spaces and a dotted name, is refused too",
+          len(mc.quotation_errors(qdir, "Spaced.lean")) == 1)
+    check("quotation_errors: a category's quotation is refused too", len(mc.quotation_errors(qdir, "Cat.lean")) == 1)
+    check("quotation_errors: a file that cannot be read is refused",
+          "cannot be read" in "".join(mc.quotation_errors(qdir, "Missing.lean")))
+    check("quotation_errors: no registered named test's file holds a dynamic quotation",
+          [x for f in sorted({m["test"][0] for m in mc.MUTATIONS}) for x in mc.quotation_errors(ROOT, f)] == [])
 
     e2e = os.path.join(work, "e2e")
     os.makedirs(os.path.join(e2e, "T"))
@@ -2097,7 +2096,7 @@ try:
             with open(cmd[6], "w", encoding="utf-8") as f:
                 json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false all=false meta=false" for x in i],
                                                entries=[],
-                                               syntax_constants=[], parsers=[], homonyms=[], commands=[],
+                                               syntax_constants=[], parsers=[], commands=[],
                                                roots=list(stub["reach"].get(m, {})),
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})

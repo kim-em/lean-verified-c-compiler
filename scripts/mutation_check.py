@@ -22,8 +22,7 @@ test's module, and reports
 * `ENVCHANGED` the build fails inside the named test, but a module
   between the mutated one and the test gives the parser or elaborator
   something else than in the baseline (an entry or constant added or
-  removed, an import's flags changed, a homonym of a parser's name
-  added, removed or changed), or its code reaches something
+  removed, an import's flags changed), or its code reaches something
   else, or code it already reached is now different (its hash;
   env_recheck);
 * `ENVFAIL`  that check could not be run on the mutant's build;
@@ -49,7 +48,8 @@ a repository module between it and the test (a pinned package's are not
 checked), may reach the mutated module, nor may the test's own module
 declare syntax, nor may its closure hold compiled parser code outside
 Lean's own modules or add or expand a command outside them, and the
-mutated module must be in the test's import closure (env_errors, a setup error after the build; env_recheck
+mutated module must be in the test's import closure, and the test's file
+may hold no dynamic quotation `(p| ...)` (quotation_errors; env_errors, a setup error after the build; env_recheck
 for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
@@ -6659,7 +6659,7 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
 ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
-            "homonyms": list, "commands": list, "roots": list, "reach": dict}
+            "commands": list, "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
@@ -6729,7 +6729,7 @@ def env_report(base, modules, mode="test"):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
                            f"with no reach (or a reach of no root)")
         core = name.split(".")[0] in ENV_CORE
-        if core and (rec["roots"] or rec["parsers"] or rec["homonyms"] or rec["commands"]):
+        if core and (rec["roots"] or rec["parsers"] or rec["commands"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name}, a module of Lean's own, gives it roots")
         if not core and not set(rec["syntax_constants"]) <= set(rec["roots"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
@@ -6857,7 +6857,7 @@ def env_recheck(scratch, m, reps):
     its mutated module and its test (env_scope, the test's own excepted:
     it failed, so it has no .olean) have the records of the baseline's
     report on its test (REPS, env_reports): the same imports and flags,
-    entries, constants, homonyms, roots, reach and hashes; otherwise the status and
+    entries, constants, commands, roots, reach and hashes; otherwise the status and
     the reason."""
     mod, test = source_module(m["file"]), module_of(m["test"][0])
     mods = reps[test]
@@ -7109,6 +7109,35 @@ def package_prefix_errors(base, tfiles):
     return bad
 
 
+# A dynamic quotation `(p| ...)`: Lean resolves the parser's name p as a
+# global name, at the quotation, through the test file's own `open`,
+# `export` and `namespace` commands, and falls back to a parser alias.
+DYNAMIC_QUOTATION = re.compile(r"`\(\s*[^\s|()`]+\s*\|")
+
+
+def quotation_errors(base, tfile):
+    """The named test file TFILE (in the tree BASE) if it holds a dynamic
+    quotation `(p| ...)` anywhere, comments and strings included: what p
+    resolves to can change with a declaration of the mutated module that
+    is no syntax (one nearer the quotation, an `open` or `export` that
+    now fails on a deleted name, an alias spelling), and with it where
+    the quotation, and the commands after it, end; no record of the
+    imported modules catches every such resolution. No named test's file
+    holds one."""
+    try:
+        with open(os.path.join(base, tfile), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return [f"the named test file {tfile} cannot be read for dynamic quotations: {e}"]
+    q = DYNAMIC_QUOTATION.search(text)
+    if not q:
+        return []
+    line = text.count("\n", 0, q.start()) + 1
+    return [f"the named test file {tfile} holds a dynamic quotation ({q.group(0).strip()}, line {line}): the "
+            f"parser it names is resolved through the file's own `open` and `export` commands, which a mutation "
+            f"of a declaration can change, moving where the quotation ends; move it to a helper module"]
+
+
 def setup_errors(base, muts, built):
     """The hunks' setup errors before the baseline build (`built` false:
     the hunks outside packages) or after it (`built` true: the packages'
@@ -7154,7 +7183,7 @@ def setup_errors(base, muts, built):
         elif libs is not None and test_module_error(tfile, libs):
             bad.append(test_module_error(tfile, libs))
         else:
-            bad += package_prefix_errors(base, [tfile])
+            bad += package_prefix_errors(base, [tfile]) + quotation_errors(base, tfile)
     repo = [m for m in muts if not in_package(m["file"])]
     return bad + hunk_errors(base, repo)
 
