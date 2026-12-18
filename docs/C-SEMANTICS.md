@@ -11245,9 +11245,11 @@ query). `lean-cc` refuses, as
 Both the scan and the queries see the unit as the built-in preprocessor
 selects it. A branch it skips is not seen, and a guard on GCC's own
 version can skip one that GCC takes: the frontend advertises GNU C 4.2.1,
-so `#if __GNUC__ >= 11` around `__attribute__((retain))`, or around a
-query, hides it, and the unit is accepted though GCC honours the
-attribute. Modelling GCC's predefined macros is outside this refusal
+so `#if __GNUC__ >= 11` around `__attribute__((retain))` hides it, and
+the unit is accepted though GCC honours the attribute; around a query,
+it hides the query, which GCC evaluates (a unit can return
+`__has_attribute(retain)` there, 1 under GCC, its fallback 0 under
+`lean-cc`). Modelling GCC's predefined macros is outside this refusal
 (#340).
 
 Elsewhere, where the frontend records `section` and `used` on a symbol
@@ -11260,9 +11262,10 @@ common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
 gives none). A position
 where the frontend drops `section` and GCC rejects it (a `typedef`) is
 outside this refusal. The refusals are reported with the intake's
-reasons, so a unit that an earlier check refuses (a preprocessing,
-parsing or elaboration error of the frontend, or an earlier check of
-the driver) reports only that.
+reasons, so a unit that an earlier check refuses (preprocessing,
+parsing or elaboration errors of the frontend, possibly several, or an
+earlier check of the driver) reports only those, with no placement
+refusal.
 
 ## Known imprecisions (TODO)
 

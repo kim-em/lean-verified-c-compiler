@@ -1155,6 +1155,7 @@ tokens, after a comma, or around C23's `::`. -/
 theorem placement_attrs_pragmas : True := by
   run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__(\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
   run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
+  run_tac expectEq (placementLines "int *\n#pragma bogus\n__attribute__((section(\".bank\"))) x;") [(3, "section")]
   run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
   trivial
 

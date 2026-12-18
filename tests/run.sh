@@ -2359,6 +2359,10 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
 # line, followed by "error: ", and the line must end in the code (pa_at);
 # pa_n counts the error lines that contain a text and end in a code.
 pa_at() { PA_P="$1: error: " PA_C="[$2]" awk 'index($0, ENVIRON["PA_P"]) == 1 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { f = 1 } END { exit !f }' "$out/s1.err"; }
+# pa_codes lists the codes of all error lines in order; pa_kinds the kind
+# (written attribute or preprocessor query) of each placement refusal.
+pa_codes() { grep -F 'error: ' "$out/s1.err" | grep -oE '\[[a-z.-]+\]$' | tr '\n' ' '; }
+pa_kinds() { grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | sed -E 's/.*error: the (attribute|preprocessor query) .*/\1/' | tr '\n' ',' ; }
 pa_n() { PA_T="$2" PA_C="[$1]" awk 'index($0, "error: ") > 0 && index($0, ENVIRON["PA_T"]) > 0 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { n++ } END { print n + 0 }' "$out/s1.err"; }
 printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
 if "$cc" -std=c2x -fsyntax-only "$out/pa-c23.c" 2>"$out/s1.err"; then fail "intake: [[gnu::noinit]] (pa-c23.c) must be refused"
@@ -2392,7 +2396,8 @@ printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain, sectio
 if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retain with section (pa-sec.c) must be refused"
 else pa_at "$out/pa-sec.c:3:5" slice.attribute && pa_at "$out/pa-sec.c:3:22" slice.placement-attribute \
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
-  && pass "intake: retain with section is refused with both reasons, and the query's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
+  && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
+  && pass "intake: retain with section is refused with both reasons, and the query's after the written attribute's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
 # An attribute written after a macro expansion on the same line keeps its
 # own column, and a unit gets both driver reasons
 # (a member's alignment specifier and the placement attribute) when
@@ -2401,6 +2406,10 @@ else pa_at "$out/pa-sec.c:3:5" slice.attribute && pa_at "$out/pa-sec.c:3:22" sli
 printf '/*\xc3\xa9*/ int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-utf8.c"
 if "$cc" -fsyntax-only "$out/pa-utf8.c" 2>"$out/s1.err"; then fail "intake: pa-utf8.c must be refused"
 else pa_at "$out/pa-utf8.c:1:29" slice.placement-attribute && pass "intake: the refusal's column is a byte column" || fail "intake: pa-utf8.c: $(head -3 "$out/s1.err")"; fi
+# A #line remapping gives the presumed file and line (C17 6.10.4).
+printf '#line 200 "generated.c"\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-line.c"
+if "$cc" -fsyntax-only "$out/pa-line.c" 2>"$out/s1.err"; then fail "intake: pa-line.c must be refused"
+else pa_at "generated.c:200:22" slice.placement-attribute && pass "intake: a #line remapping gives the refusal's presumed position" || fail "intake: pa-line.c: $(head -3 "$out/s1.err")"; fi
 printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
@@ -2409,7 +2418,8 @@ printf '#if __has_attribute(noinit)\n#endif\nstruct S { _Alignas(4) int n; };\ni
 if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
 else [ "$(pa_n slice.member-align "")" -ge 1 ] && pa_at "$out/pa-mem.c:5:22" slice.placement-attribute \
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
-  && pass "intake: retain and a query are refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
+  && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
+  && pass "intake: retain and a query (in that order) are refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
 # Strict C17 under -w: the reserved spelling __persistent__ is still
 # refused, with no frontend warning shown. A backslash-newline splice in
 # the group does not hide it (its position can be the logical line's
@@ -2438,7 +2448,7 @@ else [ "$(pa_n slice.placement-attribute "the attribute 'common'")" -ge 1 ] && !
   && pass "intake: common after a pointer's '*' is refused under -w, with no frontend warning shown" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
 printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ... 1: return 1; default: return x; } }\nint main(void) { return pick(0) - 1; }\n' > "$out/pa-first.c"
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
-else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+else [ "$(pa_codes)" = "[slice.case-range] " ] \
   && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
 # The TLS fixture's two refusals, both reported.
 if "$cc" -fsyntax-only "$root/tests/intake/reject/placement-ptr-tls-model.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-tls-model.c must be refused"
@@ -2446,7 +2456,7 @@ else [ "$(pa_n slice.placement-attribute "the attribute 'tls_model'")" = 1 ] && 
   && pass "intake: placement-ptr-tls-model.c reports both the pointer attribute and the thread-local object" || fail "intake: placement-ptr-tls-model.c: $(head -3 "$out/s1.err")"; fi
 printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
 if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
-else grep -qF "[unsupported.attribute]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+else [ "$(pa_codes)" = "[unsupported.attribute] " ] \
   && pass "intake: a frontend error (an unsupported constructor) is the only refusal reason, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
 # Attribute feature queries on the refused attributes are refused (a
 # guard could otherwise select, under the built-in preprocessor, a branch
@@ -2477,7 +2487,7 @@ pa_q pa-q5 gnu17 "__has_attribute(common)"
 # A query and a written attribute in one unit: both are reported.
 printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-q6.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q6.c" 2>"$out/s1.err"; then fail "intake: pa-q6.c must be refused"
-elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] && pa_at "$out/pa-q6.c:3:22" slice.placement-attribute; then pass "intake: pa-q6.c reports the query and the written attribute"
+elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] && pa_at "$out/pa-q6.c:3:22" slice.placement-attribute && [ "$(pa_kinds)" = "attribute,preprocessor query," ]; then pass "intake: pa-q6.c reports the written attribute, then the query"
 else fail "intake: pa-q6.c: $(head -4 "$out/s1.err")"; fi
 # Each distinct full query once across the unit (two directives; two
 # queries share an operator, two an operand), a macro-supplied
@@ -2516,6 +2526,13 @@ else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute
 if "$cc" -include "$out/pa-qinc/qh.h" -fsyntax-only "$out/pa-qf.c" 2>"$out/s1.err"; then fail "intake: a query in a forced include (pa-qf.c) must be refused"
 else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
   && pass "intake: a query in a forced include is refused" || fail "intake: pa-qf.c: $(head -3 "$out/s1.err")"; fi
+# The plain and the reserved spelling are distinct queries, each reported once.
+printf '#if __has_attribute(noinit) || __has_attribute(__noinit__) || __has_attribute(noinit)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qsp.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qsp.c" 2>"$out/s1.err"; then fail "intake: pa-qsp.c must be refused"
+elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside")" = 1 ] \
+  && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(__noinit__) is outside")" = 1 ] \
+  && [ "$(pa_n slice.placement-attribute "")" = 2 ]; then pass "intake: noinit and __noinit__ queries are each refused once"
+else fail "intake: pa-qsp.c: $(head -3 "$out/s1.err")"; fi
 # The seven plain __has_attribute exceptions, together, are accepted.
 printf '#if __has_attribute(section) && __has_attribute(used) && __has_attribute(weak) && __has_attribute(alias) && __has_attribute(visibility) && __has_attribute(tls_model) && __has_attribute(gnu_inline)\n#else\n#error the frontend answers 1\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qx.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qx.c" 2>"$out/s1.err"; then pass "intake: the seven plain __has_attribute exceptions are accepted"

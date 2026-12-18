@@ -88,7 +88,8 @@ output token, and its own diagnostics share this limitation (#458).
 The refusals are reported with the slice's reasons
 (`Driver.frontendSlice`). A unit refused by an earlier check of the
 driver (a GNU `case` range, an overflowing constant expression, ...)
-or by the frontend reports only that refusal. This is a restriction, not
+or by the frontend (which can report several errors) reports only
+those, and no placement refusal. This is a restriction, not
 a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*): `[slice.placement-attribute]`.
 -/
