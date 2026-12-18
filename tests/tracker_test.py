@@ -4390,32 +4390,79 @@ check("tracker.css: the programs and unblockers tables' text cells wrap, so they
 # collect.py as an other error, and its row as "error": a bug, not a
 # category; Lua's visibility refusal was one, #469). Each code has a
 # rule in unblockers.toml and is printed by some refusal.
+DRIVER_CODE_END_ = re.compile(r'(?:[^"\\]|\\.)*? \[(driver\.[a-z0-9-]+)\]"\s*\)*\s*$')
+
+
+def driver_refusal_scan_(text_):
+    """The (codes, codeless line numbers) of the Lean source TEXT_'s
+    refusals: each line, outside comments, that says "outside the verified
+    subset" (or ends a literal at "outside the" before `++`, the phrase
+    split) must end that literal with a driver code, the line's last
+    output: no `++` after it, no comment, nothing but closing parentheses."""
+    codes_, bad_ = set(), []
+    depth_ = 0
+    for i_, l_ in enumerate(text_.split("\n"), 1):
+        # Block comments (`/- ... -/`, nested) and whole-line `--` comments
+        # say nothing the driver prints.
+        # (outside a string literal: a `"` that is not escaped opens or
+        # closes one).
+        k_, out_, str_ = 0, [], False
+        while k_ < len(l_):
+            if not str_ and l_.startswith("/-", k_):
+                depth_ += 1; k_ += 2
+            elif not str_ and depth_ and l_.startswith("-/", k_):
+                depth_ -= 1; k_ += 2
+            elif depth_:
+                k_ += 1
+            else:
+                if l_[k_] == "\\" and str_:
+                    out_.append(l_[k_:k_ + 2]); k_ += 2; continue
+                if l_[k_] == '"':
+                    str_ = not str_
+                out_.append(l_[k_]); k_ += 1
+        code_ = "".join(out_)
+        if code_.lstrip().startswith("--"):
+            continue
+        at_ = code_.find("outside the verified subset")
+        if at_ < 0:
+            if re.search(r'outside the\s*"\s*\+\+', code_):
+                bad_.append(i_)
+            continue
+        m_ = DRIVER_CODE_END_.match(code_, at_)
+        if m_ and m_.group(1)[len("driver."):] in collect.DRIVER_REFUSAL_CODES and "--" not in code_[at_:m_.start(1)]:
+            codes_.add(m_.group(1))
+        else:
+            bad_.append(i_)
+    return codes_, bad_
+
+
 codeless_, coded_ = [], set()
 for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
     for fn_ in files_:
-        if not fn_.endswith(".lean"):
-            continue
-        fp_ = os.path.join(dirpath_, fn_)
-        src_ = open(fp_, encoding="utf-8").read().split("\n")
-        for i_, l_ in enumerate(src_, 1):
-            if not re.search(r'(s!)?"lean-cc: ', l_):
-                continue
-            # A refusal built over lines (`"lean-cc: {path}: " ++` then its
-            # message) is read whole.
-            j_ = i_
-            while l_.rstrip().endswith("++") and j_ < len(src_):
-                l_ = l_.rstrip() + " " + src_[j_].strip()
-                j_ += 1
-            if "outside the verified subset" in l_:
-                m_ = re.search(r' \[(driver\.[a-z0-9-]+)\]"', l_)
-                if m_ and m_.group(1)[len("driver."):] in collect.DRIVER_REFUSAL_CODES:
-                    coded_.add(m_.group(1))
-                else:
-                    codeless_.append(f"{os.path.relpath(fp_, ROOT)}:{i_}")
+        if fn_.endswith(".lean"):
+            fp_ = os.path.join(dirpath_, fn_)
+            c_, b_ = driver_refusal_scan_(open(fp_, encoding="utf-8").read())
+            coded_ |= c_
+            codeless_ += [f"{os.path.relpath(fp_, ROOT)}:{i_}" for i_ in b_]
+# The scan's own cases: a codeless refusal built from a prefix bound
+# apart, a code followed by more output, a code only in a trailing
+# comment, the phrase split over `++`, and a code inside a comment block
+# are all caught; a coded refusal and the phrase in a comment are not.
+SCAN_OK_ = '    return .error s!"lean-cc: {path}: this is outside the verified subset: x [driver.visibility]"'
+check("Driver/ scan: codeless, trailing and commented driver codes are caught, coded refusals are not",
+      driver_refusal_scan_(SCAN_OK_) == ({"driver.visibility"}, [])
+      and driver_refusal_scan_('  let p := s!"lean-cc: {path}: "\n  return .error (p ++ "this is outside the verified subset")')[1] == [2]
+      and driver_refusal_scan_(SCAN_OK_[:-1] + ' ++ " See docs/DRIVER.md."')[1] == [1]
+      and driver_refusal_scan_('  .error s!"lean-cc: {path}: outside the verified subset" -- was "x [driver.visibility]"')[1] == [1]
+      and driver_refusal_scan_('  .error (s!"lean-cc: {path}: outside the " ++ "verified subset")')[1] == [1]
+      and driver_refusal_scan_('-- the refusal is outside the verified subset\n/- outside the verified subset -/')
+      == (set(), [])
+      and driver_refusal_scan_('/- x\n  .error "outside the verified subset [driver.visibility]"\n-/')[1] == []
+      and driver_refusal_scan_('  .error s!"lean-cc: {p}: a/-b is outside the verified subset"')[1] == [1])
 ub_rules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]
 dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 # Each code's unblocker, by a rule that names the code (not the `*`
-# catch-all).
+# catch-all) and holds whatever its message (no `match`).
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic"}
@@ -4424,7 +4471,8 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
 def dcode_rule_ok_(c_):
     r_ = gen.first_rule(c_, "x", ub_rules_)
     codes_ = r_["code"] if r_ is not None and isinstance(r_["code"], list) else [r_ and r_["code"]]
-    return r_ is not None and c_ in codes_ and r_["unblocker"] == DCODE_UB_.get(c_)
+    return (r_ is not None and c_ in codes_ and r_["match"] is None
+            and r_["unblocker"] == DCODE_UB_.get(c_))
 
 
 check("Driver/: every 'outside the verified subset' refusal ends with a driver code, each printed and named by its rule"
@@ -4438,8 +4486,8 @@ check("Driver/: every 'outside the verified subset' refusal ends with a driver c
 # code, not the quoted diagnostic.
 OVC_ = ("lean-cc: sysvoid.c: the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
         "the program depends on the leniency the frontend gives system headers, and elaborated without it, it is "
-        "rejected (sysvoid.h:1:14: error: invalid application of 'sizeof' to an incomplete type 'void' "
-        "[sema.sizeof-incomplete]); outside the verified subset [driver.overflow-check]")
+        "rejected (sysvoid.h:1:13: error: sizeof applied to void [expr.sizeof-incomplete]); outside the verified "
+        "subset [driver.overflow-check]")
 ovd_, ovo_ = collect.parse_diagnostics(OVC_ + "\n", lean=True)
 ovr_ = collect.driver_refusal(OVC_, "sysvoid.c")
 check("collect: the overflow check's refusal, quoting a located error, is the driver's refusal under its code",

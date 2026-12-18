@@ -9,8 +9,8 @@ timed. Where every unit compiles and the program links, it is linked; a
 row with `run = true` (a classic, or a package row such as sqlite3-shell)
 is also run, and its output is compared with gcc -O1's. lean-cc's
 diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
-own refusals under their driver.* codes, its uncoded ones as driver.option
-or driver.refusal) are recorded, with
+own refusals under their driver.* codes, a refused option as driver.option)
+are recorded, with
 their locations relative to the program's record, to this repository or,
 for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
 inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
@@ -281,7 +281,8 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 # The endings only the driver's located refusals have (the folded '%' and
 # the _Bool initialiser, Driver/Frontend.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
-# (`part (as of sizeof), which is discarded\nlean-cc: other.c`), not a
+# (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
+# other.c`), not a
 # whole refusal.
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
                               r"|no typedef name of _Bool\) \[driver\.bool-init\])$")

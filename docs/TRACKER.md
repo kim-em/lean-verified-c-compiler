@@ -133,9 +133,10 @@ failure-shaped line before a line that begins `lean-cc: `
 its output is exactly that of a real panic between two of the driver's
 messages, and the tracker reads it as the failure, not as a refusal. A
 `lean-cc: ` line that ends like one of the located refusals (`(as of
-sizeof), which is discarded`, `no typedef name of _Bool)`) but has no
-located start is not a refusal of its own but the start of a name
-(`part (as of sizeof), which is discarded\nlean-cc: other.c`), and is
+sizeof), which is discarded [driver.folded-rem]`, `no typedef name of
+_Bool) [driver.bool-init]`) but has no located start is not a refusal of
+its own but the start of a name (`part (as of sizeof), which is discarded
+[driver.folded-rem]\nlean-cc: other.c`), and is
 read as an incomplete line. Nor is a rejection with no located start
 that does not name the unit as `lean-cc` was given it: the driver's
 summaries and file-only refusals all begin `lean-cc: UNIT: ` on one line,
@@ -181,18 +182,21 @@ cause; an error at another level shows its status only. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
 unblocker tables. The driver's own refusals end in their code
 (`[driver.overflow]`, `[driver.folded-rem]`, `[driver.visibility]` and
-the like: `DRIVER_REFUSAL_CODES` in collect.py); its rejection lines that
-carry no code are recorded with a code the collector gives them:
-`driver.option` for a refused option (Quake's `-fcommon`),
-`driver.refusal` for any other. A classic whose run times out is `timeout`, never `same`.
+the like: `DRIVER_REFUSAL_CODES` in collect.py), and a refused option
+(Quake's `-fcommon`) is recorded as `driver.option`. The driver's summary
+lines (`outside the slice (1 reason above)`, `rejected by
+lean-c-frontend`) follow the reasons they sum up and are not recorded.
+Any other `lean-cc: ` line, such as a refusal without a code, is an
+other error, and makes its row an error (`driver.refusal`, the
+collector's code for a rejection line without one, is a fallback that
+none reaches). A classic whose run times out is `timeout`, never `same`.
 
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
 MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`),
 and the driver's own refusals (`lean-cc: FILE[:LINE:COL]: MESSAGE
-[driver.CODE]`), and its uncoded rejections with the codes the collector
-gives them: `driver.option` for a refused option (Quake's `-fcommon`,
-*Packages*) and `driver.refusal` for its other rejections.
+[driver.CODE]`), and a refused option as `driver.option` (Quake's
+`-fcommon`, *Packages*).
 A diagnostic that recurs (a header's, in every unit that includes it) is
 listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record (to its configured
