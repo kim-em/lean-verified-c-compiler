@@ -348,6 +348,8 @@ import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
+import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.Progress.Inv

@@ -2352,20 +2352,26 @@ theorem callIn_atomic_param (log : List Event) :
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
-  · rintro ⟨-, hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩⟩
+  · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
     · cases hbad
     · exact hnc trivial
-    · exact hnt ⟨_, _, _, ht⟩
-    · simp only [mGs] at hb
+    · cases hops; exact hnt ⟨_, _, _, ht⟩
+    · cases hops
+      simp only [mGs] at hb
       split at hb
-      · cases hb; cases hk; cases hd; cases hops
+      · cases hb; cases hk; cases hd
         exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  · refine ⟨.inr ⟨0, _, _, ht, by decide, rfl⟩, .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩⟩
+  · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
     rintro ⟨_, _, h⟩
     cases h with
     | cons h _ => cases h
-  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+  · intro hv
+    have hsh : CallInShape LG mGs 64 [.mk 64 1] := by
+      rcases hv with ⟨hsh, -⟩ | ⟨m₁, hops, hsh, -⟩
+      · exact hsh
+      · cases hops; exact hsh
+    rcases hsh with hn | ⟨u', d', body', h', -, hsh⟩
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
       cases hsh

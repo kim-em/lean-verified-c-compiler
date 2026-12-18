@@ -64,15 +64,17 @@ theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams body) : DefCover
 
 /-- No step enters, or is undefined at, a call in to a definition that is
 not covered: `Step.callIn`, `Step.callInVol` and `Step.callInUB` need
-`DefCovered`, and `Step.envPlaceUB` gets it from `EnvRespOK`. -/
+`DefCovered` (of the target in the memory after the operations, issue
+#487), and `Step.envPlaceUB` gets it from `EnvRespOK` (in the memory
+before them). -/
 theorem Step.callIn_covered {L E log stk m f args ops s} (h : Step L E log (.wait stk m) (some (.callIn f args ops)) s)
-    (hs : s ≠ .envWrong) : ∃ u d body, CallInTarget L m f u d body ∧
+    (hs : s ≠ .envWrong) : ∃ m' u d body, CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
   cases h with
-  | callIn _ ht hc => exact ⟨_, _, _, ht, hc⟩
-  | callInVol _ ht hc => exact ⟨_, _, _, ht, hc⟩
-  | callInUB _ ht hc => exact ⟨_, _, _, ht, hc⟩
-  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact ⟨_, _, _, ht, hc⟩
+  | callIn _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
+  | callInVol _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
+  | callInUB _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact ⟨_, _, _, _, ht, hc⟩
   | envBad => exact absurd rfl hs
   | asmBad => exact absurd rfl hs
 

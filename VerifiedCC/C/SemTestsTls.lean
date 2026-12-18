@@ -1843,7 +1843,7 @@ another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
     (args : List AbiVal) (ha : CallInShape L m fa args) :
     Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
-  .envBad ⟨ha, Or.inl .threadStart⟩
+  .envBad (.inl ⟨ha, .threadStart⟩)
 
 /-- **The refusal rests on the announcement.** A contract for a
 thread-creating function that requires the announcement in its success

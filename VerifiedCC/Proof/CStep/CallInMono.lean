@@ -21,6 +21,14 @@ namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
+/-- A memory in which a call in with operations `ops` from `m` has its
+target judged: `m` itself (by `EnvViolation` when the operations are not
+permitted, and by `EnvRespOK`), or a memory after the operations (by
+`EnvViolation` otherwise, and by `Step.callIn`, `Step.callInVol` and
+`Step.callInUB`). -/
+abbrev CallInMem (A : Nat → Prop) (m : Mem) (ops : List EnvOp) (m' : Mem) : Prop :=
+  m' = m ∨ EnvOps A m ops m'
+
 /-- Every live, shared, revealed block of `m` that the environment did not
 allocate is a block of `m'` with the same liveness, sharing, address, kind
 and owner. -/
@@ -131,5 +139,17 @@ theorem callInTarget_envOps {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops 
   obtain ⟨blk', hb', hal', hsh', hr', hk', -⟩ :=
     funKeep_envOps hops hw b blk hb (hown b blk hb hr) hal hsh ⟨fa, hr⟩
   exact ⟨b, blk', f, hb', hal', hsh', hr'.trans hr, hk'.trans hk, hdef, hv⟩
+
+/-- `callInTarget_envOps` for one block: a live, shared function block at
+`fa` the environment did not allocate, defining a non-variadic function,
+is a target at `fa` after the environment's operations. -/
+theorem callInTarget_envOps_block {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops : List EnvOp} {fa u : Nat}
+    {b : BlockId} {blk : Block} {x : String} {d : LeanCFrontend.Ast.FunctionDecl}
+    {body : LeanCFrontend.Ast.FunctionBody} (hops : EnvOps A m ops m₁) (hw : MInv m)
+    (hb : m.blocks b = some blk) (hal : blk.alive) (hsh : blk.shared) (hr : blk.addr = some fa)
+    (hk : blk.kind = .function (some u) x) (ho : blk.owner ≠ .envHeap)
+    (hdef : L.funDefIn u x = some (d, body)) (hv : d.type.variadic = false) : CallInTarget L m₁ fa u d body := by
+  obtain ⟨blk', hb', hal', hsh', hr', hk', -⟩ := funKeep_envOps hops hw b blk hb ho hal hsh ⟨fa, hr⟩
+  exact ⟨b, blk', x, hb', hal', hsh', hr'.trans hr, hk'.trans hk, hdef, hv⟩
 
 end VerifiedCC.Proof.CStep

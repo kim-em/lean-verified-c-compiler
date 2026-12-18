@@ -9,6 +9,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsEnumFloat
@@ -2014,31 +2015,39 @@ ABI relation's domain**, as one with a `long double` parameter
 no `abiScalar` until its SysV classes come): its event is
 `callInUncovered`, the environment's violation, with operations it
 keeps; a `callIn` there is impossible, of any arguments (`CallInShape`),
-and no step takes one. -/
+and no step takes one. The target is asked for in each memory it is
+judged in (`CallInMem`, issue #487). -/
 theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m f u d body)
-    (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → CallInTarget L m' f u d body)
+    (huniq : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' →
+      ∀ u' d' body', CallInTarget L m' f u' d' body' → u' = u ∧ body' = body)
     (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) :
     EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops) ∧
       ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) s := by
-  have hnc : ∀ u' d' body', CallInTarget L m f u' d' body' →
+  have hnc : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ∀ u' d' body', CallInTarget L m' f u' d' body' →
       DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
-    intro u' d' body' h
-    obtain ⟨rfl, rfl⟩ := huniq u' d' body' h
+    intro m' hm' u' d' body' h
+    obtain ⟨rfl, rfl⟩ := huniq m' hm' u' d' body' h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.complex .double) = false from rfl]⟩
-  have hns : ¬ CallInShape L m f args := by
-    rintro (hn | ⟨u', d', body', h, hc, -⟩)
-    · exact hn ⟨_, _, _, ht⟩
-    · rw [hnc _ _ _ h] at hc; cases hc
-  refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  have hns : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ¬ CallInShape L m' f args := by
+    rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht m' hm'⟩
+    · rw [hnc m' hm' _ _ _ h] at hc; cases hc
+  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops) := by
+    rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
+    · exact hns m (.inl rfl) h
+    · exact hns m' (.inr h') h
+  refine ⟨.inr ⟨m₁, hops, u, d, body, ht m₁ (.inr hops), hnc m₁ (.inr hops) _ _ _ (ht m₁ (.inr hops))⟩, hnv,
+    fun s h => ?_⟩
   cases h with
-  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
-  | envBad h => exact hns h.1
+  | callIn _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | callInVol _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | callInUB _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
+  | envBad h => exact hnv h
   | asmBad h => cases h
-  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ (.inl rfl) _ _ _ h] at hc; cases hc
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
