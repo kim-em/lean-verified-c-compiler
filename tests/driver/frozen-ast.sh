@@ -299,6 +299,23 @@ for rep in "--ast=fa.ast.json -o twice.ast.json" "--pinned-record=fa.record.json
     || { has "is given more than once" < rq.log && cmp -s twice.ast.json fa.ast.json && [ ! -e q.o ] && [ ! -e q.rec ] \
          && pass "refuse: a repeated operand (${rep%% *}), nothing written" || fail "refuse: repeated ${rep%% *}: $(tail -1 rq.log)"; }
 done
+# ... before the input documents are read: a repeat after a missing first
+# document is reported as the repeat.
+rm -f missing.ast.json q.o q.rec
+"$cc" --compile-frozen --ast=missing.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o q.o -fvcc-ast-record=q.rec -fPIE --ast=fa.ast.json > rq.log 2>&1 && fail "refuse: a repeat after a missing document accepted" \
+  || { has "is given more than once" < rq.log && [ ! -e q.o ] && pass "refuse: a repeated operand is reported before any document is read" \
+       || fail "refuse: repeat precedence: $(tail -1 rq.log)"; }
+# Without procfs (a mount namespace with /proc masked, where unshare can
+# make one), the compile is refused before anything is written.
+if timeout 20 unshare -Urm sh -c 'mount -t tmpfs none /proc && test ! -e /proc/self/exe' 2>/dev/null; then
+  rm -f np.o np.rec
+  unshare -Urm sh -c 'mount -t tmpfs none /proc && exec "$0" "$@"' "$cc" --compile-frozen --ast=fa.ast.json \
+    --pinned-record=fa.record.json --manifest=a/m.json --package=pkg -o np.o -fvcc-ast-record=np.rec -fPIE > rq.log 2>&1 \
+    && fail "refuse: a compile without procfs accepted" \
+    || { has "/proc/self/exe is not available" < rq.log && [ ! -e np.o ] && [ ! -e np.rec ] && pass "refuse: without procfs, before anything is written" \
+         || fail "refuse: no procfs: $(tail -1 rq.log)"; }
+else echo "SKIP refuse: no mount namespace with /proc masked (unshare -Urm)"; fi
 # A record destination that is not a record is refused before the object
 # is written: a seeded object is left as it was.
 cp s0.o dp.o; echo 'not a record' > dp.rec
@@ -358,7 +375,17 @@ mkfake fk-type "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ]
 mkfake fk-syncfail "exit 1" sync
 mkfake fk-syncflip "for f; do :; done; printf 'X' | dd of=\"\$f\" bs=1 seek=100 conv=notrunc 2>/dev/null; exit 0" sync
 mkfake fk-exit "\"$realgcc\" \"\$@\"; exit 1" gcc
-for c in "fk-exit host assembler failed" "fk-note does not carry exactly" "fk-mach ELF64 x86-64 relocatable" "fk-type ELF64 x86-64 relocatable"; do
+mkfake fk-note2 "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --dump-section .note.vcc.unit=\"\$o.n\" \"\$o\" \"\$o.d\" && cat \"\$o.n\" \"\$o.n\" > \"\$o.n2\" && objcopy --update-section .note.vcc.unit=\"\$o.n2\" \"\$o\"" gcc
+mkdir -p fk-notex; cat > fk-notex/gcc <<SH
+#!/bin/sh
+"$realgcc" "\$@" || exit
+o=\$(for a; do [ "\$prev" = -o ] && echo "\$a"; prev=\$a; done)
+objcopy --dump-section .note.vcc.unit="\$o.n" "\$o" "\$o.d" || exit
+python3 -I -c 'import sys; p=sys.argv[1]; b=open(p,"rb").read(); open(p,"wb").write(b.replace(b"m.c\\0",b"n.c\\0",1))' "\$o.n"
+objcopy --update-section .note.vcc.unit="\$o.n" "\$o"
+SH
+chmod +x fk-notex/gcc
+for c in "fk-exit host assembler failed" "fk-note2 does not carry exactly" "fk-notex does not carry exactly" "fk-note does not carry exactly" "fk-mach ELF64 x86-64 relocatable" "fk-type ELF64 x86-64 relocatable"; do
   set -- $c; d=$1; shift
   cp s0.o fk.o; cp s0.o.vcc.json fk.o.vcc.json
   PATH="$PWD/$d:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \

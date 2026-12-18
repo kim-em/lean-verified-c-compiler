@@ -75,18 +75,18 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 #guard sys #[find "h.h" false none "elsewhere/h.h"] == #[]
 #guard !(sys #[find "h.h" false none "sys/h.h"]).contains "sys/line.h"
 
--- A beside hit whose directory has no other file the record names, and
--- no system entry leading to it: the classification cannot tell, so it
--- is user; so are quoted siblings no system entry leads to.
+-- A beside hit no system entry leads to (its only possible includer is
+-- itself, which no system-entry hit seeds): the classification cannot
+-- tell, so it is user; so are quoted siblings no system entry leads to.
 #guard sys #[find "lone.h" true (some "sys/sub/") "sys/sub/lone.h"] == #[]
 #guard sys #[find "one.h" true (some "sys/") "sys/one.h", find "two.h" true (some "sys/") "sys/two.h"] == #[]
 -- A system header that includes itself (quoted, inside its include
 -- guard): its own includer, so system.
 #guard sys #[find "h.h" false none "sys/h.h", find "h.h" true (some "sys/") "sys/h.h"] == #["sys/h.h"]
 
--- A beside hit in a directory with no included file has no includer the
--- record shows, so it is user, though the same path is also found through
--- a system entry.
+-- A beside hit in a directory with no included file has an empty set of
+-- possible includers, so it is user, though the same path is also found
+-- through a system entry.
 #guard FrozenIntake.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
 #guard FrozenIntake.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
 #guard sys #[find "sub/../h.h" false none "sys/sub/../h.h", find "../h.h" true (some "sys/sub/") "sys/sub/../h.h"] == #[]

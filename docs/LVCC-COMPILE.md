@@ -385,7 +385,11 @@ pre-scan (one brought in through a linker script, say).
 (IMAGE-CHECK.md section 5, *Checks*): the target is `x86_64-linux` (the
 program's and the manifest's); the frontend's `WellTyped` checker
 accepts the program; `Slice.prune` removes the unused system-header
-definitions, by the classification below; the checker accepts the
+definitions, by the classification below, and, whatever the
+classification, the other names of the symbols it removes and the
+string literal objects no kept definition designates (`unit.strings`:
+`sizeof "abc"`'s literal, an unevaluated operand, C17 6.5.3.4p2, is
+removed even from a unit with no system header); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
 it. The driver's source-level refusals (check 5's list) read the
 preprocessed text or its syntax tree and are not run, so a frozen
@@ -439,6 +443,12 @@ files only. An included file is a system file when:
   file's (the record keeps their digests). A file this rule makes a user
   file may be the includer of the files beside it: the fixed point is
   recomputed with it a user file, until no file changes.
+
+A header of a user root that `#pragma GCC system_header` makes a system
+header, and the files it includes beside itself (which the pinned
+preprocessor enters as system headers), are user files by their lookup
+roles: their definitions are kept (an unused `long double` helper there
+can make the intake refuse the unit), the conservative side.
 
 Every other location's file is a user file: a file found through a user
 root's entry, the primary file, a file with conflicting roles, a found

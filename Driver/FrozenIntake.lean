@@ -13,7 +13,9 @@ environment (`include_c`'s `Embed.Included`: the program and its
 `Pinned.Record`), compiled without its source (docs/design/IMAGE-CHECK.md,
 section 5). Its intake is the source path's (`Driver.frontendSliceFull`)
 as far as the AST suffices: the frontend's `WellTyped` checker, the
-pruning of unused system-header definitions (`Slice.prune`), the checker
+pruning of unused system-header definitions (`Slice.prune`, which also
+drops the other names of the symbols it removes and the string literal
+objects no kept definition designates, whatever the classification), the checker
 again on the pruned unit, and the intake's decision (`Compile.sourceCheck`).
 The checks that need source text, tokens or the preprocessor are not run
 (IMAGE-CHECK.md section 5, *Checks*).
@@ -44,6 +46,9 @@ of the manifest and the record alone, so it replays exactly
   header that includes itself inside its include guard, are system; a
   beside hit no system entry leads to is not;
 * the primary file (`Record.main`) is user;
+* the roles are the lookup roles: a user-root header that
+  `#pragma GCC system_header` makes a system header, and the files it
+  includes beside itself, stay user (their definitions kept);
 * a path the record names with conflicting roles, or whose role it does
   not show (an unrecognised `#line` name, a file found by no recorded
   search), is user (a `#line` naming a recorded system lookup path makes

@@ -1415,8 +1415,8 @@ program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
 formats), `--package=NAME` (nonempty, without `@`), `-o OBJ` (or `-oOBJ`; the
 last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
-required, each but `-o` given once (a repeat is refused before anything
-is read), the PIE level (`-fno-pie`,
+required, each but `-o` given once (a repeat is refused before the input
+documents are read; a response file has been read by then), the PIE level (`-fno-pie`,
 `-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
 required, since there is no host compile whose default it would follow),
 and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no
@@ -1448,10 +1448,12 @@ carrying exactly the unit's record; it is then written, synchronised
 published. If the object cannot be synchronised or does not read back,
 the command fails (exit 1) with the new object written and the record
 not: an earlier record at its destination is left as it was, and the
-check accepts it with the new object only if that object's bytes are
-the ones it names and its replay gives them (an earlier compile of the
-same inputs, or with other provenance-only settings, `-O` or the section
-flags, can have written such a record). The
+check accepts it with the new object only if the object's SHA-256 and
+size are the ones it names, and the replay's assembly digest and the
+object's note are the record's (that the object's bytes are that
+assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
+earlier compile of the same inputs, or with other provenance-only
+settings, `-O` or the section flags, can have written such a record. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
 link by lean-cc and `--check-image` without explicit units (`--unit=`,
 `--c-unit=`) and without `--loader-only` replay the image's units from

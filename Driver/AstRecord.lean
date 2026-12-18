@@ -345,7 +345,11 @@ def identity (j : Json) : Except String String := do
                     ("codeModel", .str (codeModelName (CUnit.codeModelOf pie)))])]).render
 
 /-- Do two records name the same unit (`identity`: the same post-intake
-program, by `Frozen.roundTrip`, and the same `Compile.Opts`)? -/
+program, by `Frozen.roundTrip`, and the same `Compile.Opts`)? As
+`identity`, it compares the records' documents as given: it means the
+same unit only for records `--check-ast-record` accepted, or documents
+the caller's own round trip produced (two unchecked values with one
+`"not an AST"` document compare equal). -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
 
 /-- `cond`, or the error `msg`. -/

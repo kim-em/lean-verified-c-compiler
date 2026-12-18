@@ -86,9 +86,10 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
 * host resource limits;
 * the AST record's round trip (`Frozen.roundTrip`, docs/LVCC-COMPILE.md,
-  *The record*): `-fvcc-ast-record=` and `--compile-frozen` refuse to
-  record a program whose encoding does not decode to it, or with a type
-  of more than 4096 nodes as a tree (*Current behaviour*). Not a branch of
+  *The record*): the writers refuse to record a program whose encoding
+  does not decode to it (given it in memory: `Frozen.compile` and
+  `AstRecord.toJson`), or with a type of more than 4096 nodes as a tree
+  (also `-fvcc-ast-record=` and `--compile-frozen`) (*Current behaviour*). Not a branch of
   `compileUnit`: `-c` without a record compiles a unit that passes the
   source intake and compilation otherwise.
 
@@ -120,8 +121,9 @@ while keeping the unit well typed (#368).
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (an enumeration whose
 compatible type is a bit-field's, which the pinned frontend gives only
-for C23's fixed underlying type: since C23 is refused with C input, only the library entry, given the
-elaborated program in memory, reaches it; the frozen command line
+for C23's fixed underlying type: since C23 is refused with C input, only
+the in-memory entries, given the elaborated program (`Frozen.compile`
+and the source writer, `AstRecord.toJson`), reach it; the frozen command line
 compiles the program its `--ast=` input decodes to, whose width is
 already lost), and, before its structural comparison
 (the derived `BEq`, which can take time exponential in the size of a
