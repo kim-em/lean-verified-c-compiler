@@ -199,7 +199,14 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
-  `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+  `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F;
+  at run time `checkFast`, its equivalent),
+  within the file check `ImageCheck.checkFile`, whose profile refuses
+  some layouts GNU ld can produce, among them a
+  shared object with an `R_X86_64_JUMP_SLOT` slot off the pages its
+  `PT_GNU_RELRO` range protects (`-z norelro`;
+  `ImageCheck.sharedLoadProblems`, whose diagnostic asks for
+  `-z relro -z now`; docs/design/CODE-MODELS.md, section 10);
 * the reading of the linker map of the driver's own checked links
   (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
   restriction, refused rather than read, is any map shape the reader does
@@ -289,7 +296,8 @@ while keeping the unit well typed (#368).
   value unless it is an address whose evaluation cannot be undefined
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
   index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
-  up to one past the end (6.5.3.2p3); a converted index only when the
+  up to one past the end (6.5.6p8 for both spellings, with 6.5.3.2p3
+  making `&a[k]` the addition); a converted index only when the
   constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
   keep (6.3.1.3p1),
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
