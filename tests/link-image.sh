@@ -299,6 +299,18 @@ reject "compiled get-main.c with get:1, against the prototype get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# Decision 50, C2c: a function declared and never used has no address in
+# the image, and the check passes (Open.declsFit (c) asks an address only
+# of the declared functions some unit uses, Open.Iface.extNames).
+"$cc" --emit-c-unit="$src/unused-decl.c" -o "$out/unused-decl.s" && as "$out/unused-decl.s" -o "$out/unused-decl.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/unused-decl.o" -o "$out/unused-decl" \
+  || fail "compile unused-decl.c through the pipeline, assemble and link"
+if ! nm "$out/unused-decl" | awk '$NF == "unused"' | has .; then
+  if "$cc" --check-image="$out/unused-decl" --c-unit="$src/unused-decl.c" 2>"$out/err" \
+      && { "$out/unused-decl"; [ $? -eq 4 ]; }; then
+    pass "compiled unused-decl.c: unused has no address, the image passes (and returns 4)"
+  else fail "compiled unused-decl.c must pass and exit 4: $(head -3 "$out/err")"; fi
+else fail "unused-decl: the image has a symbol unused"; fi
 # PR 21's fourth review: a static -nostdlib link with -z relro and an
 # unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
 # PT_GNU_RELRO header that nothing applies (no program interpreter): the
