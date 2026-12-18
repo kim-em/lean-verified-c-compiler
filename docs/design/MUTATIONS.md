@@ -6172,8 +6172,8 @@ so two loads are distinct ambiguities, which `Mem.SameObj` relates since
 alike); intact fragments of an ambiguous pointer reload as that one
 ambiguity. Two ambiguities sharing exactly one candidate, the upper of one and the
 lower of the other, a live object block, in distinct classes with no
-recorded choice, are related by committing both to it (`ambUpLow`, `ambLowUp`); a pair sharing
-a candidate in the same position has no rule. `ambLink` does not apply
+recorded choice, are related by committing both to it (`ambUpLow`, `ambLowUp`); a pair whose
+only common candidate is in the same position has no rule. `ambLink` does not apply
 once either side has a recorded choice (`sameObj_amb_committed_none`),
 nor do the crossed rules (VerifiedCC/C/SemTestsPtrBytesRed.lean
 `sameObj_crossed_committed_none`; one side
@@ -6197,12 +6197,12 @@ keeps the representative idempotent.
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
 | `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct identifiers with the same candidates also compare without a link, returning the memory unchanged, so later uses of the two can pick differently | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
 | `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
-| `c440-link-dropped` | C/Mem | SameObj.ambLink: the two ambiguities are not linked, so their later uses pick independently: one can pick x and the other y | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
+| `c440-link-dropped` | C/Mem | SameObj.ambLink: two ambiguities in previously separate classes are not linked, so their later uses pick independently: one can pick x and the other y | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
 | `c440-link-choice-premise` | C/Mem | SameObj.ambLink: the first may already have a recorded choice; the link keeps it and the unresolved second inherits it, while the rule still reports the upper block even when that choice is the lower one | C/SemTestsPtrBytes `sameObj_amb_committed_none` | not measured |
 | `c440-uplow-choice-premise` | C/Mem | SameObj.ambUpLow: the first may already have a recorded choice, so a raw pair whose first is committed to its other candidate still compares in the shared block | C/SemTestsPtrBytesRed `sameObj_crossed_committed_none` | not measured |
 | `c440-uplow-one-commit` | C/Mem | SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one | C/SemTestsPtrBytes `sameObj_shared_amb` | not measured |
-| `c440-link-noop` | C/Mem | Mem.link: changes nothing, so linked ambiguities do not pick alike | C/SemTestsPtrBytes `link_picks_alike` | not measured |
-| `c440-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so the others linked to it do not follow | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-link-noop` | C/Mem | Mem.link: changes nothing, so ambiguities in previously separate classes stay separate after a link and do not pick alike | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so a commit through a nonrepresentative is read by no member of the class, itself included | C/SemTestsPtrBytes `link_picks_alike` | not measured |
 | `c440-choiceof-self` | C/Mem | Mem.choiceOf: reads the identifier's own choice, not its representative's, so a link has no effect on reading | C/SemTestsPtrBytes `link_picks_alike` | not measured |
 
 ## Issue #418: conversions to pointers to structures, unions and enumerated types

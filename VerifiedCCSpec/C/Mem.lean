@@ -551,8 +551,9 @@ ambiguity with a dead candidate into a block pointer);
 two that share exactly one candidate `b`, the upper of one and the lower
 of the other, with distinct representatives and neither with a recorded
 choice, are both in `b`, and both record it (`ambUpLow`, `ambLowUp`;
-with one representative the two commits would record opposite choices
-for one class, so no rule applies). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
+with one representative the offsets would require opposite choices for
+one class, and `commit` keeps the first, so the second operand would
+contradict the reported witness: no rule applies). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
 `Red.ptrDiff`, `Red.vmPtrDiff`), so an ambiguity with a recorded choice is
 a block pointer there (as by `InstrStep.ptrRel`, for the `.ptrCmp`
 instruction, and `InstrStep.ptrDiff`). In an execution

@@ -569,7 +569,7 @@ modification (`const_local_init_ok`).
   read through `Mem.ambRep`, `Mem.choiceOf`); two sharing exactly one
   candidate, the upper of one and the lower of the other, with distinct
   representatives, are both committed to it (`ambUpLow`, `ambLowUp`; a
-  pair sharing a candidate in the same position has no rule); neither
+  pair whose only common candidate is in the same position has no rule); neither
   applies once either has a recorded choice (restriction 3). All of these
   find a common storage block, at the model's block granularity: like
   two block pointers, they do not check C17's typed same-object or
@@ -10634,8 +10634,10 @@ ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c;
 `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`) kept out a
 later relational comparison of distinct unresolved ambiguous pointers
 that share a candidate, which since #440 PR 2 is defined as TS 6010
-does. It keeps no less-defined case out now: it is a retained intake
-restriction, which #440 PR 3 lifts.
+does. #440 PR 2 closes the pointer-comparison gap that motivated it: it
+is a retained intake restriction, which #440 PR 3 lifts, and other
+refusals still apply where their predicates overlap (`slice.union-unseq`
+for `(g.i = 1) + g.u` with an added `int *` member, say).
 
 
 ## Restrictions of the supported domain
@@ -10670,8 +10672,8 @@ justified*):
    ambiguous pointers with no common candidate** (`Mem.SameObj`). Kept:
    it is undefined under every disambiguation (TS 6010's user
    disambiguation resolves an ambiguous value by its use, and no
-   interpretation puts the two in one object). A pair sharing a candidate
-   in the same position (`(a, b)` against `(a, c)`, or `(a, c)` against
+   interpretation puts the two in one object). A pair whose only common
+   candidate is in the same position (`(a, b)` against `(a, c)`, or `(a, c)` against
    `(b, c)`), both still ambiguous after `Mem.norm`, has a common interpretation (both one past `a`, say), but
    the model has no rule for it: it needs a zero-size block that no
    program the intake accepts reaches (the intake refuses zero-length
@@ -11301,8 +11303,8 @@ environment, has no such refusal.
   storage block (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s`,
   which C17 6.5.8p5 does not order), the new rules compare offsets in the
   shared block, the same deliberate *more defined than C17* approximation
-  ([Structures and unions](#c17-14)). Pairs that share a candidate in
-  the same position, `(a, b)` against `(a, c)` or `(a, c)` against
+  ([Structures and unions](#c17-14)). Pairs whose only common candidate
+  is in the same position, `(a, b)` against `(a, c)` or `(a, c)` against
   `(b, c)`, both still ambiguous after `Mem.norm` (a raw pair whose
   other candidate has died normalises to a block pointer, which the block
   and ambiguity rules take when the normalised operands still admit a
