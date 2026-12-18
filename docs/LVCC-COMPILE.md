@@ -400,19 +400,20 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake link guarantee yet.** `lean-cc --check-image=FILE` checks
-  an `lld` link of C alone with the layout flags of Lake's link (the
-  repository's Lean toolchain's `clang` with `lld`, a PIE,
-  `--gc-sections`; not its full link line) with eager binding added,
+- **Lake links: the checked configurations only.** `lean-cc
+  --check-image=FILE` checks an `lld` link with the layout flags of
+  Lake's link (the repository's Lean toolchain's `clang` with `lld`, a
+  PIE, `--gc-sections`; not its full link line) with eager binding added,
   `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
-  tests/link-image.sh), when the link keeps every recorded unit whole
+  tests/link-image.sh), of C alone or of a Lean executable whose
+  `extern_lib` is lean-cc's (`moreLinkArgs := #["-Wl,-z,now"]`;
+  tests/run.sh, `lake`), when the link keeps every recorded unit whole
   (a unit whose sections it discards, in part or whole, is refused;
-  docs/DRIVER.md, *Lean's Lake*). It refuses lazy binding, which Lake's default link
-  uses. It also refuses Lake's link of a Lean executable, even with
-  `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has objects in
-  `PT_GNU_RELRO`, and the check (`ImageCheck.dynamicProblemsWith`)
-  refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt) ("the candidate range [0x3fa000, 0x413000) a header describes
-  (PT_GNU_RELRO) meets our pieces, code or an object"; #244).
+  docs/DRIVER.md, *Lean's Lake*). It refuses lazy binding, which Lake's
+  default link uses. The Lean runtime's objects in `PT_GNU_RELRO`, which
+  our units do not mention, pass; an object there that our units
+  mention is refused (`ImageCheck.dynamicProblemsWith`; docs/TRUST.md,
+  *The dynamic loader*).
 
 ### What a consumer trusts at `lvcc-compile`
 

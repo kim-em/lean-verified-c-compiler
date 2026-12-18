@@ -1775,21 +1775,28 @@ executables*) passes the linked-image check when the reader
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model adds it
     to its read-only ranges (`Image.readOnly`, `Linked.relro`, above), and the check keeps our pieces,
-    every object the model has a symbol for (`L.symbols`: ours, and the
-    foreign definitions the image's global and weak symbols give; a
-    foreign unit's local objects, such as `.data.rel.ro.local`, may lie
-    there, *What the open target semantics assumes of the environment*) (but a PIE's `__dso_handle`, startup metadata, when our
-    units do not mention it, so that nothing of ours reaches it; #169's
-    fifteenth review; any other object of size 0 is refused. The reason
-    given on #169's eighteenth review, that a foreign function could
-    announce its address as writable storage, no longer holds alone:
-    with `Linked.relro` read-only, `Open.Ops.alloc` refuses an
-    announcement whose span holds a protected byte, whatever the
-    symbol's size. The refusal is kept as a
-    conservative rule, apart from the separate concern about an object
-    our units mention whose symbol records `st_size = 0`, so that its
-    extent is unknown (an assembly definition without `.size`): `dynamicProblems` refuses a range when
-    such an object starts below the range's end, wherever it starts) and
+    every object of the model's symbol table that our units mention
+    (`L.symbols`, ours or foreign, whose name an instruction or data
+    word of our pieces refers to; one whose symbol records
+    `st_size = 0` has an unknown extent, an assembly definition without
+    `.size`, and `dynamicProblems` refuses the range when it starts
+    below the range's end, wherever it starts) (an object our units do
+    not mention may lie there, as a foreign unit's local objects such as
+    `.data.rel.ro.local` may, *What the open target semantics assumes of
+    the environment*: foreign `.data.rel.ro`, the Lean runtime's C++
+    typeinfo and vtables, a PIE's `__dso_handle`; no source block there
+    is writable. If no unit declares it, it is in the footprint
+    (`Open.footprint`), so announcing it is a contract violation and a
+    pointer to it that a foreign function hands our code has no
+    provenance in the source (docs/C-SEMANTICS.md, *Restrictions*,
+    8 (d)), and at the target `Open.Ops.alloc` refuses an announcement
+    of a kept range's byte (8 (a)) and `Image.perms` refuses our write
+    there. If a unit declares it `const`, its block is read-only
+    (`C.InitBlock.objEnv`, C17 6.7.3p6); if non-`const`, its extent is
+    writable (`Component.writable`), the link drops the range
+    (`Linked.relroKept`) and the check refuses the image
+    (`Problem.relroDropped`). This replaces #169's `__dso_handle`
+    exemption, which it subsumes; issue #244) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out

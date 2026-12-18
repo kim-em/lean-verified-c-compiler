@@ -1025,9 +1025,8 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     | .instr i => X86Asm.X86.instrRefs i
     | .word _ e => X86Asm.X86.constRefs e
     | _ => [])
-  let objs := L.symbols.filterMap fun d => if d.func then none else
-    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
-      f.isPie && d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
+  let objs := L.symbols.filterMap fun d => if d.func || !used.contains d.name then none else
+    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0)
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
@@ -1042,24 +1041,24 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro` (a non-PIE's `crtbegin.o`, in `.rodata`, is not
-    -- exempt; #169's twenty-second review), its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
-    -- exempt when our units do not mention it: startup metadata a
-    -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
-    -- reaches it, and the environment cannot announce it, as it is in
-    -- the footprint (milestone 6; #169's fifteenth and nineteenth
-    -- reviews). Any other object of size 0 starting in the range is
-    -- refused, a conservative rule: #169's eighteenth review gave as its
-    -- reason that a foreign function could announce such an object as
-    -- writable storage, but with the kept ranges read-only in the model
-    -- (`Linked.relro`) `Open.Ops.alloc` refuses an announcement of any
-    -- byte there whatever the symbol's size. Separately, one our units
-    -- mention has an extent the symbol table does not record, and may
-    -- reach the range from anywhere below its end.
+    -- An object of the model's symbol table that our units mention
+    -- (`used`: an instruction or data word of our pieces names it) may
+    -- not lie there; one of size 0 our units mention has an extent the
+    -- symbol table does not record, and may reach the range from
+    -- anywhere below its end. An object our units do not mention may
+    -- (issue #244: the Lean runtime's C++ typeinfo and vtables in
+    -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
+    -- objects may: no source block there is writable. Undeclared, it is
+    -- in the footprint (`Open.footprint`), so the environment cannot
+    -- announce it and a pointer to it has no provenance in the source
+    -- (docs/C-SEMANTICS.md, *Restrictions*, 8 (d)), and `Open.Ops.alloc`
+    -- refuses an announcement of a kept range's byte; declared `const`,
+    -- its block is read-only (`C.InitBlock.objEnv`); declared
+    -- otherwise, its extent is writable and the link drops the range
+    -- (`Linked.relroKept`), which the check refuses (`relroDropped`).
+    -- docs/TRUST.md, *The dynamic loader*.
     if meetsOurs lo hi || code ||
-        objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
-          if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)
+        objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f

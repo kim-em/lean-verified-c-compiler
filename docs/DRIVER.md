@@ -932,16 +932,20 @@ with the repository's Lean toolchain's (`lean-toolchain`, found by
 full link line: the toolchain's own `-l:ld.so` group and
 `-lpthread_nonshared`, say, are not given), with `-z now` added: once with the
 toolchain's default, a PIE (as Lake links), and once with `-no-pie`.
-Lake's link of a Lean executable is not yet checked, even with `moreLinkArgs :=
-#["-Wl,-z,now"]`. The Lean runtime it links has objects in
-`PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
-(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt), for example:
-
-```
-the candidate range [0x3fa000, 0x413000) a header describes (PT_GNU_RELRO) meets our pieces, code or an object
-```
-
-Accepting such foreign RELRO objects is issue #244's next step.
+Lake's link of a Lean executable is checked the same way, with
+`moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
+the check refuses): `tests/run.sh`'s `lake` area builds a Lean
+executable whose `extern_lib` is lean-cc's and checks it with
+`--check-image`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
+vtables), which our units do not mention; the check
+(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
+`PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding
+its start to the page holding its end, exclusive, as glibc protects)
+only where it meets our pieces, code, or an object of the model's
+symbol table that our units mention (one of size 0, whose extent is
+unknown, when it starts below the range's end). Why an object our units
+do not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and

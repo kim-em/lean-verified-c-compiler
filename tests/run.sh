@@ -3432,6 +3432,9 @@ ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirn
 sys.exit(0 if ok and same(got[3], src) else 1)
 PY
   }
+  # The link's extra arguments (moreLinkArgs): none until the image check
+  # below asks for eager binding.
+  lake_link=()
   write_lakefile() { # TRACEARG...: the include path is the weakArgs
     cat > "$lk/pkg/lakefile.lean" <<EOF
 import Lake
@@ -3443,6 +3446,7 @@ lean_lib Fx
 
 @[default_target] lean_exe lakefx where
   root := \`Main
+  moreLinkArgs := $(lean_arr "${lake_link[@]}")
 
 -- lean-cc (here, a launcher of it) for this target only, through
 -- buildO's compiler argument; the named file's digest is in the trace,
@@ -3504,6 +3508,28 @@ EOF
   if [ "$b3" = 0 ] && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
     pass "lake: the traced compiler file with other bytes (same size and time) recompiles the C file"
   else fail "lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
+  # The image check of Lake's link (issue #244): Lake's default link is
+  # lazy, which the check refuses; with moreLinkArgs -z now it passes,
+  # silently, though the Lean runtime has objects in PT_GNU_RELRO (its
+  # C++ typeinfo and vtables, which our unit does not mention).
+  local exe="$lk/pkg/.lake/build/bin/lakefx" chk=none
+  if [ -x "$exe" ]; then
+    if "$cc" --check-image="$exe" > "$lk/chk-lazy.log" 2>&1; then fail "lake: --check-image passed Lake's lazy link"
+    elif has -F "lazy binding" < "$lk/chk-lazy.log"; then pass "lake: --check-image refuses Lake's default (lazy) link"
+    else fail "lake: Lake's lazy link: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
+  fi
+  lake_link=(-Wl,-z,now)
+  write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
+  lake_run lake build > "$lk/b5.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ]; then
+    "$cc" --check-image="$exe" > "$lk/chk-now.log" 2>&1; chk=$?
+    lake_bg "$exe" > "$lk/got-now.txt"; run_rc=$?
+  fi
+  if [ "$r" -eq 0 ] && [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && LC_ALL=C readelf -lW "$exe" | has -E '^ +GNU_RELRO ' \
+     && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt"; then
+    pass "lake: Lake's link of the Lean executable with -z now passes --check-image (the runtime's PT_GNU_RELRO objects included) and runs"
+  else fail "lake: the eager Lake link (build exit $r, check exit $chk): $(head -2 "$lk/chk-now.log" 2>&1 | tr '\n' ' ')"; fi
+  lake_link=()
   # With the exact set, Lake's build of the object stops at lean-cc's
   # refusal of the first gated flag, with its diagnostic, and no object.
   # This flips when the gates land (#243's exit).
