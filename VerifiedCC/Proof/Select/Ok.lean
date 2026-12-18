@@ -19,10 +19,13 @@ the slots of the selected code coming from each rule's `RefsOk`
 * `Select.ok`: selection produces a unit satisfying `Mx.Unit.Ok`, from
   `Select.Shape`, what selection relies on, stated over `Cfg`'s syntax
   only;
-* `Shape.of_ok`: lane B's `Cfg.Ok` (`IR/Cfg/Check.lean`) gives `Shape`
-  together with `ShapeExtra`, three facts `Cfg.Ok` does not state:
-  distinct block parameters, slot references in expressions declared, and
-  distinct function names (the last a premise of the memory bridge too).
+* `Shape.of_ok`: lane B's `Cfg.Ok` (`IR/Cfg/Check.lean`) and
+  `ShapeExtra` give `Shape`; `ShapeExtra` has facts `Cfg.Ok` does not
+  state (see
+  `ShapeExtra` and `FuncExtra` for the fields: among them distinct block
+  parameters, declared slot references, distinct function names in the
+  unit, and each function's `FuncExtra`, whose `fltFree` gives
+  `FuncShape.sigNoFlt`).
   `Select.ok_of_cfgOk` combines the two.
 
 Owner: lane D.
@@ -55,8 +58,10 @@ def termEdges : Cfg.Term → List Cfg.Edge
 /-- The block with label `l` of a `Cfg` function. -/
 def lookup (f : Cfg.Func) (l : IR.Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
 
-/-- What selection needs of a `Cfg` function: the part of `Cfg.Ok` about
-labels, edges, block parameters, the signature and slots. -/
+/-- The function-level facts `Select.ok` uses, about labels, edges,
+block parameters, the signature and slots, from `Cfg.Ok` and
+`ShapeExtra` (`Shape.of_ok`); selection's correctness takes
+`ShapeExtra` itself (`Select.correct`). -/
 structure FuncShape (f : Cfg.Func) : Prop where
   labels : (f.blocks.map (·.1)).Nodup
   entry : ∃ b, lookup f f.entry = some b ∧ b.params = []

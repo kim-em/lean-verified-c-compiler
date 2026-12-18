@@ -495,7 +495,12 @@ the last applies; only a level after the last `--c-unit`, or one with
 no `--c-unit` at all, is refused), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review). Like
+with the prototype is refused; PR 21's eleventh review). The given
+units are refused when none of them has code or data
+(`CUnit.hasCheckedBytes`; declarations alone, say), since nothing
+would be compared with the image (#447); one unit with code or data
+satisfies this guard, and, unless a `--unit` is also given, every
+given C unit still takes part in the C link check. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
@@ -1180,7 +1185,14 @@ and from its fourth, a recorded shared library a linker
 script loads, an owner that is both an object and a member, checked
 links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 `LC_ALL=C`, a map that cannot be written
-(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. The build-system harness
+(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. #447 adds
+`--check-image --c-unit` of declarations alone (one and two units
+refused, and with `--loader-only` the conflict reported), and beside a
+unit with code, or with only `.data`, `.bss` or `.rodata`, given
+first or second, the check run: in both orders, a changed `-D` is
+rejected with a code mismatch, a changed `.data` or `.rodata`
+initializer with a data mismatch, and a larger `.bss` object as not
+fitting its section. The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's

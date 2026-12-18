@@ -150,6 +150,16 @@ theorem ofNat_mul_pow {n : Nat} (x : BitVec n) (c : Nat) : BitVec.ofNat n (x.toN
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_ofNat, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
 
+theorem ofInt_wrapS (n : Nat) (z : Int) : BitVec.ofInt n (C.wrapS n z) = BitVec.ofInt n z := by
+  unfold C.wrapS; exact BitVec.ofInt_toInt
+
+theorem ofInt_toInt_mul_pow {n : Nat} (x : BitVec n) (c : Nat) : BitVec.ofInt n (x.toInt * 2 ^ c) = x <<< c := by
+  rw [BitVec.ofInt_mul, BitVec.ofInt_toInt, BitVec.shiftLeft_eq_mul_twoPow]
+  congr 1
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_twoPow, show ((2 : Int) ^ c) = ((2 ^ c : Nat) : Int) by push_cast; rfl, BitVec.ofInt_natCast,
+    BitVec.toNat_ofNat]
+
 theorem ofNat_div_pow {n : Nat} (x : BitVec n) (c : Nat) : BitVec.ofNat n (x.toNat / 2 ^ c) = x >>> c := by
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_ofNat, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow,
@@ -177,13 +187,9 @@ theorem shift_of_arith {n n' : Nat} (s s' : Bool) (op : Shift) (x : BitVec n) (y
       subst h
       rw [ofInt_wrapU, show ((x.toNat : Int) * 2 ^ y.toNat) = ((x.toNat * 2 ^ y.toNat : Nat) : Int) by push_cast; rfl,
         BitVec.ofInt_natCast, ofNat_mul_pow]; rfl
-    · simp only [↓reduceIte] at h
-      split at h; · simp at h
-      rename_i hx
-      have ⟨_, hxv⟩ := ival_nonneg true x (by omega)
-      obtain ⟨rfl, -⟩ := checkS_some h
-      rw [hxv, show ((x.toNat : Int) * 2 ^ y.toNat) = ((x.toNat * 2 ^ y.toNat : Nat) : Int) by push_cast; rfl,
-        BitVec.ofInt_natCast, ofNat_mul_pow]; rfl
+    · simp only [↓reduceIte, Option.some.injEq] at h
+      subst h
+      rw [ofInt_wrapS, show ival true x = x.toInt from rfl, ofInt_toInt_mul_pow]; rfl
   | shr =>
     simp only [Shift.op, C.intArith] at h
     split at h; · simp at h

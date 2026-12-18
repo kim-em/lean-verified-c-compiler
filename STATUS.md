@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-18 05:50 AEDT, main at `d0516ba8f`.
+As of 2026-12-18 11:40 AEDT, main at `d5dbbda8f`.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1` (`docs/TOOLCHAIN.md`). Pins
 (`lake-manifest.json`): lean-c-frontend `521a0a90` (Lake package
@@ -11,7 +11,7 @@ hardwarefloat `030807f8`.
 
 The milestones are those of PLAN.md, *Milestones*. The dates are
 estimates, from the pace on main: 1 merged PR on 2026-12-12, 10 on
-12-13, 8 on 12-14, 19 on 12-15, 34 on 12-16, 107 on 12-17 and 16 so
+12-13, 8 on 12-14, 19 on 12-15, 34 on 12-16, 107 on 12-17 and 24 so
 far on 12-18 (AEDT), with many merges a day landing in parallel. They
 assume that pace holds, and they move with Kim's reviews where a
 milestone waits on one.
@@ -23,7 +23,7 @@ milestone waits on one.
 | 3 | First slice | done | |
 | 4 | Language slices | in progress | 2026-12-20 to 12-24 |
 | 5 | Driver for real builds | in progress | 2026-12-21 to 12-27 |
-| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; PIC PR 3 in review) | 2026-12-20 to 12-24 |
+| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; PIC PR 3 merged) | 2026-12-20 to 12-24 |
 | 7 | SSA and the proved allocator | done | |
 | 8 | Optimisation slices | in progress (design merged; PR 1a in review) | 2027-01-05 to 01-31 |
 | 9 | Further language slices | in progress (semantics) | 2026-12-24 to 2027-01-10 |
@@ -40,10 +40,12 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   `unsigned __int128` and enumerated types; `_Bool`; `const` and
   `restrict`; structure layout and member access; the control flow of
   the first slice plus `do`, `for`, `switch` and `goto`; and some
-  builtins (*Available*, below). The C semantics of most of the rest
-  is on main, ahead of the compiler. In review: arrays initialised
-  from string literals (#226) and `void *` with pointer conversions
-  (#221). Left, in the semantics, the compiler and the intake:
+  builtins; `void *` with pointer conversions (#221); and the
+  decision-72 refusals (#279) (*Available*, below). The C semantics of
+  most of the rest is on main, ahead of the compiler. In review:
+  arrays initialised from string literals (#226), and the alignment of
+  conversions to structure and union pointers (#441, for open issue
+  #418). Left, in the semantics, the compiler and the intake:
   enumerated objects (open issue #416: no access in the semantics),
   the 128-bit types, the `_Bool` follow-ups (open issue #54),
   structures and unions as values and under the ABI (decision 50: C1
@@ -57,10 +59,10 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   repository.
 - **5.** The Autoconf, CMake and Meson toy projects build and pass
   their own tests, with two workarounds, and the build-system harness
-  passes (*Available*, below). Left: the driver's slimming (#378, for
-  open issue #324: forward gcc's dependency options instead of
-  re-deriving them); the refusal of the placement attributes the
-  frontend drops (#330); the rest of the driver flag set
+  passes (*Available*, below). The driver forwards gcc's dependency
+  options instead of re-deriving them (#378). In review: the driver
+  fixes of open issue #385 (#442). Left: the refusal of the placement
+  attributes the frontend drops (#330); the rest of the driver flag set
   (`docs/DRIVER.md`; for example `-shared` and `-fPIC` wait on
   milestone 6, `-g` on milestone 11, `-O0` running no optional rule on
   milestone 8's PR 1a, #424, and `-ffunction-sections` and
@@ -70,12 +72,12 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   zlib at the intake (structures, initialisers, string literals);
   inih's build on `-fvisibility=hidden` (open issue #245), and its
   `ini.c` under `-fsyntax-only` at the intake. Waits on milestone 4's
-  #226 and then string literals as expressions (not yet begun), #221,
-  VLAs and hidden visibility.
-- **6.** PIE is done, and PIC PR 2, `PT_GNU_RELRO`, is merged (#304).
-  Left, of the PIC shared-library series of `docs/design/CODE-MODELS.md`
-  section 10: PR 3, the code model in `Opts`, local aliases and the
-  import call's lowering (#419, in review); PR 4, the shared-object
+  #226 and then string literals as expressions (not yet begun), VLAs
+  and hidden visibility.
+- **6.** PIE is done. Of the PIC shared-library series of
+  `docs/design/CODE-MODELS.md` section 10, PR 2, `PT_GNU_RELRO` (#304),
+  and PR 3, the code model in `Opts`, local aliases and the import
+  call's lowering (#419), are merged. Left: PR 4, the shared-object
   reader and check; PR 5, the library statement, which waits on Kim's
   review; and PR 6, the driver (`-fpic`, `-shared`).
 - **8.** The design is on main (#295, `docs/design/OPT.md`), with the
@@ -85,10 +87,12 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   so also open issue #412), and 1b, constant folding. Then
   `OPT.md` section 8's two tracks of passes, each proved or with a
   proved validator and each measured, until the runtime, code-size and
-  compile-time targets are met. The exit criterion waits on Kim
-  (`OPT.md` section 9, question 1). A complete runtime comparison
-  needs every pinned workload built and measured under the protocol:
-  after the rest of milestone 4 (strings, `void *`, varargs),
+  compile-time targets are met. The exit criterion is ruled (`OPT.md`
+  section 9, question 1, option (a)): the milestone stays open, its
+  PRs landing alongside milestones 4 and 9, and closes on the first
+  passing protocol verdict that meets `OPT.md` section 4.2. That needs
+  every pinned workload built and measured under the protocol:
+  after the rest of milestone 4 (strings, varargs),
   milestone 9's VLAs and atomics, a checked `-Wl,-E`, and, for the Lua
   workloads, computed `goto` (open issue kim-em/lean-c-frontend#229,
   then a compiler slice here).
@@ -104,7 +108,8 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   milestone 4's floats, varargs (the complex ABI test reads a complex
   argument through `va_arg`) and structures.
 - **10.** The design note is in the open PRs #281 (part A, the memory
-  model) and #149 (part B, stacked on it). Volatile and union atomics,
+  model) and #149 (part B, stacked on it), with the stdio stream model
+  in the draft #430, after #149. Volatile and union atomics,
   mixed-size atomics and `pthread_*` calls in a unit are refused at
   intake (open issue #371 tracks lifting the `pthread_*` refusal).
   Left: the C11-fragment memory model, the x86-TSO lifting, and the
@@ -139,22 +144,24 @@ is designed separately in #293.
 All of these are open PRs unless marked otherwise. Where a PR is
 described in another section, it is only named here.
 
-- Language slices (milestone 4): #226, #221.
-- Driver (milestone 5): #378 (slimming, #324), #330 (placement
+- Language slices (milestone 4): #226, #441.
+- Driver (milestone 5): #442 (#385's fixes), #330 (placement
   attributes; milestones 4 and 5).
-- Code model (milestone 6): #419 (PIC PR 3).
 - Optimisation (milestone 8): #424 (PR 1a).
-- Cross-cutting: #279 (decision 72: new intake refusals for specific
-  less-defined-than-C17 cases; others are listed as not yet kept out),
+- Semantics, cross-cutting: #451 (signed `<<` as GCC defines it, #308),
+  #457 (#440's first PR: tests and docs; the semantics change follows),
   and #312 (draft; #309's design) with #351 (draft, stacked on it, its
   semantics change).
-- Designs: #281 and #149 (milestone 10), #293 (the AST-only image
+- Image check: #452 (#447 and #426).
+- Designs: #281, #149 and #430 (milestone 10), #293 (the AST-only image
   check, #290) and #236 (milestone 14).
-- Tooling: #411 (`scripts/mutation_check.py`'s span parser; open issue
-  #417 follows, spans from Lean's own parser), #206 (`-S` and
+- Docs: #460 (PLAN.md's stale CI trigger and pins, from open issue
+  #363).
+- Tooling: #459 (the tracker's unblocker rules for #279's five new
+  intake codes, which `tests/tracker_test.py` on main requires), #411
+  (`scripts/mutation_check.py`'s span parser, open issue #410; open
+  issue #417 follows, spans from Lean's own parser), #206 (`-S` and
   `--emit-c-unit` print one text; pipefail-lint gaps).
-- Without a PR yet: an investigation of stale incremental builds, then
-  GCC's defined reading of signed `<<` (open issue #308).
 
 ## Issues of special interest to other sessions
 
@@ -184,9 +191,10 @@ Every issue here is open unless marked otherwise.
   - The AST-only image check and `CImplements.toImage`: designed in
     the open PR #293. Its implementation also waits on milestone 14's
     C-level statements (#236) and decision 50's C2.
-- **#426** (bug): `--check-image=IMAGE --c-unit=FILE.c` with a
-  declaration-only `FILE.c` checks nothing and exits 0. The theorems
-  are unaffected; the other paths refuse or note this case.
+- **#426** and its duplicate **#447** (bug): `--check-image=IMAGE
+  --c-unit=FILE.c` with a declaration-only `FILE.c` checks nothing and
+  exits 0. The theorems are unaffected; the other paths refuse or note
+  this case. The fix is in review (#452).
 - **#422**: in the planned concurrency model (#149), the stream calls
   the pinned glibc completes without the stream lock (a zero-size
   `fread` or `fwrite`, `fgets` with `n` of 1, `ungetc(EOF, s)`,
@@ -198,14 +206,17 @@ Every issue here is open unless marked otherwise.
   the open PR #236 makes it milestone 14's first exit and closes the
   issue if it merges.
 - **#308** (from a downstream verification project): adopt GCC's
-  documented reading of signed `<<` (`1 << 31`, `-1 << 1`), perhaps as
-  a `C.Profile` value. Next after the stale-build investigation.
+  documented reading of signed `<<` (`1 << 31`, `-1 << 1`). In review
+  as #451, which makes the C semantics GCC's two's-complement reading
+  (`c17-137`) with the compiler unchanged. In constant expressions
+  lean-cc still refuses these shifts (open issue #450).
 - **#309** (from a downstream verification project): a failed
   placement at a call as a resource fault rather than undefined
   behaviour, so that unbounded or very deep recursion keeps its
   guarantees. The draft design PR #312 proposes dropping the placement
-  bound for unrevealed blocks and awaits a design choice; the draft
-  #351 implements it; open issue #313 tracks the case of revealing an
+  bound for unrevealed blocks; its option (iii), the conservative
+  `Placement` extension, is approved, and the draft #351 implements
+  it; open issue #313 tracks the case of revealing an
   address with none left.
 - **#269**: follow lean-c-frontend's `CFrontend` to `LeanCFrontend`
   rename. Done on main by #294; the issue is still open.
@@ -261,17 +272,22 @@ What works on main:
 - **The intake** (`docs/design/SLICES.md`): the standard integer
   types (not `__int128`, `unsigned __int128` or enumerated types),
   `_Bool`, `const` and `restrict` on the slice's types (no `const`
-  structure or union members), pointers, functions, globals, external
-  calls including glibc functions such as `strlen`, `strcmp` and `puts`
-  (not yet `malloc`, which needs `void *`, nor `printf`, which needs
-  varargs), `if`, `while`, `do`, `for`, `break`, `continue`, `switch`,
+  structure or union members), pointers, `void *` and the conversions
+  between object pointer types (not arithmetic on `void *`),
+  functions, globals, external calls including glibc functions such as
+  `strlen`, `strcmp`, `puts`, `malloc`, `free` and `memset` (not yet
+  `printf`, which needs varargs), `if`, `while`, `do`, `for`,
+  `break`, `continue`, `switch`,
   labels and `goto`, structure and union objects with member access and
   pointers to them; and the builtins `__builtin_bswap16/32/64`,
   `clz`, `ctz` and `popcount` (with their `l` and `ll` forms),
   `__builtin_unreachable`, `__builtin_trap`, the overflow-checking
   builtins, and `__builtin_memcpy` with an integer literal or `sizeof`
   size from 0 to 4096, pointer operands of slice types, and its value
-  discarded (SLICES.md, *Builtins*).
+  discarded (SLICES.md, *Builtins*). Under decision 72, the intake
+  also refuses specific programs that the C semantics would make less
+  defined than C17 (`docs/C-SEMANTICS.md`, *The decision-72
+  refusals*, #279; the cases not yet kept out are listed there).
 - **The main theorems**, proved and kernel-checked with only `propext`,
   `Classical.choice` and `Quot.sound` (`Main/Theorems.lean`):
   `compile_refines`, `compile_no_stuck`, `compile_safe` and
@@ -331,7 +347,8 @@ What works on main:
   what `lean-cc` compiles, with package rows and only-blocker display
   (#270), and what unblocks the rest. Its published results are from
   an earlier main (`653d16dad`): it runs after a successful CI run on
-  main, and its runs since have been skipped.
+  main, and hosted CI on main has failed since 2026-12-17, so its runs
+  since have been skipped.
 - **The benchmark protocol** (`docs/BENCHMARKS.md`, `bench/`) and its
   nightly runs on the pinned machine.
 
