@@ -138,9 +138,9 @@ def nodeD : ExprNode :=
     "__builtin_memcpy" false
 
 def localsF : Array LocalVar :=
-  #[{ name := "v", source := "v", type := vintT, align := 4, loc := pos 29 },
-    { name := "d", source := "d", type := intT, align := 4, loc := pos 36 },
-    { name := "s", source := "s", type := intT, align := 4, loc := pos 43 }]
+  #[{ name := "v", source := "v", type := vintT, align := 4, loc := pos 29, notRegisterable := true },
+    { name := "d", source := "d", type := intT, align := 4, loc := pos 36, notRegisterable := true },
+    { name := "s", source := "s", type := intT, align := 4, loc := pos 43, notRegisterable := true }]
 
 /-- **The frontend elaborates the calls and declarations to these.** -/
 theorem elab_calls : True := by

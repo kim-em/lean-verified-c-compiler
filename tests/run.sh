@@ -2881,6 +2881,16 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
+# A label's address in a static initialiser (lean-c-frontend#283) is
+# refused twice at the object, line 10: for the function it records
+# (GlobalVar.labelOwner) and for the items of its flattened initialiser
+# (DataItem.labelAddr). From the loop's run.
+f="$root/tests/intake/reject/label-address-static.c"; e="$out/reject-label-address-static.c.err"
+if [ -f "$e" ] \
+   && grep -F -- "$f:10:" "$e" | has -F -- "takes the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]" \
+   && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
+  pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
+else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
 # a floating one is told from an __int128 or complex one: the whole
 # located diagnostic, with the code at the end of the line.

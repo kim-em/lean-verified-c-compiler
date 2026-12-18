@@ -1948,6 +1948,68 @@ theorem flex_init_rejected :
     (["slice.init"], ["slice.init"], []) := by
   decide +kernel
 
+/-! GNU labels as values (lean-c-frontend#283): the address of a label
+(`ExprNode.labelAddr`), a computed `goto` (`Stmt.computedGoto`), a label
+address in a flattened static initialiser (`DataItem.labelAddr`) and an
+object that records the function whose label its initialiser takes
+(`GlobalVar.labelOwner`) are each refused, the first under
+`slice.label-address` and the second under `slice.computed-goto`
+(tests/intake/reject/label-address.c, computed-goto.c and
+label-address-static.c). -/
+
+private def labelMsg : String := "the address of a label ('&&label', a GNU extension) is outside the slice"
+private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is outside the slice"
+
+#guard (elab? "void *f(void) { L: return &&L; }").map (fun p =>
+  (check p).toList.map (fun r => (r.id, r.message))) == some [("slice.label-address", labelMsg)]
+-- A computed goto whose operand is a parameter: no label's address is
+-- taken, and the statement alone is refused.
+#guard (elab? "int f(void *p) { goto *p; }").map (fun p =>
+  (check p).toList.map (fun r => (r.id, r.message))) == some [("slice.computed-goto", gotoMsg)]
+-- The frontend's own nodes for the dispatch table of a computed goto: the
+-- lifted `static` records its function and has label addresses in its
+-- flattened initialiser.
+#guard (elab? "int f(int i) { static void *const t[] = { &&A, &&B }; goto *t[i]; A: return 1; B: return 2; }").map
+  (fun p => p.globals.toList.map fun g =>
+    (g.labelOwner, g.init.map fun i => i.flat.toList.filter fun | .labelAddr .. => true | _ => false)) ==
+  some [(some "f", some [.labelAddr "f" "A", .labelAddr "f" "B"])]
+-- A label's address as a truth value: the frontend folds it to 1 (a
+-- label's address is never null), so the flattened initialiser has no
+-- label address, and the object's `labelOwner` is what the intake refuses
+-- it for besides the typed initialiser's node. Through `lean-cc` the
+-- driver's `_Bool` initialiser check refuses this program first.
+#guard (elab? "int f(void) { static _Bool b = &&L; L: return b; }").map (fun p =>
+  p.globals.toList.map fun g =>
+    (g.labelOwner, g.init.map (fun i => i.flat.any fun | .labelAddr .. => true | _ => false),
+      (checkGlobal g).rejections.toList.map (·.message))) ==
+  some [(some "f", some false,
+    ["the initialiser of the global 'b' takes the address of a label ('&&label', a GNU extension), outside the slice",
+     labelMsg])]
+
+/-- Isolated `checkGlobal` inputs, not C objects: an `int` global that
+records a label owner and has no initialiser, and one whose flattened
+initialiser is a label address with no typed node and no owner. -/
+private def labelOwnerG : GlobalVar :=
+  { name := "g", symbol := "g", type := intQ, linkage := .external, status := .definition, threadLocal := false,
+    align := 4, loc := at_ "t.c", labelOwner := some "f" }
+private def labelDataG : GlobalVar :=
+  { name := "g", symbol := "g", type := .mk (.pointer (.mk .void {} none)) {} none, linkage := .external,
+    status := .definition, threadLocal := false, align := 8, loc := at_ "t.c",
+    init := some { typed := .zero, flat := #[.labelAddr "f" "L"] } }
+
+/-- Each of the four is refused on its own: the node (`forbidden?`), the
+statement (`checkStmt`, whatever its operand), the owner, and the flattened
+item (with the generic `slice.init`, as `DataItem.inSlice` is false for
+it). -/
+theorem label_values_rejected :
+    ((ExprNode.forbidden? (.labelAddr "f" "L")).map (·.1),
+      idsOf (checkStmt (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
+      idsOf (checkGlobal labelOwnerG).rejections, idsOf (checkGlobal labelDataG).rejections,
+      idsOf (checkGlobal { labelOwnerG with labelOwner := none }).rejections) =
+    (some "slice.label-address", ["slice.computed-goto"], ["slice.label-address"],
+      ["slice.label-address", "slice.init"], []) := by
+  decide +kernel
+
 #guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
 -- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
 -- any state (`fenvPragmas`): the frontend does not flag an implicit truth
