@@ -122,10 +122,8 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
-(`ObjPos`): `Lower.correct`'s conclusion at `fl`, with the setting and
-the startup memory's object sizes as premises still to discharge from
-the lowering at `true` (`sliceFacts_setting`, `SliceFacts.init` at
-`false`). -/
+(`ObjPos`): `Lower.correct`'s conclusion at `fl`. `correctAt` discharges
+both premises from the lowering at `fl` (`settingAt`, `objPos_init`). -/
 theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hm : C.InitMem (srcL ps) m₀) (hpos : CStep.ObjPos m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by

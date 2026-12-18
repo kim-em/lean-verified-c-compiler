@@ -42,7 +42,21 @@ the floats slice (`fl = true`):
   at `true` (`AbiTyRAt true`, which relates a `double` at `true` only)
   and its signature from `sigOf?` at `true`;
 - the zero initialisations hold at `true` with no hypothesis but the
-  setting (`zeroH`).
+  setting (`zeroH`);
+- at the bit level: a mixed `int`, binary32 `-0.0` and binary64 NaN
+  argument list becomes one ordered ABI list in C and in the target,
+  the memory unchanged, and no other in C (`toAbiList_c`); a binary32
+  `-0.0` result and a `float` function's closing brace (`missingFlt`,
+  any 32 bits of class SSE, C17 6.9.1p12) go out alike in C and in the
+  target (`toAbiRetAt_c`); a pending `float` call's SSE response resumes
+  its caller (`Lc.Step.extRet`), and an INTEGER one of the same width
+  fits no shape (`RetShape`), so it is neither a step nor a violation;
+  a mixed callback's arguments fit (`ArgsFit`) and read alike in C and
+  in the target (`ofAbiListAt_c`), and a response extends a pending
+  call's history (`recordEv`); a mixed `float`, `int`, `double`
+  prototype has one signature across compatible declarations
+  (`Common.sigOf?_compatIn`), and an external call through it the
+  signature of every lowered declaration (`extSigOK_of_extCallOK`).
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
@@ -252,5 +266,149 @@ example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := 
 example (p : Param) (hi : p.incoming = dblQ) (hv : p.var.type = dblQ) (x : C.Val) :
     EntryId Target.x86_64_linux p x := by
   unfold EntryId; rw [hi, hv]; cases x <;> rfl
+
+/-! ### Mixed argument lists, returns and responses at the bit level -/
+
+/-- The bits of binary32 `-0.0` and of a binary64 quiet NaN with a
+payload. -/
+def negZero32 : BitVec 32 := 0x80000000
+def nanPay64 : BitVec 64 := 0x7ff8000000000123
+
+/-- `float`, `int`, `double`: the C argument list, its lowered types and
+the ABI values both sides give it. -/
+def mixC : List (CType × C.Val) := [(.int .int, .int (-7)), (fltQ.ty, .f32 negZero32), (dblQ.ty, .f64 nanPay64)]
+def mixLc : List (Sty × C.Val) := [(.int .b32 true, .int (-7)), (.flt .f32, .f32 negZero32), (.flt .f64, .f64 nanPay64)]
+def mixAbi : List C.AbiVal := [.mk 32 (BitVec.ofInt 32 (-7)), .sse 32 negZero32, .sse 64 nanPay64]
+
+theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) := by
+  refine .cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ .nil)) <;>
+    intro q h <;> cases h
+
+/-- **A mixed `int`, binary32 `-0.0`, binary64 NaN argument list** becomes
+the same ordered ABI list in C and in the target at `true`, the floating
+values' exact bits (a NaN keeps its payload, a zero its sign) of class
+SSE and the integer INTEGER, with the memory unchanged on both sides;
+C gives no other, and the bridge (`toAbiList_c`) carries it over. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
+    C.ToAbiList Target.x86_64_linux tb te m mixC m mixAbi ∧ Cfg.ToAbiList m mixLc m mixAbi ∧
+      (∀ {m' as}, C.ToAbiList Target.x86_64_linux tb te m mixC m' as → m' = m ∧ as = mixAbi ∧
+        Cfg.ToAbiList m mixLc m' as) := by
+  have hc : C.ToAbiList Target.x86_64_linux tb te m mixC m mixAbi :=
+    .cons (.int (n := 4) (by decide)) (.cons (.f32 (by decide)) (.cons (.f64 (by decide)) .nil))
+  refine ⟨hc, .cons .int (.cons .f32 (.cons .f64 .nil)), fun {m' as} h => ?_⟩
+  have hl := toAbiList_c (vs := mixC.map (·.2)) mix_abiTy h
+  refine ⟨?_, ?_, hl⟩ <;>
+  · rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
+    cases h1 with | int hn => ?_
+    cases h2
+    cases h3
+    simp only [C.scalarSize] at hn
+    first | rfl | (cases hn; rfl)
+
+/-- The integer is INTEGER: a binary32 SSE value of the same width in its
+place is no ABI value of an `int`, so C relates no such list. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} :
+    ¬ C.ToAbiList Target.x86_64_linux tb te m mixC m' [.sse 32 (BitVec.ofInt 32 (-7)), .sse 32 negZero32, .sse 64 nanPay64] := by
+  intro h
+  rcases h with _ | ⟨h1, -⟩
+  cases h1
+
+/-- **A binary32 `-0.0` result** goes to the environment as SSE with its
+sign, in C and in the target at `true` (`toAbiRetAt_c`). -/
+example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
+    C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) ∧
+      Cfg.ToAbiRet m (some (.flt .f32)) (.f32 negZero32) m (some (.sse 32 negZero32)) := by
+  have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) := .val (.f32 rfl)
+  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc⟩
+
+/-- **The closing brace of a `float` function** (its result unused by
+the caller, C17 6.9.1p12) gives the environment any 32 bits of class SSE
+(`missingFlt`), in C and in the target, for every payload `a`; bits of
+class INTEGER are no such result. -/
+example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} (a : BitVec 32) :
+    C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) ∧
+      Cfg.ToAbiRet m (some (.flt .f32)) .void m (some (.sse 32 a)) ∧
+      ¬ Cfg.ToAbiRet m (some (.flt .f32)) .void m (some (.mk 32 a)) := by
+  have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) :=
+    .missingFlt (k := .float) (f := .f32) rfl
+  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc,
+    fun h => ?_⟩
+  cases h with
+  | val h => cases h
+  | missing h => cases h
+
+/-- **A pending `float` call's result**: an SSE value of 32 bits fits
+and resumes the caller with its bits (`Lc.Step.extRet`); an INTEGER value
+of the same width does not fit (`RetShape`), so it is neither a step nor
+an environment violation. The history of the call is not empty here. -/
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
+    {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
+    (hops : m.EnvOps E.imageArea ops m₁) :
+    Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m) (some (.extRet (some (.sse 32 b)) ops))
+        (.stmt .skip k (a.setDst dst (.f32 b)) stk m₁) ∧
+      Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.sse 32 b)) ∧
+      ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) ∧
+      ¬ Lc.EnvViolation us E log (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m (.extRet (some (.mk 32 b)) ops) ∧
+      (∀ s', ¬ Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m)
+        (some (.extRet (some (.mk 32 b)) ops)) s') := by
+  have hno : ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) := by
+    simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]
+  refine ⟨.extRet hops (.val .f32), by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape], hno,
+    fun h => hno h.1, fun s' h => ?_⟩
+  cases h with
+  | extRet _ hr => cases hr with | val hr => cases hr
+  | envBad hv => exact hno hv.1
+
+/-- **A callback with mixed INTEGER and SSE arguments**: an `int`, a
+binary32 `-0.0` and a binary64 NaN fit `(int, float, double)`
+(`ArgsFit`), and read as those values, bits unchanged, in C and in the
+target (`ofAbiListAt_c`); with the binary32 value as INTEGER they do not
+fit. The response recorded on a pending call extends its history
+(`recordEv`). -/
+example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} {f : String} {args : List C.AbiVal} {ev ev' : C.Event}
+    {rt : Option Sty} {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} :
+    Cfg.ArgsFit (mixLc.map (·.1)) mixAbi ∧
+      ¬ Cfg.ArgsFit (mixLc.map (·.1)) [.mk 32 (BitVec.ofInt 32 (-7)), .mk 32 negZero32, .sse 64 nanPay64] ∧
+      Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m (mixLc.map (·.2)) ∧
+      C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) ∧
+      Lc.recordEv (.pending f args [ev] rt dst k a :: stk) ev' = .pending f args [ev, ev'] rt dst k a :: stk := by
+  have hc : C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) :=
+    .cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
+  exact ⟨by decide, by decide, ofAbiListAt_c mix_abiTy hc, hc, rfl⟩
+
+/-- `double h(float, int, double)`, and the same type with its `int`
+parameter `const` (a parameter's top-level qualifiers are not part of
+the function's type, C17 6.7.6.3p15). -/
+def mixFn : FunType := .mk dblQ [fltQ, .mk (.int .int) {} none, dblQ] false true
+def mixFnC : FunType := .mk dblQ [fltQ, .mk (.int .int) { const := true } none, dblQ] false true
+
+/-- **Cross-unit signature agreement with mixed `float`, `int`, `double`
+parameters**: the two declarations are compatible, and both lower at
+`true` to one signature (`Common.sigOf?_compatIn`); with `double` in
+place of the prototyped `float` parameter they are not compatible
+(6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    C.funCompatIn R E mixFn mixFnC = true ∧
+      sigOf? Target.x86_64_linux mixFn true = some ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ ∧
+      (∀ {s : Sig}, sigOf? Target.x86_64_linux mixFnC true = some s →
+        s = ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩) ∧
+      C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
+  have hc : C.funCompatIn R E mixFn mixFnC = true := by
+    simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  refine ⟨hc, by decide, fun hs => (Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl (by decide) hs).symm, ?_⟩
+  simp [C.funCompatIn, mixFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]; decide
+
+/-- **The external declaration check** (`Common.extSigOK_of_extCallOK`):
+a call of the environment's `h` through `double (float, int, double)`
+that C checks against a definition type (`C.ExtCallOK`) has the
+signature of every lowered declaration of `h` that comes from a
+prototyped declaration (`hd`). -/
+example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CType} {vs : List C.Val} {h' : Nat}
+    {t : FunType} {knr : Bool} (h : C.ExtCallOK L E m u "h" mixFn argTys vs h' t knr)
+    (decls : List (List Lc.FuncDecl))
+    (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
+      ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig) :
+    Lc.ExtSigOK decls "h" ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ :=
+  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (by decide) decls hd
 
 end VerifiedCC.Proof.Lower.StmtAtTests

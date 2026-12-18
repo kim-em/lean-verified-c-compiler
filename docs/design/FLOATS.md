@@ -1270,7 +1270,7 @@ the rest of the assembly and the pin flip are open:
   `true`, the code's first statement (`ExprCodeOKH`, `exprMatch_codeOK`
   at `false`), the calls' readiness (`exprMatch_call` at `false`) and
   the step of a ready call (`CallHAt fl`, `call_reach` at `false`).
-  Part B discharged the last two. Its tests are `StmtAtTests`;
+  Part B discharged the last two, and part C the first. Its tests are `StmtAtTests`;
 - the assembly, part B: the calls, the returns and the environment at
   either flag. The calls' match (`exprMatch_call`, `callSearch`, with
   the ready call's arguments at `AbiTyRAt fl` and its signature from
@@ -1295,28 +1295,52 @@ the rest of the assembly and the pin flip are open:
   type, which C asks to be compatible with each declaration and with the
   call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here
   checks a foreign implementation or its declarations.
-  The statement simulation (`stmtAt_reach`) and the steps of every
-  matched state (`msAt_reach`: statements, expressions, returns and the
-  environment) now take only the code's first statement
-  (`ExprCodeOKH`). Its tests are `StmtAtTests`, with a `double`
+  When part B landed, the statement simulation (`stmtAt_reach`) and the
+  steps of every matched state (`msAt_reach`: statements, expressions,
+  returns and the environment) took only the code's first statement
+  (`ExprCodeOKH`), which part C discharged. Its tests are `StmtAtTests`, with a `double`
   argument's ABI values in both directions and the `double (double)`
   prototype's signature and result at `true` only;
-- the assembly, the rest (open): the startup
-  memory's object sizes (`objPos_init`) and the target's progress
-  (`exprMatch_codeOK`, `rel_progress`) at the flag, `Lower.correct` at
-  the flag, its units' typing as `∀ P ∈ L.units, TypedAt fl P`
-  (`Progress.UnitsAt.typed`), `SettingAt fl` from the lowering at the
-  flag and the linked source's premises (`WF`), with its `DefsOKAt fl`
-  and `ObjsPos` fields, and `Lower.total` at the flag. Open item: a closed end-to-end
-  instance at `true`, a unit with a closed `SettingAt true` and a
-  concrete matched state with `InvAt true`, on which the expression
-  step runs (`exprMatch_step_all`, and through it `done_cond`,
-  `done_init`, whose handoff (`HandoffAt`, C's `Step.initV` done, the
-  match `StRAt.zero` with a `ZeroRun`) leaves the store and any address calculation
-  still to run, so the instance follows it into the statement
-  simulation (`SimStmtInit.zero_instr`) to run them, the seams of a
-  floating compound
-  assignment, and `enterR` along a `switch`'s path). 3b-2h4's tests
+- the assembly, part C: the refinement at either flag. The code's first
+  statement (`exprMatch_codeOK`) and the target's progress
+  (`ret_progress`, `ms_progress`, `rel_progress`) are at the flag, so
+  `exprFactsAt fl` and `stmtAt_reach` take no hypothesis. The relation of
+  the simulation is `RelAt fl`, and `bsimAt fl` is the backward
+  simulation of `exprMatchAt fl`. The definitions' facts follow from the
+  lowering at the flag (`SF.DefSliceAt fl`, `SF.defOK`,
+  `sliceFacts_setting`): a floating parameter is received and declared
+  as one floating type (`checkFunction_factsAt`), aligned as its format
+  (`check_align_flt`), and lowered to its format (`flt_facts`). With the
+  startup memory's object sizes (`objPos_init`, from `TypedAt fl`) and
+  the units' `TypedAt fl` and `Scoped` from the lowering itself
+  (`lowerAt_units`), `settingAt` gives `SettingAt fl` from
+  `ps.mapM (lowerAt fl) = .ok us` and the linked source's `WF`, and
+  `correctAt` gives the refinement from these and a startup memory
+  (`InitMem`): `Lower.correct`'s conclusion at the flag. Its closed
+  instance at `true` is `ClosedAtTests`: a unit with a floating
+  parameter, initialiser, test and compound assignment, a `switch` on
+  an `ftoi`, an `itof` cast and an external call with `double` and
+  `float` arguments and a `double` result. The lowering at `true`
+  accepts it and the lowering at `false` refuses it, both decided by
+  the kernel. Its `WF` is proved, which closes `SettingAt true`
+  (`cUnit_setting`) and the refinement (`cUnit_refines`). The binding of
+  its `double` parameter to `-0.0` goes through `actR_entry` on that
+  setting. `StmtAtTests` has the bit-level fixtures: a mixed `int`,
+  binary32 `-0.0` and binary64 NaN argument list in both directions, a
+  binary32 return and a `float` function's closing brace
+  (`missingFlt`), a pending `float` call's SSE and INTEGER responses
+  (`RetShape`, `EnvViolation`), a mixed callback's `ArgsFit`, and a
+  mixed cross-unit signature with the external declaration check
+  (`extSigOK_of_extCallOK`). Still open: a concrete matched state with
+  `InvAt true` on which the expression step runs (`exprMatch_step_all`,
+  and through it `done_cond`, `done_init`, whose handoff (`HandoffAt`,
+  C's `Step.initV` done, the match `StRAt.zero` with a `ZeroRun`) leaves
+  the store and any address calculation still to run, so a test would
+  follow it into the statement simulation (`SimStmtInit.zero_instr`),
+  the seams of a floating compound assignment, and `enterR` along a
+  `switch`'s path). The closed instance covers these only through the
+  general proofs that `cUnit_refines` instantiates; no test runs them
+  step by step. 3b-2h4's tests
   (`ExprStepAtTests`) check these cases below that level: truth values
   and single lowered steps (`Lc.Step.ite`, `InstrStep.farith`), the
   whole lowered statements of their sources (an initialiser's
@@ -1324,12 +1348,16 @@ the rest of the assembly and the pin flip are open:
   `switch`'s paths in C and in the lowering, and the seams' statements
   at `true` as types. The stage-level executions of a floating
   combined redex, from its lowered load to its store through `MidHAt
-  true`, are `MatchTests`'; no test runs a `ZeroRun`. Also deferred to that instance: step-level runs of
+  true`, are `MatchTests`'; no test runs a `ZeroRun`. Also deferred: step-level runs of
   the floating loop continuations and of a `switch`'s own `ftoi`
   selector, byte-level checks of a floating member's `init`, and
   further fixtures (a `float` condition from source, a `for` with a
   first clause and a floating test and step, a floating selector with
   no match and no `default`);
+- the assembly, part D (open): `Lower.total` at the flag, the
+  lowering's success on every floating construct of the slice
+  (`stmt_succ`, the `rvalue` cases of `Proof/Lower/Rvalue.lean`,
+  `func_ok`, `unit_ok`);
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
@@ -1343,17 +1371,15 @@ an activation `ActRAt fl` in the function's context, and a `StartAt fl`
 start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
-Not yet: `Lower.correct` and the lowering's totality with the flag on
-(the rest of floats PR 3b-2). The proofs toward them that hold at
-`floats = false` only include the target's progress
-(`exprMatch_codeOK`, `rel_progress`), `sliceFacts_setting` and
-`Lower.total`;
-the expression step (`exprMatch_step_all`), the calls
+Not yet: the lowering's totality with the flag on (`Lower.total`, part
+D, the rest of floats PR 3b-2), which holds at `floats = false` only.
+`Lower.correct`'s conclusion holds at either flag (`correctAt`, part C),
+as do the expression step (`exprMatch_step_all`), the calls
 (`exprMatch_call`, `call_reach`), the returns and the environment
-(`ret_step`, `wait_step`), the statement simulation (`stmtAt_reach`)
-and the steps of every matched state (`msAt_reach`), both from
-`ExprCodeOKH`, hold at either flag
-(3b-2h4 and the assembly's parts A and B). Before
+(`ret_step`, `wait_step`), the target's progress (`rel_progress`), the
+statement simulation (`stmtAt_reach`) and the steps of every matched
+state (`msAt_reach`), with no hypothesis but the setting at the flag
+(3b-2h4 and the assembly's parts A, B and C). Before
 the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE

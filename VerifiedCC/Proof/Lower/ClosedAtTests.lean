@@ -33,6 +33,9 @@ refuses it, both by the kernel (`decide +kernel`). Its linking facts
 memory of the C source, in any environment: every behaviour of the
 lowered unit is one of the C unit, or C reaches undefined behaviour or an
 environment contract violation after a prefix of its trace.
+
+On that setting, entering `f` with `x = -0.0` binds C's parameters as
+the lowered binding does (`actR_entry`), `-0.0` stored with its sign.
 -/
 
 namespace VerifiedCC.Proof.Lower.ClosedAtTests
@@ -152,5 +155,37 @@ unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
   correctAt cUnit_lowers cUnit_wf hm
+
+/-! ### Binding a floating parameter -/
+
+/-- The lowering of `f`, as a function of its result: its parameters are
+`x` in slot 0 as binary64 and `n` in slot 1 as a 32-bit `int`. -/
+theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) :
+    fn.params = [(0, .flt .f64), (1, .int .b32 true)] := by
+  have : (match Lower.func Target.x86_64_linux cUnit cF cBody true with
+    | .ok fn => fn.params | .error _ => []) = [(0, .flt .f64), (1, .int .b32 true)] := by decide +kernel
+  rw [hf] at this; exact this
+
+/-- binary64 `-0.0`. -/
+def negZero64 : BitVec 64 := 0x8000000000000000
+
+/-- **Entering `f` with `x = -0.0`**: a lowered binding of the arguments
+`-0.0` and `3` (`BindParams`, the target's) is C's binding of `f`'s
+parameters to the same values (`C.BindParams`, from `actR_entry` on the
+closed setting), with the activations related at `true`; `-0.0` is its
+own value at entry (`C.entryVal`, a prototyped `double` parameter), so
+C stores exactly its bits, sign included, in the parameter object of
+`x`, which the lowering gives slot 0 as binary64. -/
+example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
+    (h : BindParams fn.slots (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
+    (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
+      ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
+    C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
+    fn.params[0]? = some (0, .flt .f64) := by
+  have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
+  have hD := cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf
+  have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
+    .cons rfl (.cons (by unfold EntryId; decide) .nil)
+  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, by rw [cF_params hf]; rfl⟩
 
 end VerifiedCC.Proof.Lower.ClosedAtTests
