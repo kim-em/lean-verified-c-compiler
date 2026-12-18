@@ -1150,8 +1150,8 @@ check, the image's symbol tables are read against each recorded unit
 
 The symbols read are the symbol table's defined ones (`.symtab`, of any
 binding, but for section, file and thread-local symbols and the
-linker's markers at the end of a TLS segment that `Elf.File.tlsBound`
-accepts, `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
+TLS boundary symbols that `Elf.File.tlsBound` accepts (the linker's
+markers at a `PT_TLS` segment's start or end), `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
 (`.dynsym`); an undefined symbol (a weak reference, say) is a reference,
 not evidence. The anchors and the local labels are looked for in the
 symbol table alone, the names the unit defines in both.
@@ -1171,13 +1171,15 @@ symbol table alone, the names the unit defines in both.
   theorems' `LinkedFrom` of those units), and the discarded unit is
   named on standard output, by its record, one line per occurrence of
   the record in the image (two copies of one object give two lines, as
-  does a partial link, `ld -r`, holding two; a line break or backslash
-  in a field is written `\n`, `\r` or `\\`):
+  does a partial link, `ld -r`, holding two; a line feed, carriage return or backslash
+  in a field is written `\n`, `\r` or `\\`, so a line is one up to its
+  line feed; other Unicode line separators, U+2028 say, are written as
+  they are):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
   hash HASH, compiled in CWD): ...`, where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
   holds it. The fields help identify the discarded record; within one
-  image the tag identifies it (two records with one tag are refused,
+  image the tag identifies it (two distinct records with one tag are refused,
   below), and identical records give identical lines. They do not
   identify an object across invocations: two compiles of one source
   whose options differ but change nothing in the assembly (an unused
@@ -1197,13 +1199,18 @@ symbol table alone, the names the unit defines in both.
   image whose local symbols were stripped, `ld -x`, is one). The units
   established as discarded are still listed before the refusal.
 
-Two records with one tag (one source compiled twice, with other `-D`s,
-say) are refused before the discards are read, by both entry points: the
-classification tells units apart by their anchors' names, which the tag
-qualifies. The discards are read only after every record has been
-replayed: a record that cannot be replayed, or replays stale, refuses
-the link first, and nothing is listed (the classification needs each
-unit's pieces, which only its replay gives; *Failures*).
+Two distinct records with one tag (one source compiled twice, with
+other `-D`s, say) are refused before the discards are read, by both
+entry points: the classification tells units apart by their anchors'
+names, which the tag qualifies (identical records, two copies of one
+object, are counted instead). The discards are read only after every
+record that needs it has been replayed (a unit compiled in the
+driver's invocation is taken from memory): a record that cannot be
+replayed, or replays stale, refuses the link first, and nothing is
+listed (the classification needs each unit's pieces, which only its
+compilation gives; *Failures*). The listing is written, and flushed,
+before the diagnostics of the checks that follow it (a linker's own
+messages, `--print-gc-sections`, come before it).
 
 A discard is established only with a witness that the image's local
 symbols were not stripped: a unit's local anchor retained in the image

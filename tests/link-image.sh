@@ -1082,8 +1082,10 @@ else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 gc="$out/gc"; mkdir -p "$gc"
 cp "$src/gc-used.c" "$gc/stale.c"
 for u in gc-main gc-used gc-unused gc-partial gc-pmain gc-static gc-ucall gc-vmain gc-decl1 gc-decl2 gc-dmain gc-donly; do
-  env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$src/$u.c" -o "$gc/$u.o" \
-    && env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fPIE "$src/$u.c" -o "$gc/$u-pie.o" || fail "lean-cc -c $u.c"
+  env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$src/$u.c" -o "$gc/$u.o" || fail "lean-cc -c $u.c"
+done
+for u in gc-main gc-used gc-unused; do
+  env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fPIE "$src/$u.c" -o "$gc/$u-pie.o" || fail "lean-cc -c -fPIE $u.c"
 done
 env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/stale.c" -o "$gc/stale.o" || fail "lean-cc -c stale.c"
 env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie -DLIVE "$src/gc-variant.c" -o "$gc/var-live.o" \
@@ -1099,11 +1101,14 @@ env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/gone.c" -o "$gc/gone.o" ||
 # And one whose source is removed after the link.
 cp "$src/gc-partial.c" "$gc/gone2.c"
 env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/gone2.c" -o "$gc/gone2.o" || fail "lean-cc -c gone2.c"
-for f in gc-foreign-dmain gc-foreign-umain gc-wrap; do gcc -c -O2 "$src/$f.c" -o "$gc/$f.o" || fail "gcc -c $f.c"; done
+for f in gc-foreign-dmain gc-foreign-umain gc-wrap gc-wrap2; do gcc -c -O2 "$src/$f.c" -o "$gc/$f.o" || fail "gcc -c $f.c"; done
 # A partial link (ld -r) of a copy of gc-static.o with a kept unit: one
 # .text, which the final link keeps, so the aggregate's copy is kept and
 # the separate copy discarded.
 ld -r "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-static.o" -o "$gc/agg.o" || fail "ld -r agg.o"
+# Both copies alone in one aggregate, which nothing refers to: both
+# discarded, two lines.
+ld -r "$gc/gc-static.o" "$gc/gc-static.o" -o "$gc/agg3.o" || fail "ld -r agg3.o"
 # Both copies in one live aggregate: both kept.
 ld -r "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-static.o" "$gc/gc-static.o" -o "$gc/agg2.o" || fail "ld -r agg2.o"
 gcc -c -O2 "$src/gc-foreign-main.c" -o "$gc/fmain.o" || fail "gcc -c gc-foreign-main.c"
@@ -1127,6 +1132,7 @@ bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/np" \
   && bfd -no-pie "$gc/gc-vmain.o" "$gc/gc-static.o" "$gc/var-live.o" "$gc/var-dead.o" -o "$gc/variants2" \
   && bfd -no-pie "$gc/agg.o" "$gc/gc-static.o" -o "$gc/copies" \
   && bfd -no-pie "$gc/agg2.o" -o "$gc/copies2" \
+  && bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/agg3.o" -o "$gc/agg3" \
   && bfd -no-pie "$gc/gc-dmain.o" "$gc/gc-decl1.o" "$gc/gc-decl2.o" "$gc/gc-unused.o" -o "$gc/decls" \
   && bfd -no-pie "$gc/gc-foreign-dmain.o" "$gc/gc-donly.o" "$gc/gc-unused.o" -o "$gc/donly" \
   || fail "link the --gc-sections images"
@@ -1147,14 +1153,15 @@ for k in np pie; do
 done
 # Two copies of one object, both discarded: a line for each; a discarded
 # unit's call of a foreign function needs no contract of the kept link.
-for c in "twice|gc-static gc-static" "ucall|gc-ucall"; do
+for c in "twice|gc-static gc-static" "agg3|gc-static gc-static" "ucall|gc-ucall"; do
   IFS='|' read -r k lst <<< "$c"
   if "$cc" --check-image="$gc/$k" > "$gc/$k.out" 2>"$out/err" && listed "$gc/$k.out" "$gc/$k" "" $lst; then
     pass "--gc-sections ($k): passes, listing $lst"
   else fail "--gc-sections ($k): $(head -3 "$out/err") $(head -3 "$gc/$k.out")"; fi
 done
 # The foreign function the discarded caller called is collected too.
-if nm "$gc/fext.o" | grep -qE ' T ext_f$' && ! nm "$gc/ucall" | grep -qE ' [TtWw] ext_f$'; then
+if nm "$gc/fext.o" > "$gc/nm1" && nm "$gc/ucall" > "$gc/nm2" && grep -qE ' T ext_f$' "$gc/nm1" \
+   && ! grep -qE ' [TtWw] ext_f$' "$gc/nm2"; then
   pass "--gc-sections (ucall): the foreign ext_f is defined in its object and not in the image"
 else fail "--gc-sections (ucall): ext_f is not collected"; fi
 # The listing's escaping, of the image's name and the record's paths.
@@ -1270,6 +1277,11 @@ freewrap() { free "$@" -Wl,--wrap=main; }
 # A unit compiled in the invocation whose note a linker script drops (and
 # no map row of the discard): refused, not listed.
 dropnote() { own "$src/gc-unused.c" "$@" "$src/gc-drop-note.ld" -Wl,--no-print-map-discarded; }
+# Two identical records, one of whose notes a linker script drops (the
+# copy's name matches the script's pattern): the image carries fewer
+# than the included inputs do; refused.
+cp "$gc/gc-static.o" "$gc/gc-unused-copy.o"
+dropcopy() { own "$@" "$src/gc-drop-note.ld"; }
 if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
    && listed "$gc/own.out" "$gc/own" "" gc-unused && { "$gc/own"; [ $? = 6 ]; }; then
   pass "lean-cc's link with -Wl,--gc-sections: the discarded unit is listed, the kept ones checked"
@@ -1288,6 +1300,7 @@ if own "$src/gc-unused.c" "$gc/gc-main.o" "$gc/gc-used.o" -o "$gc/own-here" > "$
 else fail "lean-cc's link, own-here: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 for c in "own|own-twice|6|gc-main gc-used gc-static gc-static|gc-static gc-static" \
          "own|own-ucall|6|gc-main gc-used gc-ucall fext|gc-ucall" \
+         "own|own-agg3|6|gc-main gc-used agg3|gc-static gc-static" \
          "free|own-free|6|gc-main gc-used gc-unused|gc-unused"; do
   IFS='|' read -r how img st ins lst <<< "$c"
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
@@ -1317,7 +1330,9 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "own|own-decls|the C units do not link: the declarations of 'shared_v' do not agree|gc-dmain gc-decl1 gc-decl2 gc-unused|gc-unused" \
          "free|own-free-witness|a freestanding link (-nostdlib) must define 'int main(void)'|gc-foreign-umain gc-used gc-unused|" \
          "freewrap|own-free-wrap|the startup code calls|gc-main gc-used gc-unused gc-wrap|gc-unused" \
-         "dropnote|own-dropnote|compiled in this invocation, is linked but its unit record is not in the image|gc-main gc-used|"; do
+         "freewrap|own-free-wrap2|the model has no main|gc-main gc-used gc-unused gc-wrap2|gc-main gc-unused" \
+         "dropnote|own-dropnote|compiled in this invocation, is linked but its unit record is not in the image|gc-main gc-used|" \
+         "dropcopy|own-dropcopy|inputs that carry the unit record of|gc-main gc-used gc-static gc-unused-copy|"; do
   IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/"$gone"}
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
   printf 'old\n' > "$gc/$img"; cp "$gc/$img" "$gc/seed"

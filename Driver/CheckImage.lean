@@ -60,11 +60,11 @@ A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`),
 established with a retained local anchor as the witness that the
 image's local symbols were not
 stripped, is named by its record on standard output (`discardedLine`)
-and left out of the check, which runs over the units the link kept; a
-unit it kept part of is refused, and so is a link that seems to have
-discarded every unit, or some with no witness, whose units are named on
-standard error and none on standard output (docs/DRIVER.md, *Units the
-link discarded*).
+and left out of the check, which runs over the units the link kept. A
+unit it kept part of is refused (the established discards are still
+listed). A link that seems to have discarded every unit, or some with no
+witness, is refused, its units named on standard error and none on
+standard output (docs/DRIVER.md, *Units the link discarded*).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -158,7 +158,7 @@ def listingOf (objdump path : String) : Option (ByteArray × IO String) → IO (
     let dir ← scratch
     try
       let tmp := dir ++ "/image"
-      IO.FS.writeBinFile tmp b
+      CUnit.writeFileChecked tmp b
       listing objdump tmp
     finally
       IO.FS.removeDirAll dir
@@ -513,8 +513,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
       -- after the established discards are listed (`ImageCheck.discards`).
       if !units.isEmpty then
         let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
-        -- Written and flushed before any diagnostic (#467's fifth
-        -- review): a listing that cannot be written fails the check.
+        -- Written and flushed before the diagnostics of the checks that
+        -- follow (#467's fifth review): a listing that cannot be written fails the check.
         let lines := (recs.toList.zip ds).flatMap fun ((d, n), gone) =>
           if gone then List.replicate n (discardedLine path d ++ "\n") else []
         unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines).toUTF8

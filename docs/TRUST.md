@@ -1938,9 +1938,10 @@ checked program: once the discard is established (with a retained local
 anchor as the witness that the image's local symbols were not stripped), it is named on standard
 output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
 docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
-of is refused, and so is a link whose recorded units all seem discarded,
-or some with no witness (whatever `-fvcc-require-image-check` says):
-such a refusal names the units on standard error, and none on standard
+of is refused (the units established as discarded are still listed). A
+link whose recorded units all seem discarded, or some with no witness,
+is refused too (whatever `-fvcc-require-image-check` says), and that
+refusal names the units on standard error and none on standard
 output. The classification is not a
 premise of any theorem: a unit it calls discarded has no claim made
 about it, and any of its bytes still in the image would be foreign: code

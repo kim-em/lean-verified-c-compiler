@@ -361,15 +361,15 @@ user.
    consumer's unit must not be listed; the line names the record's path,
    canonical path, tag, assembly hash and directory, which help identify
    the discarded record (within a checked image the tag identifies it,
-   two records with one tag being refused), but do not identify the
-   consumer's object: two compiles whose options change nothing in the
-   assembly share them all, so the consumer compares its object's
+   two distinct records with one tag being refused), but do not identify
+   the consumer's object: two compiles from one path and directory whose
+   options change nothing in the assembly share them all, so the consumer compares its object's
    `.note.vcc.unit` descriptor with the image's records; with `--c-unit`, every piece of
    each given unit must be placed in the image, and nothing is listed;
    docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
-   shows its own agree; the image check does not read these records. It is a premise for a link outside that
+   shows its own agree; the image check does not read the JSON AST records. It is a premise for a link outside that
    check, including Lake's (docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in

@@ -612,6 +612,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
         if owners.isEmpty then
           die s!"lean-cc: {out}: the linker's map ({mf}) names no input file (not GNU ld's map?), so which inputs it included is not known; the linked-image check cannot run"
+        -- How many of the included inputs carry each record: the image
+        -- must carry it as many times (#467's sixth review: a script that
+        -- drops one of two identical notes would otherwise make two
+        -- discarded copies one).
+        let mut expected : Std.HashMap String (Nat × String) := {}
         for (n, rs) in ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty) do
           for r in rs do
             unless outRecs.contains r do
@@ -619,6 +624,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                 | .ok d => d.path
                 | .error e => e
               die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
+            expected := expected.insert r ((expected.getD r (0, n)).1 + 1, n)
+        let outCounts : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, k) => m.insert r k) {}
+        for (r, (k, n)) in expected.toList do
+          if outCounts.getD r 0 < k then
+            let what := match UnitRecord.decode r with
+              | .ok d => d.path
+              | .error e => e
+            die s!"lean-cc: {out}: the link included {k} inputs that carry the unit record of {what} ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one?), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
         -- of the image: one with records is refused, as when it is named
@@ -688,7 +701,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             match UnitRecord.decode u.record with
             | .ok d => lines := lines ++ (List.replicate (copies.getD u.record 1) (CheckImage.discardedLine out d ++ "\n")).toArray
             | .error e => die s!"lean-cc: {out}: {e}"
-        -- Written and flushed before any diagnostic and before the output
+        -- Written and flushed before the diagnostics of the checks that
+        -- follow, and before the output
         -- is published (#467's fifth review).
         unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines.toList).toUTF8
         unless ps.isEmpty do
