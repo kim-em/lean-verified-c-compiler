@@ -2066,7 +2066,7 @@ MUTATIONS += [
                  "      Step I (.wait s ctl h) (some (.callIn 0 d' (bound I ctl) ops))")],
          test=(OPEN_TESTS, "callIn_ours")),
     dict(id="open-ra-ext",
-         what="ForeignRet: the environment's return address may be a foreign function's address, where a call out also fires",
+         what="ForeignRet: the environment's return address may be a foreign function's address, so a call to that function there is taken for the return (InnerRet disables callOut) or is stuck",
          file=OPEN,
          hunks=[("  (InRanges I.foreignCode ra.toNat ∧ ra.toNat ∉ I.foreignFuns ∧ ra.toNat ∉ I.ourRefs) ∨",
                  "  (InRanges I.foreignCode ra.toNat ∧ ra.toNat ∉ I.ourRefs) ∨")],
@@ -2845,7 +2845,7 @@ MUTATIONS += [
                  "p.foreign && p.kind == .text && decide (p.base ≤ a)")],
          test=(IMGTESTS, "declsFit_funs_checked")),
     dict(id="c2c-decls-mention",
-         what="declsFit (e): a label our code mentions need have no address",
+         what="declsFit (e): a label our placed pieces mention (an instruction operand, a branch target or a data word) need have no address",
          file=OPEN,
          hunks=[("  (ourMentionsOf L).all fun l => (addrNat L l).isSome",
                  "  true")],
@@ -2856,6 +2856,28 @@ MUTATIONS += [
          hunks=[("      L.symbols.any fun d => d.name == g && d.func\n    | none => false) &&",
                  "      L.symbols.any fun d => d.name == g && d.func\n    | none => true) &&")],
          test=(IMGTESTS, "declsFit_funs_checked")),
+]
+
+# --- PR C2c, Codex's first review: the xchg tag and a fault's accesses ---
+MUTATIONS += [
+    dict(id="c2c-xchg-never",
+         what="xchgAt: no instruction is a memory xchg, so an xchg's read and write never match one volatile write",
+         file=OPEN,
+         hunks=[("    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => false",
+                 "    | .instr (.regular _ _ (.xchg (.mem _) _) _) => false\n    | _ => false")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "xchg_tags")),
+    dict(id="c2c-xchg-always",
+         what="xchgAt: every instruction is tagged as a memory xchg",
+         file=OPEN,
+         hunks=[("    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => false",
+                 "    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => true")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "xchg_tags")),
+    dict(id="c2c-hwfault-silent",
+         what="Step.hwFault: a hardware fault's step is silent, dropping the accesses granted before it",
+         file=OPEN,
+         hunks=[("      Step I (.run s ctl h) (memLabel I s none accs) (.failHw s f)",
+                 "      Step I (.run s ctl h) none (.failHw s f)")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "hwFault_keeps_read")),
 ]
 
 # Integration round 3: the pieces lie above address 0 and apart from the

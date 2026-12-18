@@ -4984,7 +4984,9 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 The environment's definition of a function is read in the composite and
 enumeration table of a home unit, chosen by the first call and recorded
 in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
-was run once (`scripts/mutation_check.py`) and killed by the named test.
+was run once (`scripts/mutation_check.py`) and killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
+`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
+second batch, the same way, each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -5193,7 +5195,9 @@ byte entries (`bf-foot-bytes`, `bf-foot-write`, `bf-clash-bytes`,
 with them; `cm-bftouch-repr` is inverted and `bf-touch-unit`
 re-anchored. Each mutant below, with those two, was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
-killed by the named test.
+killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
+`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
+second batch, the same way, each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -6457,7 +6461,8 @@ machine data, an instruction of ours its data accesses (`memLabel`,
 The interface lists the foreign functions by name (`Iface.extNames`),
 with no signatures and no entries, and `declsFit` (c) asks of each used
 foreign function a label in a foreign `.text` piece, a function symbol
-and an address, and (e) an address for every label our code mentions.
+and an address, and (e) an address for every label our placed pieces
+mention (instruction operands, branch targets and data words).
 
 Retired, with the signature-driven events (`abiOf`, `argVals`, `sseOf`,
 `retVal`, `xmmArgs`, `AbiSig.fitsRegs`, `abiSlot`, `entriesOf`,
@@ -6498,14 +6503,19 @@ new mutants of `declsFit` (c) and (e) (`c2c-decls-func`,
 `c2c-decls-label`, `c2c-decls-none`, `c2c-decls-mention`), the 28
 retargeted ones and `fabi-slot-ldbl64` were run once in one batch
 (`scripts/mutation_check.py -j 4`, without the artifact cache), each
-killed by the named test.
+killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
+`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
+second batch, the same way, each killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
 | `c2c-decls-func` | Target/X64/Open | declsFit (c): a used foreign function's label may be an object symbol's | Target/ImageTests `declsFit_funs_checked` | not measured |
 | `c2c-decls-label` | Target/X64/Open | declsFit (c): a used foreign function's address may lie in a foreign piece that does not define its label | Target/ImageTests `declsFit_funs_checked` | not measured |
-| `c2c-decls-mention` | Target/X64/Open | declsFit (e): a label our code mentions need have no address | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-decls-mention` | Target/X64/Open | declsFit (e): a label our placed pieces mention (an instruction operand, a branch target or a data word) need have no address | Target/ImageTests `declsFit_funs_checked` | not measured |
 | `c2c-decls-none` | Target/X64/Open | declsFit (c): a used foreign function with no address fits | Target/ImageTests `declsFit_funs_checked` | not measured |
+| `c2c-xchg-never` | Target/X64/Open | xchgAt: no instruction is a memory xchg, so an xchg's read and write never match one volatile write | Target/OpenVolTests `xchg_tags` | not measured |
+| `c2c-xchg-always` | Target/X64/Open | xchgAt: every instruction is tagged as a memory xchg | Target/OpenVolTests `xchg_tags` | not measured |
+| `c2c-hwfault-silent` | Target/X64/Open | Step.hwFault: a hardware fault's step is silent, dropping the accesses granted before it | Target/OpenVolTests `hwFault_keeps_read` | not measured |
 | `open-retout-anywhere` | Target/X64/Open | Step.retOut: the unit returns to the environment at any address, not at the return address of the call in | Target/OpenTests `retOut_only_at_ra` | not measured |
 | `open-retout-df` | Target/X64/Open | Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity) | Target/OpenTests `retOut_needs_df_clear` | not measured |
 | `open-retout-saved` | Target/X64/Open | Step.retOut (target): the saved registers need not be restored (the premise sv.Holds s.data.regs becomes True, same arity) | Target/OpenTests `retOut_needs_saved` | not measured |
@@ -6520,7 +6530,7 @@ killed by the named test.
 | `open-envstep-any` | Target/X64/Open | Step.envStep: the environment makes operations and keeps control also with no external call pending | Target/OpenTests `envStep_needs_pending` | not measured |
 | `open-envstep-pops` | Target/X64/Open | Step.envStep: the environment's operations end the pending call | Target/OpenTests `envStep_stays_pending` | not measured |
 | `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the address of our code called | Target/OpenTests `callIn_ours` | not measured |
-| `open-ra-ext` | Target/X64/Open | ForeignRet: the environment's return address may be a foreign function's address, where a call out also fires | Target/OpenTests `callIn_ra_not_ext` | not measured |
+| `open-ra-ext` | Target/X64/Open | ForeignRet: the environment's return address may be a foreign function's address, so a call to that function there is taken for the return (InnerRet disables callOut) or is stuck | Target/OpenTests `callIn_ra_not_ext` | not measured |
 | `open-ra-envcode` | Target/X64/Open | ForeignRet: the environment's return addresses lie only in the image's foreign code, not in a shared library outside the image (the real return of main in a dynamic link is no behaviour) | Target/OpenTests `fixture_libc_ret` | not measured |
 | `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |

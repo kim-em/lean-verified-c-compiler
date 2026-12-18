@@ -6,6 +6,8 @@ import VerifiedCC.Target.LinkTests
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Exec
+import VerifiedCCSpec.Sem.MatchSim
+import VerifiedCCSpec.Target.X64.Abi
 
 /-!
 # The full open loader assumption is satisfiable, with a call/return trace (PR 21's fifth review)
@@ -22,7 +24,11 @@ open process takes a call/return trace from it (`id_call_return`): the
 environment calls in at `f` with `5` in `rdi`, the unit returns to the
 environment. All of it is proved in the kernel (no `compileUnit`
 evaluation is needed). The events are the machine's (decision 50);
-whether they are a C call of `f` and its return is `Abi.EvMatch`'s.
+`id_call_return_chop` chops that trace through `Abi.EvMatch`, in the
+statements' context, to the C trace of a call in of `f` with `5` and its
+return of `7` with the machine's memory as the snapshot (the `ret`'s
+stack read matching no C event), and `id_retOut_snapshot` checks that
+another snapshot does not match.
 
 `id_loaded` has no foreign function, so the boundary's obligations about
 them hold vacuously; `tc_loaded` (PR 21's sixth review) inhabits
@@ -245,6 +251,66 @@ theorem id_call_return :
     Open.Step.retOut (by decide) (by unfold Saved.Holds; decide) rfl
   exact ⟨.wait s2 [] [], accs, Star.step (L := Open.lts OI) h1 (Star.step (L := Open.lts OI) h2
     (Star.step (L := Open.lts OI) h3 (Star.refl (L := Open.lts OI) _))), trivial⟩
+
+/-! ### The call/return trace through the ABI relation (Codex's first review of PR #558)
+
+`id_call_return`'s machine trace chopped (`Chop`) by the boundary
+relation in the statements' context (`Main.abiCtx`'s shape: the link's
+addresses and the interface's volatile ranges, none here): the call in
+matches `callIn f [5]` (`ArgsInAt`: `5` in `%edi`), the `ret`'s access
+(the read of the return slot) touches no volatile range and matches no C
+event, and the return matches `retOut` of `7`, from `%eax`, with the
+machine's memory at the return as its snapshot; another snapshot does
+not match. -/
+
+/-- The statements' context for `idL` with `idF`. -/
+def idX : Abi.Ctx := { addr := Open.addrNat idL, volRanges := Open.volRangesOf idL ldSt idF }
+
+/-- With no volatile range, any accesses match no C event. -/
+theorem accs_none {X : Abi.Ctx} (hX : X.volRanges = []) (x : Bool) :
+    ∀ accs, Abi.AccsMatch X x accs []
+  | [] => .nil
+  | _ :: as => .skip (by rw [hX]; rintro ⟨r, hr, -⟩; cases hr) (accs_none hX x as)
+
+theorem chop_memLabel {X : Abi.Ctx} (hX : X.volRanges = []) (I : Open.Image) (s : MachineState)
+    (m' : Option DataMem) (accs : List DataAccess) :
+    Chop (Abi.EvMatch X) (Open.memLabel I s m' accs).toList [] := by
+  cases accs with
+  | nil => exact .nil
+  | cons a as => exact Chop.cons (b := []) (.mem (accs_none hX _ _)) .nil
+
+theorem id_callIn_match : Abi.AbiMatch idX (.callIn 0x401000 [.mk 32 5] []) (.callIn 0x401000 d1 0x11010 []) := by
+  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+theorem id_retOut_match : Abi.AbiMatch idX (.retOut (some (.mk 32 7)) (byte d2.dmem)) (.retOut d2) := by
+  refine ⟨⟨_, rfl, ?_⟩, rfl⟩
+  rw [show X86Asm.Call.retLocOf (some (.scalar (.int .b4 false))) = .regs [⟨.gpr .rax, 0, 4⟩] from by decide]
+  decide
+
+theorem id_retOut_snapshot : ¬ Abi.AbiMatch idX (.retOut (some (.mk 32 7)) fun _ => none) (.retOut d2) := by
+  rintro ⟨-, h⟩
+  have := congrFun h 0x11000
+  rw [show d2.dmem = idMem from rfl, byte_idMem] at this
+  simp at this
+
+/-- **The loaded call/return trace, through the ABI relation**: a run of
+`id_call_return` whose machine trace chops to the C trace `callIn f [5]`,
+`retOut 7` with the return's memory. -/
+theorem id_call_return_chop :
+    ∃ t tt, Star (Open.lts OI) (Open.init idState) tt t ∧ (Open.lts OI).final t ∧
+      Chop (Abi.EvMatch idX) tt [.callIn 0x401000 [.mk 32 5] [], .retOut (some (.mk 32 7)) (byte d2.dmem)] := by
+  obtain ⟨t, accs, hs, hf⟩ := id_call_return
+  refine ⟨t, _, hs, hf, ?_⟩
+  have hX : idX.volRanges = [] := by decide +kernel
+  have hm := chop_memLabel hX OI s1 (some d2.dmem) accs
+  have h3 : Chop (Abi.EvMatch idX) [.retOut d2] [.retOut (some (.mk 32 7)) (byte d2.dmem)] :=
+    Chop.cons (b := [_]) (.one id_retOut_match) .nil
+  have happ := hm.append h3
+  exact Chop.cons (b := [_]) (.one id_callIn_match) (by simpa using happ)
 
 /-! ### A resolved foreign function, with a call out and its return (PR 21's sixth review)
 
