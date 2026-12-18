@@ -5941,3 +5941,23 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Issue #245: symbol visibility
+
+The source admits the `default` and `hidden` visibilities
+(`SymbolAttrs.visOnly`, `Slice.checkAttrs`), and the linked-image check
+compares the visibility our units give each of our symbols with the
+image's (`visProblems`, from `st_other`). `C.Linked.WF.visDef` is a
+proposition; the decision procedure is proved sound against it
+(`CLinkCheck.wfCore_sound`), so a mutant of it is rejected by that proof.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vis-visonly-protected` | C/Program | SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it | DriverTests `visibility_links` | not measured |
+| `vis-slice-protected` | Slice | Slice.checkAttrs: protected visibility is in the slice | IntakeTests `visibility_attrs` | not measured |
+| `vis-elf-bits` | Elf | parseSymbols: a symbol's visibility is the low bit of st_other, not the low two | ElfTests `elf_sym_vis` | not measured |
+| `vis-elf-offset` | Elf | parseSymbols: a symbol's visibility is read from st_info, not st_other | ElfTests `elf_sym_vis` | not measured |
+| `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
+| `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
+| `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition | ImageTests `visibility_checked` | not measured |

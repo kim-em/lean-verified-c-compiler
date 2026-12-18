@@ -1664,6 +1664,32 @@ theorem unused_tls_decl_links : True := by
     "the declarations of 'x' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"))
   trivial
 
+/-- **Visibility attributes** (#245, `C.Linked.WF`, `SymbolAttrs.visOnly`):
+`default` and `hidden` link; `protected` and `internal` do not; a hidden
+declaration of a symbol no unit defines is refused (`WF.visDef`), however
+the unit uses it, and links once another unit defines it. -/
+def wfOf? (srcs : List String) : Option Bool :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+
+def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
+
+theorem visibility_links : True := by
+  run_tac expectEq (links? ["__attribute__((visibility(\"hidden\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some true)
+  run_tac expectEq (links? ["__attribute__((visibility(\"default\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some true)
+  run_tac expectEq (links? ["__attribute__((visibility(\"hidden\"))) int v = 3; int main(void) { return v; }"]) (some true)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"protected\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"internal\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }"]) (some false)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return 0; }"]) (some true)
+  run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }", "int g(void) { return 2; }"]) (some true)
+  run_tac expectEq (((([hidDecl ++ " int main(void) { return g(); }"].mapM elabUnit?).map CLinkCheck.problem).map
+    fun p => p.map (·.startsWith "'g' is declared with hidden visibility, but no C unit compiled here defines it"))) (some (some true))
+  -- Weak, section and alias attributes stay outside `visOnly`.
+  run_tac expectEq (wfOf? ["__attribute__((weak)) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  run_tac expectEq (wfOf? ["__attribute__((visibility(\"hidden\"), section(\".text.x\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
+  trivial
+
 /-- A unit as a `Linked` program may give it (the frontend refuses the
 source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
 whose typed initialiser names `t` and whose flattened form is the byte

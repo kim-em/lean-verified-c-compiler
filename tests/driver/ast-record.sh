@@ -182,7 +182,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-3\0")
+i = b.index(b"vcc-unit-4\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0

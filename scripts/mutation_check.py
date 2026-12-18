@@ -17161,5 +17161,56 @@ MUTATIONS += [
          test=(C_TESTS_QC, "implicit_align_no_step")),
 ]
 
+# --- Issue #245: symbol visibility (-fvisibility=hidden, the default and
+# hidden visibility attributes): the source's admission of them and the
+# linked-image check of the visibility our units give our symbols.
+MUTATIONS += [
+    dict(id="vis-visonly-protected",
+         what="SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it",
+         file=C_PROG,
+         hunks=[("decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })",
+                 "decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden }) ||\n"
+                 "    decide (a = { visibility := some .protected })")],
+         test=("tests/lean/DriverTests.lean", "visibility_links")),
+    dict(id="vis-slice-protected",
+         what="Slice.checkAttrs: protected visibility is in the slice",
+         file=SLICE,
+         hunks=[("a == { visibility := some .hidden } then ok else",
+                 "a == { visibility := some .hidden } || a == { visibility := some .protected } then ok else")],
+         test=(INTAKE_TESTS, "visibility_attrs")),
+    dict(id="vis-elf-bits",
+         what="parseSymbols: a symbol's visibility is the low bit of st_other, not the low two",
+         file=ELF,
+         hunks=[("vis := le b (o + 5) 1 % 4 }", "vis := le b (o + 5) 1 % 2 }")],
+         test=(ELFTESTS, "elf_sym_vis")),
+    dict(id="vis-elf-offset",
+         what="parseSymbols: a symbol's visibility is read from st_info, not st_other",
+         file=ELF,
+         hunks=[("vis := le b (o + 5) 1 % 4 }", "vis := le b (o + 4) 1 % 4 }")],
+         test=(ELFTESTS, "elf_sym_vis")),
+    dict(id="vis-img-skip",
+         what="ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems)",
+         file=IMGCHECK,
+         hunks=[("    visProblems syms units (ours ++ [fc]) ++\n", "")],
+         test=(IMGTESTS, "model_visibility")),
+    dict(id="vis-img-want",
+         what="visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden",
+         file=IMGCHECK,
+         hunks=[("let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT",
+                 "let want := Elf.STV_DEFAULT")],
+         test=(IMGTESTS, "visibility_checked")),
+    dict(id="vis-img-undefined",
+         what="visProblems: a symbol our units make hidden may have no global definition in the image",
+         file=IMGCHECK,
+         hunks=[("| none => if hidden.contains l then some (.hiddenUndefined l) else none",
+                 "| none => none")],
+         test=(IMGTESTS, "visibility_checked")),
+    dict(id="vis-img-defined",
+         what="visProblems: an undefined entry of a hidden symbol counts as its definition",
+         file=IMGCHECK,
+         hunks=[("s.name == l && s.isGlobal && s.defined) with", "s.name == l && s.isGlobal) with")],
+         test=(IMGTESTS, "visibility_checked")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

@@ -357,6 +357,34 @@ theorem symtype_func : True := by
   run_tac expectEq (symTypeProblems auxAsObject (auxPlaced auxAsObject)) [.symType "aux" 1]
   trivial
 
+/-! ### Our symbols' visibility (#245) -/
+
+/-- `aux` with the visibility `v` in the image. -/
+def auxVis (v : Nat) : List Elf.Symbol :=
+  [{ symAt "aux" 0x401020 with vis := v }, symLocal "aux_data" 0x403010,
+    { symAt "tally" 0x403010 with bind := 2, type := 1 }]
+
+/-- Our strong definitions have the visibility our units give them:
+default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
+A weak definition (`tally`) is not compared; a hidden symbol with no
+global definition in the image is refused (`hiddenUndefined`), and so is
+one whose only entry is undefined. -/
+theorem visibility_checked : True := by
+  run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
+  run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]
+  run_tac expectEq (visProblems (auxVis 3) [ImageUnits.aux] (auxPlaced (auxVis 3))) [.visibility "aux" 0 3]
+  run_tac expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2))) []
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)))
+    [.visibility "aux" 2 0])
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0)))
+    [.hiddenUndefined "gone"])
+  run_tac (expectEq (visProblems ({ symAt "gone" 0 with shndx := 0, vis := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "gone"])
+  -- lld's output: a hidden definition made local (245b accepts it).
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, vis := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "aux"])
+  trivial
+
 /-! ### Our pieces' alignment (PR 21's first review) -/
 
 /-- `aux` with its `.data` piece needing a 16-byte alignment. -/
@@ -391,6 +419,24 @@ theorem model_piece_align : True := by
   run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
   run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
+/-- The problems `model` finds with `aux` of visibility `v` in the image
+and the units `us`. -/
+def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
+  let f := alignFile 0x403010
+  match model { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with vis := v } else s }
+      alignRaw us [] envRetL with
+  | .ok (ps, _) => ps
+  | .error ps => ps
+
+/-- **`model` checks our symbols' visibility** (`visProblems`, #245). -/
+theorem model_visibility : True := by
+  run_tac expectEq ((visModelProblems 0 [auxAligned]).contains (.visibility "aux" 0 0)) false
+  run_tac expectEq ((visModelProblems 2 [auxAligned]).contains (.visibility "aux" 0 2)) true
+  run_tac expectEq ((visModelProblems 2 [{ auxAligned with hidden := ["aux"] }]).any
+    fun p => match p with | .visibility .. | .hiddenUndefined _ => true | _ => false) false
+  run_tac expectEq ((visModelProblems 0 [{ auxAligned with hidden := ["aux"] }]).contains (.visibility "aux" 2 0)) true
   trivial
 
 /-! ### The model's link order (PR 21's eighth review) -/

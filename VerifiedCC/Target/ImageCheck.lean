@@ -512,7 +512,7 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   let names := (((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++ hidden).eraseDups
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
-    match syms.find? (fun s => s.name == l && s.isGlobal) with
+    match syms.find? (fun s => s.name == l && s.isGlobal && s.defined) with
     | some s => if s.vis == want then none else some (.visibility l want s.vis)
     | none => if hidden.contains l then some (.hiddenUndefined l) else none
 
@@ -575,7 +575,8 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++ visProblems syms units (ours ++ [fc]) ++
+    visProblems syms units (ours ++ [fc]) ++
+    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
   -- Each nonempty candidate the link dropped (`Linked.relroKept`) is
