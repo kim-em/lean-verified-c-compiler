@@ -28,8 +28,8 @@ directory; a dangling or cyclic symlink is refused (exit 2).
 
 A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
-build (and moved by a mutation of the test's own file, mutant_range),
-and an error in the test's file counts for the test if it starts
+build (a mutation may change the test's own file only after the test,
+after_range), and an error in the test's file counts for the test if it starts
 inside that range, by line and column; an error in another file never
 does. A named test with no recorded range or more than one candidate,
 whose file cannot be read, or whose ilean is missing, malformed, stale
@@ -6158,9 +6158,8 @@ def make_copy(dest):
 # declaration's range as the elaborator recorded it (doc comment,
 # attributes, modifiers and any `deriving` clause included), in 0-based
 # lines and UTF-16 columns. The baseline build writes them for the
-# unmutated copy; a mutation changes a test's file only where the test
-# is in the trusted file it mutates (mutant_range moves the range then),
-# so the ranges hold for every mutant's build. The format is pinned
+# unmutated copy; a mutation may change its test's own file only after
+# the test (after_range), so the ranges hold for every mutant's build. The format is pinned
 # (ILEAN_VERSION): an ilean of another version is a setup error, so a
 # toolchain bump fails loudly rather than being misread.
 ILEAN_VERSION = 6
@@ -6260,68 +6259,52 @@ def decl_range(base, tfile, name):
     return pos[0], pos[1]
 
 
-def mutant_range(base, m, rng):
-    """The named test's range RNG (in the baseline) as it is after M's
-    hunks: the same unless M changes the test's own file, where text
-    replaced before the range moves it. A hunk overlapping the range, or
-    such a file holding a CR (whose line breaks the hunks would not see
-    as Lean does), is a SpanError."""
-    tfile = m["test"][0]
-    if m["file"] != tfile:
-        return rng
-    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+def after_range(base, m, rng):
+    """Whether every hunk of M, a mutation of its named test's own file,
+    lies after the test's range RNG, or wholly on lines before the
+    test's first line and keeping its line count (in turn, as `apply`
+    applies them), so that the baseline's range is also the mutant's. A
+    file holding a CR (whose line breaks the hunks would not count as
+    Lean does) is refused."""
+    with open(os.path.join(base, m["file"]), encoding="utf-8", newline="") as f:
         s = f.read()
     if "\r" in s:
-        raise SpanError(f"{m['id']} changes its test's file {tfile}, which holds a CR")
-
-    def offset(text, pos):
-        starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
-        return starts[pos[0] - 1] + pos[1]
-    a, b = offset(s, rng[0]), offset(s, rng[1])
+        return False
     for old, new in m["hunks"]:
+        end = sum(len(x) + 1 for x in s.split("\n")[:rng[1][0] - 1]) + rng[1][1]
         i = s.find(old)
-        if i < 0 or s.count(old) != 1:
-            raise SpanError(f"{m['id']}: a hunk does not occur exactly once in {tfile}")
-        j = i + len(old)
-        if j <= a:
-            a, b = a + len(new) - len(old), b + len(new) - len(old)
-        elif i < b:
-            raise SpanError(f"{m['id']}: a hunk changes the text of its named test {m['test'][1]}")
-        s = s[:i] + new + s[j:]
-
-    def position(text, k):
-        line = text.count("\n", 0, k) + 1
-        return line, k - (text.rfind("\n", 0, k) + 1)
-    return position(s, a), position(s, b)
+        last = s.count("\n", 0, max(i, i + len(old) - 1)) + 1  # the line of the hunk's last character
+        if i < 0 or not (i >= end or (old.count("\n") == new.count("\n") and last < rng[0][0])):
+            return False
+        s = s[:i] + new + s[i + len(old):]
+    return True
 
 
 def test_ranges(base, muts):
-    """Each mutation's named-test range in the built unmutated copy BASE
-    (decl_range, then mutant_range), by mutation id, and the setup
-    errors: a test missing, declared twice, whose file or ilean cannot be
-    used, or whose range a same-file mutation would change."""
-    found, ranges, bad = {}, {}, []
+    """The named tests' ranges in the built unmutated copy BASE, by
+    (file, name), and the setup errors: a test missing, declared twice,
+    or whose file or ilean cannot be used, and a mutation of a test's
+    own file not wholly after the test's range (after_range)."""
+    ranges, bad = {}, []
     for tfile, tdecl in sorted({m["test"] for m in muts}):
         try:
-            found[(tfile, tdecl)] = decl_range(base, tfile, tdecl)
+            r = decl_range(base, tfile, tdecl)
         except SpanError as e:
             bad.append(f"{tfile}: {e}")
             continue
         except (OSError, UnicodeDecodeError) as e:
             bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
             continue
-        if found[(tfile, tdecl)] is None:
+        if r is None:
             bad.append(f"no recorded range for {tdecl} in {tfile}'s ilean (no such declaration, or Lean "
                        f"recorded none)")
+        else:
+            ranges[(tfile, tdecl)] = r
     for m in muts:
-        r = found.get(m["test"])
-        if r is not None:
-            try:
-                ranges[m["id"]] = mutant_range(base, m, r)
-            except SpanError as e:
-                bad.append(str(e))
-            except (OSError, UnicodeDecodeError) as e:
-                bad.append(f"{m['test'][0]}: cannot be read ({getattr(e, 'strerror', None) or e})")
+        if m["file"] == m["test"][0] and m["test"] in ranges and not after_range(base, m, ranges[m["test"]]):
+            bad.append(f"{m['id']} changes its named test's own file {m['file']} before the end of "
+                       f"{m['test'][1]} (other than on earlier lines, keeping their count), or the file holds a CR: "
+                       f"name a test in another file")
     return ranges, bad
 
 
@@ -7308,7 +7291,7 @@ def main(argv):
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["id"]]), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]]), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:

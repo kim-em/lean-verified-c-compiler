@@ -125,8 +125,8 @@ try:
     ranges, bad = mc.test_ranges(b, [dict(id="a", file="F.lean", hunks=[], test=("T/X.lean", "t")),
                                      dict(id="b", file="F.lean", hunks=[], test=("T/X.lean", "gone")),
                                      dict(id="c", file="F.lean", hunks=[], test=("T/Gone.lean", "t"))])
-    check("test_ranges: the found range by mutation, a missing name and a missing ilean",
-          ranges == {"a": ((1, 0), (1, 27))} and len(bad) == 2
+    check("test_ranges: the found range, a missing name and a missing ilean",
+          ranges == {("T/X.lean", "t"): ((1, 0), (1, 27))} and len(bad) == 2
           and any("no recorded range for gone in T/X.lean" in x for x in bad)
           and any(x.startswith("T/Gone.lean: ") and "cannot be read" in x for x in bad))
     with open(mc.ilean_path(b, "T/Bin.lean"), "w", encoding="utf-8") as f:
@@ -142,31 +142,39 @@ try:
     check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
           len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
 
-    # A mutation of the test's own file: the range moves with the text
-    # before it; a hunk in it, or a CR in the file, is refused.
-    gsrc = "def gate : Bool := true\ntheorem u : gate = true := rfl\ntheorem t : True := (True.intro)\n-- end\n"
-    b = tree("same", gsrc, {"t": [2, 0, 2, 32, 2, 8, 2, 9]})
-    r = mc.decl_range(b, "T/X.lean", "t")
+    # A mutation of its test's own file must change it only after the
+    # test's range, or on earlier lines keeping their count; any other, or
+    # such a file holding a CR, is refused.
+    gsrc = "def gate : Bool := true\ntheorem t : True := (True.intro)\ndef after : Bool := true\n"
+    b = tree("same", gsrc, {"t": [1, 0, 1, 32, 1, 8, 1, 9]})
 
-    def moved(hunks, file="T/X.lean"):
-        try:
-            return mc.mutant_range(b, dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t")), r)
-        except mc.SpanError as e:
-            return "refused: " + str(e)
-    check("mutant_range: another file's mutation leaves the range", moved([("x", "y")], "F.lean") == r)
-    check("mutant_range: a hunk before the range moves it (lines added)",
-          moved([(":= true\n", ":= false\n\n")]) == ((4, 0), (4, 32)))
-    check("mutant_range: hunks in turn before the range move it (columns, on its line)",
-          moved([("rfl\n", "rfl\n\n"), ("rfl\n\n", "rfl\n")]) == ((3, 0), (3, 32))
-          and moved([("rfl\n", "rfl\n /- c -/ ")]) == ((3, 9), (3, 41)))
-    check("mutant_range: a hunk after the range leaves it",
-          moved([("-- end", "\n-- the end")]) == r)
-    check("mutant_range: a hunk inside the range is refused",
-          "changes the text of its named test" in str(moved([("(True.intro)", "trivial")])))
-    b = tree("samecr", gsrc.replace("true\n", "true\r\n", 1), {"t": [2, 0, 2, 32, 2, 8, 2, 9]})
-    r = mc.decl_range(b, "T/X.lean", "t")
-    check("mutant_range: a same-file mutation of a file with a CR is refused",
-          "holds a CR" in str(moved([(":= true", ":= false")])))
+    def same(hunks, file="T/X.lean"):
+        _, bad = mc.test_ranges(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))])
+        return bad
+    check("after_range: hunks after the test's range pass, in turn",
+          same([("def after : Bool := true", "def after : Bool := false"), (":= false", ":= false\n")]) == [])
+    check("after_range: a hunk starting at the range's end passes",
+          same([(")\ndef after", ")\n\ndef after")]) != [] and same([("\ndef after", "\n\ndef after")]) == [])
+    check("after_range: a hunk on earlier lines keeping their count passes, as does one after it in turn",
+          same([("gate : Bool := true", "gate : Bool := false")]) == []
+          and same([("gate : Bool := true", "gate : Bool := false"), ("def after", "def later")]) == [])
+    for label, hunks in [("before the range adding a line", [(":= true\ntheorem", ":= false\n\ntheorem")]),
+                         ("before the range removing a line", [("true\ntheorem", "true theorem")]),
+                         ("ending on the test's first line", [("\ntheorem", "\n theorem")]),
+                         ("inside the range, after one on earlier lines lengthening them",
+                          [("gate : Bool := true", "gate : Bool := true || true"), ("intro)", "intro )")]),
+                         ("ending on the test's first line, keeping the line count",
+                          [("true\ntheorem t", "false\ntheorem t")]),
+                         ("inside the range", [("(True.intro)", "trivial")]),
+                         ("after the range, then before it adding a line", [("def after", "def later"), ("gate :", "gate\n :")])]:
+        e = same(hunks)
+        check(f"after_range: a hunk {label} is refused, naming the mutation",
+              len(e) == 1 and e[0].startswith("s changes its named test's own file T/X.lean before the end of t "))
+    check("after_range: another file's mutation is not checked", same([("x", "y")], "F.lean") == [])
+    b = tree("samecr", gsrc.replace("def after : Bool := true", "def after : Bool := true\r"),
+             {"t": [1, 0, 1, 32, 1, 8, 1, 9]})
+    check("after_range: a same-file mutation of a file holding a CR is refused",
+          len(same([("def after", "def later")])) == 1)
 
     # classify: by position inside the half-open range; another file
     # never counts.

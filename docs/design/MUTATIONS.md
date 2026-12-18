@@ -108,10 +108,12 @@ file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
 ranges hold for every mutant's build, whose test module may not
 elaborate far enough to write an ilean of its own: a mutation changes
-trusted code, not a test file, except one whose test is in the file it
-changes (`la-section-decls`); there the range moves with the text its
-hunks change before it (`mutant_range`), and a hunk overlapping the
-range, or such a file holding a CR, is a setup error.
+trusted code, not a test file, and one whose named test is in the file
+it changes must change it only after the test's range, or on lines
+wholly before the test's first line without adding or removing a line
+(`after_range`; `la-section-decls`), so that the test's coordinates do
+not move; any other, or such a file holding a CR, is a setup error
+(name a test in another file).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -138,7 +140,7 @@ file that does not exist makes the baseline build itself fail
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,
 a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
-each refused ilean and name), `mutant_range`, the classifier by
+each refused ilean and name), `after_range`, the classifier by
 position (the range's ends, the same line before and after it,
 another file, errors in both), the driver (each mutant's own range),
 and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
