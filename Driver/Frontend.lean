@@ -17,6 +17,7 @@ import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Target.ImageCheck
+import VerifiedCCSpec.C.LinkAttrs
 
 /-!
 # C input through `lean-c-frontend`
