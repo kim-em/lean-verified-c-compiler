@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# The proof tools `VerifiedCCLogic` (#241) are not trusted: they import
+# only the specification (and the declared dependencies), and nothing
+# trusted imports them (docs/TRUST.md). Two checks, on the elaborated
+# environment:
+#  1. ownership (scripts/SpecImports.lean, as scripts/spec-imports.sh
+#     uses it): every module of the import closure of the library's
+#     modules is the library's or the specification's (roots
+#     VerifiedCCLogic and VerifiedCCSpec, in this repository's build) or
+#     a declared dependency's, and the root VerifiedCCLogic.lean imports
+#     every module of VerifiedCCLogic/;
+#  2. (scripts/LogicImports.lean) the import closure of every module of
+#     the libraries VerifiedCCSpec, VerifiedCC, Main and Driver (the
+#     executable lean-cc's root among them) contains no module of root
+#     VerifiedCCLogic.
+# Then self-test, in a private scratch directory (nothing is written to
+# the checkout), that check 1 refuses an import of a compiler module and
+# check 2 an import of the library, direct or transitive, and that both
+# accept a clean closure.
+# Run by scripts/audit.sh and tests/run.sh.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+
+# The module of every .lean file under the directory $1 (tracked or not,
+# so a new file is checked before it is added), and its root module.
+mods_of() { echo "$1"; find "$1" -name '*.lean' -type f | LC_ALL=C sort | sed -e 's/\.lean$//' -e 's|/|.|g'; }
+
+dep_args=()
+pkgs=$(python3 -I -c 'import json
+for p in json.load(open("lake-manifest.json"))["packages"]: print(p["name"].strip("«»"))') \
+  || { echo "logic-imports: cannot read lake-manifest.json" >&2; exit 2; }
+while read -r pkg; do
+  [ -n "$pkg" ] || continue
+  [ -d ".lake/packages/$pkg" ] || { echo "logic-imports: the package $pkg of lake-manifest.json is not in .lake/packages" >&2; exit 2; }
+  dep_args+=("--dep=.lake/packages/$pkg")
+done <<<"$pkgs"
+[ "${#dep_args[@]}" -gt 0 ] || { echo "logic-imports: lake-manifest.json lists no package" >&2; exit 2; }
+own_arg="--own=.lake/build/lib/lean:VerifiedCCLogic,VerifiedCCSpec"
+label=(--name=logic-imports "--what=the proof tools VerifiedCCLogic")
+status=0
+
+mapfile -t logic < <(mods_of VerifiedCCLogic)
+[ "${#logic[@]}" -gt 1 ] || { echo "logic-imports: no file under VerifiedCCLogic/" >&2; exit 2; }
+trusted=()
+for d in VerifiedCCSpec VerifiedCC Main Driver; do
+  [ -f "$d.lean" ] || { echo "logic-imports: no root module $d.lean" >&2; exit 2; }
+  mapfile -t ms < <(mods_of "$d"); trusted+=("${ms[@]}")
+done
+LAKE_RESTORE_ARTIFACTS=true lake build "${logic[@]}" "${trusted[@]}" >/dev/null 2>&1 \
+  || { echo "logic-imports: the modules do not build" >&2; exit 2; }
+lake env lean --run scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" "${label[@]}" --root=VerifiedCCLogic "${logic[@]}" || status=1
+lake env lean --run scripts/LogicImports.lean "${trusted[@]}" || status=1
+
+# Self-test: probe modules of root LogicProbe, compiled in the scratch
+# directory with `lean -o`.
+scratch=$(mktemp -d) && [ -n "$scratch" ] && [ -d "$scratch" ] || { echo "FAIL logic-imports selftest: cannot make a scratch directory"; exit 1; }
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/src/LogicProbe" "$scratch/lib/LogicProbe"
+printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/LogicProbe/Ok.lean"
+printf 'import VerifiedCCLogic.Exec\n' > "$scratch/src/LogicProbe/Direct.lean"
+printf 'import LogicProbe.Direct\n' > "$scratch/src/LogicProbe/Trans.lean"
+printf 'import VerifiedCC.IR.Types\n' > "$scratch/src/LogicProbe/Compiler.lean"
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCCSpec.C.Mem VerifiedCCLogic.Exec VerifiedCC.IR.Types >/dev/null 2>&1 \
+  || { echo "FAIL logic-imports selftest: the probes' imports do not build"; exit 1; }
+for m in Ok Direct Trans Compiler; do
+  lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
+    "$scratch/lib" "$scratch/lib/LogicProbe/$m" "$scratch/src/LogicProbe/$m.lean" "$scratch/src" >/dev/null 2>&1 \
+    || { echo "FAIL logic-imports selftest: the probe LogicProbe.$m did not build"; exit 1; }
+done
+run_probe() { # SCRIPT ARGS...: run a check with the probes on the search path
+  lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" "$@"
+}
+own_check() { run_probe scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" "--own=$scratch/lib:LogicProbe" "${label[@]}" "$@"; }
+use_check() { run_probe scripts/LogicImports.lean "$@"; }
+selftest() { # description, expected (accept|reject), reason (regex, for a refusal), command...
+  local d=$1 want=$2 pat=$3 r out why=; shift 3
+  if out=$("$@" 2>&1); then r=accept
+  elif [ $? = 1 ]; then r=reject; why=$(grep -m1 'FAIL' <<<"$out" | sed "s|$scratch|SCRATCH|g")
+  else r=error; why=$(tail -1 <<<"$out"); fi
+  if [ $r = "$want" ] && { [ $r = accept ] || grep -qE -- "$pat" <<<"$why"; }; then
+    echo "PASS logic-imports selftest: $d${why:+ [$why]}"
+  else echo "FAIL logic-imports selftest: $d (got $r, want $want${pat:+ for '$pat'})${why:+ [$why]}"; status=1; fi
+}
+selftest "the ownership check accepts an import of the specification" accept '' own_check LogicProbe.Ok
+selftest "the ownership check accepts an import of the library" accept '' own_check LogicProbe.Direct
+selftest "the ownership check refuses an import of a compiler module" reject \
+  'contains VerifiedCC.IR.Types, which is not the proof tools' own_check LogicProbe.Compiler
+selftest "the use check accepts a closure without the library" accept '' use_check LogicProbe.Ok LogicProbe.Compiler
+selftest "the use check refuses a direct import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Direct
+selftest "the use check refuses a transitive import of the library" reject 'contains VerifiedCCLogic.Exec' use_check LogicProbe.Trans
+[ $status -eq 0 ] && echo "logic-imports: clean"
+exit $status

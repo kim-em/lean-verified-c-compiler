@@ -19,7 +19,7 @@ contracts, which see the trace, are not consulted by them.
 
 The consequences for the open semantics `openLTS` are below:
 `Exec.star` (every execution reaches `Q` first, or is still on its way
-there, silently), `Exec.not_ub`, `Exec.not_stuck`, `Exec.run` (a run to
+there, silently), `Exec.not_ub`, `Exec.safe`, `Exec.not_stuck`, `Exec.run` (a run to
 `Q` exists, so `Exec` is never vacuous) and `Exec.inf` (no infinite
 execution avoids `Q`).
 -/
@@ -142,6 +142,19 @@ theorem not_stuck {s : State} (h : Exec L E log Q s) {t : List Event} {c : State
       obtain ⟨s', hs'⟩ := hp
       exact hs.2.2.2.2.2 none (s', c.2) ⟨by rw [h2]; exact hs', by simp⟩
   · exact absurd h' hn
+
+/-- **Safety**: when every state satisfying `Q` is safe after `log`, so
+is `s` (`Sem.Safe`: no execution reaches undefined behaviour). -/
+theorem safe {s : State} (h : Exec L E log Q s) (hw : ¬ Q .wrong)
+    (hq : ∀ s', Q s' → Safe (openLTS L E) (s', log)) : Safe (openLTS L E) (s, log) := by
+  intro t hb
+  cases hb with
+  | ub hr hu =>
+    obtain ⟨c₁, -, hc, hq₁, hr'⟩ := h.not_ub hw hr hu
+    rcases c₁ with ⟨s₁, l₁⟩
+    simp only at hc hq₁
+    subst hc
+    exact hq₁ |> hq s₁ |> (· t (.ub hr' hu))
 
 /-- **A run to `Q` exists**: `Exec` is never vacuous. -/
 theorem run {s : State} (h : Exec L E log Q s) :

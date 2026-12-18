@@ -375,7 +375,7 @@ theorem step_AS {E : EnvSpec} {log : List Event} (ha : Asg ⟨L, a⟩ m lhs rhs 
 theorem step_of_red {E : EnvSpec} {log : List Event} {r r₀ x r' : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {m' : Mem} (hnc : ¬ ExprConflict r) (hb : r₀.isBuiltin = false) (hp : Plug r r₀ x r')
     (hr : Red ⟨L, a⟩ r₀ m x m') : ∃ st, Step L E log (.expr r c k a stk m) none st :=
-  ⟨_, .exprStep (e' := r') hnc (by unfold PlugRed; rw [if_neg (by simp [hb])]; exact hp) hr⟩
+  ⟨_, .exprStep (e' := r') hnc (by unfold PlugRed; simp only [hb, Bool.false_eq_true, ↓reduceIte]; exact hp) hr⟩
 
 theorem step_AS_exists {E : EnvSpec} {log : List Event} (ha : Asg ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem} (h : AS ⟨L, a⟩ m lhs rhs ty cat loc b n v r m')

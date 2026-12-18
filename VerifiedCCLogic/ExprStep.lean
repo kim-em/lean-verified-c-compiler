@@ -171,7 +171,7 @@ theorem step_PE_exists {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Ex
     ∃ s, Step L E log (.expr r c k a stk m) none s := by
   obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red h hd
   refine ⟨.expr r' c k a stk m, .exprStep (e' := r') h.not_exprConflict ?_ hr⟩
-  unfold PlugRed; rw [if_neg (by simp [he₀.not_builtin])]; exact hp
+  unfold PlugRed; simp only [he₀.not_builtin, Bool.false_eq_true, ↓reduceIte]; exact hp
 
 /-- The value a pure expression evaluates to, in the state it ends in. -/
 def ValOut (L : Linked) (a : Act) (m : Mem) (e : Ast.Expr) (c : ExprCont) (k : Cont) (stk : List Frame)

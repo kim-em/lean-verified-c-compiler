@@ -10,6 +10,7 @@ import VerifiedCCLogic.Stmt
 import VerifiedCCLogic.Assign
 import VerifiedCCLogic.Rules
 import VerifiedCCLogic.Tactic
+import VerifiedCCLogic.FunSpec
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -23,4 +24,6 @@ only.
 * `exec_pure`, `exec_assign`: pure integer expressions and assignments
   to integer variables, evaluated once and for all against `C.Step`.
 * `Rules`: the statement rules `c_exec` applies.
+* `FunSpec`: specifications of function bodies, reused across units
+  only when the bodies and their resolved bindings are equal.
 -/

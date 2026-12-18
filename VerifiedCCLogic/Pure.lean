@@ -82,6 +82,23 @@ theorem intArith_add_unsigned {w : Nat} {x y : Int} : intArith .add false w x y 
 theorem intArith_sub_unsigned {w : Nat} {x y : Int} : intArith .sub false w x y = some ((x - y) % 2 ^ w) := by
   simp [intArith, wrapU]
 
+theorem intArith_mul_unsigned {w : Nat} {x y : Int} : intArith .mul false w x y = some ((x * y) % 2 ^ w) := by
+  simp [intArith, wrapU]
+
+theorem intArith_div_unsigned {w : Nat} {x y : Int} (hy : y ≠ 0) : intArith .div false w x y = some (x / y) := by
+  simp [intArith, hy]
+
+theorem intArith_rem_unsigned {w : Nat} {x y : Int} (hy : y ≠ 0) : intArith .rem false w x y = some (x % y) := by
+  simp [intArith, hy]
+
+theorem intArith_div_signed {w : Nat} {x y : Int} (hy : y ≠ 0) (h : FitsSigned w (x.tdiv y)) :
+    intArith .div true w x y = some (x.tdiv y) := by
+  simp [intArith, checkS, hy, h]
+
+theorem intArith_rem_signed {w : Nat} {x y : Int} (hy : y ≠ 0) (h : FitsSigned w (x.tdiv y)) :
+    intArith .rem true w x y = some (x.tmod y) := by
+  simp [intArith, hy, h]
+
 /-! ### Pure expressions -/
 
 /-- **The value of a pure scalar expression** (module documentation). -/
@@ -342,7 +359,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
     obtain ⟨hit, -, b', n, s, al, hb', ha, hc⟩ := readVal_some hrv
     obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
     rcases hk.var_cases with rfl | ⟨b, hb, rfl⟩
-    · cases hr <;> simp_all [storeLhs, compoundLhs, liftThrough, vmStride]
+    · cases hr <;> simp_all [liftThrough]
       rename_i h; cases (getElem_singleton_pend h)
     · rw [hb] at hb'; cases hb'
       cases hr
@@ -352,7 +369,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
         obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_cell_inv hc ‹m.LoadV _ _ _ _ _ _ _›
         refine ⟨rfl, .val hv ?_, by simp [W]⟩
         intro t ht; simp at ht; subst ht; rfl
-      all_goals simp_all [storeLhs, compoundLhs, liftThrough, vmStride, Ast.Expr.ty]
+      all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
       rename_i h; cases (getElem_singleton_pend h)
   | @arith o k a b fe ty cat loc ka kb hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv

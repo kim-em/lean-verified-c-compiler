@@ -28,8 +28,12 @@ With `--root=R`, every module named is also in the import closure of `R`
 alone (the library's root imports all of the specification, so building
 it builds all of it).
 
+`--name=N` and `--what=W` name the check and the library in the
+messages (default `spec-imports` and `the specification`;
+`scripts/logic-imports.sh` checks `VerifiedCCLogic` with them).
+
 Usage: `lake env lean --run scripts/SpecImports.lean [--dep=DIR]...
-[--own=DIR:ROOT,...]... [--root=R] MODULE...`
+[--own=DIR:ROOT,...]... [--root=R] [--name=N] [--what=W] MODULE...`
 -/
 
 open Lean
@@ -43,17 +47,23 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut deps : Array String := #[]
   let mut owns : Array (String × List Name) := #[]
   let mut root : Option Name := none
+  let mut name := "spec-imports"
+  let mut what := "the specification"
   for o in opts do
     if let some d := o.dropPrefix? "--dep=" then
       deps := deps.push (asDir (← IO.FS.realPath d.toString).toString)
     else if let some v := o.dropPrefix? "--own=" then
-      let [d, rs] := v.toString.splitOn ":" | IO.eprintln s!"spec-imports: malformed {o}"; return 2
+      let [d, rs] := v.toString.splitOn ":" | IO.eprintln s!"{name}: malformed {o}"; return 2
       let roots := (rs.splitOn ",").filter (· ≠ "") |>.map (·.toName)
-      if roots.isEmpty then IO.eprintln s!"spec-imports: malformed {o}"; return 2
+      if roots.isEmpty then IO.eprintln s!"{name}: malformed {o}"; return 2
       owns := owns.push (asDir (← IO.FS.realPath d).toString, roots)
     else if let some r := o.dropPrefix? "--root=" then
       root := some r.toString.toName
-    else IO.eprintln s!"spec-imports: unknown option {o}"; return 2
+    else if let some n := o.dropPrefix? "--name=" then
+      name := n.toString
+    else if let some w := o.dropPrefix? "--what=" then
+      what := w.toString
+    else IO.eprintln s!"{name}: unknown option {o}"; return 2
   let sysroot ← findSysroot
   initSearchPath sysroot
   let toolchain := asDir (← IO.FS.realPath (sysroot / "lib" / "lean")).toString
@@ -63,20 +73,20 @@ unsafe def main (args : List String) : IO UInt32 := do
   for m in env.header.moduleNames do
     let path ← try pure (some (← IO.FS.realPath (← findOLean m)).toString) catch _ => pure none
     let some path := path
-      | IO.eprintln s!"FAIL spec-imports: the .olean of {m}, in the specification's import closure, is not found"; ok := false; continue
+      | IO.eprintln s!"FAIL {name}: the .olean of {m}, in {what}'s import closure, is not found"; ok := false; continue
     if path.startsWith toolchain || deps.any (path.startsWith ·) then continue
     match owns.find? (path.startsWith ·.1) with
     | some (_, roots) =>
       unless roots.contains m.getRoot do
-        IO.eprintln s!"FAIL spec-imports: the specification's import closure contains {m}, which is not the specification's (roots {roots})"; ok := false
+        IO.eprintln s!"FAIL {name}: {what}'s import closure contains {m}, which is not {what}'s (roots {roots})"; ok := false
     | none =>
-      IO.eprintln s!"FAIL spec-imports: the specification's import closure contains {m} ({path}), from no declared dependency"; ok := false
+      IO.eprintln s!"FAIL {name}: {what}'s import closure contains {m} ({path}), from no declared dependency"; ok := false
   if let some r := root then
     let renv ← importModules #[{ module := r }] {}
     for m in mods do
       unless renv.header.moduleNames.contains m.toName do
-        IO.eprintln s!"FAIL spec-imports: {r} does not import {m}"; ok := false
+        IO.eprintln s!"FAIL {name}: {r} does not import {m}"; ok := false
   if ok then
-    IO.println s!"spec-imports: the specification ({mods.length} modules) imports only itself and its declared dependencies{if root.isSome then ", and its root imports all of it" else ""}"
+    IO.println s!"{name}: {what} ({mods.length} modules) imports only the modules of {(owns.toList.flatMap (·.2)).eraseDups} and its declared dependencies{if root.isSome then ", and its root imports all of it" else ""}"
     return 0
   return 1

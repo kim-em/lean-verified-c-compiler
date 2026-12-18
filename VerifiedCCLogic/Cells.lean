@@ -356,7 +356,7 @@ theorem cellVal_storeMem' {m : Mem} {b : BlockId} {n : Nat} {s : Bool} {al : Nat
     cellVal (storeMem m b n v') b n s al = some (wrapInt s n v') := by
   rw [cellVal_storeMem h, intOfBytes_bytesOfInt]
 
-theorem cellAt_storeMem {m : Mem} {b b' : BlockId} {n n' al' : Nat} {v : Int} (h : CellAt m b n al') :
+theorem cellAt_storeMem {m : Mem} {b : BlockId} {n al' : Nat} {v : Int} (h : CellAt m b n al') :
     CellAt (storeMem m b n v) b n al' := by
   obtain ⟨blk, hb, hok⟩ := h
   exact ⟨Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int), by simp [storeMem, hb, Mem.update],
@@ -454,5 +454,56 @@ theorem alloc_id {m : Mem} {size align : Nat} {vol : List (Nat × Nat)} {kind : 
 
 theorem storeMem_next {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).next = m.next := by
   unfold storeMem; split <;> rfl
+
+
+/-! ### Placements -/
+
+/-- `storeMem` changes only a block's contents. -/
+theorem storeMem_shape {m : Mem} {b b' : BlockId} {n : Nat} {v : Int} {blk' : Block}
+    (h : (storeMem m b n v).blocks b' = some blk') :
+    ∃ blk, m.blocks b' = some blk ∧ blk'.size = blk.size ∧ blk'.align = blk.align ∧ blk'.addr = blk.addr := by
+  by_cases hb : b' = b
+  · subst hb
+    unfold storeMem at h
+    split at h
+    · rename_i blk hblk
+      simp [Mem.update] at h
+      subst h
+      exact ⟨blk, hblk, rfl, rfl, rfl⟩
+    · exact ⟨blk', h, rfl, rfl, rfl⟩
+  · rw [storeMem_blocks_ne hb] at h
+    exact ⟨blk', h, rfl, rfl, rfl⟩
+
+theorem storeMem_constraints {m : Mem} {b : BlockId} {n : Nat} {v : Int} :
+    (storeMem m b n v).constraints = m.constraints := by
+  unfold storeMem; split <;> rfl
+
+/-- **A spread placement**: when every block is below `m.next`, has no
+fixed address, and fits in `K` bytes at an alignment dividing `K`, and
+`m` records no placement constraints, then placing block `b` at
+`K * (b + 1)` is consistent. -/
+theorem consistent_spread {m : Mem} {K : Nat} (hK : 0 < K)
+    (hb : ∀ b blk, m.blocks b = some blk →
+      b < m.next ∧ blk.addr = none ∧ 0 < blk.align ∧ K % blk.align = 0 ∧ blk.size ≤ K)
+    (hc : m.constraints = []) (hfit : K * (m.next + 1) ≤ Mem.addrBound) :
+    Mem.Consistent m (fun b => K * (b + 1)) := by
+  have hmono : ∀ x y, x ≤ y → K * x ≤ K * y := fun x y h => Nat.mul_le_mul_left K h
+  refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc' => by simp [hc] at hc'⟩
+  · obtain ⟨hlt, ha, hal, hK', hs⟩ := hb b blk h
+    have h0 : K * (b + 1) % blk.align = 0 := by
+      rw [Nat.mul_mod, hK']; simp
+    have h1 : 0 < K * (b + 1) := Nat.mul_pos hK (by omega)
+    have h2 : K * (b + 1) + blk.size ≤ Mem.addrBound := by
+      have := hmono (b + 2) (m.next + 1) (Nat.succ_le_succ hlt)
+      simp only [Nat.mul_add, Nat.mul_one] at this hfit ⊢; omega
+    have h3 : ∀ a, blk.addr = some a → K * (b + 1) = a := by simp [ha]
+    exact Block.placed_of_le h0 h1 h2 h3
+  · obtain ⟨-, -, -, -, hs⟩ := hb b blk h
+    obtain ⟨-, -, -, -, hs'⟩ := hb b' blk' h'
+    rcases Nat.lt_or_gt_of_ne hne with hl | hl
+    · have := hmono (b + 2) (b' + 1) (by omega)
+      simp only [Nat.mul_add, Nat.mul_one] at this ⊢; left; omega
+    · have := hmono (b' + 2) (b + 1) (by omega)
+      simp only [Nat.mul_add, Nat.mul_one] at this ⊢; right; omega
 
 end VerifiedCC.Logic

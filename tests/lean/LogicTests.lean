@@ -218,4 +218,121 @@ theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.targe
     · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
 
+
+/-! ### Non-vacuity
+
+A concrete link, activation and memory meet every premise of
+`twice_c_exec`, with `n = 3`; and the judgment then refutes any other
+result, here 7. -/
+
+def LW : Linked := { target := .x86_64_linux, units := [], profile := fun _ => Profile.base }
+def aW : Act := { unit := 0, fn := default, body := twiceBody, locals := fun x => if x = "n" then some 0 else none,
+                  va := none }
+/-- Block 0 is `n`, holding 3. -/
+def mW : Mem := storeMem (Mem.empty.alloc 4 4 []).1 0 4 3
+
+theorem mW_n : cellVal mW 0 4 true 4 = some 3 := by
+  have h := cellVal_storeMem' (s := true)
+    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (owner := .unit) (rl := false) (n := 4) (al := 4)
+      (by decide) (by decide) (by decide) (by decide)) 3
+  rw [wrap4 (by decide) (by decide)] at h
+  exact h
+
+theorem mW_next : mW.next = 1 := by rw [mW, storeMem_next]; rfl
+
+theorem mW_blocks (b : BlockId) (blk : Block) (h : mW.blocks b = some blk) :
+    b = 0 ∧ blk.size = 4 ∧ blk.align = 4 ∧ blk.addr = none := by
+  obtain ⟨blk₀, h₀, hs, ha, hd⟩ := storeMem_shape h
+  simp only [Mem.alloc, Mem.update, Mem.empty] at h₀
+  by_cases hb : b = 0
+  · simp only [hb, ite_true, Option.some.injEq] at h₀
+    subst h₀; exact ⟨hb, hs, ha, hd⟩
+  · simp [hb] at h₀
+
+/-- `s` fits: the allocation keeps a consistent placement. -/
+theorem aW_room : ∃ a' m' bs, AllocLocals LW aW mW ["s"] a' m' bs := by
+  refine ⟨_, _, _, .cons (lv := lvS) (n := 4) rfl rfl ⟨fun b => 16 * (b + 1), ?_⟩ .nil⟩
+  refine consistent_spread (by decide) (fun b blk h => ?_) ?_ ?_
+  · simp only [Mem.alloc, Mem.update] at h
+    split at h
+    · rename_i hb
+      cases h
+      rw [mW_next] at hb
+      rw [alloc_next, mW_next]
+      refine ⟨by simp [hb], rfl, ?_, ?_, by decide⟩ <;> decide
+    · obtain ⟨rfl, hs, ha, hd⟩ := mW_blocks b blk h
+      rw [alloc_next, mW_next]
+      exact ⟨by simp, hd, by omega, by rw [ha], by omega⟩
+  · show (storeMem _ _ _ _).constraints = []
+    rw [storeMem_constraints]; rfl
+  · show 16 * (mW.next + 1 + 1) ≤ _
+    rw [mW_next]; decide
+
+/-- **Non-vacuity**: the premises of `twice_c_exec` hold for `n = 3`, so
+`twice(3)` returns 6 on every execution, and not 7. -/
+theorem twice_nonvacuous {E : EnvSpec} {log : List Event} {k : Cont} :
+    Exec LW E log (fun st => ∃ k' a'' m'', st = .ret (.int 6) k' a'' [] m'') (.stmt body k aW [] mW) ∧
+      ¬ Exec LW E log (fun st => ∃ k' a'' m'', st = .ret (.int 7) k' a'' [] m'') (.stmt body k aW [] mW) := by
+  obtain ⟨a', m', bs, hroom⟩ := aW_room
+  have h6 := twice_c_exec (N := 3) (bn := 0) rfl rfl rfl mW_n (by decide) (by decide) (by rw [mW_next]; decide)
+    hroom (k := k) (stk := []) (E := E) (log := log)
+  refine ⟨h6, fun h7 => ?_⟩
+  obtain ⟨t, ⟨k₁, a₁, m₁, rfl⟩, ⟨k₂, a₂, m₂, h⟩⟩ :=
+    exec_ret_agree h6 h7 (fun _ ⟨_, _, _, h⟩ => ⟨_, _, _, _, h⟩) (fun _ ⟨_, _, _, h⟩ => ⟨_, _, _, _, h⟩)
+      (fun ⟨_, _, _, h⟩ => by cases h) (fun ⟨_, _, _, h⟩ => by cases h)
+  simp at h
+
+
+/-! ### A function specification -/
+
+/-- `twice` as a specification: on x86-64, for units with no composite
+types, it returns twice its argument. -/
+def twiceSpec : FunSpec where
+  body := twiceBody
+  names := []
+  binds := { target := .x86_64_linux, comps := #[], globals := [] }
+  pre L a m := ∃ bn N, a.locals "n" = some bn ∧ cellVal m bn 4 true 4 = some N ∧ 0 ≤ N ∧ 2 * N < 2 ^ 31 ∧
+    bn ≠ m.next ∧ ∃ a' m' bs, AllocLocals L a m ["s"] a' m' bs
+  post a m stk st := ∃ bn, a.locals "n" = some bn ∧
+    ∃ k' a'' m'', st = .ret (.int (2 * (cellVal m bn 4 true 4).getD 0)) k' a'' stk m''
+
+theorem twiceSpec_holds : twiceSpec.Holds := by
+  intro L E log a k stk m hb hB ⟨bn, N, hn, hN, h0, hmax, hfresh, a', m', bs, hroom⟩
+  have hT : L.target = .x86_64_linux := congrArg Bindings.target hB
+  refine (twice_c_exec hT hb hn hN h0 hmax hfresh hroom).mono fun st ⟨k', a'', m'', h⟩ => ⟨bn, hn, k', a'', m'', ?_⟩
+  rw [hN]; exact h
+
+/-! ### Equal bodies, other bindings
+
+Two units, each `static int x = …; static int f(void) { return x; }`:
+the bodies of `f` are equal, but `x` denotes a different object in each,
+so a specification of one `f` listing `x` does not apply to the other. -/
+
+def unitSrc (v : Nat) : String := s!"static int x = {v}; static int f(void) \{ return x; }"
+
+def unitOf (v : Nat) : Option Program :=
+  match parse (unitSrc v) with
+  | .ok p => some p
+  | .error _ => none
+
+def fBody? (P : Program) : Option FunctionBody := (P.functions.toList.find? (·.name == "f")).bind (·.body)
+
+def twoUnits : Option Linked := do
+  let P₁ ← unitOf 1
+  let P₂ ← unitOf 2
+  pure { target := .x86_64_linux, units := [P₁, P₂], profile := fun _ => Profile.base }
+
+def sameBodies : Option Bool := do
+  let L ← twoUnits
+  let b₁ ← (L.units[0]?).bind fBody?
+  let b₂ ← (L.units[1]?).bind fBody?
+  pure (b₁ == b₂)
+
+-- The two bodies of `f` are equal.
+#guard sameBodies == some true
+-- Its `x` is block 0 in unit 0 and block 2 in unit 1 (after unit 0's
+-- `f`): the bindings differ.
+#guard (twoUnits.map fun L => ((bindingsOf L 0 ["x"]).globals.map (·.2.1), (bindingsOf L 1 ["x"]).globals.map (·.2.1)))
+  == some ([some 0], [some 2])
+
 end VerifiedCC.LogicTests
