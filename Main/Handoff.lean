@@ -244,7 +244,8 @@ handoff). A passing `checkFile` of the objects `objs` that `compileObj`
 gives for `units` (`unitsOf`, the checker's units of them) gives the
 model `L` of the file, with the components it placed (`ours`) and its
 foreign component `fc`, such that `L` is a `Main.LinkedFrom compileObj`
-link of `units` at the placed bases with `fc`; and, for a PIE, at every
+link of `units` at the placed bases with `fc`; and, for an `ET_DYN` image
+(a PIE or a supported shared object), at every
 bias `β` that `Elf.File.BiasOk` admits, the model moved by `β`
 (`L.rebase β`, which `PieTransfer.AtBias` relates to the image after the
 loader's relocation, under docs/TRUST.md's loader premises) is one at the
@@ -299,8 +300,8 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
 
 /-- **`LinkedFrom` moved by a load bias**: a `LinkedFrom` link each of
 whose pieces, moved by `β`, ends (exclusive) at most at `2 ^ 47`
-(`PieTransfer.Rebase.Fits`), with `β` a multiple of every section's
-alignment, is one at the bases moved by `β`, with the foreign components
+(`PieTransfer.Rebase.Fits`), with `β` a multiple of every compiled
+section's alignment, is one at the bases moved by `β`, with the foreign components
 moved by `β`, of the model moved by `β` (`Linked.rebase`; a statement
 about models only, with no ELF file). -/
 theorem linkedFrom_rebase {compile : Main.Compiler} {units : List (Compile.Opts × LeanCFrontend.Ast.Program)}

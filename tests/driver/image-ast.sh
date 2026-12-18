@@ -388,13 +388,13 @@ refused "image: a flipped byte of an initialised object is refused after a succe
 # (docs/LVCC-COMPILE.md) is the replaying checker's correspondence with
 # the consumer's definitions.
 tamper b.o.vcc.json ov1.json 'r["object"]["asmSha256"]="0"*64; r["producer"]["executableSha256"]="a"*64'
-refused "build: another build's record whose unit replays to other assembly is refused at the replay" \
+refused "build: a simulated assembly-digest mismatch (ov1) is refused at the replay" \
   "compiles to other assembly than the record names" ov1.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=ov1.json
 tamper b.o.vcc.json ov2.json 'r["producer"]["executableSha256"]="a"*64'
 "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=ov2.json > ov2.log 2>&1 \
-  && pass "build: another build's record whose unit replays the same is accepted (the trusted premise's case)" \
-  || fail "build: same-replay record: $(tail -1 ov2.log)"
+  && pass "build: a producer-digest-only substitution (ov2) is accepted (the trusted premise's case)" \
+  || fail "build: producer-digest-only substitution: $(tail -1 ov2.log)"
 
 # --- The driver's checked link of frozen objects (docs/DRIVER.md,
 # *Frozen units*): each frozen note the image carries is replayed from its

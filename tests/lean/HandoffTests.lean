@@ -10,8 +10,9 @@ import Driver.CUnit
 # The checker's evidence as `LinkedFrom` (docs/design/IMAGE-CHECK.md, section 7)
 
 `Main.Handoff` turns a passing image check into the statements'
-`Main.LinkedFrom compileObj` premise, at the link addresses and, for a
-PIE, at every admissible load bias. Here:
+`Main.LinkedFrom compileObj` premise, at the link addresses and, for an
+`ET_DYN` image (a PIE or a supported shared object), at every admissible
+load bias. Here:
 
 * `unitOfObj_eq`: the driver's unit of a compiled object
   (`Driver.CUnit.unitOfObj`, what `lean-cc --check-image` and the checked
