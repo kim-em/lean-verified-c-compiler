@@ -6343,7 +6343,7 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 
 A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
 (here and below: a byte whose current contents are `.undef`, never
-written or since made so by a copy, `va_end`, an `asm` clobber or a
+written or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that none of its other memory operands covers (`asmKill`) or a
 declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte
@@ -6395,7 +6395,7 @@ they follow the move and were not rerun.
 | `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-initmem-reglike` | C/Program | InitMem: a startup block may be register-like (drops notRegLike's content) | C/SemTestsTls `regLike_not_init` | not measured |
-| `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_read_picks` | not measured |
+| `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_copy_read_picks` | not measured |
 | `ix-tlsinstance-reglike` | C/Tls | TlsInstance: a later thread's instance may be register-like (drops regLike's content) | C/SemTestsTls `regLike_not_instance` | not measured |
 | `ix-volrmw-compound-load` | C/VolRMW | VolRMW.compound: the read is a Load, so c += 1 on a never-written volatile character has no step | C/SemTestsVolRMW `uadd_pick_steps` | not measured |
 | `ix-volrmw-incdec-load` | C/VolRMW | VolRMW.incDec: the read is a Load, so c++ on a never-written volatile character has no step | C/SemTestsVolRMW `uinc_pick_steps` | not measured |

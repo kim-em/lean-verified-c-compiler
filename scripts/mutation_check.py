@@ -18671,7 +18671,7 @@ MUTATIONS += [
          file=C_PROG,
          hunks=[("  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false",
                  "  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = blk.regLike")],
-         test=(TLS_TESTS, "init_read_picks")),
+         test=(TLS_TESTS, "init_copy_read_picks")),
     dict(id="ix-tlsinstance-reglike",
          what="TlsInstance: a later thread's instance may be register-like (drops regLike's content)",
          file=C_TLS,

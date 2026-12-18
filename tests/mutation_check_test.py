@@ -1387,6 +1387,17 @@ try:
           f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'}"
           f"{'; no Git checkout, so the files as they are, not the scratch copy' if rcopied is None else ''})",
           drift == [] and not unpinned)
+    # Every mutation's named test is a declaration of the tree as it is
+    # (a test deleted or renamed, with its mutation left naming it, would
+    # stop the run at setup; found by #532, round 7).
+    own = [m for m in mc.MUTATIONS if not mc.in_package(m["file"])]
+    # Only a missing declaration is checked here; a file whose spans the
+    # parser refuses (#411) is reported by the run itself.
+    missing = [e for e in mc.test_span_errors(ROOT, own) if e.startswith("no declaration ")]
+    for e in missing:
+        check("test_span_errors: a named test is missing: " + e, False)
+    check(f"test_span_errors: every mutation's named test is a declaration ({len(own)} mutations outside packages)",
+          missing == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

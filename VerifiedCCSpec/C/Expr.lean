@@ -2110,7 +2110,7 @@ format has no rule). -/
   bytes stay so (7.16.1.3p2: `va_end` may modify `ap` so that it is no
   longer usable; character reads that pick each byte can rebuild a
   usable list, a refinement, docs/C-SEMANTICS.md, *`va_end` and its read
-  consequences*). GCC's `va_end`
+  consequences*, anchor `va-end-reads`). GCC's `va_end`
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a

@@ -782,6 +782,19 @@ theorem init_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr
     m.LoadChar s al p b off (m'.update b (Mem.setBytes blk off [.int x])) (.int (intOfBytes s [x])) :=
   .pick hl hb (hm.notRegLike _ _ hb) hu
 
+/-- **...and after a copy of an indeterminate byte into it**, from any
+startup memory (`__builtin_memcpy(&s, &c, 1)` with `s` a static and `c`
+a never-written local, C17 7.24.2.1p2): the startup block's byte is now
+`.undef`, and the next character read of it picks, since the copy keeps
+the block's `regLike = false` (`InitMem.notRegLike`; C17 6.7.9p10 gives
+the static its zero before the copy). -/
+theorem init_copy_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block}
+    (hm : InitMem L m) (hb : m.blocks b = some blk) (x : BitVec 8)
+    (hl : (m.update b (Mem.setBytes blk off [.undef])).Load (.int 1 s) al p b off m' .undef) :
+    (m.update b (Mem.setBytes blk off [.undef])).LoadChar s al p b off
+      (m'.update b (Mem.setBytes (Mem.setBytes blk off [.undef]) off [.int x])) (.int (intOfBytes s [x])) :=
+  .pick hl (by simp [Mem.update]) (by simpa [Mem.setBytes] using hm.notRegLike _ _ hb) (by simp [Mem.setBytes])
+
 /-- A never-written automatic `unsigned char c` (block 4), addressed, so
 not `register`-like, beside `LV`'s startup memory `mV`. -/
 def cLocal : Block :=

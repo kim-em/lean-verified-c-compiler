@@ -34,7 +34,9 @@ enumerator's included); an array bound in a type name under `sizeof`,
 `_Alignof`, `_Alignas` or `__builtin_types_compatible_p`; a bound in a
 prototype's parameter (a block-scope declaration or `typedef`); the
 second argument of `__builtin_expect`; the pointer operand of
-`__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`; an
+`__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`; the
+third argument of a folded `__builtin_add_overflow_p` (`_sub_`, `_mul_`);
+a block-scope `_Static_assert`'s expression; an
 overridden designated initialiser's expression (C17 6.7.9p19); a
 `_Generic` selection's controlling expression and unselected
 associations; and `_Alignas(0)`. An object whose only address use or alignment the

@@ -762,7 +762,7 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 /-- A character-typed read (`signed char`, `unsigned char`, `char`; not
 `_Bool`): as `Load`, except that a byte whose current contents are
 indeterminate (`.undef`: never written, or since made so by a copy of
-an indeterminate byte, by `va_end`, by an `asm` clobber or by reaching
+an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that none of its other memory operands covers (`asmKill`) or by reaching
 the object's declaration again, `Step.initIndet`, C17 6.8p3, 6.7.9p10)
 of a block with `regLike = false` (the two premises: the byte stored is
 `.undef`, and the block is not `register`-like, which covers 6.3.2.1p2's
