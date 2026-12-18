@@ -236,33 +236,33 @@ issues = [54]
 
 [[unblocker]]
 id = "d72-ptr-bytes"
-title = "Pointer storage that could be read as bytes (decision 72: any member access to a union holding a pointer, restricted __builtin_memcpy copies involving pointer storage)"
+title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
 order = 33
 plan = "the-source-semantics"
 milestone = ""
 prs = [457]
 issues = [440]
-note = "slice.ptr-bytes refuses the member accesses and copies whose pointer storage the guard sees; #440 tracks relational comparisons of separately decoded ambiguous pointers, which the semantics relates less than TS 6010 does (#457 is its tests and docs; the semantic fix follows)"
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
 
 [[unblocker]]
 id = "d72-unions"
-title = "Union members: taking or forming a member's address, and overlapping members in access tracking (decision 72)"
+title = "Decision-72 refusals: union members (slice.union-addr, slice.union-unseq)"
 order = 34
 plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [455, 435]
-note = "#435 is the intake's exemptions for member addresses (slice.union-addr); #455 is member-aware access tracking through converted bases; retiring the guards also needs a stored pointer to carry the member it designates"
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.union-addr and slice.union-unseq; #435 is exemptions for member addresses, #455 member-aware access tracking through converted bases"
 
 [[unblocker]]
 id = "d72-sequencing"
-title = "Calls and callee-like builtins against the accesses around them (decision 72: conservatively identified access conflicts in an expression with a call or builtin, a counting fallback, and a builtin in a full expression with a read-modify-write it may reach)"
+title = "Decision-72 refusals: calls and builtins against the accesses around them (slice.call-order, slice.builtin-rmw)"
 order = 35
 plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [319]
-note = "#319 is a builtin that may run between the read and the store of a read-modify-write in its full expression (slice.builtin-rmw); slice.call-order has no issue yet"
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
 
 [[unblocker]]
 id = "bounds"
