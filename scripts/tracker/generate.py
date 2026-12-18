@@ -1323,7 +1323,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                 f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
     out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
                + "".join(tool) + "<li>Benchmark-protocol runtimes and code sizes come from the benchmark harness's results files "
-               f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>): '
+               f'({source_html({"repo": "docs/BENCHMARKS.md"}, link_context(results, repo))}): '
                "median wall-clock time of lean-cc's <code>-O1</code> build against each baseline "
                "level, and total loadable size (PT_LOAD memsz). A ratio is shown only between files "
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
@@ -1478,8 +1478,7 @@ def program_html(p, results, bench, ubs, rs, repo):
         else:
             out.append(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>")
     if p.get("record") == "repo":
-        units = ", ".join(f'<a href="{esc(repo)}/blob/main/{esc(u)}"><code>{esc(u)}</code></a>'
-                          for u in p.get("units", []))
+        units = ", ".join(source_html({"repo": u}, ctx) for u in p.get("units", []))
         out.append(f"<tr><th>Source</th><td>{units} (this repository)</td></tr>")
     if p.get("bench"):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
@@ -1535,8 +1534,9 @@ def program_html(p, results, bench, ubs, rs, repo):
             cells = []
             for lv in levels:
                 r, m = run_of(comp, lv), htime(p, comp, lv)
+                link = None
                 if m is not None:
-                    txt = fmt_s(m)
+                    txt, link = fmt_s(m), f"#{HOST_ID}"
                 elif r is None:
                     txt = "—"
                 elif r["run"] in ("same", "reference") and isinstance(r.get("runtime"), dict):
@@ -1546,7 +1546,7 @@ def program_html(p, results, bench, ubs, rs, repo):
                     txt = f"unstable (timed run {r['runtime'].get('failed') or 'failed'})"
                 else:
                     txt = r["run"]
-                cells.append(f'<td class="num">{esc(txt)}</td>')
+                cells.append(f'<td class="num">{a_href(link, esc(txt))}</td>')
             out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
         out.append("</tbody></table>")
         runs_n = sorted({len(r["runtime"].get("samples", [])) for c in COMPILERS
@@ -1579,8 +1579,9 @@ def program_html(p, results, bench, ubs, rs, repo):
                     mode = (bench_file(bench, (comp, lv), "runtime", wl) or {}).get("protocol", {}).get("mode")
                     mt = (fmt_s(m) + ("" if mode == "target" else f" ({mode or 'mode not recorded'}, not protocol-grade)")
                           if m else None)
-                    txt = " / ".join(x for x in (mt, f"{s} B" if s else None) if x)
-                    cells.append(f'<td class="num">{esc(txt or "—")}</td>')
+                    # The time links to what was measured; the size stays text.
+                    parts = ([a_href(f"#{BENCH_ID}-{wl}", esc(mt))] if mt else []) + ([esc(f"{s} B")] if s else [])
+                    cells.append(f'<td class="num">{" / ".join(parts) or "—"}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
             if any(k[0] == "lean-cc" for k in bench):
@@ -1595,7 +1596,10 @@ def program_html(p, results, bench, ubs, rs, repo):
                     for lv in RUN_LEVELS + ["-Os"]:
                         offered = ((comp, lv), timed) in offered_pairs()
                         r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
-                        cells.append(f'<td class="num">{fmt_ratio(r) if offered else ""}</td>')
+                        txt = fmt_ratio(r) if offered else ""
+                        if timed and r is not None:
+                            txt = a_href(f"#{BENCH_ID}-{wl}", txt)
+                        cells.append(f'<td class="num">{txt}</td>')
                     out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
                 out.append("</tbody></table>")
         prov = []
