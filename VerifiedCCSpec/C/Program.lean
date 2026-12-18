@@ -255,6 +255,18 @@ in unit order: block `L.syms.length + i` of the startup memory is the
 def Linked.strs (L : Linked) : List (Nat × StringData) :=
   L.units.zipIdx.flatMap fun (P, u) => P.strings.toList.map (u, ·)
 
+/-- **The static objects of the linked units** (ledger decision 49:d),
+one per block of the startup memory below the environment's own storage
+(`InitMem`): the symbols (`syms`), then the units' anonymous static
+objects, each named as its unit names it, `⟨some u, name⟩`: the string
+literals (`strs`, the literal's symbol `.str.N`, which no C identifier
+spells, so no name of a symbol). Block `i` is the `i`-th. -/
+def Linked.statics (L : Linked) : List Sym :=
+  L.syms ++ L.strs.map fun x => ⟨some x.1, x.2.symbol⟩
+
+theorem Linked.statics_length (L : Linked) : L.statics.length = L.syms.length + L.strs.length := by
+  simp [Linked.statics]
+
 /-- The block of the string literal `name` of unit `u` (the first of
 that symbol, which the frontend makes unique in its unit). -/
 def Linked.strBlock (L : Linked) (u : Nat) (name : String) : Option BlockId :=

@@ -215,9 +215,11 @@ GCC emits at `-O2`, and a `longjmp` past a compiled activation.
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
 has two parts:
-- **startup**: `C.StartupOK (srcOf T units) m` for every `m` with
-  `C.InitMem (srcOf T units) m` and `ImageMem T units L s₀ m`, before a
-  startup state is chosen (see `ImageStart`, whose other branch is
+- **startup**: `C.StartupOK (srcOf T units) (pin T units L m)` for
+  every `m` with `C.InitMem (srcOf T units) m` and
+  `ImageMem T units L s₀ m` (the pinned memory: each block whose label
+  has an address in the link sits at that address), before a startup
+  state is chosen (see `ImageStart`, whose other branch is
   `.wrong`), proved on its own (for example by evaluation on the units'
   initialisers);
 - **calls**: derived from the `CImplements` proofs when `E` admits a

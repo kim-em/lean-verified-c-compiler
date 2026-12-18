@@ -3286,8 +3286,46 @@ MUTATIONS += [
          what="ImageMem: a startup memory with blocks of the environment's own static storage matches the "
               "image, so the safety premise asks safety of states unrelated to it",
          file=MAIN_CORR,
-         hunks=[("  m.next = (srcOf T units).syms.length ∧\n", "  True ∧\n")],
+         hunks=[("  m.next = (srcOf T units).statics.length ∧\n", "  True ∧\n")],
          test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
+]
+
+# --- Ledger decision 49:d: the static objects, all of them placed at their labels ---
+MUTATIONS += [
+    dict(id="imagestart-unpinned",
+         what="ImageStart: the initial memory does not record the image's placement (pin), so an "
+              "unrevealed block may be placed where the image has none",
+         file=MAIN_CORR,
+         hunks=[("c.1 = .wait [] (pin T units L m)) ∨", "c.1 = .wait [] m) ∨")],
+         test=("tests/lean/ImageStartTests.lean", "image_start_pinned")),
+    dict(id="imagestart-startup-unpinned",
+         what="ImageStart: the defined start asks the static initialisers to be defined in the unpinned "
+              "memory, so a unit whose initialisers are defined only at the image's placement has no start",
+         file=MAIN_CORR,
+         hunks=[("((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1", "((C.StartupOK (srcOf T units) m ∧ c.1")],
+         test=("tests/lean/ImageStartTests.lean", "image_start_startup_pinned")),
+    dict(id="pins-syms-only",
+         what="pins: only the symbols' blocks are placed, not the string literals'",
+         file=MAIN_CORR,
+         hunks=[("  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do", "  (srcOf T units).syms.zipIdx.filterMap fun (s, b) => do")],
+         test=("tests/lean/ImageStartTests.lean", "pins_Str")),
+    dict(id="imagemem-next-syms",
+         what="ImageMem: the startup memory has the symbols' blocks only, so a unit with a string literal, whose InitMem has its block, has no startup memory matching the image",
+         file=MAIN_CORR,
+         hunks=[("  m.next = (srcOf T units).statics.length ∧\n", "  m.next = (srcOf T units).syms.length ∧\n")],
+         test=("tests/lean/ImageStartTests.lean", "str_image_next")),
+    dict(id="imagemem-revealed-syms",
+         what="ImageMem: a revealed string literal's block need not be at its label's address",
+         file=MAIN_CORR,
+         hunks=[("  (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →",
+                 "  (∀ b s blk a, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →")],
+         test=("tests/lean/ImageStartTests.lean", "str_image_revealed")),
+    dict(id="statics-str-unit",
+         what="Linked.statics: a string literal is named as a symbol of external linkage, not after its "
+              "unit, so its label is `.str.N`, not the `tag..str.N` its unit is to emit (the fixture's label)",
+         file=C_PROG,
+         hunks=[("  L.syms ++ L.strs.map fun x => ⟨some x.1, x.2.symbol⟩\n", "  L.syms ++ L.strs.map fun x => ⟨none, x.2.symbol⟩\n")],
+         test=("tests/lean/ImageStartTests.lean", "statics_Str")),
 ]
 
 # --- PR 21, round 2: the linked-image check carries the C units' interface ---

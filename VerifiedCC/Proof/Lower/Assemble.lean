@@ -184,14 +184,14 @@ def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) 
 /-- **`Lower.correct`**, from the expression match's facts, the
 statement-side step lemmas and the first slice's facts. -/
 theorem correct_of_facts (F : ExprFacts) (G : StmtFacts F) (H : SliceFacts) : CorrectStatement := by
-  intro ps _ lcs E m₀ hl ht hwf hm hok
+  intro ps _ lcs E m₀ hl ht hwf hm
   obtain ⟨hD, hR, hO⟩ := H.setting hl ht
   have hU : Progress.Units (srcL ps) :=
     ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩
   have hS : Setting ps lcs := ⟨hl, hU, hD, hR, hO, hwf⟩
   refine (bsim F G hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (MemEq.refl _), ?_⟩⟩
-  exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact H.init hl ht hm), (fun _ h => nomatch h), (fun _ h => nomatch h),
+  exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact (H.init (m₀ := { m₀ with constraints := [] }) hl ht hm.1 : CStep.ObjPos _)), (fun _ h => nomatch h), (fun _ h => nomatch h),
     fun _ h => nomatch h⟩
 
 end VerifiedCC.Proof.Lower
