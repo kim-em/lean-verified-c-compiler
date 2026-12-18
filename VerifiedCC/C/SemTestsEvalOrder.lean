@@ -123,13 +123,14 @@ choice, which is part of the store, so the store is made at once.
 Deferring it would leave the choice made with the old bytes in place, so
 an access in between (a callee's, in `(*p = 1) + f()`) would see the old
 value of the object chosen. -/
-theorem defer_amb_refused (m : Mem) (b₁ b₂ : BlockId) (i : Nat) (h0 : m.ambChoice i = none) (st : PendStore)
+theorem defer_amb_refused (m : Mem) (b₁ b₂ : BlockId) (i : Nat) (h0 : m.choiceOf i = none) (st : PendStore)
     (r' : RExpr) (m' : Mem) : ¬ Red X (.op incNode intTy [.loc (.amb b₁ b₂ i) []]) m (.pend st r') m' := by
   intro h
   cases h with
   | defer _ _ _ _ _ _ _ hc =>
-    have := congrArg (fun m : Mem => m.ambChoice i) hc
-    simp [Mem.commit, h0] at this
+    have := congrArg (fun m : Mem => m.choiceOf i) hc
+    simp [Mem.commit, Mem.choiceOf] at this h0
+    simp [h0] at this
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- `g.b[0]` reads `k` where block 0's first byte is `k`. -/
@@ -318,7 +319,7 @@ theorem order_compound_early :
       (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) (uMem 0) ∧
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
-  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
       (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
@@ -344,7 +345,7 @@ def readyAdd : RExpr :=
   .op SemTestsR1.callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
 
 theorem readyAdd_ready : CallReadyIn readyAdd :=
-  ⟨_, _, _, _, _, .hole [], .hole [], .here, by simp [RExpr.done]⟩
+  ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp [RExpr.done]⟩
 
 /-- **The read comes after a call in the right operand that is made**
 (C17 6.5.16.2p3, 6.5.2.2p10): `g.c += add(40, 2)` may read `g.c` before
@@ -484,7 +485,7 @@ theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
     intro r' m' h hnp
     cases h with
     | compoundHeld _ _ _ _ h₂ => exact dN_no_step _ _ _ h₂
-    | compoundDrop _ hr => obtain ⟨_, _, _, _, _, _, _, hp, _⟩ := hr; cases hp
+    | compoundDrop _ hr => obtain ⟨_, _, _, _, _, _, _, _, hp, _⟩ := hr; cases hp
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | defer => exact hnp _ _ rfl
   refine .exprUB (r' := .val (.int 0) []) .here ⟨by simp [RExpr.done], by simp only [NodeInSlice, dN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩⟩ ?_
@@ -772,7 +773,7 @@ def xB (v : BitVec 8) : Block :=
   { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 def mXA (xb : Block) : Mem :=
   { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mXA_small {xb : Block} (h : xb.size ≤ 16 ∧ xb.align ∣ 16 ∧ xb.addr = none) : Small (mXA xb) := by
   refine ⟨fun b blk hb => ?_, rfl⟩

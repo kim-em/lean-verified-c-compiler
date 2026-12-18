@@ -146,6 +146,27 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+* the reading of the linker map of the driver's own checked links
+  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
+  restriction, refused rather than read, is any map shape the reader does
+  not fully understand. A link whose linker script discards, moves or
+  renames an input `.note.vcc.unit` section (of any file, a foreign note
+  of that name included), whose map has a line the reader cannot parse,
+  or that leaves the discarded input sections out of its map
+  (`--no-print-map-discarded`) is refused. So is an input object with
+  more than one input section `.note.vcc.unit` and records (a partial
+  link, `ld -r`, that kept them apart with `--unique`, or that combined a
+  foreign note of that name with a recorded object): the map gives one
+  row per input section, and the reader, which counts the object's
+  records once per row, cannot tell those rows from two copies of the
+  object, so the image appears to lack copies (#467's eleventh review).
+  Accepted: the driver's own GNU ld links, PIE and non-PIE, with
+  `--gc-sections` and `--emit-relocs`. Links the driver does not make
+  (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
+  reads the image's records with no map (docs/DRIVER.md, *Units the link
+  discarded*). That path still refuses what the image check refuses, for
+  example an lld layout the model cannot describe, or Lake's link of a
+  Lean executable (docs/DRIVER.md, *Lean's Lake*);
 * host resource limits;
 * the AST record's round trip (`Frozen.roundTrip`, docs/LVCC-COMPILE.md,
   *The record*): the writers refuse to record a program whose encoding

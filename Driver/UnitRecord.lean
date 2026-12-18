@@ -1031,6 +1031,60 @@ def mapOwners (text : String) : Except String (Array String) := do
     | .error _ => throw s!"its line '{l}' cannot be read with confidence"
   return seen
 
+/-- One input section named `sectionName` (exactly) in GNU ld's map: the
+file that gave it (`mapRowOwner`), and the output section the map places
+it in, `none` when the map lists it among the discarded input sections
+(#467's eighth to tenth reviews). -/
+structure NoteRow where
+  owner : String
+  out : Option String
+  deriving Repr, BEq
+
+/-- The rows of GNU ld's map for the input sections named `sectionName`
+(`NoteRow`), each of them, so that one file included twice (directly and
+as a thin archive's member) gives two. A row's input section name is the
+text from column 1 to its address at column 16, or the line before it
+alone when the name is long; an output section's name, in the memory
+map, is the text from column 0 to its address at column 16, or its line
+alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
+linker script) is read whole, and a long name keeps its trailing spaces
+(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
+(`mapRowOwner`) is an error, as in `mapOwners`. -/
+def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+  let ls := (text.splitOn "\n").toArray
+  let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
+  let addressAt16 (l : String) : Bool :=
+    let cs := l.toList.toArray
+    cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' && (List.range 16).all fun k => hex cs[18 + k]!
+  let field (l : String) (a b : Nat) : String := (String.ofList ((l.toList.drop a).take (b - a))).trimAscii.toString
+  let mut discarded := false
+  let mut started := false
+  let mut current := ""
+  let mut out : Array NoteRow := #[]
+  for i in [0:ls.size] do
+    let l := ls[i]!
+    if l == "Discarded input sections" then discarded := true; started := true; continue
+    if l == "Memory Configuration" then discarded := false; continue
+    if l == "Linker script and memory map" then discarded := false; started := true; continue
+    if !started || l.isEmpty then continue
+    if !l.startsWith " " then
+      -- A long name alone on its line is the whole line, trailing
+      -- spaces included (#467's eleventh review: `".note.vcc.unit "` is
+      -- another section).
+      current := if addressAt16 l then field l 0 16 else l
+      continue
+    match mapRowOwner l with
+    | .error _ => throw s!"its line '{l}' cannot be read with confidence"
+    | .ok none => pure ()
+    | .ok (some owner) =>
+      let short := field l 1 16
+      -- A long input name is its line but for the map's one-space indent,
+      -- trailing spaces included (#467's eleventh review).
+      let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
+      if name == sectionName then
+        out := out.push { owner, out := if discarded then none else some current }
+  return out
+
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`
 brought in, as well as the inputs given; PR 61's fourth review). -/
