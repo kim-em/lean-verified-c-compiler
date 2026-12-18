@@ -617,13 +617,13 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union U { int i; unsigned u; } g;
   int f(void) { g.i = (g.u != 0); g.i += (g.u != 0); g.u++; return g.i; }" == some []
 -- `[slice.ptr-bytes]` is lifted (#440 PR 3): the shapes it refused are
--- admitted, as the same views through a pointer held in a variable or
--- returned by a call were since #440 PR 2 (docs/C-SEMANTICS.md, *Kept in
--- since #440 PR 2*): a member access to a union of two members holding a
+-- admitted, as the same accesses and copies were since #440 PR 2 through
+-- a pointer held in a variable or returned by a call whose visible type
+-- hides the pointer storage (a character or `void *` view; docs/C-SEMANTICS.md,
+-- *Kept in since #440 PR 2*): a member access to a union of two members holding a
 -- pointer; `__builtin_memcpy` onto a pointer from a `long`, and from a
 -- pointer onto a `long`; a copy through a member's address past the
--- member, in a structure holding a pointer, by every way of computing the
--- address; a copy between structures holding a pointer in part; a copy
+-- member, in a structure holding a pointer, in the direct forms below; a copy between structures holding a pointer in part; a copy
 -- of an incomplete structure; and a copy through a cast to another type
 -- below the conversion to `void *`.
 #guard ids? "int a[1]; union P { int *p; unsigned long n; };
@@ -682,6 +682,72 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "long n; int f(int k) { int *q; __builtin_memcpy((k, (char *)&q), &n, 8); return 0; }" == some []
 #guard ids? "long n; int f(void) { int *q; char *c; __builtin_memcpy((c = (char *)&q), &n, 8); return 0; }" == some []
 #guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
+-- The lift keeps checking the parts: a `__builtin_memcpy` operand and a
+-- member access's base are still walked for `slice.union-addr`.
+#guard ids? "union U { int *p; long n; } g; long n;
+  int f(void) { __builtin_memcpy(&g.p, &n, sizeof n); return 0; }" == some ["slice.union-addr"]
+#guard ids? "struct S { int x; }; union U { struct S s; long n; } g;
+  int f(int k) { return (k ? &g.s : &g.s)->x; }" == some ["slice.union-addr", "slice.union-addr"]
+-- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
+-- is admitted since #440 PR 3 lifted `slice.ptr-bytes`, whether the copy
+-- names the pointer object (also through an inline cast), reads a
+-- pointer from an object whose type still shows a pointer pointee
+-- (`int **q`), or goes through an `unsigned char *q` read from an object,
+-- the whole example of docs/C-SEMANTICS.md's `c17-143` entry (slice and
+-- typing, `accepted`).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &p, 1); return 0; }" ==
+  some []
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; int **q = &p; __builtin_memcpy(&saved, q, 1); return 0; }" ==
+  some []
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
+  some []
+#guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
+-- The operand-shape check: an operand not converted to `void *` gets
+-- `slice.expr`; a variable index into a member of a structure holding a
+-- pointer is admitted since #440 PR 3; `&*` and a subscript applied to an
+-- inline cast of `&p` are refused by `slice.pun` (`&*q` with a loaded `q`
+-- is admitted like `q`). The operands convert to `void *` (destination)
+-- and `const void *` (source).
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; void *d = &saved; __builtin_memcpy(d, &p, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; struct S { int *p; } s; int f(int i) { void *d = &saved; __builtin_memcpy(d, &(&s.p)[i], 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { __builtin_memcpy(&saved, &s.bytes[i], 1); return 0; }" ==
+  some []
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &*(unsigned char *)&p, 1); return 0; }" ==
+  some ["slice.pun"]
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &((unsigned char *)&p)[0], 1); return 0; }" ==
+  some ["slice.pun"]
+#guard accepted "unsigned char saved; int f(void) { { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, &*q, 1); } return saved; }"
+#guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
+  some ["slice.expr"]
+#guard ids? "unsigned char saved; const void *id(const void *x); int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, id(&p), 1); return saved; }" ==
+  some ["slice.expr"]
+-- A copy through a pointer loaded from the member is admitted, and so is
+-- a copy between pointer objects whose pointee types differ in qualifiers.
+#guard accepted "unsigned char saved; struct S { unsigned char bytes[2]; int *p; } s; int f(int i) { unsigned char *q = s.bytes; __builtin_memcpy(&saved, q + (i & 1), 1); return saved; }"
+#guard accepted "int a; int f(void) { int *src = &a; const int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- A whole copy between pointer objects of one type stays in, also into
+-- character storage reached through a `void *`.
+#guard accepted "int f(void) { unsigned char b[16]; { int local; int *p = &local; void *v = b; int **d = v; __builtin_memcpy(d, &p, sizeof p); } return b[0]; }"
+#guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
+-- The other operand paths the entry names as admitted: a `void *` read
+-- from an object, and character and `void *` (not `const void *`)
+-- pointers returned by calls.
+#guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"
+#guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
+  int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"
+-- c17-144: a character read of a pointer object's own byte after its
+-- pointee dies is refused inline (`slice.pun`) and admitted through a
+-- character pointer held in a variable.
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
+  some ["slice.pun"]
+#guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
+-- A copy of it made after the pointee died, and a reloaded character
+-- pointer copied onto a visible pointer object (admitted since #440 PR 3).
+#guard accepted "static int *p; unsigned char saved; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } __builtin_memcpy(&saved, q, 1); return saved <= 255; }"
+#guard ids? "int f(void) { int local = 0; int *p = &local; unsigned char *q = (unsigned char *)&p; int *dst; __builtin_memcpy(&dst, q, 1); return 0; }" ==
+  some []
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 -- A nested compound assignment it may reach, too (Codex round 20).
@@ -870,9 +936,10 @@ def gUnionN : Expr :=
   .mk (.member (.mk (.var (.global "g")) (compTy 0) .lvalue pos0) 0 1) longTy .lvalue pos0
 
 /-- **`[slice.ptr-bytes]` is lifted (#440 PR 3)**: what it refused, the
-decision-72 check now admits, as it admitted the same views through a
-pointer held in a variable or returned by a call since #440 PR 2
-(docs/C-SEMANTICS.md, *Kept in since #440 PR 2*): a member access to a
+decision-72 check now admits, as it admitted the same views since #440
+PR 2 through a pointer held in a variable or returned by a call whose
+visible type hides the pointer storage (docs/C-SEMANTICS.md, *Kept in
+since #440 PR 2*): a member access to a
 union of two members holding a pointer, a copy past a member of a
 structure holding a pointer, on either side, and a copy onto a pointer
 from a `long` or onto a `long` from a pointer through a cast to

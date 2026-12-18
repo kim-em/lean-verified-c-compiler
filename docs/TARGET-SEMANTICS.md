@@ -1442,12 +1442,17 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`; its `PT_TLS` alone would pass as
-another object's thread-local storage), and shared objects. A PIE given
-  to `lean-cc --check-image` is checked at its link addresses and the
-  result carried to every load bias (`PieTransfer.checkFile_nil_at`,
+another object's thread-local storage). It reads a shared object
+  (`ET_DYN` without `PT_INTERP`) under the checker's shared-object
+  profile (PIC PRs 4a and 4b; docs/TRUST.md, *Shared objects*), which
+  the standalone `lean-cc --check-image` checks; the driver's `-shared`
+  delivery path is PIC PR 6's. A PIE or shared object given
+  to `lean-cc --check-image` is checked at its link addresses; a
+  passing full check (not `--loader-only`) gives the `AtBias` facts at
+  every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's
-  scope, the driver's post-link check reads either kind, a PIE
-  included; a link outside it (`Driver.uncheckedReason`: lazy binding,
+  scope, the driver's post-link check reads a dynamically linked
+  `ET_EXEC` executable or a PIE; a link outside it (`Driver.uncheckedReason`: lazy binding,
   `-static`, …) is not checked, gets a note, and is refused under
   `-fvcc-require-image-check` (docs/DRIVER.md; #169's twenty-third and
   #187's twelfth reviews).

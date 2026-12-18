@@ -638,14 +638,15 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   an unqualified `void *` or `const void *` result for this.
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*): the copy's operands are checked as any
-  expression's (`slice.union-addr`). A copy to or from an object holding
-  a pointer, of any length and through any pointer to it
-  (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n`, or
-  `__builtin_memcpy(&s.tag, words, sizeof s)` past a member), is
-  admitted since #440 PR 3, which lifted `slice.ptr-bytes`
-  (docs/C-SEMANTICS.md, *Lifted by #440 PR 3*): the same copies were
-  already admitted through a pointer loaded from a variable or returned
-  by a call, and their former gap, a later relational comparison of
+  expression's (`slice.union-addr`). Since #440 PR 3, which lifted
+  `slice.ptr-bytes` (docs/C-SEMANTICS.md, *Lifted by #440 PR 3*), a copy
+  to or from an object holding a pointer meets no condition on the
+  pointer contents of its operands' types beyond the operand and length
+  checks above (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long
+  n`, or `__builtin_memcpy(&s.tag, words, sizeof s)` past a member, are
+  admitted): such copies were already admitted through a character or
+  `void *` pointer loaded from a variable or returned by a call, and
+  their former gap, a later relational comparison of
   distinct unresolved ambiguous pointers that share a candidate (the
   condition taken after `Mem.norm` at the comparison;
   docs/C-SEMANTICS.md restriction 3 gives the supported shapes), is

@@ -44,8 +44,16 @@ int main(void) {
      void *: the bytes of a pointer, through char *, onto a pointer. */
   int *w = 0;
   __builtin_memcpy((char *)&w, (char *)&q, sizeof w);
-  if (w != &b) return 5;
+  if (w != &b || *w != 11) return 5;
   putchar('c');
+  /* The comparison the guard was for: pointers read through union
+     members, compared relationally (6.5.8p5: elements of one array). */
+  int arr[2] = {0, 0};
+  union P lo = {0}, hi = {0};
+  lo.p = &arr[0];
+  hi.p = &arr[1];
+  if (!(lo.p < hi.p) || hi.p <= lo.p) return 6;
+  putchar('r');
   putchar('\n');
   return 0;
 }
