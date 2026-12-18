@@ -970,6 +970,8 @@ Tests for this section: deferred to PR C4c.
 
 *In part B (the next PR in the stack, #149).*
 
+At the pin of kim-em/lean-c-frontend#228 (`f8a2f9da`), the intake's refusal of the generic helpers' generated calls is explicit: `Slice.ExprNode.forbidden?` refuses a `call` whose `generated` flag is set (`slice.atomic`; tests/intake/reject/atomic-generated-call.c), until these contracts and `HelperRefsOK` lift it.
+
 ## 3. The source memory model: lifting the sequential semantics
 
 ### 3.1 The choice: an operational machine over the sequential semantics

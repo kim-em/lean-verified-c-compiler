@@ -2825,8 +2825,8 @@ values (`frontend_refused`).
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
-`Builtin.sqrt`) are the frontend's only floating builtins with a node.
-The frontend converts the operand to `double`, and the result is a
+`Builtin.sqrt`) are the floating builtins with a node and a rule. For
+them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
 `double` operand, `Red.fltBuiltin` gives a result the C view permits
@@ -2882,14 +2882,24 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   evaluates. A `__builtin_nan` with a non-empty payload string is
   refused by the frontend.
 - **Refused by the frontend** (`unsupported.builtin`), so they have no
-  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
-  `__builtin_copysign`. The C view already has their operations
-  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
-  when the frontend gives them nodes.
+  rule: `__builtin_sqrtf`, `__builtin_fmin` and `__builtin_fmax`. The C
+  view already has their operations (`IEEEFloat.C.BinOp.fmin`, `fmax`),
+  for when the frontend gives them nodes.
+- **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
+  and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
+  `__builtin_copysign` and the roundings to an integral value
+  (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
+  `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
+  elementwise minimum and maximum (`Builtin.elementwise`). They are
+  stuck, outside the semantics, not undefined: `NodeInSlice` has `fabs`
+  only at `double` and none of the others (`fabsf_not_in_slice`). The
+  intake refuses them: `fabs` at every type under `slice.expr`, the
+  others under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
+  builtin-rounding.c, builtin-copysign.c).
 - The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
-  `frontend_float_builtins`).
+  `fabsf_not_in_slice`, `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
 
