@@ -761,11 +761,12 @@ names another, and that PR may refine, merge or replace them.
 
 * **The image** is an `ET_DYN` file without `DF_1_PIE` and without
   `PT_INTERP`, which `ld.so` maps at a bias of its choosing, as a
-  `DT_NEEDED` dependency or through `dlopen`. `e_entry` is not read.
-  `DT_SONAME` is optional. The reader's `Elf.File.dynamicErrors`
-  refuses tags outside `knownTags` today, so the shared-object rules add
-  `DT_SONAME`, with its offset checked to name a NUL-terminated string
-  in `DT_STRTAB` (within `DT_STRSZ`), and a fixture links with
+  `DT_NEEDED` dependency or through `dlopen`. `e_entry` is not
+  validated as a startup address. `DT_SONAME` is optional. The
+  reader's `Elf.File.dynamicErrors` refuses tags outside `knownTags`,
+  and since PIC PR 4a accepts `DT_SONAME` besides them in a shared
+  object, with its offset checked to name a NUL-terminated UTF-8 string
+  in `DT_STRTAB` (within `DT_STRSZ`; UTF-8 is the checker's restriction), and a fixture links with
   `-Wl,-soname,libfoo.so.1`.
 * **The bias** is handled as for a PIE (sections 3 to 5), with the
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
@@ -816,7 +817,9 @@ names another, and that PR may refine, merge or replace them.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
-  in the file). A shared object has neither. Dropping the lookup is not
+  in the file). An ordinary shared object has neither: since PIC PR 4a
+  the driver takes `_fini` for one (`CheckImage.sharedEnvRet`), unless
+  `--env-ret` names a label or the image defines `__vcc_env_ret`. Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
   piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
   the resolved `envRet` in the code range. A model-only foreign `.text`
@@ -1514,7 +1517,7 @@ exception or keeps the old interception rule alive.
   too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
   which read them only with `PT_INTERP` before PR 2) also reads them
   for an `ET_DYN` file, which a shared object is, with no `PT_INTERP`;
-  the executable reader does not yet pass it one (below). glibc 2.34 keeps one address and size, and
+  since PIC PR 4a the reader passes it one (below). glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header
   takes effect. Both executable entry points therefore refuse a
@@ -1522,10 +1525,10 @@ exception or keeps the old interception rule alive.
   header, rather than mark pages read-only that the loader leaves
   writable (`ImageCheck.relroCountProblems`, which classifies a
   constructed shared-object input the same way). It is a trusted PR.
-  The shared-object case is exercised by the helpers alone until PR 4:
-  both image-check entry points read the file with
-  `Elf.File.toRawImage`, which still refuses every `ET_DYN` file
-  without a `PT_INTERP`.
+  Before PIC PR 4a the shared-object case was exercised by the helpers
+  alone; both image-check entry points now read a supported shared
+  object with `Elf.File.toRawImage` and apply these checks to it, and
+  still refuse a static PIE.
 
 ### Constraints
 
@@ -1647,15 +1650,16 @@ Each PR is reported before it starts.
    ours that is not in `.dynsym` must be a `.symtab` definition, local
    or global, under its own name, at its checked address, in our
    pieces. A library without `.symtab` (stripped) is refused.
-   `dynExport` no longer refuses our
-   own function symbols in `.dynsym`, but still refuses our exported
-   objects (D2). Each `.dynsym` symbol defined in our pieces must be an
+   `dynExport` no longer runs on a shared object; our exported objects
+   are refused by `ImageCheck.sharedExportProblems` (D2). Each `.dynsym` symbol defined in our pieces must be an
    entry: a definition of our units with external linkage (a
    function that the boundary's call-in rule admits, `Open.entriesOf`
    today; the export policy is a check of the image, separate from that
    rule, and does not change with AbiMatch), under
-   its own name, at its checked address. It must also be a section-backed
-   `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
+   its own name, at its checked address. It must also be an `STT_FUNC`
+   definition with an ordinary section index whose address is in our
+   `.text` piece (the address is checked, not which section the index
+   names), so that `ld.so` adds the
    load bias to it as to the entry. Every lookup-visible `SHN_ABS`
    symbol in `.dynsym` is refused, wherever its value lies and whatever
    its type: `STT_FUNC`, `STT_OBJECT` or `STT_NOTYPE`, all of which
@@ -1790,7 +1794,7 @@ Each PR is reported before it starts.
 
    Status: split in two (the coordinator). PR 4a, implemented: the
    reader (`Elf.File.isShared`, `sharedLayoutErrors`, `DT_SONAME`,
-   `e_entry` not read, a static PIE told by `DF_1_PIE`), the bias
+   `e_entry` not validated as a startup address, a static PIE told by `DF_1_PIE`), the bias
    alignment of the page (`Elf.File.biasAlign`), the exports and the
    `SHN_ABS` refusal (`ImageCheck.sharedExportProblems`), the localised
    definitions (`Elf.File.rawSymbols`), no startup symbol

@@ -47,7 +47,8 @@ used.
   them so, and the check sees it;
 * the loadable segments map the file by pages: `p_offset` and `p_vaddr`
   have the same offset in a 4 KiB page, and `p_align` is a power of two
-  (or 0 or 1) they are congruent modulo;
+  (or, in an executable, 0 or 1) they are congruent modulo (a shared
+  object's is a positive multiple of the page, `sharedLayoutErrors`);
 * every loadable segment ends, page-rounded, in the canonical user half
   (at most `2 ^ 47`); one that is not writable has no zero-filled tail
   (`p_memsz = p_filesz`: Linux's zero fill of a read-only tail is not
@@ -55,7 +56,8 @@ used.
 * a section the check reads is the only section of its name;
 * the entry point `e_entry` is in an executable section (`Error.entry`;
   that it is the startup code's is `ImageCheck`'s), but in a shared
-  object, whose `e_entry` is not read;
+  object, whose `e_entry` is decoded but not validated as a startup
+  address;
 * read-only notes (`SHT_NOTE`, such as `.note.gnu.property`) are loader
   metadata, like the file and program headers that the first segment also
   maps: they are not part of the program and are left out, as is a
@@ -232,7 +234,8 @@ def SHN_XINDEX := 0xffff
 def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
-/-- GNU's unique binding, which glibc's lookup treats as global. -/
+/-- GNU's unique binding, which glibc's lookup considers (with its own
+path: the namespace's first definition of the name is returned). -/
 def STB_GNU_UNIQUE := 10
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
@@ -1182,7 +1185,8 @@ predicate) and which the reader then accepts: `dynamicErrors` and
 at bias 0, with the same bias relocations: `ld.so` maps it at one
 page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
 What differs: no program interpreter and no `PT_PHDR` first, `e_entry`
-not read (`toRawImage`, `ImageCheck.entryProblems`), `DT_SONAME`
+(decoded with the header) not validated as a startup address
+(`toRawImage`, `ImageCheck.entryProblemsOf`), `DT_SONAME`
 accepted, each loadable segment's `p_align` a positive multiple of the
 page (`sharedLayoutErrors`), and its exports checked
 (`ImageCheck.sharedExportProblems`). -/
@@ -2147,12 +2151,14 @@ def dsoHandleSize (s : Symbol) : Nat :=
 
 /-- A local symbol of a shared object's `.symtab` that may stand for a
 definition made local (`rawSymbols`): a function or object of nonzero
-size whose section index names an allocated, non-thread-local section
-holding all of it (not `SHN_UNDEF`, whose section 0 is not allocated, nor
-`SHN_ABS`, whose value no section backs and which names no section). -/
-def localCandidate (s : Symbol) : Bool :=
+size whose section index is an ordinary one (not `SHN_UNDEF`, nor a
+reserved index such as `SHN_ABS`, whatever the number of sections) and
+names an allocated, non-thread-local section holding all of it. `secs` is
+the section table as an array, made once per file. -/
+def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
   s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&
-    match f.sections[s.shndx]? with
+    SHN_UNDEF < s.shndx && s.shndx < SHN_LORESERVE &&
+    match secs[s.shndx]? with
     | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
     | none => false
 
@@ -2181,7 +2187,8 @@ def rawSymbols : R (List RawSym) := do
   -- function or object of nonzero size inside the allocated section its
   -- section index names (`localCandidate`), whose name
   -- * no other local symbol of `.symtab` has, whatever its type, size or
-  --   section, and
+  --   section (but for section and file symbols, `STT_SECTION` and
+  --   `STT_FILE`, metadata which are not counted), and
   -- * no non-local symbol of either table has, defined or not (a
   --   versioned name included), nor any entry of `.dynsym`: a file's
   --   `static` function is a different entity from an external one of
@@ -2191,6 +2198,7 @@ def rawSymbols : R (List RawSym) := do
   -- Linker-made locals of size 0 (`_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`)
   -- are left out.
   if f.isShared then
+    let secs := f.sections.toArray
     let mut taken : Std.HashSet String := {}
     for s in f.symbols do
       if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name
@@ -2201,7 +2209,7 @@ def rawSymbols : R (List RawSym) := do
       if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then
         count := count.insert s.name ((count.getD s.name 0) + 1)
     for s in f.definedSymbols do
-      if f.localCandidate s && !taken.contains s.name && count.getD s.name 0 == 1 then
+      if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
           { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
@@ -2330,8 +2338,9 @@ end File
 /-! ## The loader's memory of a PIE at a bias (milestone 6)
 
 docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
-*The dynamic loader*). A file the reader accepts, loaded at a bias `β`
-the kernel may choose (`File.BiasOk`), holds at `a + β` what its loader
+*The dynamic loader*). An executable the reader accepts, loaded at a
+bias `β` the kernel may choose (`File.BiasOk`; a shared object's bias,
+`ld.so`'s, and its transfer are PIC PR 4b's), holds at `a + β` what its loader
 view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
 `RawSection.withBias`) holds at `a`, except
 in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which

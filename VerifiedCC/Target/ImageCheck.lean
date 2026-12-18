@@ -312,9 +312,9 @@ instance : ToString Problem where
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
     | .relroDropped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
     | .relroUnmapped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
-    | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
-    | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
-    | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
+    | .absCode a => s!"PIE or shared object: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
+    | .relative a w => s!"PIE or shared object: the bias relocations at our address word {Elf.hex a}: {w}"
+    | .beyondLoads b => s!"PIE or shared object: the piece at {Elf.hex b} ends past every loadable segment"
     | .biasAlign w al => s!"PIE or shared object: {w} needs alignment {al}, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
     | .sharedExport n w => s!"the shared object's dynamic symbol {n}: {w}"
@@ -698,7 +698,7 @@ def sharedStartProblems : Option Label → List Problem
   | some l => [.entry s!"a shared object has no startup symbol (given {l})"]
 
 /-- The entry point's checks (`entryProblems`), or a shared object's
-(`sharedStartProblems`), which reads no entry point. -/
+(`sharedStartProblems`), which does not validate the entry point. -/
 def entryProblemsOf (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start
 

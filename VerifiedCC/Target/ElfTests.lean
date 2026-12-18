@@ -1533,7 +1533,9 @@ def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) : Elf.Fil
 /-- The reader: an `ET_DYN` without a program interpreter and without
 `DF_1_PIE` is a shared object, read with no `PT_PHDR` first; with
 `DF_1_PIE` it is a static PIE; `DT_SONAME` once, naming a string, only in
-a shared object; an `ET_EXEC` without an interpreter is refused. -/
+a shared object; a dynamically linked `ET_EXEC` missing its interpreter
+is refused (a static `ET_EXEC`, with no dynamic linking information, is
+supported). -/
 theorem shared_reader : True := by
   run_tac expectEq ((sharedF).isShared, (sharedF).isPie, (pieF).isShared, (dynF).isShared) (true, true, false, false)
   run_tac expectEq (dynErr (sharedF)) none
@@ -1580,9 +1582,10 @@ def locSym (index : Nat) (name : String) (bind size : Nat) (type : Nat := 2) (sh
 /-- Kept: the global `g`, the local function `hid` and object `obj`.
 Left out: a local of a global's name (`g`), two locals of one name
 (`dup`), a local of size 0 (`zero`) or of no type (`label`), an absolute
-one (`abs`) and one past its section's end (`past`), and a local of a
-name another local has whatever its type or size (`twofold`, an
-`STT_NOTYPE` of size 0 beside it), an undefined global has (`ext`, an
+one (`abs`), one past its section's end (`past`) and one starting
+before it (`below`), and a local of a name another local has whatever
+its type or size (`twofold`, an `STT_NOTYPE` of size 0 beside it; section
+and file symbols are not counted), an undefined global has (`ext`, an
 import), or a dynamic symbol has (`dyn`, `locDyn`). -/
 def localsSyms : List Elf.Symbol :=
   [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
@@ -1590,7 +1593,7 @@ def localsSyms : List Elf.Symbol :=
    locSym 6 "obj" 0 8 (type := 1), locSym 7 "g" 0 4, locSym 8 "label" 0 4 (type := 0),
    locSym 9 "abs" 0 4 (shndx := 0xfff1), locSym 10 "past" 0 4 (value := 0x10fe),
    locSym 11 "twofold" 0 4, locSym 12 "twofold" 0 0 (type := 0), locSym 13 "ext" 0 4,
-   locSym 14 "ext" 1 0 (shndx := 0) (value := 0), locSym 15 "dyn" 0 4]
+   locSym 14 "ext" 1 0 (shndx := 0) (value := 0), locSym 15 "dyn" 0 4, locSym 16 "below" 0 4 (value := 0xfff)]
 
 def locDyn : List Elf.Symbol :=
   [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
@@ -1610,6 +1613,30 @@ theorem shared_locals : True := by
     (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
   -- `dyn` is taken by the dynamic symbol table alone.
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn"])
+  trivial
+
+/-- Sections for `localCandidate`: `.text` at `0x1000` (index 1), one not
+allocated at `0x2000` (2), an allocated thread-local one at `0x3000` (3). -/
+def locSecs : Array Elf.Section :=
+  #[ImageTests.sec0, { ImageTests.textSec with addr := 0x1000, size := 0x100 },
+    { ImageTests.textSec with index := 2, flags := 0, addr := 0x2000, size := 0x100 },
+    { ImageTests.textSec with index := 3, flags := 0x403, addr := 0x3000, size := 0x100 }]
+
+/-- A section table with allocated sections at the last ordinary index
+`0xfeff` and at `0xfff1`, the number of `SHN_ABS`. -/
+def locSecsWide : Array Elf.Section :=
+  ((Array.replicate 0xfff2 ImageTests.sec0).set! 0xfeff { ImageTests.textSec with index := 0xfeff, addr := 0x1000, size := 0x100 }).set!
+    0xfff1 { ImageTests.textSec with index := 0xfff1, addr := 0x1000, size := 0x100 }
+
+/-- **A local candidate's section** (`localCandidate`): an allocated,
+non-thread-local section at an ordinary index holding all of it; not one
+not allocated, not a thread-local one, and not a reserved index
+(`SHN_ABS`) even when a section of that number exists. -/
+theorem shared_local_sections : True := by
+  run_tac (expectEq ([(1, 0x1000), (2, 0x2000), (3, 0x3000)].map fun (i, v) =>
+      Elf.File.localCandidate locSecs (locSym 1 "f" 0 4 (shndx := i) (value := v))) [true, false, false])
+  run_tac (expectEq ([0xfeff, 0xfff1].map fun i =>
+      Elf.File.localCandidate locSecsWide (locSym 1 "f" 0 4 (shndx := i) (value := 0x1000))) [true, false])
   trivial
 
 /-- An `R_X86_64_64` naming a global object the executable defines in a
@@ -1832,11 +1859,33 @@ theorem pie_relacount : True := by
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
   trivial
 
-/-- An `ET_DYN` file without a program interpreter is refused as a static
-PIE (which relocates itself) when it has `DF_1_PIE`, and when it has no
-dynamic linking information at all (a shared object has some). -/
+/-- `elf`, the small static executable, made an `ET_DYN` file laid out
+from 0 (every address `0x400000` lower): no program interpreter and no
+dynamic linking information, otherwise a file the reader's other rules
+accept. -/
+def staticDynAt0 : Option Elf.File :=
+  match Elf.parse (elf) with
+  | .ok f =>
+    let d := 0x400000
+    some { f with header := { f.header with type := 3, entry := f.header.entry - d },
+                  segments := f.segments.map fun g => { g with vaddr := g.vaddr - d },
+                  sections := f.sections.map fun t => if t.alloc then { t with addr := t.addr - d } else t,
+                  symbols := f.symbols.map fun y => if y.shndx != 0 && y.shndx < Elf.SHN_LORESERVE then { y with value := y.value - d } else y }
+  | .error _ => none
+
+def okR {α : Type} (r : Elf.R α) : Bool := match r with | .ok _ => true | .error _ => false
+
+/-- An `ET_DYN` file without a program interpreter is refused when it has
+no dynamic linking information at all (a shared object has some), on a
+file the reader's other rules accept (`staticDynAt0`), and as a static PIE
+(which relocates itself) when it has `DF_1_PIE`. -/
 theorem pie_static : True := by
-  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information"))
+  run_tac (expectEq (staticDynAt0.map fun f =>
+      (okR f.staticErrors, okR f.tlsErrors, okR f.pieLayoutErrors, okR f.sharedLayoutErrors, okR f.rawSections,
+        okR f.rawSymbols, f.isShared, f.isDynamic))
+    (some (true, true, true, true, true, true, true, false)))
+  run_tac (expectEq (staticDynAt0.map fun f => match f.toRawImage with | .ok _ => none | .error e => some e)
+    (some (some (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information"))))
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
   -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
   -- links (#169's twenty-third review).

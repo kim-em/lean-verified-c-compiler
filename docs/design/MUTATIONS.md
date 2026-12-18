@@ -4355,9 +4355,9 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
 | `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
 | `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
-| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
-| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
-| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment biasAlign does not divide (above loadAlign in a PIE, the page in a shared object) | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment biasAlign does not divide | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment biasAlign does not divide | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
@@ -4378,9 +4378,11 @@ in, and the gate that leaves a shared object's dynamic symbols to the
 export rules in `Target/ImageCheck`. The coverage is selective: one
 mutation per refusal rule and per gate that selects the shared-object
 rules. tests/link-image.sh links shared objects with GCC's toolchain and
-checks their corruptions too; that `toRawImage` reads no shared object's
-entry point, the driver's `--start` default (`CheckImage.startFor`) and
-the sharing of the hash walks among exports are covered there only.
+checks their corruptions too; that `toRawImage` does not validate a shared object's
+entry point and the driver's `--start` default (`CheckImage.startFor`)
+are covered there only. The sharing of the hash walks among exports
+(`sharedExportProblems`'s `walks`) changes no result, so no test can
+tell it from a walk per export; it is not tested.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4397,7 +4399,10 @@ the sharing of the hash walks among exports are covered there only.
 | `so-locals-size` | Target/Elf | localCandidate: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-type` | Target/Elf | localCandidate: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-section` | Target/Elf | localCandidate: a local need not lie inside the allocated section its index names | Target/ElfTests `shared_locals` | |
-| `so-locals-abs` | Target/Elf | localCandidate: a local absolute (SHN_ABS) symbol stands for a definition | Target/ElfTests `shared_locals` | |
+| `so-locals-lower` | Target/Elf | localCandidate: a local may start before the section its index names | Target/ElfTests `shared_locals` | |
+| `so-locals-alloc` | Target/Elf | localCandidate: a local may lie in a section that is not allocated | Target/ElfTests `shared_local_sections` | |
+| `so-locals-tls` | Target/Elf | localCandidate: a local may lie in a thread-local section | Target/ElfTests `shared_local_sections` | |
+| `so-locals-reserved` | Target/Elf | localCandidate: a reserved section index (SHN_ABS) names the section of its number | Target/ElfTests `shared_local_sections` | |
 | `so-locals-unique` | Target/Elf | rawSymbols: a local name two local symbols have is in a shared object's loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-count-all` | Target/Elf | rawSymbols: only the candidates are counted, so a local beside one of no type or size 0 of its name is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-taken` | Target/Elf | rawSymbols: a local of a name a global or dynamic symbol has is kept | Target/ElfTests `shared_locals` | |
@@ -4411,7 +4416,7 @@ the sharing of the hash walks among exports are covered there only.
 | `so-dynexport` | Target/ImageCheck | dynamicProblemsWith: a shared object's function of ours in .dynsym is refused as a dynExport | Target/ImageTests `shared_dyn_export` | |
 | `so-exports-gate` | Target/ImageCheck | sharedExportProblems: an executable's dynamic symbols are checked as exports | Target/ImageTests `shared_exports` | |
 | `so-undef-value` | Target/ImageCheck | sharedExportProblems: an undefined dynamic symbol of nonzero value passes | Target/ImageTests `shared_exports` | |
-| `so-abs` | Target/ImageCheck | sharedExportProblems: an absolute dynamic symbol glibc finds is not refused | Target/ImageTests `shared_exports` | |
+| `so-abs` | Target/ImageCheck | sharedExportProblems: an absolute dynamic symbol, global, weak or unique and of a type glibc's lookup returns, is not refused (found by a lookup or not) | Target/ImageTests `shared_exports` | |
 | `so-abs-unique` | Target/ImageCheck | sharedExportProblems: a GNU-unique absolute dynamic symbol passes | Target/ImageTests `shared_exports` | |
 | `so-abs-local` | Target/ImageCheck | sharedExportProblems: a local absolute dynamic symbol is refused too | Target/ImageTests `shared_exports` | |
 | `so-in-ours` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces is passed over | Target/ImageTests `shared_exports` | |

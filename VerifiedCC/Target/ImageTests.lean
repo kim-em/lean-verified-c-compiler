@@ -1356,6 +1356,11 @@ def soF (dyn : List Elf.Symbol) (shared : Bool := true) (sections : List Elf.Sec
   { bytes := bytes, header := header, segments := segments, sections := sections, symbols := [], hasSymtab := true,
     relocs := [], dynsyms := dyn, dynamic := dynamic }
 
+/-- A PIE's program interpreter and a loadable segment aligned to 2 MiB. -/
+def soPieLoads : List Elf.Segment :=
+  [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 },
+   { index := 1, type := Elf.PT_LOAD, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0x1000, align := 0x200000 }]
+
 def soSym0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
 
 def soSym (name : String) (value : Nat) (bind : Nat := 1) (type : Nat := 2) (shndx : Nat := 1) (other : Nat := 0) :
@@ -1383,6 +1388,35 @@ def soWhy (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Optio
     (dynamic : List (Nat × Nat) := []) : List String :=
   (sharedExportProblems fixtureL.addr (soF [soSym0, d] shared sections bytes (dynamic := dynamic)) fixtureL units iface).map
     toString
+
+/-- A `DT_HASH` table at `0x100` (file offset 0) in which glibc's lookup
+of any name reaches dynamic symbol 1 (one bucket, chain 1 then 0), and,
+with `ver`, a `DT_VERSYM` table at `0x200` (offset 20) giving entry 1 the
+half-word `ver`. -/
+def soHashSec : Elf.Section :=
+  { soVersym with name := ".hash", type := Elf.SHT_HASH, addr := 0x100, size := 20, entsize := 4 }
+
+def soHashed (ver : Option Nat := none) : List Elf.Section × ByteArray × List (Nat × Nat) :=
+  let hash := soHashSec
+  let words : List Nat := [1, 2, 1, 0, 0]
+  let hb : List UInt8 := words.flatMap fun x => [(x % 256).toUInt8, 0, 0, 0]
+  match ver with
+  | none => ([hash], ⟨hb.toArray⟩, [(4, 0x100)])
+  | some v =>
+    ([hash, { soVersym with index := 2, addr := 0x200, offset := 20 }],
+      ⟨(hb ++ [0, 0, (v % 256).toUInt8, (v / 256).toUInt8]).toArray⟩, [(4, 0x100), (0x6ffffff0, 0x200)])
+
+/-- `soWhy` with the lookup table of `soHashed`, so that only the rule a
+symbol breaks refuses it. -/
+def soWhyH (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Option Open.Iface := none)
+    (ver : Option Nat := none) : List String :=
+  let (secs, bytes, dynamic) := soHashed ver
+  soWhy d units iface (sections := secs) (bytes := bytes) (dynamic := dynamic)
+
+/-- `soUnits` without `main` among its definitions (its label still has
+a checked address). -/
+def soUnitsNoMain : List CompiledUnit :=
+  [{ name := "a", pieces := [], defs := unitA.defs.filter (·.name != "main") }]
 
 def soLookup : String := "glibc's lookup through the hash table does not find it"
 def soAbs : String :=
@@ -1412,6 +1446,7 @@ theorem shared_exports : True := by
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (type := 1))) (soMsg "abs" soAbs)
   run_tac expectEq (soWhy (soSym "twin" 0x401000 (shndx := Elf.SHN_ABS))) (soMsg "twin" soAbs)
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 10) (type := 1))) (soMsg "abs" soAbs)
+  run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 2) (type := 1))) (soMsg "abs" soAbs)
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 0))) []
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1))) (soMsg "counter" soNotFn)
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1) (bind := 0))) (soMsg "counter" soNotFn)
@@ -1445,6 +1480,28 @@ theorem shared_exports : True := by
   run_tac expectEq (soWhy (soSym "imp" 0x401000 (shndx := 0)) (shared := false)) []
   trivial
 
+/-- With a lookup table that finds it (`soHashed`), `main` passes every
+export rule; each variation breaks one rule alone and is refused by it:
+not a definition of our units, not an entry of the interface, off its
+checked address, not in our code, local, weak or unique, hidden, and a
+version other than 1 in `DT_VERSYM`'s table (1 passes). -/
+theorem shared_exports_hashed : True := by
+  run_tac expectEq (soWhyH (soSym "main" 0x401000)) []
+  run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 1)) []
+  run_tac (expectEq (soWhyH (soSym "main" 0x401000) (units := soUnitsNoMain))
+    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+  run_tac (expectEq (soWhyH (soSym "main" 0x401000) (iface := some { ext := [], entries := [] }))
+    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+  run_tac expectEq (soWhyH (soSym "main" 0x401001)) (soMsg "main" "not at the address the check gave its definition")
+  run_tac expectEq (soWhyH (soSym "counter" 0x403000) (units := soUnitsCounterFn)) (soMsg "counter" "not in our code")
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (bind := 0))) (soMsg "main" soBind)
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (bind := 2))) (soMsg "main" soBind)
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (bind := 10))) (soMsg "main" soBind)
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (other := 2))) (soMsg "main" "not of default visibility")
+  run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 2)) (soMsg "main" soVer)
+  run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 0x8001)) (soMsg "main" soVer)
+  trivial
+
 /-- A shared object's dynamic symbols in our pieces are
 `sharedExportProblems`'s, not refused as a `dynExport` (an object of
 ours too, which `shared_exports` refuses); in an executable, a function
@@ -1456,26 +1513,32 @@ theorem shared_dyn_export : True := by
     ["the dynamic symbol table defines main in our pieces: a shared library may bind to it"])
   run_tac (expectEq ((dynamicProblems (soF [soSym0, soSym "counter" 0x403000 (type := 1)] (shared := false)) fixtureL).map toString)
     ["the dynamic symbol table defines counter in our pieces: a shared library may bind to it"])
+  -- A PIE (`ET_DYN` with a program interpreter) is an executable here.
+  run_tac (expectEq ((dynamicProblems (soF [soSym0, soSym "main" 0x401000] (segments := soPieLoads)) fixtureL).map toString)
+    ["the dynamic symbol table defines main in our pieces: a shared library may bind to it"])
+  run_tac (expectEq ((dynamicProblems (soF [soSym0, soSym "counter" 0x403000 (type := 1)] (segments := soPieLoads)) fixtureL).map toString)
+    ["the dynamic symbol table defines counter in our pieces: a shared library may bind to it"])
   trivial
 
 /-- The piece ranges `sharedExportProblems` bisects (`rangesOf`,
 `inRanges`): merged where they meet or overlap, empty ones dropped, each
-range's bounds tested. -/
+range's bounds tested (`0x30` and `0x40` meet). -/
 def soPieces : List Piece :=
   [{ foreign := false, kind := .text, base := 0x30, dirs := [blank 0x10] },
     { foreign := false, kind := .text, base := 0x10, dirs := [blank 0x10] },
+    { foreign := false, kind := .text, base := 0x40, dirs := [blank 0x8] },
     { foreign := false, kind := .data, base := 0x18, dirs := [blank 0x4] },
     { foreign := false, kind := .data, base := 0x50, dirs := [] },
     { foreign := false, kind := .data, base := 0x60, dirs := [blank 0x8] }]
 
 theorem shared_ranges : True := by
-  run_tac expectEq (rangesOf soPieces) #[(0x10, 0x20), (0x30, 0x40), (0x60, 0x68)]
-  run_tac (expectEq ([0xf, 0x10, 0x1f, 0x20, 0x2f, 0x30, 0x3f, 0x40, 0x50, 0x5f, 0x60, 0x67, 0x68].map (inRanges (rangesOf soPieces)))
-    [false, true, true, false, false, true, true, false, false, false, true, true, false])
+  run_tac expectEq (rangesOf soPieces) #[(0x10, 0x20), (0x30, 0x48), (0x60, 0x68)]
+  run_tac (expectEq ([0xf, 0x10, 0x1f, 0x20, 0x2f, 0x30, 0x3f, 0x40, 0x47, 0x48, 0x50, 0x5f, 0x60, 0x67, 0x68].map (inRanges (rangesOf soPieces)))
+    [false, true, true, false, false, true, true, true, true, false, false, false, true, true, false])
   run_tac expectEq (inRanges #[] 0) false
   trivial
 
-/-- A shared object reads no entry point and has no startup symbol
+/-- A shared object's entry point is not validated, and it has no startup symbol
 (`entryProblemsOf`, and `loaderFileProblems`, `--loader-only`); an
 executable's entry point is checked. -/
 theorem shared_entry : True := by
@@ -1494,10 +1557,6 @@ theorem shared_entry : True := by
 a PIE whose loadable segments ask for 2 MiB it is not. -/
 def soAligned : List CompiledUnit :=
   [{ name := "big", pieces := [{ kind := .data, dirs := [], align := 8192 }], defs := [] }]
-
-def soPieLoads : List Elf.Segment :=
-  [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 },
-   { index := 1, type := Elf.PT_LOAD, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0x1000, align := 0x200000 }]
 
 def soObjIface : Open.Iface := { ext := [], entries := [], objs := [("big", 8, 8192)] }
 def soObjAlignIface : Open.Iface := { ext := [], entries := [], objAligns := [("big", 8192, 8)] }

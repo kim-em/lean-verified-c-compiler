@@ -1516,7 +1516,9 @@ not to accept a wrong instruction in the same way as the encoder.
 check, that its linked program is the `model` of the units, the
 well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
 (by sections and by segments), the boundary's address facts
-(`Boundary.extAddr`, `extInj`, `extRet`), the entry point, the static
+(`Boundary.extAddr`, `extInj`, `extRet`), in an executable the entry
+point (a shared object's is not validated; its exports pass
+`sharedExportProblems` instead), the static
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with C units' interface, that every declared
 foreign function the units call is declared (`--foreign=NAME:ARITY`)
@@ -1888,8 +1890,9 @@ facts it trusts, are recorded here for that statement.
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   same bias relocations (`Elf.File.isPie` holds of it), and with these
   differences: no program interpreter, no `PT_PHDR` first (`ld.so`
-  takes a shared object's bias from its own mapping), `e_entry` not
-  read (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
+  takes a shared object's bias from its own mapping), `e_entry`
+  (decoded with the header) not validated as a startup address
+  (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
   start a shared object, and a library with an `e_entry` outside every
   loadable segment passes), no startup symbol
   (`ImageCheck.sharedStartProblems`; without `--start` the driver asks
@@ -1922,8 +1925,9 @@ facts it trusts, are recorded here for that statement.
     our `.text` (its section index is an ordinary one, as the reader
     requires of every symbol, but which section it names is not
     checked: the address is), `STB_GLOBAL`, with default visibility,
-    version index 1 (the hidden bit clear) in the table `DT_VERSYM`
-    names (glibc's), and found by glibc's lookup through the hash table
+    version index 1 (the raw half-word, so the hidden bit clear) in the
+    table `DT_VERSYM` names (glibc's) when the tag is present (without
+    it the library is unversioned, and index 1 is implied), and found by glibc's lookup through the hash table
     (`Elf.File.lookupFinds`); anything else there is refused, a dynamic
     alias included.
   Other defined names, outside our pieces (the CRT's and those GNU ld
@@ -1948,7 +1952,8 @@ facts it trusts, are recorded here for that statement.
     (`Elf.File.rawSymbols`, `Elf.File.localCandidate`): a function or
     object of nonzero size inside the allocated section its index names,
     whose name no other local of `.symtab` has (whatever its type or
-    size), and no non-local symbol of either table nor any entry of
+    size, but for section and file symbols, `STT_SECTION` and
+    `STT_FILE`, which are not counted), and no non-local symbol of either table nor any entry of
     `.dynsym` has (a file's `static` function is not an imported
     external one of its name, C17 6.2.2p2-3). So a model symbol of ours
     that is not exported is still checked at its address; a stripped

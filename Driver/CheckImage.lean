@@ -26,7 +26,8 @@ as gcc's own default gives it (`Driver.hostLinkArgs` adds neither
 also checked),
 both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
-if the image defines it, else the startup symbol (`envRetFor`). A link
+if the image defines it, else `_fini` for a shared object, else the
+startup symbol (`envRetFor`). A link
 the check cannot read (a user's `-static` with the C library, or lazy
 binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
 docs/TRUST.md records this temporary deviation from PLAN.md).
@@ -129,7 +130,7 @@ and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
 and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
 def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
-/-- **The environment's return label** of the image `b`: `envRet` if one
+/-- **The environment's return label** of the image parsed as `p`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
 tests' startup file), else for a shared object `_fini`
 (`sharedEnvRet`), else the startup symbol `start` (`startFor`; `_start`
@@ -141,29 +142,37 @@ uses `Image.envRet` (a call in returns to an address of the
 environment's choice, `Open.ForeignRet`); the label only has to satisfy
 the loader assumption's `X64.Boundary` (a foreign code label with no
 instruction of ours, not a foreign function's or an export's address),
-which `ImageCheck.model` and `boundaryProblems` check of it. -/
-def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+which `ImageCheck.model` and `boundaryProblems` check of it. `p` is the
+image's `Elf.parse` result (`checkPath` shares it with `startFor`). -/
+def envRetOf (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (envRet : Option String)
+    (start : Option String) : String :=
   match envRet with
   | some l => l
   | none =>
-    let (defined, shared) := match VerifiedCC.Target.Elf.parse b with
+    let (defined, shared) := match p with
       | .ok f => (f.definedSymbols.any (·.name == defaultEnvRet), f.isShared)
       | .error _ => (true, false)
     if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
 
-/-- **The startup symbol** of the image `b`, from the `--start` option
-`given` (`none`: no `--start`; `some none`: `--start=`, no startup
-contract; `some (some l)`: `--start=l`). Without the option, an
+/-- `envRetOf` of the image `b`. -/
+def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+  envRetOf (VerifiedCC.Target.Elf.parse b) envRet start
+
+/-- **The startup symbol** of the image parsed as `p` (`Elf.parse`'s
+result, which the callers share with `envRetOf` and the check), from the
+`--start` option `opt` (`none`: no `--start`; `some none`: `--start=`, no
+startup contract; `some (some l)`: `--start=l`). Without the option, an
 executable's is `_start` (`defaultStart`), and a shared object, which has
 no startup symbol and no single return address
 (docs/design/CODE-MODELS.md, section 10), has none; a startup symbol
 asked of a shared object, `_start` included, is kept, for the check to
 refuse (`ImageCheck.sharedStartProblems`). -/
-def startFor (b : ByteArray) (opt : Option (Option String)) : Option String :=
+def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Option (Option String)) :
+    Option String :=
   match opt with
   | some s => s
   | none =>
-    match VerifiedCC.Target.Elf.parse b with
+    match p with
     | .ok f => if f.isShared then none else some defaultStart
     | .error _ => some defaultStart
 
@@ -175,8 +184,10 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
     IO (List String) := do
   let b ← IO.FS.readBinFile path
-  let start := startFor b start
-  let envRet := envRetFor b envRet start
+  -- One parse for both choices (the check parses the image itself).
+  let p := VerifiedCC.Target.Elf.parse b
+  let start := startFor p start
+  let envRet := envRetOf p envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
@@ -470,8 +481,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
-        let b ← IO.FS.readBinFile path
-        pure ((loaderProblems b (startFor b start)).map toString)
+        -- One parse for the startup symbol and the check
+        -- (`ImageCheck.loaderProblems` of the parsed file).
+        let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
+        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+          | .error e => [Problem.elf e]
+          | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
       -- foreign definitions of their declarations fit, `Open.objsFit`,
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
