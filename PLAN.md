@@ -736,7 +736,8 @@ for this project, within these requirements:
   - `-g` emits line information. CFI is already emitted at every level,
     for every function within the backend's CFI limits (issue #247,
     docs/TRUST.md, *Call frame information*), so that `gdb` and
-    `backtrace()` unwind through those frames.
+    `backtrace()` unwind through those frames (`backtrace()` in a link
+    whose FDEs it can find: the linker's `.eh_frame_hdr`, docs/TRUST.md).
   - In a later slice, DWARF variable locations: location lists for
     parameters and locals. A proved validator checks that each location
     entry describes a register or stack slot holding the variable's value

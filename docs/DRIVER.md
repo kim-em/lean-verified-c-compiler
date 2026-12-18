@@ -485,8 +485,10 @@ at most 143,165,576; docs/TRUST.md, *Call frame information*), from which the
 assembler writes an `.eh_frame` FDE for each such function, precise at every
 instruction (asynchronous unwind tables), so that unwinders
 (`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown
-through C frames) can pass through its frames (in a link that keeps
-the linker's `.eh_frame_hdr`, `ld`'s default). The CFI is not verified
+through C frames) can pass through its frames (in a link with the linker's
+`.eh_frame_hdr`, which GCC's driver, and so lean-cc's link, asks `ld` for
+with `--eh-frame-hdr` in every link but a plain `-static` one; a direct `ld`
+call must pass it). The CFI is not verified
 (docs/TRUST.md, *Call frame information*), and a function whose frame or
 code is past the backend's CFI limits (`cfiFits`) gets none. So:
 

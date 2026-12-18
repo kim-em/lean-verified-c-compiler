@@ -2964,9 +2964,11 @@ relocations against `.text`. These unwind tables are
   instructions.
 - **What trusts them.** Only unwinders, at run time, in a link that
   lets them find the FDEs (the linker's `.eh_frame_hdr` and its
-  `PT_GNU_EH_FRAME`, which `ld` makes by default; with
-  `-Wl,--no-eh-frame-hdr` and no frame registration, libgcc finds none,
-  though a debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
+  `PT_GNU_EH_FRAME`, which `ld` makes when asked with `--eh-frame-hdr`:
+  GCC's driver, and so lean-cc's link through it, asks for every link
+  but a plain `-static` one; a direct `ld` call must ask itself; without the
+  header and without frame registration libgcc finds no FDE, though a
+  debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
   `pthread_exit`'s forced unwind passing through compiled frames to the
   foreign frames below them, and `-fexceptions` code generally. None of
@@ -3007,11 +3009,15 @@ relocations against `.text`. These unwind tables are
 - **Separate links.** An object lean-cc compiled from source before CFI
   was emitted, whose unit record has this lean-cc's format, records the
   hash of its assembly then. When a checked link or `--check-image`
-  replays its unit with the inputs it records, and the replay gives
-  different assembly (the unit has a function that now gets CFI), the
-  link is refused as stale and the message asks for the object to be
-  rebuilt; a unit with no such function (data only, or only functions
-  past the limits) replays to the same assembly. Two kinds of object
+  replays its unit with the inputs it records, and the replay's assembly
+  hashes differently (as it does when the unit has a function that now
+  gets CFI), record-based verification fails as stale: a checked link
+  publishes no image, a standalone `--check-image` fails, and the
+  message asks for the object to be rebuilt. For a unit with no such
+  function (data only, or only functions past the limits) the CFI change
+  itself leaves the printed assembly unchanged; replay's other
+  requirements still apply (a unit whose output depends on something
+  the record does not hold, such as `__TIME__`, can be stale anyway). Two kinds of object
   never reach that comparison, CFI or not: one whose record has an
   older format is refused by its format, and a frozen unit's
   (`--compile-frozen`) is refused because these checks do not replay

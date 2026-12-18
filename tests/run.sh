@@ -4073,7 +4073,7 @@ if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && 
     else fail "unwind: $lvl: top's layout does not put an epilogue before its call (the test needs it)"; fi
     for pie in -no-pie -pie; do
       case $pie in -no-pie) kind=EXEC ;; *) kind=DYN ;; esac
-      rm -f "$uo/lcc" "$uo/time.jsonl"
+      rm -f "$uo/lcc" "$uo/time.jsonl" "$uo/lcc.txt"
       if "$cc" $lvl $pie -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lcc" --time-report="$uo/time.jsonl" 2>"$uo/lcc.err" \
          && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$uo/time.jsonl" \
          && LC_ALL=C readelf -hW "$uo/lcc" | has "Type: *$kind " \
