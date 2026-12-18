@@ -789,8 +789,8 @@ unblocker = "floats"
 # An initialiser of a subobject whose type is refused for its own reason
 # (linux-lib's sort.c, "an initialiser of a subobject of type 'pointer to
 # a function type'"): that type's unblocker, not the catch-all below.
-# Complex first (its 'double' would be floats), then the unsupported
-# types ('long double' would be floats).
+# Complex comes before floats ('double _Complex' names 'double'); the
+# floats rule's (?<!long ) leaves 'long double' to unsupported.
 [[rule]]
 code = "slice.init"
 type = "\\ba function type\\b"
