@@ -825,8 +825,8 @@ supported yet, when the compile runs (a `-###` dry run prints its plan
 without that refusal, as for any `.i`): `c99`, `gnu99` and `iso9899:1999` are C99;
 `c11`, `c17`, `c18`, `gnu11`, `gnu17`, `gnu18` and `iso9899:2011`,
 `:2017`, `:2018` are C17, and so is no `-std=` (the frontend's default,
-`gnu17`, which the host's preprocessing of C is then given too,
-`defaultCStd`: GCC 11's default is GNU17, GCC 15's GNU23). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
+`gnu17`, which the host's preprocessing of C is then given too when no
+dialect is forwarded either, `defaultCStd`: GCC 11's default is GNU17, GCC 15's GNU23). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
 with C input, on every path that reads its dialect: compilation, the
 replay of a unit record, `-E`, `-M` and `-MM`, and a dialect forwarded
 through `-Wp,` or `-Xpreprocessor` (which `-E` and `-M` pass to the host's

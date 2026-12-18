@@ -29,7 +29,8 @@ relates them:
 
 The stack relation `StkR` is pointwise. On related stacks a response C's
 contracts allow `Lc`'s allow too (`StkRAt.contractOK`; `Lc` checks only
-the top-level caller's contract, where no call is pending), record events alike
+the top-level caller's contract, where no call is pending). Related
+stacks record events alike
 (`StkRAt.recordEv`), and have a pending call, or an internal caller, on
 top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 

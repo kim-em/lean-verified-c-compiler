@@ -194,7 +194,8 @@ def langOfX : String → Except String (Option Lang)
 the host's preprocessor; with C input, the C23 modes (`c23Std`) are
 refused (`cEdition`), and with assembly to preprocess (`.S`, `-x
 assembler-with-cpp`) the host's preprocessor reads them; assembly
-without preprocessing (`.s`, `-x assembler`) reads none. -/
+without preprocessing (`.s`, `-x assembler`) is not preprocessed,
+though the host's GCC driver still validates a direct `-std=`. -/
 def knownStd : List String :=
   ["c99", "c11", "c17", "c18", "c2x", "c23", "gnu99", "gnu11", "gnu17", "gnu18", "gnu2x", "gnu23",
    "iso9899:1999", "iso9899:2011", "iso9899:2017", "iso9899:2018"]
@@ -211,7 +212,8 @@ gives them one edition; the dialect itself is kept for preprocessing,
 where `__STDC_VERSION__` is `201112L` under `-std=c11` and `201710L`
 under `-std=c17`); no `-std=` is the frontend's default, GNU17 (GCC
 11's too; from GCC 15 the host's default is GNU23, so the host's
-preprocessing of C is given GNU17, `Build.defaultCStd`). The GNU forms
+preprocessing of C is given GNU17, `Build.defaultCStd`, when neither a
+direct nor a forwarded dialect is given). The GNU forms
 select the edition of their ISO one: the extensions they add are the
 frontend's to accept or refuse, and change no rule of the semantics. -/
 def editionOf : Option String → Option VerifiedCC.C.Std

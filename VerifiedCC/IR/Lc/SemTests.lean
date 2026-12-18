@@ -632,9 +632,9 @@ theorem lc_envStep_unchecked (m : Mem) (a : Act) :
 event of the execution. -/
 def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ => log = [] } }
 
-/-- An external call returns whatever its contract allows (`Lc` checks
-no library clause): after an earlier event, which `firstOnly` forbids,
-as before it. -/
+/-- `Lc` accepts the same return of an external call on either trace
+(it checks no library clause): after an earlier event, which
+`firstOnly` forbids, as before it. -/
 theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
       (.stmt .skip .stop a [] m) ∧

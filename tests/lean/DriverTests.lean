@@ -3190,8 +3190,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
 
 /-! ### The edition (`-std=`, docs/DRIVER.md, *Dialect*)
 
-Each spelling of `knownStd` selects its edition in the profile
-(`Codegen.profile`, `Options.withStd`), C17 without `-std=`; the C23
+`knownStd` is the parser's spellings; each C99, C11, C17 or C18 one
+selects its edition in the profile (`Codegen.profile`,
+`Options.withStd`), C17 without `-std=`; the C23
 modes are refused with C input on every path that reads a dialect
 (`cEdition`: `frontendOptions`, the unit record's replay, `-E`, `-M`,
 `-MM`, a forwarded dialect), and passed through with assembly to
