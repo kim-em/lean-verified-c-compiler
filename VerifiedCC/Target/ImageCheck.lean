@@ -1287,10 +1287,13 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- announcement the target accepts creates one. Our code names
     -- no such object, so a pointer to it that our code uses comes from
     -- outside our units: from foreign memory (a foreign initializer's
-    -- pointer bytes, which the model reads as integers, with no
-    -- provenance; docs/C-SEMANTICS.md, *Restrictions*, 7), or from the
-    -- environment (a foreign function's result, a call-in's argument,
-    -- `Open.Step.callIn`; 8 (d)). With no
+    -- pointer bytes, which the model holds as integers with no pointer
+    -- fragments; a typed load recovers provenance from them,
+    -- `Mem.IntToPtr`, only for an exposed block, and an object with no
+    -- block of its own has none to recover; docs/C-SEMANTICS.md,
+    -- *Restrictions*, 7), or from the environment (a foreign function's
+    -- result, a call-in's argument, `Open.Step.callIn`, or bytes it
+    -- writes to storage our code reads; 8 (d)). With no
     -- declaration a unit keeps (an unused one contributes no symbol,
     -- `C.unitSyms`), its nonempty modeled extent is in the footprint
     -- (`Open.footprint`), so such a pointer has no provenance for that

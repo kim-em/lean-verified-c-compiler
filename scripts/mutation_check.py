@@ -7751,6 +7751,24 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("if d.func || !used.contains d.name then none else", "if d.func then none else")],
          test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-foreign-last-byte",
+         what="dynamicProblems: an object of positive size our units mention is refused only when it starts before "
+              "the range's last byte, so one at the last protected byte passes",
+         file=IMGCHECK,
+         hunks=[("objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi)", "objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a + 1 < hi)")],
+         test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-unknown-last-byte",
+         what="dynamicProblems: an object of size 0 our units mention is refused only when it starts before the "
+              "range's last byte, so one at the last protected byte passes",
+         file=IMGCHECK,
+         hunks=[("objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi)", "objs.any (fun (a, b, unk) => if unk then a + 1 < hi else lo < b && a < hi)")],
+         test=(ELFTESTS, "relro_unknown_extent")),
+    dict(id="relro-unknown-size-one",
+         what="dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at "
+              "the range's start is refused",
+         file=IMGCHECK,
+         hunks=[("a.toBitVec.toNat + d.size, d.size == 0)", "a.toBitVec.toNat + d.size, d.size == 0 || d.size == 1)")],
+         test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="m6-relro-unknown",
          what="dynamicProblems: the below-end rule for an object of size 0 that our units mention removed "
               "(only one starting strictly inside the range is still refused; one at its start passes)",

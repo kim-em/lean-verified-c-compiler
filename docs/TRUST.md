@@ -1841,10 +1841,16 @@ executables*) passes the linked-image check when the reader
     block there is writable, and no announcement the target accepts
     creates one, as follows. Our code names no such object, so a pointer to it that
     our code uses comes from outside our units: from foreign memory (a
-    foreign initializer's pointer bytes, which the model reads as
-    integers, with no provenance; docs/C-SEMANTICS.md, *Restrictions*,
-    7), or from the environment (a foreign function's result, a
-    call-in's argument, `Open.Step.callIn`; 8 (d)). If no unit keeps a declaration of it (an unused
+    foreign initializer's pointer bytes, which the model holds as
+    integers with no pointer fragments; a typed load recovers provenance
+    from them, `Mem.IntToPtr`, only for an exposed block, and an object
+    with no block of its own has none to recover; docs/C-SEMANTICS.md,
+    *Restrictions*, 7), or from the environment (a foreign function's
+    result, a call-in's argument, `Open.Step.callIn`, or bytes it writes
+    to storage our code reads; 8 (d)). An object our units keep a
+    declaration of without naming it in code (`(void)&tab;` leaves no
+    instruction or word) has its own block, read-only if `const`,
+    below. If no unit keeps a declaration of it (an unused
     declaration contributes no symbol, `C.unitSyms`), its nonempty
     modeled extent is in the footprint (`Open.footprint`), so
     announcing it is a contract violation and such a pointer has no

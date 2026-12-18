@@ -445,7 +445,7 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
   our units do not mention, pass. The check refuses an object of the
   model that our units mention when its extent meets the nonempty
   page-rounded range glibc protects (not the header's span: a trailing
-  partial page stays writable), or, of modeled size 0 (unknown extent),
+  partial page keeps its existing protection), or, of modeled size 0 (unknown extent),
   when it starts below that range's end (`ImageCheck.dynamicProblemsWith`;
   docs/DRIVER.md, *Lean's Lake*; docs/TRUST.md, *The dynamic loader*).
 

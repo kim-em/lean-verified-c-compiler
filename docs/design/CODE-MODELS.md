@@ -485,7 +485,9 @@ it accepted before are now refused: `PT_LOAD` headers out of address
 order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
 `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT`; and the full image check
 (not the reader, so not `--loader-only`) refused an object of size 0
-starting in `PT_GNU_RELRO` (`__dso_handle` was exempt only in a PIE;
+starting in `PT_GNU_RELRO` (a PIE's `__dso_handle` that the units did not
+mention and the reader modeled as 8 bytes, its raw `st_size` 0, was
+exempt; one whose modeled size stayed 0 was not, nor a non-PIE's;
 since #244's foreign-RELRO PR the object predicate of `Problem.relro`
 refuses only objects our units mention, in either kind, while a range a
 writable extent meets is still dropped and refused, `relroDropped`;
