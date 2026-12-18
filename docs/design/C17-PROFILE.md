@@ -1260,7 +1260,7 @@ the byte, member and union views through converted pointers can reach
 (#440).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
-  (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to an automatic object
+  (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object
   that a thread-ending call, `thrd_exit` or a foreign one, retired
   early); blocking, on the
   follow-ups that CONCURRENCY.md 12 lists for them.
