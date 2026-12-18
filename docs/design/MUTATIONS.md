@@ -6324,3 +6324,23 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+### The lean-c-frontend f8a2f9da bump (#526)
+
+`ExprNode.call`'s `generated` flag (lean-c-frontend#228) moves the hunk
+text of `cc-call-entry-hole` and `s1-names-local-call`. `NodeInSlice`'s
+`fabs` arm, which now admits `double` only, moves `b2-flt-nis`. All three
+were rerun and are still killed. The new mutations cover the
+double-only premise of `Red.fltBuiltin`, the `fabs` arm of `NodeInSlice`,
+and the intake's refusals of the new nodes (#228, #230, #195) and of
+GCC's static flexible-member initialiser (#214).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `b2-flt-double` | C/Expr | Red.fltBuiltin: a fabs node at long double steps on a binary64 operand | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
+| `b2-flt-nis-any` | C/Expr | NodeInSlice: fabs is in the slice at every type (fabsf undefined, not stuck) | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
+| `s1-generated-call` | Frontend/Slice | Slice.ExprNode.forbidden?: a call the frontend generates for an atomic operation is in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-to-integral` | Frontend/Slice | Slice.ExprNode.forbidden?: the roundings to an integral value are in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign is in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum are in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element is in the slice | tests/lean/IntakeTests `flex_init_rejected` | not measured |
