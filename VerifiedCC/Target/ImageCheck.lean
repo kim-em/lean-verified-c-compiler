@@ -7,6 +7,7 @@ import VerifiedCC.Target.ImageFast
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedAsm.Program.Print
 import VerifiedAsm.Program.Check
+import LeanCFrontend.Ast.LibcBuiltins
 
 /-!
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
@@ -141,6 +142,11 @@ structure CompiledUnit where
   their sizes (`Component.writable`, as `Obj.writable`); see `Link.link`
   and `modelWith`. -/
   writable : List (Label × Nat) := []
+  /-- The external symbols it gives hidden visibility, defined or not (its
+  asm program's global symbols of visibility `hidden`,
+  `Compile.Opts.hiddenDefault` and the `visibility` attributes;
+  `visProblems` compares them with the image). -/
+  hidden : List Label := []
 
 /-- A declared foreign function: its name and its number of integer
 arguments (its contract). -/
@@ -234,6 +240,88 @@ inductive Problem where
   /-- One of our symbols has another ELF type in the image than the unit
   declares (`STT_FUNC` for a function, `STT_OBJECT` for an object). -/
   | symType (name : Label) (type : Nat)
+  /-- One of our external symbols has another visibility in the image's
+  symbol table than our units give it (`STV_HIDDEN` if one of them makes
+  it hidden, else `STV_DEFAULT`; `visProblems`). -/
+  | visibility (name : Label) (want got : Nat)
+  /-- A name one of our units makes hidden has no strong global
+  (`STB_GLOBAL`) definition in the image: a hidden reference binds only
+  within the static link, never to a shared library's definition. This
+  problem alone asks for a strong definition within the static link,
+  whatever supplies it (a C unit, an assembly object, `--defsym`); the
+  image is admitted only when besides a unit of ours defines the name
+  hidden itself (`hiddenByReference`). That a checked C unit defines it
+  is also `C.Linked.WF.visDef`'s, on the paths that run `CLinkCheck`
+  (the driver's link, `--check-image` with C units only; a mix with
+  registry units does not, `CheckImage`). A weak definition is outside
+  `SymbolAttrs.visOnly` (`visProblems`). -/
+  | hiddenUndefined (name : Label)
+  /-- A name our units make hidden only by a hidden declaration's
+  undefined reference: no unit of ours defines it hidden (its definition
+  is a default one of ours, or foreign, hidden or not: the admitted image
+  needs a unit of ours to supply the strong hidden definition), yet the
+  reference makes the
+  linked definition hidden (the linker merges a symbol's visibilities to
+  the most constraining). Whether a compiler emits the reference is not
+  fixed by the source: GCC drops one in code it discards (`(void)x`,
+  `0 && f()`, an unused `static inline` body), leaving the definition
+  default, so the linked visibility would depend on the compiler;
+  refused (a restriction: round 8 of PR #469). -/
+  | hiddenByReference (name : Label)
+  /-- A name one of our units makes hidden is a library or reserved name
+  (`libraryName`), one GCC may call on its own: GCC can lower a loop to a call of `memset` or
+  `memcpy` in a unit whose source calls neither, and in a
+  position-independent executable GNU ld makes a hidden definition local
+  when such a call (`R_X86_64_PLT32`) refers to it; an undefined
+  reference GCC makes itself is default whatever the declaration's
+  visibility (GCC 11, measured). The linked visibility would depend on
+  what GCC emits for the other units; refused, in every image, for every
+  such name, the refusal broadened from GCC's calls to the library and
+  reserved names (a restriction: round 9 of PR #469, and the ruling
+  before its round 11). -/
+  | hiddenCallTarget (name : Label)
+  /-- A name one of our units makes hidden is defined in a shared object
+  by a local symbol only: the linker made the hidden definition local in
+  the output's `.symtab` (`STB_LOCAL`), as GNU ld 2.41 and lld do. Not
+  supported yet in a shared object (the shared-object slice after PIC PR
+  5); in a dynamically linked executable such a definition is checked at
+  its address (`hiddenLocalUnwitnessed` otherwise). -/
+  | hiddenLocalized (name : Label)
+  /-- A name one of our units makes hidden is defined in an executable by
+  a local symbol only (as when the linker makes it local: GNU ld 2.41, in a
+  dynamically linked executable, under `--export-dynamic`, or in a
+  position-independent executable for a symbol an `R_X86_64_PLT32`
+  relocation refers to; lld always), and the
+  reader did not keep it as a localised definition: the image is
+  statically linked (`dynamic` false: the reader reads localised
+  definitions of dynamically linked files only), or the local symbol is
+  not a local function or object of nonzero size whose section index is
+  an ordinary one (not `SHN_UNDEF` or a reserved index such as `SHN_ABS`)
+  naming an allocated section holding all of it, whose
+  name no other local symbol (section
+  and file symbols aside), no non-local symbol of `.symtab`, defined or
+  not, and no entry of `.dynsym` has (`Elf.File.localCandidate`,
+  `Elf.File.rawSymbols`). (A thread-local local symbol is not among the
+  defined symbols this check reads, `Elf.File.definedSymbols`: a name
+  with no other definition is `hiddenUndefined`.) A localised definition
+  the reader keeps is compared at the model's address, with its size and
+  type (`LinkCheck.symErrors`), and must be hidden or default
+  (`visibility` otherwise). -/
+  | hiddenLocalUnwitnessed (name : Label) (dynamic : Bool)
+  /-- A name one of our units defines with the default visibility, and
+  makes hidden nowhere, is defined in an executable by a local symbol
+  only, which the reader keeps as a localised definition: the image's
+  binding of the name is not the one our units give it. The check
+  observes the two facts, not the visibility of the definition the
+  linker was given: the definition may have been default and made local
+  (a foreign object's hidden reference to it, merged to the most
+  constraining visibility, or a localisation rule naming it), or hidden,
+  where the units checked are not the ones linked (`--c-unit` without
+  the original visibility options, as `-fvisibility=hidden`, or with
+  sources whose visibility attributes changed since the link). In a
+  shared object, such a definition is not compared (round 12 of PR
+  #469). -/
+  | defaultLocalized (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
@@ -367,6 +455,22 @@ instance : ToString Problem where
     | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the .rodata hull (the read-only data range of the sections)"
     | .entry w => s!"entry point: {w}"
     | .symType n t => s!"our symbol {n} has ELF type {t} in the image, not the unit's"
+    | .visibility n w g =>
+      s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
+    | .hiddenUndefined n =>
+      s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link)"
+    | .hiddenByReference n =>
+      s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
+    | .hiddenCallTarget n =>
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (replace an explicit visibility(\"hidden\") with visibility(\"default\"); under -fvisibility=hidden, give a definition without an attribute visibility(\"default\"))"
+    | .hiddenLocalized n =>
+      s!"our units make {n} hidden, and the shared object defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local, as GNU ld and lld do), which the check does not support yet in a shared object (issue #245)"
+    | .hiddenLocalUnwitnessed n false =>
+      s!"our units make {n} hidden, and the statically linked image defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local, as lld does), which the check does not read in a statically linked image (issue #245): link with GNU ld, which keeps hidden definitions global in a static non-PIE link, or link dynamically"
+    | .hiddenLocalUnwitnessed n true =>
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local), which the check cannot show to be ours (issue #245): either another local symbol (not a section or file symbol), a non-local symbol of .symtab or a dynamic symbol has the name {n}, and if the units checked are the ones linked, renaming that other symbol lets the check read ours; or the local symbol is not a definition the check reads (a function or object of nonzero size, in an ordinary section index naming an allocated section that holds it), and there is nothing to rename"
+    | .defaultLocalized n =>
+      s!"our units define {n} with the default visibility, and the executable defines {n} by a local symbol only (STB_LOCAL in .symtab), a binding the default visibility does not give it (issue #245): the units checked may not be the ones linked; with --c-unit, compare the sources, their visibility attributes and the options (-fvisibility=hidden, say) with the ones the image was built from. If they match, the linker made the default definition local, as a foreign object's hidden reference to {n} or a localisation rule naming it does: drop the foreign hidden declaration or the rule, or make {n} hidden in our units too"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -513,14 +617,21 @@ def unitDiscarded (ix : SymIndex) (u : CompiledUnit) : Except Problem Bool := do
     | none, some l => throw (.discardDefined u.name l)
     | none, none => pure true
 
-/-- A unit's anchor retained in the image (`ix`) as a defined local
+/-- A unit's local anchor retained in the image (`ix`) as a defined local
 symbol: the witness that the image's local symbols were not stripped (`ld -x`),
 so that a unit whose local anchors are gone was discarded. A unit the
 link kept part of witnesses it too (it is refused all the same); a
-discarded unit has no anchor in the image. -/
+discarded unit has no anchor in the image. An anchor that is a name the
+unit defines is no witness, even when the image has it as a local
+symbol: the linker makes a hidden definition local (GNU ld, in a
+dynamically linked executable, in a PIE for one an `R_X86_64_PLT32`
+relocation refers to and under `--export-dynamic`; lld always), and
+`-x`, which strips the input
+objects' local symbols, keeps such a localised definition (GNU ld 2.41
+and lld, measured; #245). -/
 def localWitness (ix : SymIndex) (u : CompiledUnit) : Bool :=
   u.pieces.any fun p => match p.anchor? with
-    | some l => ix.localDefs.contains l
+    | some l => ix.localDefs.contains l && !u.defs.any (·.name == l)
     | none => false
 
 /-- A unit the image carries `n` identical records of (two copies of one
@@ -748,6 +859,244 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- **The library names** (issue #245, the checkpoint ruling before round
+11 of PR #469), the names a hidden symbol may not have
+(`libraryName`): the functions of the C17 library (Annex B, its
+clauses 7.2 to 7.30, and Annex K's bounds-checking interfaces), the math
+functions apart (`mathNames`), and the POSIX and glibc functions GCC 11
+may call on its own (GCC's manual, *C Language Standards*: a freestanding
+environment must provide `memcpy`, `memmove`, `memset` and `memcmp`; the
+`_unlocked` output functions its builtins lower `fputs_unlocked` and
+`printf_unlocked` to; `bcopy`, `posix_memalign`, `sincos`, `exp10`,
+`pow10`). GCC can emit calls of these in code whose source calls none
+of them, and GCC 11 gives such a call's undefined symbol the default
+visibility whatever the declaration's attribute. A list kept
+conservatively broad. -/
+def libraryNames : List String :=
+  -- <assert.h>, <ctype.h>, <locale.h>, <setjmp.h>, <signal.h>
+  ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint",
+   "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper",
+   "setlocale", "localeconv", "setjmp", "longjmp", "signal", "raise",
+   -- <fenv.h>, <inttypes.h>
+   "feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept",
+   "fegetround", "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv",
+   "imaxabs", "imaxdiv", "strtoimax", "strtoumax", "wcstoimax", "wcstoumax",
+   -- <stdatomic.h>
+   "atomic_thread_fence", "atomic_signal_fence", "atomic_flag_test_and_set",
+   "atomic_flag_test_and_set_explicit", "atomic_flag_clear", "atomic_flag_clear_explicit",
+   "atomic_init", "kill_dependency", "atomic_is_lock_free", "atomic_store", "atomic_store_explicit",
+   "atomic_load", "atomic_load_explicit", "atomic_exchange", "atomic_exchange_explicit",
+   "atomic_compare_exchange_strong", "atomic_compare_exchange_strong_explicit",
+   "atomic_compare_exchange_weak", "atomic_compare_exchange_weak_explicit",
+   "atomic_fetch_add", "atomic_fetch_add_explicit", "atomic_fetch_sub", "atomic_fetch_sub_explicit",
+   "atomic_fetch_or", "atomic_fetch_or_explicit", "atomic_fetch_xor", "atomic_fetch_xor_explicit",
+   "atomic_fetch_and", "atomic_fetch_and_explicit",
+   -- <stdio.h>
+   "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf",
+   "setvbuf", "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf",
+   "vfprintf", "vfscanf", "vprintf", "vscanf", "vsnprintf", "vsprintf", "vsscanf", "fgetc",
+   "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread",
+   "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror",
+   "perror",
+   -- C99's `gets` (removed in C11; glibc declares it in older language or feature modes, as -std=gnu99)
+   "gets",
+   -- <stdlib.h>
+   "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll",
+   "strtoul", "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc",
+   "realloc", "abort", "atexit", "at_quick_exit", "exit", "getenv", "quick_exit",
+   "system", "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "mblen",
+   "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+   -- <string.h>
+   "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp",
+   "strcoll", "strncmp", "strxfrm", "memchr", "strchr", "strcspn", "strpbrk", "strrchr",
+   "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+   -- <threads.h>
+   "call_once", "cnd_broadcast", "cnd_destroy", "cnd_init", "cnd_signal", "cnd_timedwait",
+   "cnd_wait", "mtx_destroy", "mtx_init", "mtx_lock", "mtx_timedlock", "mtx_trylock",
+   "mtx_unlock", "thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit",
+   "thrd_join", "thrd_sleep", "thrd_yield", "tss_create", "tss_delete", "tss_get", "tss_set",
+   -- <time.h>, <uchar.h>
+   "clock", "difftime", "mktime", "time", "timespec_get", "asctime", "ctime", "gmtime",
+   "localtime", "strftime", "mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb",
+   -- <wchar.h>, <wctype.h>
+   "fwprintf", "fwscanf", "swprintf", "swscanf", "vfwprintf", "vfwscanf", "vswprintf",
+   "vswscanf", "vwprintf", "vwscanf", "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc",
+   "fputws", "fwide", "getwc", "getwchar", "putwc", "putwchar", "ungetwc", "wcstod",
+   "wcstof", "wcstold", "wcstol", "wcstoll", "wcstoul", "wcstoull", "wcscpy", "wcsncpy",
+   "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm",
+   "wmemcmp", "wcschr", "wcscspn", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok",
+   "wmemchr", "wcslen", "wmemset", "wcsftime", "btowc", "wctob", "mbsinit", "mbrlen",
+   "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs", "iswalnum", "iswalpha", "iswblank",
+   "iswcntrl", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace",
+   "iswupper", "iswxdigit", "iswctype", "wctype", "towlower", "towupper", "towctrans",
+   "wctrans",
+   -- Annex K (bounds-checking interfaces)
+   "set_constraint_handler_s", "abort_handler_s", "ignore_handler_s", "getenv_s",
+   "bsearch_s", "qsort_s", "wctomb_s", "mbstowcs_s", "wcstombs_s", "memcpy_s", "memmove_s",
+   "strcpy_s", "strncpy_s", "strcat_s", "strncat_s", "strtok_s", "memset_s", "strerror_s",
+   "strerrorlen_s", "strnlen_s", "tmpfile_s", "tmpnam_s", "fopen_s", "freopen_s",
+   "fprintf_s", "fscanf_s", "printf_s", "scanf_s", "snprintf_s", "sprintf_s", "sscanf_s",
+   "vfprintf_s", "vfscanf_s", "vprintf_s", "vscanf_s", "vsnprintf_s", "vsprintf_s",
+   "vsscanf_s", "gets_s", "asctime_s", "ctime_s", "gmtime_s", "localtime_s",
+   "fwprintf_s", "fwscanf_s", "snwprintf_s", "swprintf_s", "swscanf_s", "vfwprintf_s",
+   "vfwscanf_s", "vsnwprintf_s", "vswprintf_s", "vswscanf_s", "vwprintf_s", "vwscanf_s",
+   "wprintf_s", "wscanf_s", "wcscpy_s", "wcsncpy_s", "wmemcpy_s", "wmemmove_s", "wcscat_s",
+   "wcsncat_s", "wcstok_s", "wcsnlen_s", "wcrtomb_s", "mbsrtowcs_s", "wcsrtombs_s",
+   -- Names of `_` and a lowercase letter that GCC, glibc or its startup
+   -- files can bind for a C program (`reservedName` allows the others):
+   -- POSIX's `_exit`, glibc's `_setjmp` (the target of `<setjmp.h>`'s
+   -- `setjmp` macro) and `_longjmp` (a glibc entry point `<setjmp.h>`
+   -- declares), `-pg`'s `_mcount` and `mcount` (lean-cc
+   -- refuses -pg; listed conservatively), the startup's `_start`, `_init`
+   -- and `_fini`, the linker's `_end`, `_edata` and `_etext`, and glibc's
+   -- `_tolower` and `_toupper`
+   "_exit", "_setjmp", "_longjmp", "_mcount", "mcount", "_start", "_init", "_fini", "_end",
+   "_edata", "_etext", "_tolower", "_toupper",
+   -- POSIX and glibc functions GCC may call on its own, and the names
+   -- only GCC's builtins call (`puts_unlocked`, `printf_unlocked` and
+   -- `fprintf_unlocked`, which glibc does not define)
+   "bcopy", "puts_unlocked", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
+   "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
+
+/-- The math functions of C17's `<math.h>` and `<complex.h>`, and those
+C17 7.31.1 reserves for `<complex.h>`, with GCC's `sincos`, `cexpi`,
+`exp10` and `pow10` (GCC may call one in another's place: `pow (2, x)` as
+`exp2 (x)`, a `sin` and `cos` pair as `sincos`), each with its `float`
+(`f`) and `long double` (`l`) variants (`libraryName`). -/
+def mathNames : List String :=
+  ["acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign",
+   "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma",
+   "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp", "lgamma", "llrint",
+   "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nan",
+   "nearbyint", "nextafter", "nexttoward", "pow", "remainder", "remquo", "rint", "round",
+   "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc",
+   "cacos", "cacosh", "casin", "casinh", "catan", "catanh", "ccos", "ccosh", "cexp", "clog",
+   "cimag", "conj", "cpow", "cproj", "creal", "csin", "csinh", "csqrt", "ctan", "ctanh",
+   "cabs", "carg", "cerf", "cerfc", "cexp2", "cexpm1", "clog10", "clog1p", "clog2",
+   "clgamma", "ctgamma",
+   "sincos", "cexpi", "exp10", "pow10"]
+
+/-- **The names C17 7.1.3p1 reserves for every use**, as an ELF name
+spells them: a leading `__`, or `_` followed by an uppercase letter
+(`__stack_chk_fail`, libgcc's helpers such as `__udivti3`, `__cxa_*`,
+`_GLOBAL_OFFSET_TABLE_`, glibc's internal names; an assembler label can
+spell one too). A name of `_` and a lowercase letter, reserved only at
+file scope, is allowed (`_lean_main`, #243): the library's such names
+that GCC or glibc can bind are `libraryNames`'. -/
+def reservedName (n : String) : Bool :=
+  n.startsWith "__" || match n.toList with
+    | '_' :: c :: _ => 'A' ≤ c && c ≤ 'Z'
+    | _ => false
+
+/-- Is `n` a name no symbol of ours may make hidden (`hiddenCallTarget`):
+reserved (`reservedName`), a library function of `libraryNames`, a math
+function of `mathNames` or its `f` or `l` variant, or a string or memory
+function the frontend lowers its builtin to (`Ast.libcBuiltinNames`:
+`memchr`, `strdup`, `index`, ...)? GCC may emit calls of such names on
+its own. Kept conservatively broad; a later GCC builtin outside these
+names is not covered (docs/COMPLETENESS.md). -/
+def libraryName (n : String) : Bool :=
+  reservedName n || libraryNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
+    mathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
+
+/-- **The visibility of our external symbols** (issue #245): for every
+name one of our units defines (a strong definition, which wins:
+`symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
+first global definition of that name has the visibility our units give
+it, `STV_HIDDEN` if one of them makes it hidden (the linker merges to the
+most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
+name has such a definition, and a strong one (`STB_GLOBAL`, not
+`STB_WEAK`: `hiddenUndefined`), or, in a dynamically linked executable,
+a localised one (below). A foreign object that makes one of our
+default definitions hidden is refused, conservatively, when the image
+keeps a global entry for it: in a shared object, a default definition
+the image has only as a local symbol (a version script's `local:`, or a
+foreign object's hidden reference, merged and localised by the linker)
+is not compared here (round 12 of PR #469). The visibility
+wanted comes from the symbol lists of the compiled (or replayed) units'
+assembly (`CUnit.unitOfObj`), not from an object file.
+A name our units make hidden must also be defined hidden by one of our
+units (`hiddenByReference`): otherwise only a hidden declaration's
+reference makes it hidden, and whether a compiler keeps that reference
+is not fixed by the source.
+Nor may it be a name GCC calls on its own (`hiddenCallTarget`).
+Not compared: our weak definitions, and the foreign symbols our units
+refer to with the default visibility (an ordinary import such as a
+library function); a default definition of ours missing from the image
+is `LinkCheck.symErrors`'s, not this check's. A hidden definition
+is `GLOBAL HIDDEN` in `.symtab`, or, in a dynamically linked executable,
+a local symbol the reader keeps as a localised definition
+(`localised`: one `Elf.File.localCandidate` admits and
+`Elf.File.rawSymbols` keeps: its exact rule is there), which `LinkCheck.symErrors`
+compares at the model's address with the model's size and type (GNU ld
+2.41 keeps a hidden definition global in the links measured, in a static
+non-PIE executable, in a dynamically linked non-PIE one without
+`--export-dynamic` and without an export selection or localisation rule
+naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
+refers to it; otherwise it, and lld always, make it local), with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld): a protected or
+internal one is refused (`visibility`, round 3 of PR #677). Any other
+local-only hidden definition is refused (`hiddenLocalUnwitnessed`; in a
+shared object every one, `hiddenLocalized`, for now), and so, in an
+executable, is a default definition of ours the reader kept as a
+localised one (`defaultLocalized`: the candidate rule alone would let a
+local symbol stand for it). In an executable, a hidden one is never in
+`.dynsym`, which `dynamicProblemsWith` checks of every definition in our
+pieces (`dynExport`; a shared object's exports are
+`sharedExportProblems`'). So the link model's rule that hidden symbols are
+not preemptible (nothing of ours is, in the executables checked: the
+model's `pre` is constant false) holds of the image, and a hidden
+reference binds within the static link. The target link model has no
+ELF visibility; the source's attributes reach the theorems only through
+intake (`Slice.checkAttrs`) and link admission (`C.Linked.WF`'s
+`visOnly` and `visDef`), and `srcOf` does not read `hiddenDefault`
+(docs/design/LINKING.md, *Symbol visibility*). -/
+def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component)
+    (shared : Bool := false) (localised : Std.HashSet String := {}) (dynamic : Bool := true) : List Problem :=
+  -- In hash maps: a list scan per name would make the check quadratic in
+  -- the number of our definitions.
+  let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
+  -- The names a unit of ours defines strongly and makes hidden itself
+  -- (each unit's hidden names in a set: a list scan per definition would
+  -- be quadratic).
+  let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
+    let uh : Std.HashSet String := u.hidden.foldl (·.insert ·) {}
+    (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
+  let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
+    if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
+  let localDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
+    if s.bind == Elf.STB_LOCAL && s.defined && !m.contains s.name then m.insert s.name s else m) {}
+  let all := ((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++
+    units.flatMap (·.hidden)
+  -- Each name once, in order of first occurrence.
+  let names := (all.foldl (fun (seen, acc) l => if seen.contains l then (seen, acc) else (seen.insert l, l :: acc))
+    ((∅ : Std.HashSet String), ([] : List Label))).2.reverse
+  names.filterMap fun l =>
+    let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
+    if hidden.contains l && libraryName l then some (.hiddenCallTarget l) else
+    match globalDef[l]? with
+    | some s =>
+      if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
+      else if hidden.contains l && !hiddenDefs.contains l then some (.hiddenByReference l)
+      else if s.vis == want then none else some (.visibility l want s.vis)
+    | none =>
+      if !hidden.contains l then
+        if !shared && localised.contains l then some (.defaultLocalized l) else none
+      else match localDef[l]? with
+      | some s =>
+        if shared then some (.hiddenLocalized l)
+        else if !hiddenDefs.contains l then some (.hiddenByReference l)
+        -- A localised candidate is the only local of its name, so `s` is
+        -- it: the linker keeps a hidden definition hidden or, GNU ld,
+        -- default when it makes it local; a protected or internal one is
+        -- a visibility other than the one our units give it (round 3 of
+        -- PR #677).
+        else if localised.contains l then
+          if s.vis == Elf.STV_HIDDEN || s.vis == Elf.STV_DEFAULT then none
+          else some (.visibility l Elf.STV_HIDDEN s.vis)
+        else some (.hiddenLocalUnwitnessed l dynamic)
+      | none => some (.hiddenUndefined l)
+
 /-- Our units' pieces with the bases `place` gave them: each piece's
 alignment with its base (`LinkCheck.alignErrors` checks them; the
 statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
@@ -786,7 +1135,31 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- Linker-defined symbols past the end of a section (`_end`, ...) label
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
-  let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value
+  -- The reader's localised definitions (`Elf.File.rawSymbols`: in a
+  -- dynamically linked file, a local function or object that
+  -- `localCandidate` admits, whose name no other local symbol, section
+  -- and file symbols aside, no non-local symbol and no dynamic symbol
+  -- has): the names `R` has that a defined local symbol of `.symtab`
+  -- has, and no non-local symbol of it (global, weak or GNU-unique,
+  -- defined or not), nor an entry of `.dynsym`.
+  let localNames : Std.HashSet String := syms.foldl (fun h s =>
+    if s.bind == Elf.STB_LOCAL then h.insert s.name else h) {}
+  let nonLocal : Std.HashSet String := f.symbols.foldl (fun h s =>
+    if s.index != 0 && s.bind != Elf.STB_LOCAL then h.insert s.name else h) {}
+  let dynNames : Std.HashSet String := f.dynsyms.foldl (fun h s => if s.index != 0 then h.insert s.name else h) {}
+  let localised : Std.HashSet String := R.symbols.foldl (fun h s =>
+    if localNames.contains s.name && !nonLocal.contains s.name && !dynNames.contains s.name then h.insert s.name
+    else h) {}
+  -- In an executable, a localised definition stands only for one of our
+  -- hidden definitions (`visProblems`, which refuses one standing for a
+  -- default definition of ours, `defaultLocalized`), never for a foreign definition:
+  -- a reference of ours must not bind to a foreign file-scope `static`
+  -- that happens to have a unique name. A shared object's are kept as
+  -- the reader gives them (PIC PR 4b).
+  -- (The set test first: it is cheaper than the scans of `strongOurs` and
+  -- `inForeign`.)
+  let fsyms := R.symbols.filter fun s => (f.isShared || !localised.contains s.name) &&
+    !strongOurs.contains s.name && inForeign s.value
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
   -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
@@ -812,6 +1185,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
+    visProblems syms units (ours ++ [fc]) f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with

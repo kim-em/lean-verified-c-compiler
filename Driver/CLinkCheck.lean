@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.Frontend.Slice
 import Std.Data.TreeSet.Lemmas
@@ -662,7 +663,7 @@ def itemLen (L : Linked) (u : Nat) : DataItem → Option Nat
   | .float32 _ => some 4
   | .float64 _ => some 8
   | .addr sym _ => (L.resolve u sym).map fun _ => 8
-  | .float80 _ | .float128 _ => none
+  | .float80 _ | .float128 _ | .labelAddr .. => none
 
 theorem itemLen_eq (L : Linked) (u : Nat) (it : DataItem) :
     itemLen L u it = (initItemBytes L u it).map List.length := by
@@ -749,8 +750,8 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
     | some n, some n' => n == n'
     | _, _ => true) &&
   (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
-  (L.objDecls s).all (fun d => decide (d.2.attrs = {})) &&
-  (L.funDecls s).all (fun d => decide (d.2.attrs = {})) &&
+  (L.objDecls s).all (fun d => d.2.attrs.visOnly) &&
+  (L.funDecls s).all (fun d => d.2.attrs.visOnly) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
@@ -790,6 +791,50 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
     exact h2 a ha hat has
 
+/-- Each unit's references (`usedSyms`), as a set: `Linked.unitUses`
+(`unitUsesIn_useSets`). Lazily: a unit's set is computed the first time
+`visDefB` queries the references of a hidden declaration of it (defined
+or not: the definitions are looked up after), and then once; a link
+with no hidden declaration walks no body. -/
+def useSets (L : Linked) : Array (Thunk (Std.HashSet String)) :=
+  L.units.toArray.map fun P => Thunk.mk fun _ => Std.HashSet.ofList (usedSyms P)
+
+/-- `Linked.unitUses`, read from `useSets`. -/
+def unitUsesIn (U : Array (Thunk (Std.HashSet String))) (u : Nat) (n : String) : Bool :=
+  match U[u]? with
+  | some h => h.get.contains n
+  | none => false
+
+theorem unitUsesIn_useSets (L : Linked) (u : Nat) (n : String) :
+    unitUsesIn (useSets L) u n = L.unitUses u n := by
+  unfold unitUsesIn useSets Linked.unitUses
+  rw [Array.getElem?_map, List.getElem?_toArray]
+  cases L.units[u]? <;> simp [Thunk.get]
+
+/-- `C.Linked.WF.visDef` of one symbol, decided (with `U`, the units'
+references, `useSets`): an external symbol that a unit declares hidden
+and refers to is defined by a unit. The cheap tests first: a symbol
+with no hidden declaration passes on its declarations' attributes
+alone (a default-only link looks up no definition and no reference); a
+unit's references are read only for a hidden declaration of it, from
+sets computed at most once per unit, and only for units such a
+declaration names; the definitions last. -/
+def visDefB (L : Linked) (U : Array (Thunk (Std.HashSet String))) (s : Sym) : Bool :=
+  s.unit.isSome ||
+    !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name)) ||
+    !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty
+
+theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L (useSets L) s = true) : s.unit = none →
+    ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
+    (L.objDefs s ≠ [] ∨ L.funDefs s ≠ []) := by
+  intro hu hh
+  simp only [visDefB, unitUsesIn_useSets] at h
+  simp only [hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_false,
+    Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+  exact h
+
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
@@ -800,10 +845,14 @@ stricter than `C.Linked.WF` on thread-local objects, which it refuses
 (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the compiler's slice has no
 thread-local storage yet (`slice.global`), so the link check refuses
 what the semantics alone admits. -/
-def wfCore (L : Linked) : Bool :=
+def wfCoreWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef
+    L.units.all noTlsRef && L.syms.all (visDefB L U)
+
+/-- `wfCoreWith` with the units' reference sets (`useSets`); `problem`
+shares them with its diagnosis (`coreProblemWith`). -/
+def wfCore (L : Linked) : Bool := wfCoreWith (useSets L) L
 
 theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
@@ -823,8 +872,8 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
       objSize L.target (L.comps d.1) d.2.type.ty = some n →
       objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n') ∧
     (∀ d ∈ L.objDecls s, d.2.threadLocal = false) ∧
-    (∀ d ∈ L.objDecls s, d.2.attrs = {}) ∧
-    (∀ d ∈ L.funDecls s, d.2.attrs = {}) ∧
+    (∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true) ∧
+    (∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
@@ -855,8 +904,8 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
-  simp only [wfCore, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨ht, hs⟩, hn⟩ := h
+  simp only [wfCore, wfCoreWith, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨ht, hs⟩, hn⟩, hv⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -869,6 +918,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.1 d' hd',
     fun _ P hP => noTlsRef_sound (hn P (List.mem_of_getElem? hP)),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
+    fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
@@ -998,12 +1048,14 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, none => none
 
 /-- Why units fail `wfCore`: a target, the first symbol whose
-declarations do not agree (`symOK`), or the first static initialiser
+declarations do not agree (`symOK`), the first symbol declared hidden,
+by a declaration whose own unit refers to it, that no unit defines
+(`visDefB`), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
 (`tlsInitProblem`). -/
-def coreProblem (L : Linked) : Option String :=
+def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
   else
@@ -1020,7 +1072,13 @@ def coreProblem (L : Linked) : Option String :=
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+    | none =>
+      match L.syms.find? (!visDefB L U ·) with
+      | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
+      | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+
+/-- `coreProblemWith` with fresh reference sets. -/
+def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -1033,28 +1091,34 @@ def problem (progs : List Program) : Option String :=
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
   -- (`enumUnitsOK`) fails.
-  let core := wfCore L
+  -- The reference sets once, for the decision and its diagnosis.
+  let U := useSets L
+  let core := wfCoreWith U L
   if wfCheckWith core L then none
   else if core then some (enumProblem L)
-  else coreProblem L
+  else coreProblemWith U L
 
-theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
-  unfold coreProblem
+theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked) :
+    coreProblemWith U L ≠ none := by
+  unfold coreProblemWith
   split
   · simp
   · intro h
     simp only at h
-    split at h <;> simp at h
+    split at h <;> (try split at h) <;> simp at h
+
+theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
+  coreProblemWith_ne_none _ L
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem
-  simp only [wfCheck]
-  generalize wfCore { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
+  simp only [wfCheck, wfCore]
+  generalize wfCoreWith (useSets _) { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
   cases h : wfCheckWith c { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
-    cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
+    cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
 main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the

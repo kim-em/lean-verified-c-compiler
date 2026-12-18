@@ -370,7 +370,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     Bridge.StartMem (lcs.map middle) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock
-  constraints := hm.constraints
+  constraints c hc := by rw [hm.constraints] at hc; cases hc
   blocks b s hsb := by
     unfold Bridge.symAt at hsb
     rw [syms_eq hl] at hsb

@@ -826,6 +826,7 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInvAt fl X st
   | X, .default t => sinv_default (stmt_inv (X.shift 1) t)
   | X, .label _ t => sinv_label (stmt_inv (X.shift 1) t)
   | _, .goto _ => sinv_goto
+  | _, .computedGoto _ => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .vlaBound .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .vlaAlloc .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .vlaFree .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h

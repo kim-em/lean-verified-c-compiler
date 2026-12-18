@@ -5,23 +5,29 @@ run by tests/run.sh): collect.py's diagnostic parsing, path display and
 deduplication; generate.py's classification, escaping and output; the
 checked-in tables (programs.toml, unblockers.toml, which must have a rule
 for every intake diagnostic code in the Lean sources); and the deploy
-workflow's triggers, permissions and action pins. Needs no Lean build and
-no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
+workflow's triggers, permissions and action pins; and, with a built lean-cc
+(VCC_TRACKER_LEAN_CC, or .lake/build/bin/lean-cc, as tests/run.sh
+requires), that every only-blocker demo is refused for its witness alone.
+Needs no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
 import errno
 import glob
+import hashlib
 import io
 import json
 import os
 import re
 import shlex
 import shutil
+import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import types
 import time
 from html.parser import HTMLParser
 
@@ -39,12 +45,24 @@ fails = 0
 DEMOS = {
     "collatz": ("collatz.c", "varargs-calls"),
     "fizzbuzz": ("fizzbuzz.c", "strings"),
-    "roman": ("roman.c", "string-init"),
-    "listsort": ("listsort.c", "void-ptr"),
     "mandel": ("mandel.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
+    **{n_: (n_ + ".c", w_) for n_, w_ in (
+        ("arena", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
+        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
+        ("lcg", "names"), ("states", "driver"), ("cells", "d72-ptr-bytes"), ("endian", "d72-unions"),
+        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
+        ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
+        ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
+        ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
+# The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
+# skips, their construct being GNU C's (some, such as hooks and barrier,
+# happen to pass it too).
+NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
 def check(name, ok):
@@ -270,16 +288,210 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "included)", rules) == "void-ptr")
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
-# 'double' would match), __int128 the catch-all. The intake tests in
-# tests/run.sh pin the emitted wording.
+# 'double' would match), __int128 and long double unsupported (PLAN.md,
+# Language scope; not floats, which 'long double' would match), an
+# enumerated type enums-abi. The intake tests in tests/run.sh pin the
+# emitted wording.
 cmp_ = "a comparison of '{}' values outside the supported integer and pointer comparisons"
 check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
       gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
-      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")
+      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "unsupported"
+      and gen.classify("slice.expr", cmp_.format("long double"), rules) == "unsupported"
+      and gen.classify("slice.expr", cmp_.format("an enumerated type"), rules) == "enums-abi")
+# The types' own refusals and conversions go the same way (the messages
+# lean-cc gives: tests/tracker_test.py's demos check them through lean-cc).
+ty_ = ("'x' in 'main' has type '{}', outside the slice (only the integer types other than __int128, pointers "
+       "to slice types and to structures and unions, const or not, not volatile)")
+check("classify: long double, __int128 and enumerated types, their objects and conversions, are unsupported, "
+      "unsupported and enums-abi; a complex conversion is complex; an array's decay is aggregates",
+      [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
+       ("long double", "__int128", "unsigned __int128", "an enumerated type", "double", "int *")]
+      == ["unsupported", "unsupported", "unsupported", "enums-abi", "floats", "aggregates"]
+      and gen.classify("slice.conv", "a cast from 'long double' to 'int' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a cast from '__int128' to 'int' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a integer promotion from 'an enumerated type' to 'unsigned int' is outside "
+                       "the slice", rules) == "enums-abi"
+      and gen.classify("slice.conv", "a conversion from 'int' to 'double _Complex' is outside the slice",
+                       rules) == "complex"
+      and gen.classify("slice.conv", "an array-to-pointer decay of 'array of int' is outside the slice",
+                       rules) == "aggregates"
+      # Only a quoted type, not the slice's own list in its message (a
+      # synthetic control: the intake admits this conversion).
+      and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
+                       "other than __int128)", rules) == "aggregates")
+# Codex #642 round 1: nested and qualified unsupported types; a
+# conversion's own named reason (alignment, size, provenance) before its
+# operand types; an explicitly aligned array; a volatile string
+# initialiser; the frontend's unsupported.long-double; an identifier
+# containing 'variadic' is not the reason (the messages are lean-cc's,
+# checked by hand at the pinned compiler).
+CONVM_ = ("a conversion from 'pointer to {}' to 'pointer to a structure or union type', from a pointer other than "
+          "'void *', to a structure or union of a stricter alignment (4 below 8) is outside the slice")
+check("classify: unsupported types nested or qualified, reasoned conversions, aligned arrays, volatile string "
+      "initialisers, unsupported.long-double, an identifier named like a reason",
+      [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
+       ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
+        "aligned(32) array of int")]
+      == ["unsupported"] * 5 + ["attributes"]
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to __int128' to "
+                       "'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to long double' "
+                       "to 'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", CONVM_.format("float _Complex"), rules) == "bounds"
+      and gen.classify("slice.conv", CONVM_.format("an enumerated type"), rules) == "bounds"
+      and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
+                       "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
+      and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
+                       rules) == "unsupported"
+      and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
+                       rules) == "functions"
+      and gen.classify("slice.function", "function 'f' is variadic; varargs are a later slice",
+                       rules) == "varargs-calls")
+# Codex #642 round 2: a diagnostic whose quoted type names two restricted
+# features counts under both (`also` rules), so neither is the only
+# blocker; the first match is unchanged.
+ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
+VF0_ = "function '{}' is variadic; varargs are a later slice"
+alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
+with open(alone_bad_, "w") as f:
+    f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
+            '[[rule]]\ncode = ["slice.type"]\nunblocker = "unclassified"\nalso = true\nalone = true\n')
+check("classify_all: a quoted type naming two restricted features needs both unblockers",
+      ca_("slice.type", ty_.format("pointer to double _Complex volatile")) == ["volatile", "complex"]
+      and ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["unsupported"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to long double _Complex' to "
+              "'pointer to char' is outside the slice") == ["unsupported"]
+      and ca_("slice.expr", cmp_.format("long double _Complex")) == ["unsupported"]
+      and ca_("slice.type", ty_.format("pointer to volatile __int128")) == ["volatile", "unsupported"]
+      and ca_("slice.type", ty_.format("volatile an enumerated type")) == ["volatile", "enums-abi"]
+      and ca_("slice.type", ty_.format("aligned(16) array of pointer to void")) == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
+              "'pointer to char' is outside the slice") == ["attributes"]
+      and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
+      and ca_("slice.function", "function 'volatile_x' is variadic; varargs are a later slice") == ["varargs-calls"]
+      and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
+      and ca_(None, "x") == ["unclassified"])
+# Codex #642 round 3, the messages lean-cc gives (checked by hand at the
+# pinned compiler): an array shape, a floating type or a function type
+# beside another restricted feature counts too; pragma text and names
+# (quoted, but not types) add nothing.
+check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
+      ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
+      and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
+      # Codex #653 round 1: a row of a two-dimensional array passed to
+      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
+              "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
+              "included)") == ["aggregates"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of unsigned char' is outside the slice")
+      == ["aggregates"]
+      and ca_("slice.conv", "a integer promotion from 'an enumerated type' to 'int' is outside the slice")
+      == ["enums-abi"]
+      and ca_("slice.type", ty_.format("pointer to double _Complex")) == ["complex"]
+      and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
+              "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
+      and ca_("slice.function", "function 'my_Complex_log' is variadic; varargs are a later slice")
+      == ["varargs-calls"]
+      and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
+              "relation's domain, outside the slice") == ["varargs-defs"])
+# Codex #642 round 4: a GNU name with '$' is a name, not a type; a
+# refusal naming its own cause (alignment, size, provenance, a volatile
+# string destination) takes no other unblocker.
+check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
+      ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'v$float'")) == ["aggregates"]
+      and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
+      and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
+      and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
+              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
+              "slice") == ["bounds"]
+      and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
+              "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
+      and raises(lambda: gen.load_unblockers(alone_bad_))
+      # Codex #642 round 5: names with extended characters, a missing-
+      # initialiser refusal quoting only names (Slice.lean's template), and
+      # a custom table's quoted-name rule, which keeps matching names.
+      and ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'x\u0301__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'caf\u00e9$_Atomic'")) == ["aggregates"]
+      and ca_("slice.init", "'x\u0301float' in 'f' is a structure or union (or an array of them) without an "
+              "initialiser; such an object needs one in this step (= {0} will do)") == ["aggregates"]
+      and gen.classify("slice.function", VF0_.format("printf"),
+                       [dict(code="slice.function", match=None, quoted=re.compile("^printf$"), unblocker="strings",
+                             also=False),
+                        dict(code="slice.function", match=None, quoted=None, unblocker="functions",
+                             also=False)]) == "strings")
+p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+             diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                               file="a.c", line=1, col=1)])
+check("reasons: a diagnostic needing two unblockers is under both",
+      sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
+# A variadic definition's two refusals at its location (#335): the
+# slice.function one is the definition's, varargs-defs, not a call's; a
+# call's, elsewhere, or the same message with no slice.abi beside it, or
+# beside another function's, stays varargs-calls.
+VF_ = "function '{}' is variadic; varargs are a later slice"
+VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
+       "the slice")
+
+
+def vrs_(*ds):
+    return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                                   diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
+                                                for c_, m_, f_, l_, k_ in ds]), rules))
+check("reasons: a variadic definition's slice.function refusal at its slice.abi refusal's location is "
+      "varargs-defs; a call's is varargs-calls",
+      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
+      == ["varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5),
+               ("slice.function", VF_.format("t"), "a.c", 9, 2)) == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("u"), "a.c", 3, 5))
+      == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "b.c", 3, 5))
+      == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-calls"]
+      and vrs_(("slice.function", VF_.format("t"), None, None, None),
+               ("slice.abi", VD_.format("t"), None, None, None)) == ["varargs-calls", "varargs-defs"])
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
+# With a table that sends the slice.abi refusal elsewhere (a custom
+# --unblockers), the definition's slice.function goes with it, and no
+# unblocker the table lacks is made up.
+cru_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="frontend", also=False),
+        dict(code="slice.function", match=None, quoted=None, unblocker="frontend", also=False)]
+check("reasons: the variadic definition's slice.function goes where the table sends its slice.abi",
+      sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                              diagnostics=[dict(code="slice.function", message=VF_.format("t"), file="a.c", line=3,
+                                                col=5),
+                                           dict(code="slice.abi", message=VD_.format("t"), file="a.c", line=3,
+                                                col=5)]), cru_)) == ["frontend"])
+# Codex #642 rounds 3 and 4: distinct primaries, so that skipping the
+# co-location is caught (the definition's slice.function moves to the
+# ABI category, a call's stays), and an `also` rule matching the
+# replaced primary is kept.
+cru2_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="definitions", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=True)]
+vr2_ = lambda *ds: {u_: sorted((d_["line"] for g_ in v_.values() for d_ in g_))
+                    for u_, v_ in gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                                                   diagnostics=[dict(code=c_, message=m_, file="a.c", line=l_, col=5)
+                                                                for c_, m_, l_ in ds]), cru2_).items()}
+check("reasons: in a custom table the co-located definition moves to the ABI category, a call stays, and an "
+      "also rule matching the replaced primary is kept",
+      vr2_(("slice.function", VF_.format("t"), 3), ("slice.abi", VD_.format("t"), 3),
+           ("slice.function", VF_.format("t"), 9)) == {"definitions": [3, 3], "calls": [3, 9]})
 # lean-c-frontend's own refusals, each in its named unblocker with its
 # issue there (ledger decision 76); any other code stays in the catch-all.
 fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),
@@ -302,7 +514,14 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
        ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "
-        "outside the slice", "flexible-init")]
+        "outside the slice", "flexible-init"),
+       # Since lean-c-frontend 92db4912 (#283): labels as values, which the
+       # intake refuses until lvcc's semantics has them (#565).
+       ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice",
+        "computed-goto"),
+       ("slice.label-address", "the initialiser of the global 't' takes the address of a label ('&&label', a GNU "
+        "extension), outside the slice", "computed-goto"),
+       ("slice.computed-goto", "a computed goto ('goto *', a GNU extension) is outside the slice", "computed-goto")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
       + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
@@ -310,16 +529,17 @@ check("unblockers: the frontend's named unblockers link their lean-c-frontend is
       ubs["computed-goto"]["frontend_issues"] == [229] and ubs["flexible-init"]["frontend_issues"] == [214]
       and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["frontend_issues"] == [231]
       and ubs["math-builtins"]["issues"] == [536] and ubs["flexible-init"]["issues"] == [537]
+      and ubs["computed-goto"]["issues"] == [565]
       and all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>'
               in gen.ub_links("https://github.com/x/y", ubs[u_])
               for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
                              ("return-void-expr", 231)))
-      # Only the two with lvcc work since lean-c-frontend f8a2f9da link an
-      # lvcc issue too.
+      # Only the three with lvcc work (since lean-c-frontend f8a2f9da and
+      # 92db4912) link an lvcc issue too.
       and all("https://github.com/x/y/issues" not in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_ in ("computed-goto", "return-void-expr"))
+              for u_ in ("return-void-expr",))
       and all(f'href="https://github.com/x/y/issues/{n_}">#{n_}</a>' in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536)))
+              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536), ("computed-goto", 565)))
       and "note" not in ubs["return-void-expr"]
       and "ledger decision" not in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
       and ubs["frontend"]["title"] == "Other lean-c-frontend rejections")
@@ -332,9 +552,11 @@ check("classify: a structure's boilerplate list of reasons is not a const qualif
       and gen.classify("slice.type", "'ap' in 'sum' has the type 'array of a structure or union type' of a "
                        "structure or union outside the slice (incomplete, a const, volatile member)", rules)
       == "aggregates")
-check("classify: a string initialiser is string-init (#226), not the expression uses' strings",
-      gen.classify("slice.init", "string initialisers are outside the slice", rules) == "string-init"
-      and 226 in ubs["string-init"]["prs"] and 226 not in ubs["strings"]["prs"])
+# string-init (#226) and const (#222) landed and are retired: nothing the
+# intake emits maps to them.
+check("unblockers.toml: string-init and const are retired",
+      "string-init" not in ubs and "const" not in ubs and all(r_["unblocker"] not in ("string-init", "const")
+                                                           for r_ in rules))
 check("classify: a string literal in an expression is strings",
       gen.classify("slice.expr", "string literals are outside the slice", rules) == "strings")
 check("classify: an indirect call is fn-ptr",
@@ -467,12 +689,14 @@ for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
             text_ = f.read()
             codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', text_))
             codes |= set(re.findall(r'\[((?:slice|bounds|names)\.[a-z0-9-]+)\]', text_))
-catch_all = {r["code"] for r in rules if r["match"] is None and r["quoted"] is None}
+catch_all = {c for r in rules if not r["also"] and r["match"] is None and r["quoted"] is None and r["type"] is None
+             for c in gen.rule_codes(r)}
 uncovered = sorted(c for c in codes
                    if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
 check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
       + (f" (missing: {', '.join(uncovered)})" if uncovered else ""), len(codes) > 20 and not uncovered)
-check("unblockers.toml: a final '*' rule", rules[-1]["code"] == "*" and rules[-1]["match"] is None)
+check("unblockers.toml: a final '*' rule", gen.rule_codes(rules[-1]) == ("*",) and not rules[-1]["also"]
+      and rules[-1]["match"] is None and rules[-1]["quoted"] is None and rules[-1]["type"] is None)
 work = tempfile.mkdtemp(prefix="vcc-tracker-test-")
 try:
     bad = os.path.join(work, "bad.toml")
@@ -640,11 +864,14 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        check(f"demos: {name_} is a linked, run classic of {src_} alone, witness {wit_}",
-              r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
-                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True, witness=wit_)
+        # Linked and run, but for a library unit (trace, compiled alone).
+        lr_ = (False, False) if name_ == "trace" else (True, True)
+        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run unless a library unit",
+              {k_: v_ for k_, v_ in r_.items() if k_ not in ("title", "defs")}
+              == dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics", srcs=[src_],
+                      link=lr_[0], run=lr_[1], witness=wit_)
               and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
-              and r_["link"] is True and r_["run"] is True)
+              and all(isinstance(d_, str) and d_.startswith("-") for d_ in r_.get("defs", [])))
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
@@ -1129,76 +1356,17 @@ try:
         check("demos: run_bounded: a leader done while its child holds the output returns at once; "
               "the child is killed and reaped by run_bounded", held_output_())
 
-        def demo_tokens(src):
-            """SRC's code as compiled: preprocessed without its #include
-            lines (so no header's declarations), so comments and #if 0 are
-            gone; character constants become 0, string literals stay."""
-            with open(os.path.join(demo_dir_, src), encoding="utf-8") as f:
-                text = "".join(ln for ln in f if not ln.lstrip().startswith("#include"))
-            try:
-                r = run_bounded(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], 60, input=text, text=True)
-            except subprocess.TimeoutExpired:
-                return None
-            if r.returncode != 0:
-                return None
-            return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
-        LIT_ = r'"(?:\\.|[^"\\])*"'
-        FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
-                  r"|\b(float|double|float_t|double_t)\b")
-        VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
-        # What each unblocker's construct looks like in a demo, and the
-        # demos' constructs that the others stay clear of. A limited textual
-        # convention, not the intake's classification, which generate.py
-        # checks (off_target).
-        # An array initialised from a string literal, braced or not (C17
-        # 6.7.9p14); a pointer initialised from one is the strings case.
-        ARRINIT_ = r"\[[^\]]*\]\s*=\s*\{?\s*" + LIT_
-        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
-                 "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
-                 "floats": r"\bdouble\b",
-                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;",
-                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)\s*\{"}
-        for name_, (src_, wit_) in DEMOS.items():
-            code_ = demo_tokens(src_) or ""
-            lits_ = re.findall(LIT_, code_)
-            bad_ = []
-            if not code_:
-                bad_.append("does not preprocess (gcc -E failed or timed out)")
-            if not re.search(uses_[wit_], code_):
-                bad_.append("its own construct")
-            # The printf and scanf families only: a header's variadic
-            # declaration (open, fcntl) is not seen here.
-            if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
-                bad_.append("a printf or scanf")
-            if wit_ == "strings" and re.search(ARRINIT_, code_):
-                bad_.append("an array initialised from a string literal")
-            if wit_ == "string-init" and (len(lits_) != len(re.findall(ARRINIT_, code_))):
-                bad_.append("a string literal other than an array's initialiser")
-            if wit_ not in ("strings", "string-init") and lits_:
-                bad_.append("a string literal")
-            if wit_ != "floats" and re.search(FLOAT_, code_):
-                bad_.append("a floating type or constant")
-            if wit_ != "volatile" and re.search(r"\bvolatile\b", code_):
-                bad_.append("volatile")
-            if wit_ != "abi-domain" and re.search(r"\bva_list\b", code_):
-                bad_.append("va_list")
-            if re.search(r"\bva_(start|arg|end|copy)\b|\.\.\.", code_):
-                bad_.append("a variadic ellipsis or a <stdarg.h> macro")
-            if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
-                                       or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
-                bad_.append("void *")
-            check(f"demos: {src_} spells its own construct and none of the others' (a convention on its code, "
-                  "not the intake's verdict)"
-                  + (f": {bad_}" if bad_ else ""), not bad_)
         strict_bad_ = []
-        for s_, _ in DEMOS.values():
+        for n_, (s_, _) in DEMOS.items():
+            if n_ in NOT_STRICT:
+                continue
             try:
                 if run_bounded(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
                                 os.path.join(demo_dir_, s_)], 60).returncode != 0:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1299,18 +1467,21 @@ try:
         if shutil.which("clang"):
             compilers_ += [("clang", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
 
-        def demo_run(src, cc, lv):
-            """(stdout bytes, exit status, what failed) of SRC built by CC at LV."""
+        def demo_run(src, cc, lv, defs=(), link=True):
+            """(stdout bytes, exit status, what failed) of SRC built by CC at LV
+            with DEFS (its row's), compiled alone (-c) unless LINK."""
             bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir=work)
             try:
                 exe = os.path.join(bd, "a.out")
                 try:
-                    b = run_bounded([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe], 300,
-                                    text=True)
+                    b = run_bounded([cc, "-std=gnu17", lv, *defs, *([] if link else ["-c"]),
+                                     os.path.join(demo_dir_, src), "-o", exe], 300, text=True)
                 except subprocess.TimeoutExpired:
                     return None, None, f"{cc} {lv}: the compile timed out"
                 if b.returncode != 0:
                     return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
+                if not link:
+                    return b"", 0, ""
                 try:
                     r = run_bounded([exe], 60)
                 except subprocess.TimeoutExpired:
@@ -1318,15 +1489,33 @@ try:
                 return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")
             finally:
                 shutil.rmtree(bd, ignore_errors=True)
-        for name_, (src_, _) in DEMOS.items():
-            want_ = refs_[name_]().encode("ascii")
-            wrong_ = []
+        # The references: the Python ones above, else the demo's
+        # classics/NAME.expected (written from gcc's run, and checked here
+        # against gcc's and clang's at every level); a library unit (not
+        # linked) has none, and is only compiled.
+        def expected_(name):
+            if name in refs_:
+                return refs_[name]().encode("ascii")
+            path_ = os.path.join(demo_dir_, name + ".expected")
+            if not os.path.exists(path_):
+                return None
+            with open(path_, "rb") as f:
+                return f.read()
+        for name_ in list(DEMOS) + ["roman", "listsort"]:
+            row_ = rows_by_name_.get(name_, {})
+            src_ = (row_.get("srcs") or [name_ + ".c"])[0]
+            link_ = row_.get("link", False) is True
+            want_ = expected_(name_)
+            wrong_ = [] if (want_ is not None) == link_ else ["a reference output, though not linked and run"
+                                                             if link_ is False else "no reference output"]
             for cc_, lv_ in compilers_:
-                out_, st_, why_ = demo_run(src_, cc_, lv_)
-                if why_ or out_ != want_:
+                if wrong_:
+                    break
+                out_, st_, why_ = demo_run(src_, cc_, lv_, row_.get("defs", []), link_)
+                if why_ or (link_ and out_ != want_):
                     wrong_.append(why_ or f"{cc_} {lv_}: output differs")
-            check(f"demos: {src_} prints its reference output and exits 0 under "
-                  + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
+            check(f"demos: {src_} " + ("prints its reference output and exits 0" if link_ else "compiles alone")
+                  + " under " + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
                   + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 
     # --- generate.py: output and escaping ------------------------------------
@@ -1452,7 +1641,6 @@ try:
         "collatz": [("slice.function", "function 'printf' is variadic; varargs are a later slice")],
         "fizzbuzz": [("slice.string", "string literals are outside the slice"),
                      ("slice.expr", "string literals are outside the slice")],
-        "roman": [("slice.init", "string initialisers are outside the slice")],
         "listsort": [("slice.type", f"a call has type 'pointer to void', outside the slice ({V_})"),
                      ("slice.type", f"a parameter of 'free' has type 'pointer to void', outside the slice ({V_})"),
                      ("slice.type", "the conversion between different pointer types has type 'pointer to void', "
@@ -1482,14 +1670,18 @@ try:
     def demo_fix_(name, pairs):
         # diagnostics_total as collect.py writes it: the kept diagnostics'
         # repeats, nothing dropped.
-        return dict(refused_(name), witness=DEMOS[name][1], diagnostics_total=len(pairs),
+        return dict(refused_(name), witness=fix_wit_[name], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
-    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in DEMOS])
+    # Their witnesses (listsort was void-ptr's demo before #221 let it
+    # compile; its old refusals still classify so).
+    fix_wit_ = dict(collatz="varargs-calls", fizzbuzz="strings", listsort="void-ptr", ticks="volatile",
+                    vfilter="abi-domain", mandel="floats")
+    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
-    check("analyse: each demo's refusals make its witness the "
+    check("analyse: each demo fixture's refusals make its witness the "
           "only blocker, and no demo is off target",
-          sorted(dfpp_) == sorted(DEMOS)
-          and all(set(dfpp_[n_]) == {DEMOS[n_][1]} for n_ in DEMOS)
+          sorted(dfpp_) == sorted(fix_wit_) == sorted(demo_diags_)
+          and all(set(dfpp_[n_]) == {fix_wit_[n_]} for n_ in fix_wit_)
           and gen.off_target(dfx_, dfpp_, wubs_) == [])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
@@ -1935,6 +2127,16 @@ try:
                    results={"gcc": {"-O1": dict(status="ok", run="unstable",
                                                 runtime=dict(median=None, samples=[], failed="crashed"))}}),
               dict(results, levels=["-O1"]), {}, ubs, {}, "https://github.com/x/y"))
+    # Codex #642 round 3: one diagnostic under two unblockers counts once
+    # in a row without diagnostics_total (its repeats counted).
+    vrow_ = dict(name="v", title="V", kind="classic", record="repo", units=[], other_errors=[],
+                 results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                 diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                                   file="a.c", line=1, col=1, repeats=3)])
+    vhtml_ = gen.program_html(vrow_, dict(results, levels=["-O1"]), {}, ubs, gen.reasons(vrow_, rules),
+                              "https://github.com/x/y")
+    check("generate: a diagnostic under two unblockers counts once in the fallback total",
+          "3 diagnostics at -O1" in vhtml_ and "6 diagnostics" not in vhtml_ and "2 diagnostics" not in vhtml_)
     check("generate: a run's verdict shown at a level other than -O1 (lean-cc -O0 differs)",
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num">300 ms</td>',
                     text["p/fib.html"]) is not None)
@@ -2645,64 +2847,75 @@ try:
     check("collect: a row with no translation unit is refused as a configuration error",
           nosrc_ is not None and "nosrc: no translation unit" in nosrc_
           and not os.path.exists(os.path.join(work, "nosrc.json")))
-    # A generation step that times out is killed with everything it
-    # started: a background child must not outlive it.
-    late_ = os.path.join(work, "gen-late-marker")
-    slowgen_ = os.path.join(work, "gen-slow.sh")
-    with open(slowgen_, "w") as f:
-        f.write(f'(sleep 3; touch "{late_}") &\nsleep 60\n')
-    gen_programs(slowgen_)
-    old_timeout_ = collect.TIMEOUT
-    collect.TIMEOUT = 1
-    try:
-        rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
-    finally:
-        collect.TIMEOUT = old_timeout_
-    time.sleep(4)
-    check("collect: a generation step that times out is killed with its children; the row is not collected",
-          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
-          and not os.path.exists(late_))
-    # A step that succeeds but leaves a child holding its output open is not
-    # waited for past its own exit: the row is collected, promptly, and the
-    # child is killed with the step's process group.
-    late2_ = os.path.join(work, "gen-linger-marker")
-    lingergen_ = os.path.join(work, "gen-linger.sh")
-    with open(lingergen_, "w") as f:
-        # Two members left: the subshell and its sleep, each pid published
-        # (the step exits only once both are) to check that each is reaped.
-        f.write(open(genscript_).read()
-                + f'(sleep 3 & echo $! > "{late2_}.b"; wait; touch "{late2_}") &\n'
-                + f'echo $! > "{late2_}.a"\n'
-                + f'while [ ! -s "{late2_}.b" ]; do sleep 0.01; done\n')
-    gen_programs(lingergen_)
-    # Each is reaped by the step's wait, a member of its group (none is
-    # left a zombie under a PID 1 that never reaps): it is seen reaped
-    # there (waitpid of the step's group, -leader) with a SIGKILL status.
-    for x_ in (late2_ + ".a", late2_ + ".b"):
-        if os.path.exists(x_):
-            os.remove(x_)
-
     class group_spy_:
         """While it is entered: the leaders launched in a session of their
         own (Popen), and each (pid, status) reaped by a waitpid of one's
         group."""
+        def __init__(self, settle=False):
+            self.settle = settle
         def __enter__(self):
-            self.leaders, self.waits = [], []
+            self.leaders, self.waits, self.events = [], [], []
             self.popen, self.waitpid = subprocess.Popen, os.waitpid
+            self.waitid, self.killpg = os.waitid, os.killpg
+            self.sleep, self.sigtimedwait, self.select = time.sleep, signal.sigtimedwait, select.select
             def popen_(*a_, **k_):
                 p_ = self.popen(*a_, **k_)
                 if k_.get("start_new_session"):
                     self.leaders.append(p_.pid)
+                    if self.settle:
+                        # The leader has exited (it is waitable, not reaped)
+                        # before the waiter is entered.
+                        self.waitid(os.P_PID, p_.pid, os.WEXITED | os.WNOWAIT)
+                    self.events.append(("launched", p_.pid))
                 return p_
             def waitpid_(pid_, opts_):
+                if not opts_ & os.WNOHANG:
+                    self.events.append(("wait", "waitpid"))
                 got_ = self.waitpid(pid_, opts_)
                 if pid_ < 0 and got_[0]:
                     self.waits.append((-pid_, got_))
                 return got_
-            subprocess.Popen, os.waitpid = popen_, waitpid_
+            def waitid_(idtype_, id_, opts_):
+                if not opts_ & os.WNOHANG:
+                    self.events.append(("wait", "waitid"))
+                got_ = self.waitid(idtype_, id_, opts_)
+                if idtype_ == os.P_PID and got_ is not None:
+                    self.events.append(("exited", id_))
+                return got_
+            def killpg_(pgid_, sig_):
+                if sig_ == signal.SIGKILL:
+                    self.events.append(("kill", pgid_))
+                return self.killpg(pgid_, sig_)
+            def sleep_(t_):
+                self.events.append(("wait", "sleep"))
+                return self.sleep(t_)
+            def sigtimedwait_(sigs_, t_):
+                if t_ > 0:
+                    self.events.append(("wait", "sigtimedwait"))
+                return self.sigtimedwait(sigs_, t_)
+            def select_(r_, w_, x_, t_=None):
+                if t_ is None or t_ > 0:
+                    self.events.append(("wait", "select"))
+                return self.select(r_, w_, x_, t_)
+            subprocess.Popen, os.waitpid, os.waitid, os.killpg = popen_, waitpid_, waitid_, killpg_
+            time.sleep, signal.sigtimedwait, select.select = sleep_, sigtimedwait_, select_
             return self
         def __exit__(self, *_):
-            subprocess.Popen, os.waitpid = self.popen, self.waitpid
+            subprocess.Popen, os.waitpid, os.waitid, os.killpg = self.popen, self.waitpid, self.waitid, self.killpg
+            time.sleep, signal.sigtimedwait, select.select = self.sleep, self.sigtimedwait, self.select
+        def prompt(self):
+            """With settle: whether each leader, exited before the waiter
+            was entered, had its group killed before any wait (a sleep, a
+            sigtimedwait with a timeout, a select, a blocking waitpid or
+            waitid), and was seen to exit (waitid) on the way."""
+            for g_ in self.leaders:
+                ev_ = self.events
+                if ("launched", g_) not in ev_ or ("kill", g_) not in ev_:
+                    return False
+                i_, j_ = ev_.index(("launched", g_)), ev_.index(("kill", g_))
+                if j_ < i_ or ("exited", g_) not in ev_[i_:j_] or any(e_[0] == "wait" for e_ in ev_[i_:j_]):
+                    return False
+            return self.settle and bool(self.leaders)
         def killed(self, pids):
             """Whether each of PIDS (None: a marker not read) was reaped from
             a launched leader's group with a SIGKILL status."""
@@ -2720,20 +2933,118 @@ try:
             except (OSError, ValueError):
                 return None
         return got_ if len(set(got_)) == len(got_) and all(v_ > 0 for v_ in got_) else None
-    collect.TIMEOUT = 20
+    # The in-process collections below run their waiter in this process:
+    # a waiter that never returns ends the whole test run (SIGKILL from a
+    # watchdog process, so that no thread of this one is started, and
+    # none can take a signal the tests send) after an hour, instead of
+    # hanging it. The watchdog is one process (it starts none), says it is
+    # armed before the cases begin, and stops by itself once this process
+    # is gone (its parent changes); it signals through a pidfd, never a reused pid.
+    hang_wd_ = subprocess.Popen([sys.executable, "-I", "-c",
+                                 "import os, signal, time\n"
+                                 "me, end = os.getppid(), time.monotonic() + 3600\n"
+                                 "fd = os.pidfd_open(me)\n"
+                                 "print('armed', flush=True)\n"
+                                 "while os.getppid() == me:\n"
+                                 "    if time.monotonic() > end:\n"
+                                 "        signal.pidfd_send_signal(fd, signal.SIGKILL)\n"
+                                 "        break\n"
+                                 "    time.sleep(1)\n"],
+                                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+    # It is a safety net, never a verdict: one not armed within 60 s is
+    # killed and the run goes on without it (a warning), and one not
+    # reaped within 60 s of its kill at the end is left (a warning).
+    if not select.select([hang_wd_.stdout], [], [], 60)[0] or hang_wd_.stdout.readline() != "armed\n":
+        hang_wd_.kill()
+        print("tracker_test: warning: the run-wide watchdog did not arm; going on without it", file=sys.stderr)
+    hang_wd_.stdout.close()
+    # A generation step that times out is killed with everything it
+    # started: a background child must not outlive it.
+    late_ = os.path.join(work, "gen-late-marker")
+    slowgen_ = os.path.join(work, "gen-slow.sh")
+    with open(slowgen_, "w") as f:
+        # The child waits for a release that never comes (bounded, 300 s,
+        # so that a regression cannot leave it running), its pid published.
+        # Whether it was killed is read from its reaping (group_spy_), not
+        # from a marker racing a clock. Its parent, a subshell, exits at
+        # once, so that the child is the collector's (the subreaper's) to
+        # reap: no shell of the step can reap it first. The child publishes
+        # its own pid, and only once its parent has changed (it has been
+        # adopted): a published pid is one no shell of the step can reap.
+        # (Its own pid is read before the command substitution, whose
+        # $BASHPID is the substitution's; a failed read is not adoption.)
+        # The step itself outlives the timeout (400 s against 300 s).
+        f.write(f'( up=$BASHPID; ( me=$BASHPID; until pp=$(cut -d" " -f4 "/proc/$me/stat") && [ -n "$pp" ] '
+                f'&& [ "$pp" != "$up" ]; do sleep 0.01; done; '
+                f'echo "$me" >| "{late_}.pid.t" && mv -f "{late_}.pid.t" "{late_}.pid"; '
+                f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
+                f'touch "{late_}") & )\n'
+                f'sleep 400\n')
+    gen_programs(slowgen_)
+    old_timeout_ = collect.TIMEOUT
+    # A timeout that fires before the step has published its child tests
+    # nothing (there is no child yet): procgroup's clock (monotonic) runs
+    # as the real one until the child is published, then jumps past the
+    # 300 s timeout, so that the deadline passes then, and only then (the
+    # real 300 s bound one that is never published, which fails).
+    for x_ in (late_ + ".pid", late_ + ".pid.t"):
+        if os.path.exists(x_):
+            os.remove(x_)
+    real_pg_time_ = procgroup.time
+    def pg_clock_():
+        return time.monotonic() + (10 ** 6 if os.path.exists(late_ + ".pid") else 0)
+    procgroup.time = types.SimpleNamespace(monotonic=pg_clock_, sleep=lambda t_: time.sleep(t_))
+    collect.TIMEOUT = 300
     try:
-        with group_spy_() as spy_:
-            t0_ = time.monotonic()
-            rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
-            tl_ = time.monotonic() - t0_
+        with group_spy_() as spy0_:
+            rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
     finally:
         collect.TIMEOUT = old_timeout_
-    time.sleep(4)
+        procgroup.time = real_pg_time_
+    check("collect: a generation step that times out is killed with its children; the row is not collected",
+          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
+          and spy0_.killed(pids_(late_ + ".pid")) and not os.path.exists(late_))
+    # A step that succeeds but leaves a child holding its output open is not
+    # waited for past its own exit: the row is collected, promptly, and the
+    # child is killed with the step's process group.
+    late2_ = os.path.join(work, "gen-linger-marker")
+    lingergen_ = os.path.join(work, "gen-linger.sh")
+    with open(lingergen_, "w") as f:
+        # Two members left, each holding the step's output, each pid
+        # published before the step exits, to check that each is reaped:
+        # a sleep, and a shell that waits for the sleep to end (it touches
+        # the marker if the sleep ends without it). Each one's parent, a
+        # subshell, exits at once, so that both are the collector's (the
+        # subreaper's) to reap: no shell of the step can reap them first.
+        f.write(open(genscript_).read()
+                + f'( sleep 300 & echo $! >| "{late2_}.b.t" && mv -f "{late2_}.b.t" "{late2_}.b" )\n'
+                + f'( (end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && kill -0 "$(cat "{late2_}.b")" '
+                  f'2>/dev/null; do sleep 0.1; done; touch "{late2_}") & '
+                  f'echo $! >| "{late2_}.a.t" && mv -f "{late2_}.a.t" "{late2_}.a" )\n')
+    gen_programs(lingergen_)
+    # Each is reaped by the step's wait, a member of its group (none is
+    # left a zombie under a PID 1 that never reaps): it is seen reaped
+    # there (waitpid of the step's group, -leader) with a SIGKILL status.
+    for x_ in (late2_ + ".a", late2_ + ".b"):
+        if os.path.exists(x_):
+            os.remove(x_)
+
+    # The step's timeout (400 s) is longer than the children's 300 s: a
+    # collection that waited past the step's exit, for them or for the
+    # deadline, would find them ended by themselves, not reaped with
+    # SIGKILL. No clock is read on the passing path.
+    collect.TIMEOUT = 400
+    try:
+        with group_spy_(settle=True) as spy_:
+            rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
+    finally:
+        collect.TIMEOUT = old_timeout_
     check("collect: a successful step with a lingering child is collected without waiting for it; the child is killed and reaped",
           rcl_ == 0 and "missing" not in cl_["programs"][0]
-          and spy_.killed(pids_(late2_ + ".a", late2_ + ".b"))
+          and spy_.killed(pids_(late2_ + ".a", late2_ + ".b")) and spy_.prompt()
           and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
-          and tl_ < 15 and not os.path.exists(late2_))
+          and not os.path.exists(late2_))
     # Also with job control inherited (SHELLOPTS with `monitor`), which
     # would put Bash's jobs in process groups of their own: the step runs
     # without it.
@@ -2742,9 +3053,9 @@ try:
             os.remove(x_)
     old_so_ = os.environ.get("SHELLOPTS")
     os.environ["SHELLOPTS"] = "braceexpand:monitor"
-    collect.TIMEOUT = 20
+    collect.TIMEOUT = 400
     try:
-        with group_spy_() as spy3_:
+        with group_spy_(settle=True) as spy3_:
             rcm_, cm_ = run_gen(f'exec {host_gcc} "$@"\n', "cm.json")
     finally:
         collect.TIMEOUT = old_timeout_
@@ -2752,10 +3063,9 @@ try:
             del os.environ["SHELLOPTS"]
         else:
             os.environ["SHELLOPTS"] = old_so_
-    time.sleep(4)
     check("collect: under an inherited SHELLOPTS of monitor a step's lingering children are still in its group, killed and reaped",
           rcm_ == 0 and "missing" not in cm_["programs"][0]
-          and spy3_.killed(pids_(late2_ + ".a", late2_ + ".b")) and not os.path.exists(late2_))
+          and spy3_.killed(pids_(late2_ + ".a", late2_ + ".b")) and spy3_.prompt() and not os.path.exists(late2_))
     # A link-args file that cannot be decoded fails its row only: the
     # collection goes on to the next row.
     badla_ = os.path.join(work, "gen-badla.sh")
@@ -2780,19 +3090,38 @@ try:
     tick_ = os.path.join(work, "gen-tick")
     tickgen_ = os.path.join(work, "gen-tick.sh")
     with open(tickgen_, "w") as f:
-        # Bounded (30 s), so that a regression cannot leave it running; a
-        # member of its group published first, to check that it is killed
-        # and reaped.
-        f.write(f'sleep 60 & echo $! > "{tick_}.pid"\n'
-                f'end=$((SECONDS + 30)); while [ "$SECONDS" -lt "$end" ]; do echo x >> "{tick_}"; sleep 0.1; done\n')
+        # It ticks until told to stop (TICK.stop, which only a failing
+        # check's watchdog writes) or for 300 s, so that a regression
+        # cannot leave it running; then it marks that it ended by itself
+        # (TICK.ended). A member of its group is published first, to check
+        # that it is killed and reaped. No check reads a clock: a
+        # cancellation put off until the step ended by itself leaves
+        # TICK.ended.
+        # TICK.ready marks the first tick written (the handshake waits for
+        # it, not for TICK, which exists from before its first byte).
+        # The member ignores SIGTERM, SIGHUP and SIGINT: only a SIGKILL
+        # of the group ends it. It publishes its pid itself, once its traps
+        # are set, and the ticking (so TICK.ready) starts only after that.
+        f.write(f'( (trap "" TERM HUP INT; echo $BASHPID >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid"; '
+                f'exec sleep 300) & )\n'
+                f'end=$((SECONDS + 300)); while [ ! -e "{tick_}.pid" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.01; done\n'
+                f'while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
+                f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
+                f'touch "{tick_}.ended"\n')
     gen_programs(tickgen_)
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
     stand_in("gcc", f'exec {host_gcc} "$@"\n')
-    # Each well before the ticker's own 30 s end, so a cancellation put off
-    # until the step exits by itself fails.
+    # A watchdog that lets the ticker end by itself after 120 s, so that a
+    # collection that would wait for it fails (TICK.ended) instead of
+    # hanging; it only fires on the failing path.
+    def watchdog_():
+        w_ = threading.Timer(120, lambda: open(tick_ + ".stop", "w").close())
+        w_.daemon = True
+        w_.start()
+        return w_
     for sig_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        for x_ in (tick_, tick_ + ".pid"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         # The collection gets the signal unblocked, whatever this process's
@@ -2805,18 +3134,22 @@ try:
                                    cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, old_mask_)
+        # The handshake: the step has started ticking (bounded, 300 s, for a
+        # step that never starts).
         t0_ = time.monotonic()
-        while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
+        while not os.path.exists(tick_ + ".ready") and time.monotonic() - t0_ < 300:
             time.sleep(0.1)
-        t1_ = time.monotonic()
+        ready_ = os.path.exists(tick_ + ".ready")
         tp_.send_signal(sig_)
+        wd_ = watchdog_()
         try:
-            trc_ = tp_.wait(timeout=60)
+            trc_ = tp_.wait(timeout=300)
         except subprocess.TimeoutExpired:
             tp_.kill()
             tp_.wait()
             trc_ = None
-        tend_ = time.monotonic() - t1_
+        wd_.cancel()
+        wd_.join()
         tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         # The published member is no longer running (the collection, its
@@ -2829,35 +3162,41 @@ try:
             except OSError:
                 return True
         check(f"collect: {sig_.name} during a generation step ends the collection, promptly, and kills the step's process group",
-              trc_ == 128 + sig_ and tend_ < 15 and tsz_ > 0 and os.path.getsize(tick_) == tsz_
-              and tm_ is not None and gone_(tm_[0]))
+              ready_ and trc_ == 128 + sig_ and not os.path.exists(tick_ + ".ended") and tsz_ > 0
+              and os.path.getsize(tick_) == tsz_ and tm_ is not None and gone_(tm_[0]))
         # The same signal sent to the collection as a step's launch returns,
         # before the wait has begun, is held (blocked from the launch on),
         # then taken in the wait: _terminate, collect.py's own handler,
         # installed here for the in-process collection, exits, and the
         # step's group is still killed, its published member reaped.
-        for x_ in (tick_, tick_ + ".pid"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         real_popen_ = collect.subprocess.Popen
         def popen_then_term_(*a_, **k_):
+            if k_.get("start_new_session"):
+                held_at_launch_.append(sig_ in signal.pthread_sigmask(signal.SIG_BLOCK, []))
             p_ = real_popen_(*a_, **k_)
             if k_.get("start_new_session"):
+                # The handshake: the step has started ticking (bounded,
+                # 300 s, for a step that never starts).
                 t1_ = time.monotonic()
-                while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
+                while not os.path.exists(tick_ + ".ready") and time.monotonic() - t1_ < 300:
                     time.sleep(0.05)
+                ready2_.append(os.path.exists(tick_ + ".ready"))
                 os.kill(os.getpid(), sig_)
+                wds_.append(watchdog_())
             return p_
         collect.subprocess.Popen = popen_then_term_
         # Taken in the wait (its frame), not at the mask's restore once the
         # step had ended by itself.
-        term_frames_ = []
+        term_frames_, held_at_launch_, ready2_ = [], [], []
         def term_(signum_, frame_):
             term_frames_.append(frame_.f_code.co_name)
             collect._terminate(signum_, frame_)
         old_term_ = signal.signal(sig_, term_)
         old_mask_ = signal.pthread_sigmask(signal.SIG_UNBLOCK, {sig_})
-        t2_ = time.monotonic()
+        wds_ = []
         try:
             with group_spy_() as spy2_:
                 run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
@@ -2869,12 +3208,19 @@ try:
             signal.signal(sig_, old_term_)
             collect.subprocess.Popen = real_popen_
             os.chdir(cwd)
-        tend2_ = time.monotonic() - t2_
+            for w_ in wds_:
+                w_.cancel()
+                w_.join()
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
-              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and tend2_ < 25
-              and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
+              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and held_at_launch_ == [True] and ready2_ == [True]
+              and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
+    hang_wd_.kill()
+    try:
+        hang_wd_.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        print(f"tracker_test: warning: the run-wide watchdog (pid {hang_wd_.pid}) was not reaped", file=sys.stderr)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: collect.main sets it to SIG_DFL for the
     # whole collection, which goes on, and it is ignored again after.
@@ -3165,12 +3511,12 @@ try:
     # and not otherwise.
     bk_ = ("lean-cc: '-g' is not supported: the verified backend that compiles 'a.c' does not implement it "
            "(docs/DRIVER.md, Code-generation settings)")
-    bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
+    bkv_ = bk_.replace("'-g'", "'-fvisibility=protected'")
     check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
           all(collect.option_refusal(bk_, ["-O1", g_, "-c", "a.c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
           and not collect.option_refusal(bk_, ["-O1", "-c", "a.c"])
           and not collect.option_refusal(bk_, ["-O1", "-g2", "-c", "b.c"])
-          and collect.option_refusal(bkv_, ["-fvisibility=hidden", "a.c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=protected", "a.c"])
           and not collect.option_refusal(bkv_, ["-g", "a.c"])
           and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2", "a.c"]))
     # A source path with a newline, quoted by the backend's refusal: its
@@ -3225,7 +3571,7 @@ try:
           and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
                            "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
           # The backend's other refusals are planned work, not by design.
-          and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
+          and gen.classify("driver.option", "'-fvisibility=protected' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
           == "pic"
           and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
@@ -4015,6 +4361,70 @@ check("tracker.css: the programs and unblockers tables' text cells wrap, so they
       and all(re.search(r"td\." + c + r" \{[^}]*overflow-wrap: anywhere", tcss) for c in ("wrap", "name", "codes"))
       and "table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }" in tcss)
 
+# --- The only-blocker demos through lean-cc (docs/TRACKER.md, Unblockers) ---------
+# Every unblocker has a demo, or says why none can exist (no_demo); and,
+# through collect.py and lean-cc, each demo is refused at -O1 for its
+# witness alone, so that every unblocker with a demo is some program's only
+# blocker, and generate.py --check-witnesses passes. A demo that lean-cc
+# compiles fails here: its unblocker has landed (retire it from
+# unblockers.toml) or needs a new demo. lean-cc is the built one
+# (VCC_TRACKER_LEAN_CC, else .lake/build/bin/lean-cc), which tests/run.sh
+# and the gate build first.
+ubs_d_, rules_d_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+no_demo_ = {u_ for u_, d_ in ubs_d_.items() if "no_demo" in d_}
+witnesses_ = {w_ for _, w_ in DEMOS.values()}
+check("unblockers.toml: every unblocker has an only-blocker demo or a no_demo reason, never both"
+      + ("" if witnesses_ == set(ubs_d_) - no_demo_ else
+         f" (no demo: {sorted(set(ubs_d_) - no_demo_ - witnesses_)}; both: {sorted(witnesses_ & no_demo_)})"),
+      witnesses_ == set(ubs_d_) - no_demo_ and "unclassified" in no_demo_)
+lean_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+if not (os.path.isfile(lean_cc_) and os.access(lean_cc_, os.X_OK) and shutil.which("gcc")):
+    check(f"demos through lean-cc: lean-cc ({lean_cc_}) and gcc are there (build lean-cc first)", False)
+else:
+    ldir_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-demos-")
+    try:
+        lout_ = os.path.join(ldir_, "results.json")
+        try:
+            # Bounded in a process group of its own (procgroup.py), its
+            # scratch (TMPDIR) under this test's directory, so a timeout
+            # leaves neither compilers nor files behind.
+            ltmp_ = os.path.join(ldir_, "tmp")
+            os.makedirs(ltmp_)
+            lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                       "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
+                                       "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
+                                      3600, input=None, text=True, tmpdir=ltmp_,
+                                      taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
+                                      env=dict(os.environ, TMPDIR=ltmp_))
+            lres_ = None
+            if lr_.returncode == 0:
+                with open(lout_, encoding="utf-8") as f:
+                    lres_ = json.load(f)
+        except subprocess.TimeoutExpired:
+            lr_, lres_ = None, None
+        check("demos through lean-cc: collect.py collects them"
+              + ("" if lres_ else f": {(lr_.stderr[-300:] if lr_ else 'timed out')!r}"), lres_ is not None)
+        if lres_ is not None:
+            lper_, lust_, _ = gen.analyse(lres_, ubs_d_, rules_d_)
+            got_ = {p_["name"]: (gen.program_status(p_), sorted(lper_.get(p_["name"], {})))
+                    for p_ in lres_["programs"]}
+            off_ = {n_: got_.get(n_) for n_, (_, w_) in DEMOS.items() if got_.get(n_) != ("refused", [w_])}
+            badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
+                     if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
+            check("demos through lean-cc: each collected row carries its declared witness"
+                  + ("" if not badw_ else f": {badw_}"), not badw_)
+            check("demos through lean-cc: each is refused at -O1 for its witness alone"
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(DEMOS))
+            nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
+            check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
+                  + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as lerr_:
+                lrc_ = gen.main(["--results", lout_, "--out", os.path.join(ldir_, "site"), "--check-witnesses"])
+            check(f"demos through lean-cc: generate.py --check-witnesses exits 0 (got {lrc_})"
+                  + ("" if lrc_ == 0 else f": {lerr_.getvalue()[-300:]!r}"), lrc_ == 0)
+    finally:
+        shutil.rmtree(ldir_, ignore_errors=True)
+
 # --- The workflow ------------------------------------------------------------------
 wf_path = os.path.join(ROOT, ".github", "workflows", "tracker.yml")
 with open(wf_path, encoding="utf-8") as f:
@@ -4035,14 +4445,30 @@ cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", j
 newer_steps = {k: [re.sub(r"(?:\n(?: *#.*)?)+\Z", "\n", st)
                    for st in re.findall(r"(?ms)^      - id: newer\n(.*?)(?=^      - |\Z)", v)]
                for k, v in job_text.items()}
-check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs",
+check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs (but for FINAL)",
       all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "ready", "deploy"))
-      and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
-check("tracker.yml: only an eligible run whose revision is main's current head builds",
-      cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
-                      "'workflow_dispatch' && github.ref == 'refs/heads/main')"
-                      " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
-                      "'success'))")
+      and len({re.sub(r"(?m)^          FINAL: \S+\n", "", v[0])
+               for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
+# Each check reads the revision collected (the CI run's, or a manual run's
+# own), as checkout builds and the deploy job's URL records.
+REV_ = "${{ github.event.workflow_run.head_sha || github.sha }}"
+check("tracker.yml: checkout, every `newer` check and the deploy job's URL use the collected revision",
+      all(f"          SHA: {REV_}\n" in newer_steps[k][0] and len(re.findall(r"(?m)^ +SHA:", newer_steps[k][0])) == 1
+          and "          GH_TOKEN: ${{ github.token }}\n" in newer_steps[k][0]
+          and "          REPO: ${{ github.repository }}\n" in newer_steps[k][0]
+          and len(re.findall(r"(?m)^ +(GH_TOKEN|REPO):", newer_steps[k][0])) == 2
+          # No condition of its own: it runs whenever its job does.
+          and not re.search(r"(?m)^ +if:", newer_steps[k][0])
+          for k in ("current", "build", "ready", "deploy") if newer_steps.get(k))
+      and re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
+                    rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get("build", ""))
+      and wf.count("ref: ") == 1
+      and "github.event.workflow_run.head_sha || github.sha) || '' }}" in job_text.get("deploy", ""))
+check("tracker.yml: only an eligible run that the `newer` check passes builds",
+      cond == ("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
+               "'workflow_dispatch' && github.ref == 'refs/heads/main')"
+               " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
+               "'success'))")
       and "publish: ${{ steps.newer.outputs.publish }}" in job_text["current"]
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in job_text.get("build", ""))
 build_steps = job_text["build"]
@@ -4052,8 +4478,8 @@ check("tracker.yml: the build checks again after generating, and uploads and dep
                     build_steps)
       and "publish: ${{ steps.newer.outputs.publish }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("ready", ""))
-# A build main has moved past (its upload slow) must not reach the deploy
-# group, where it would replace the current head's pending deploy job.
+# A build of a revision not on main must not reach the deploy group, where
+# it would replace a pending deploy job.
 ready_ = job_text.get("ready", "")
 check("tracker.yml: a `ready` job checks again after the upload, outside the deploy group, and gates deploy",
       "concurrency:" not in ready_ and "publish: ${{ steps.newer.outputs.publish }}" in ready_
@@ -4063,7 +4489,24 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       # verdict: deploy runs only in the attempt in which ready ran.
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
       and list(job_text) == ["current", "build", "ready", "deploy"])
+
+
+def job_perms(text):
+    """A job's own `permissions:` block, whole: every line after it up to
+    the next line indented no deeper than it that is not blank or a
+    comment (YAML lets a comment sit at any indentation), blank lines and
+    comments left out, each as (scope, level), or the raw line if it is
+    not one."""
+    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?|      .*)\n)*)", text)
+    if not m:
+        return []
+    return [(lambda p_: (p_.group(1), p_.group(2)) if p_ else ln.strip())(
+                re.fullmatch(r"      ([a-z-]+): (read|write|none)(?:[ \t]+#.*)?", ln))
+            for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
 deploy_steps = job_text.get("deploy", "")
+perms_deploy_ = job_perms(deploy_steps)
 # The last check is the step immediately before deploy-pages: no other
 # step (configure-pages's API call among them) comes between.
 dsteps_ = re.findall(r"(?m)^      - (.*)$", deploy_steps)
@@ -4074,57 +4517,344 @@ check("tracker.yml: the deploy job checks inside its slot, configure-pages first
       and dsteps_[1] == "id: newer" and dsteps_[2] == "id: deployment"
       and re.search(r"- id: deployment\n\s+if: steps\.newer\.outputs\.publish == 'true'\n\s+"
                     r"uses: actions/deploy-pages@", deploy_steps)
-      and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
+      and perms_deploy_ == [("contents", "read"), ("deployments", "read"), ("pages", "write"), ("id-token", "write")])
+# The deploy job's environment URL is the record the `newer` check reads
+# the page's revision from: the collected revision, and only when
+# deploy-pages ran (no page URL otherwise: a skipped deploy step leaves a record with an empty URL, a no-op).
+check("tracker.yml: the deploy job's environment URL carries the collected revision, only when deploy-pages ran",
+      "      url: ${{ steps.deployment.outputs.page_url && format('{0}?revision={1}', "
+      "steps.deployment.outputs.page_url, github.event.workflow_run.head_sha || github.sha) || '' }}\n"
+      in deploy_steps and len(re.findall(r"(?m)^ +url:", deploy_steps)) == 1
+      # The URL is a child of the environment mapping, beside its name.
+      and "    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url" in deploy_steps
+      and wf.count("environment=github-pages&per_page=100") == 4)
 
-# The `newer` script itself, run with a stand-in gh that answers main's
-# head from a file (what gh prints after its --jq; no file is an API
-# error): a revision publishes only if it is main's current head. Each
-# case runs every job's copy, and passes only if all four agree.
+# The `newer` script itself, run with a stand-in gh that answers each
+# endpoint with raw JSON, put through the script's own --jq by jq (as gh
+# does), and logs every call; an endpoint it has no answer for is an API
+# error, and an answer may also exit nonzero. A revision publishes if it
+# is main's head; otherwise only if it is an ancestor of the head and, in
+# the deploy job (FINAL), follows the page's revision, read from the
+# github-pages deployments. The cases run the deploy job's copy, with
+# FINAL=true, or the early jobs' copies with FINAL=false (or all four for
+# the head and the not-on-main cases); the identity check above makes the
+# copies the same script.
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
             for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
-script_ = scripts_.get("build", "")
+script_ = scripts_.get("deploy", "")
+# Each `newer` step's own keys (any line at the step's indentation, a
+# quoted key or a multiline value's first line included) are env, shell
+# and run, in that order, and its env mapping is exactly the four
+# bindings: a binding moved elsewhere (into a multiline name, say) or a
+# condition of its own fails, and the replay below takes FINAL from it.
+def step_env_(st_):
+    """The env bindings of step ST_ (its text after `- id: newer`), as a
+    dict, or None unless its keys are exactly env, shell and run."""
+    keys_ = re.findall(r"(?m)^        (\S.*?)\s*:(?:\s|$)", st_)
+    m_ = re.match(r"        env:\n((?:          [A-Z_]+: .*\n)+)        shell: bash\n        run: \|\n", st_)
+    if keys_ != ["env", "shell", "run"] or not m_:
+        return None
+    return dict(re.fullmatch(r"          ([A-Z_]+): (.*)", ln).groups() for ln in m_.group(1).splitlines())
+envs_ = {k: step_env_(newer_steps[k][0]) for k in ("current", "build", "ready", "deploy")
+         if len(newer_steps.get(k, [])) == 1}
+finals_ = {k: (v or {}).get("FINAL") for k, v in envs_.items()}
+check("tracker.yml newer: FINAL is true in the deploy job only, each step's env is its four bindings, and the "
+      "script runs under bash with pipefail",
+      finals_ == dict(current="false", build="false", ready="false", deploy="true")
+      and all(v is not None and sorted(v) == ["FINAL", "GH_TOKEN", "REPO", "SHA"]
+              and v["SHA"] == REV_ and v["GH_TOKEN"] == "${{ github.token }}" and v["REPO"] == "${{ github.repository }}"
+              for v in envs_.values()))
+jq_ = shutil.which("jq")
+check("tracker.yml newer: jq is installed for the stand-in gh (CI installs it)", jq_ is not None)
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
-A_, B_ = "a" * 40, "b" * 40
+A_, B_, C_, D_ = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+RUN_ = "4242"
+PAGE_ = "https://o.github.io/r/"
 try:
-    gh_ = ('[ "$*" = "api repos/o/r/git/ref/heads/main --jq .object.sha" ] || exit 9\n'
-           '[ -f "$DATA/head" ] || exit 1\ncat "$DATA/head"\n')
     with open(os.path.join(nb, "gh"), "w") as f:
-        f.write("#!/bin/sh\n" + gh_)
+        f.write('#!/bin/bash\nprintf "%s\\n" "$2" >> "$DATA/calls"\n'
+                '[ "$1" = api ] && { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --jq ]; }; } || exit 9\n'
+                'f="$DATA/$(printf %s "$2" | sha1sum | cut -c1-40)"\n'
+                '[ -f "$f.json" ] || exit 1\n'
+                'if [ $# = 4 ]; then "$JQ" -r "$4" < "$f.json" || exit 1; else cat "$f.json"; fi\n'
+                'exit "$(cat "$f.rc" 2>/dev/null || echo 0)"\n')
     os.chmod(os.path.join(nb, "gh"), 0o755)
+    HEAD_ = "repos/o/r/git/ref/heads/main"
+    DEPS_ = "repos/o/r/deployments?environment=github-pages&per_page=100"
 
-    def newer(head):
-        """The scripts' common verdict when main's head is HEAD (None: the
-        API call fails); if the four jobs' copies disagree, each job's."""
-        got = {k: newer1(v, head) for k, v in scripts_.items()}
+    def stat_(i):
+        return f"repos/o/r/deployments/{i}/statuses?per_page=100"
+
+    def cmp_(x, y):
+        return f"repos/o/r/compare/{x}...{y}?per_page=1"
+
+    def cmpj_(base, status, head=None):
+        """A compare body BASE...HEAD as GitHub's: for `ahead`, a positive
+        ahead_by, no behind_by, the base and merge base BASE; for `behind`,
+        HEAD (an ancestor of BASE) the merge base; for `diverged`, another
+        commit."""
+        by_ = dict(ahead=(3, 0), behind=(0, 2), diverged=(1, 1), identical=(0, 0)).get(status, (0, 0))
+        mb_ = base if status in ("ahead", "identical") else head if status == "behind" and head else D_
+        return dict(status=status, ahead_by=by_[0], behind_by=by_[1], base_commit=dict(sha=base),
+                    merge_base_commit=dict(sha=mb_))
+
+    def st(state, url="", run="17", job="9"):
+        """A status as GitHub's (its deployment_url is filled in by world)."""
+        return dict(state=state, environment_url=url,
+                    log_url=f"https://github.com/o/r/actions/runs/{run}/job/{job}")
+
+    def deployed(rev, run="17"):
+        """A real deployment's statuses, newest first, as GitHub records them
+        (deployment 8623251648, run 49982878310)."""
+        return [st("success", PAGE_ + "?revision=" + rev, run), st("in_progress", "", run),
+                st("queued", "", run), st("waiting", "", run)]
+    NOOP_ = [st("success"), st("in_progress"), st("queued")]
+
+    def world(head=C_, on_main="ahead", deps=((7, C_, deployed(A_)),), rels=None, rcs=None, sha=B_):
+        """The API's answers (endpoint: JSON; None: no answer, an API
+        error): main's head, SHA...head's compare status, the deployments
+        (id, sha, statuses or None) and page...SHA's compare status for
+        each page in RELS (default: A, ahead)."""
+        w = {}
+        if head is not None:
+            w[HEAD_] = dict(ref="refs/heads/main", object=dict(sha=head, type="commit"))
+        if on_main is not None:
+            w[cmp_(sha, head)] = cmpj_(sha, on_main, head) if isinstance(on_main, str) else on_main
+        if deps is not None:
+            w[DEPS_] = (deps if isinstance(deps, (str, dict))
+                        else [dict(id=i, sha=s, environment="github-pages") for i, s, _ in deps])
+            for i, _, sts in (deps if isinstance(deps, (tuple, list)) else ()):
+                if sts is not None:
+                    w[stat_(i)] = ([dict(dict(deployment_url=f"https://api.github.com/repos/o/r/deployments/{i}"),
+                                         **x_) if isinstance(x_, dict) else x_ for x_ in sts]
+                                   if isinstance(sts, list) else sts)
+        for p_, r_ in (rels if rels is not None else {A_: "ahead"}).items():
+            w[cmp_(p_, sha)] = cmpj_(p_, r_, sha) if isinstance(r_, str) else r_
+        return dict(answers=w, rcs=rcs or {}, sha=sha)
+
+    last_calls_ = {}
+
+    def newer(w, jobs=None):
+        """The scripts' common verdict in world W (JOBS: those whose
+        copies run, default all four); if they disagree, each job's."""
+        jobs = jobs or ["current", "build", "ready", "deploy"]
+        got = {k: newer1(scripts_[k], w, finals_[k] or "", k) for k in jobs}
         vals = set(got.values())
-        return vals.pop() if len(vals) == 1 and len(got) == 4 else repr(got)
+        return vals.pop() if len(vals) == 1 else repr(got)
 
-    def newer1(script, head):
+    calls_seen_ = set()
+
+    def newer1(script, w, final, job):
+        """Run SCRIPT, job JOB's copy, in world W with FINAL as its env binds it."""
         data = os.path.join(nb, "data")
         shutil.rmtree(data, ignore_errors=True)
         os.makedirs(data)
-        if head is not None:
-            with open(os.path.join(data, "head"), "w") as f:
-                f.write(head + "\n")
+        for k, v in w["answers"].items():
+            h_ = hashlib.sha1(k.encode()).hexdigest()
+            with open(os.path.join(data, h_ + ".json"), "w") as f:
+                f.write(v if isinstance(v, str) else json.dumps(v))
+            if k in w["rcs"]:
+                with open(os.path.join(data, h_ + ".rc"), "w") as f:
+                    f.write(str(w["rcs"][k]))
         out_ = os.path.join(nb, "out")
         open(out_, "w").close()
-        # As the runner runs a step (bash --noprofile --norc -eo pipefail),
-        # with no stdin, so that no startup file resets PATH.
+        # As the runner runs a `shell: bash` step (bash --noprofile --norc
+        # -eo pipefail), with no stdin, so that no startup file resets PATH.
         r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                             stdin=subprocess.DEVNULL,
                             env=dict(PATH=nb + os.pathsep + "/usr/bin:/bin", GITHUB_OUTPUT=out_, DATA=data,
-                                     RUNNER_TEMP=nb, REPO="o/r", SHA=B_),
+                                     JQ=jq_ or "jq", RUNNER_TEMP=nb, REPO="o/r", SHA=w["sha"],
+                                     GITHUB_RUN_ID=RUN_, FINAL=final),
                             capture_output=True, check=False)
+        calls_ = []
+        if os.path.exists(os.path.join(data, "calls")):
+            with open(os.path.join(data, "calls")) as f:
+                calls_ = f.read().split()
+        calls_seen_.update(calls_)
+        last_calls_[job] = calls_
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
-    check("tracker.yml newer: the run's revision publishes when it is main's current head",
-          newer(B_) == "publish=true")
-    got_ = [newer(A_), newer(None), newer(""), newer("x; rm -rf /"), newer(B_[:39])]
-    check("tracker.yml newer: main having moved on, an API error or an unreadable head publishes nothing"
-          + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
-    check("tracker.yml newer: reads only main's head (no page, no deployment history)",
-          "curl" not in script_ and "github.io" not in script_ and "deployments" not in script_
-          and script_.count("gh api") == 1)
+    T_, F_ = "publish=true", "publish=false"
+    ALL_, DEPLOY_, EARLY_ = None, ["deploy"], ["current", "build", "ready"]
+    SELF_ = [st("in_progress", "", RUN_, "10"), st("queued", "", RUN_, "10"), st("waiting", "", RUN_, "10")]
+
+    def deps_(rows):
+        """World answers with the deployments list replaced by ROWS (raw)."""
+        w_ = world(deps=((7, A_, deployed(A_)),), rels={A_: "ahead"})
+        return dict(w_, answers=dict(w_["answers"], **{DEPS_: rows}))
+
+    def stat7_(sts, rels=None):
+        """World answers with deployment 7's statuses replaced by STS (raw)."""
+        w_ = world(deps=((7, C_, deployed(A_)),), rels=rels)
+        return dict(w_, answers=dict(w_["answers"], **{stat_(7): sts}))
+    cases_ = [
+        # (what, verdict, jobs, worlds)
+        ("main's current head, reading no history (none is answered)", T_, ALL_,
+         [world(head=B_, on_main=None, deps=None, rels={})]),
+        ("in the early jobs, an ancestor of main's head, whatever the history", T_, EARLY_,
+         [world(deps=None, rels={}), world(rels={A_: "behind"})]),
+        ("an ancestor that follows the page's revision (rows after the decisive one unread, even malformed)",
+         T_, DEPLOY_, [world(), deps_([dict(id=7, sha=A_, environment="github-pages"), 22])]),
+        ("the page's own revision again (equal, read from the record, not from compare)", T_, DEPLOY_,
+         [world(deps=((7, C_, deployed(B_)),), rels={})]),
+        ("past no-op successes and the newest record when it is this run's own and unfinished", T_, DEPLOY_,
+         [world(deps=((9, C_, SELF_), (8, C_, NOOP_), (6, C_, [st("inactive")] + NOOP_),
+                      (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("pending", "", RUN_, "10")]), (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("queued", "", RUN_, "10")]), (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("waiting", "", RUN_, "10")]), (5, C_, deployed(A_))))]),
+        ("a real deployment marked inactive since (the status under the inactive one decides)", T_, DEPLOY_,
+         [world(deps=((7, C_, [st("inactive"), st("inactive")] + deployed(A_)),))]),
+        ("a deployment from before the URL carried the revision (the page URL alone): its sha", T_, DEPLOY_,
+         [world(deps=((7, A_, [st("success", PAGE_), st("in_progress")]),))]),
+        ("a malformed collected revision, or main's head unreadable or malformed", F_, ALL_,
+         [world(sha="x" * 40), world(head=None), world(head=""), world(head="x; rm -rf /"),
+          world(head=B_[:39]), world(head=C_, rcs={HEAD_: 1}),
+          dict(world(), answers=dict(world()["answers"], **{HEAD_: dict(ref="refs/heads/other",
+                                                                         object=dict(sha=C_, type="commit"))})),
+          dict(world(head=B_), answers=dict(world(head=B_)["answers"],
+                                            **{HEAD_: dict(ref="refs/heads/main", object=dict(sha=B_, type="tag"))})),
+          dict(world(head=B_), answers=dict(world(head=B_)["answers"],
+                                            **{HEAD_: dict(ref="refs/heads/main", object=dict(sha=B_ + "\n",
+                                                                                             type="commit"))}))]),
+        ("a revision not on main (behind, diverged, an API error, 'ahead' from a failed call, or 'ahead' that "
+         "its counts or merge base contradict)", F_, ALL_,
+         [world(on_main="behind"), world(on_main="diverged"), world(on_main=None),
+          world(rcs={cmp_(B_, C_): 1}),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by=0)),
+          world(on_main=dict(cmpj_(B_, "ahead"), behind_by=1)),
+          world(on_main=dict(cmpj_(B_, "ahead"), merge_base_commit=dict(sha=C_))),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by="3")),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by=1.5)),
+          world(on_main=dict(cmpj_(B_, "ahead"), behind_by="0")),
+          world(on_main=dict(cmpj_(B_, "ahead"), base_commit=dict(sha=C_)))]),
+        ("a revision older than the page's, beside it, an API error comparing them, 'identical' for "
+         "different revisions, or 'ahead' that its counts or merge base contradict", F_, DEPLOY_,
+         [world(rels={A_: "behind"}), world(rels={A_: "diverged"}), world(rels={}),
+          world(rels={A_: "identical"}), world(rcs={cmp_(A_, B_): 1}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by=0)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), behind_by=1)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), merge_base_commit=dict(sha=B_))}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by="3")}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by=1.5)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), base_commit=dict(sha=D_))})]),
+        ("the newest real deployment newer than this revision, an older one beneath it", F_, DEPLOY_,
+         [world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rels={D_: "behind", A_: "ahead"})]),
+        # Each with an older real deployment, and (where one is named) the
+        # newer record's own revision, answered as followed: only the
+        # record's reading refuses.
+        ("main moved on and the page's revision unknown: no deployments, an API error, a malformed list, a "
+         "newest record that failed (also over an earlier success), errored, is another run's or an earlier "
+         "attempt's unfinished one, is malformed, or has a malformed or foreign URL", F_, DEPLOY_,
+         [world(deps=None), world(deps=()), world(rcs={DEPS_: 1}),
+          # An object, not a list, whose one value would be a usable record
+          # (its status answered as GitHub's): only the wrapper is wrong.
+          deps_({"deployment": dict(id=7, sha=A_, environment="github-pages")}),
+          # A malformed status under a good latest one.
+          world(deps=((7, C_, deployed(A_) + ["junk"]),)),
+          # A string id, the row otherwise valid.
+          deps_([dict(id="7", sha=A_, environment="github-pages")]),
+          # An older status without a state, under a valid latest success.
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_),
+                       deployment_url="https://api.github.com/repos/o/r/deployments/7"),
+                  {k_: v_ for k_, v_ in dict(st("in_progress"),
+                                              deployment_url="https://api.github.com/repos/o/r/deployments/7").items()
+                   if k_ != "state"}]),
+          world(deps=((8, C_, None), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rcs={stat_(8): 1},
+                rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((8, C_, [st("failure")] + deployed(D_)), (7, C_, deployed(A_))), rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((8, C_, [st("failure"), st("success"), st("in_progress")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("error")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("inactive"), st("failure")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("in_progress", "", "99")]), (7, C_, deployed(A_)))),
+          # An earlier attempt of this run, not the newest record.
+          world(deps=((9, C_, SELF_), (8, C_, [st("in_progress", "", RUN_, "9")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, NOOP_), (7, C_, SELF_), (6, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("failure", "", RUN_)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_), state="weird")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("inactive")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, []), (7, C_, deployed(A_)))),
+          # A status object, not a list, otherwise a valid success.
+          stat7_(dict(st("success", PAGE_ + "?revision=" + A_),
+                      deployment_url="https://api.github.com/repos/o/r/deployments/7")),
+          # A failure between an inactive status and an older success.
+          world(deps=((8, C_, [st("inactive"), st("failure")] + deployed(D_)), (7, C_, deployed(A_))),
+                rels={A_: "ahead", D_: "ahead"}),
+
+          world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success").items() if k_ != "environment_url"}]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success", PAGE_ + "?revision=" + D_).items()
+                                if k_ != "state"}]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("success", False)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("success", None)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("success", 7)]), (7, C_, deployed(A_)))),
+          world(deps=((7, A_, [st("success", "not a URL")]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "?revision")]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_[:39])]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_ + "x")]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_ + "\n")]),), rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((7, A_, [st("success", PAGE_ + "\n")]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "#x")]),)),
+          world(deps=((7, A_, [st("success", "https://example.net/")]),)),
+          world(deps=((7, A_, [st("success", "https://example.net/?revision=" + D_)]),),
+                rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((7, "zz", deployed(A_)),)),
+          # A row's sha that the shell would trim or split into a valid one
+          # (legacy and marked records, their revisions answered ahead).
+          deps_([dict(id=7, sha=A_ + " ", environment="github-pages")]),
+          deps_([dict(id=7, sha=A_ + "\n" + D_, environment="github-pages")]),
+          deps_([dict(id=7, sha=A_[:20] + "\u0000" + A_[20:], environment="github-pages")]),
+          deps_([dict(id=7.5, sha=A_, environment="github-pages")]),
+          # A row of another environment, a status of another deployment.
+          deps_([dict(id=7, sha=A_, environment="staging")]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_),
+                       deployment_url="https://api.github.com/repos/o/r/deployments/9")]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_),
+                       deployment_url="https://api.github.com/repos/x/r/deployments/7")]),
+          # A success missing its log_url, or with a non-string one.
+          stat7_([dict(deployment_url="https://api.github.com/repos/o/r/deployments/7", state="success",
+                       environment_url=PAGE_ + "?revision=" + A_)]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_), log_url=None,
+                       deployment_url="https://api.github.com/repos/o/r/deployments/7")]),
+          # An unfinished first record whose log URL names this run's id but
+          # another repository, or is not a URL.
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_),
+                                    log_url=f"https://github.com/x/r/actions/runs/{RUN_}/job/9")]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_), log_url=f"x/actions/runs/{RUN_}/job/9")]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_),
+                                    log_url=f"https://github.com/o/r/actions/runs/{RUN_}/job/9\n")]),
+                      (7, C_, deployed(A_))))]),
+    ]
+    # Without jq every case would fail as an API error: the missing
+    # prerequisite is reported above, once.
+    if jq_ is not None:
+        for what, want, jobs, ws in cases_:
+            got_ = [newer(w, jobs) for w in ws]
+            check(f"tracker.yml newer: {'publishes' if want == T_ else 'publishes nothing for'} {what}"
+                  + ("" if got_ == [want] * len(ws) else f": {got_}"), got_ == [want] * len(ws))
+        # The short cuts, by the calls each makes.
+        short_ = []
+        newer(world(head=B_, on_main=None, deps=None, rels={}))
+        short_.append(all(v_ == [HEAD_] for v_ in last_calls_.values()))
+        newer(world(), EARLY_)
+        short_.append(all(last_calls_[k_] == [HEAD_, cmp_(B_, C_)] for k_ in EARLY_))
+        newer(world(on_main="behind"))
+        short_.append(all(v_ == [HEAD_, cmp_(B_, C_)] for v_ in last_calls_.values()))
+        newer(world(deps=((7, C_, deployed(B_)),), rels={}), DEPLOY_)
+        short_.append(last_calls_["deploy"] == [HEAD_, cmp_(B_, C_), DEPS_, stat_(7)])
+        check(f"tracker.yml newer: the head reads nothing more; the early jobs and a revision not on main read only "
+              f"the ref and one compare; the page's own revision is not compared ({short_})", all(short_))
+        allowed_ = re.compile(r"^repos/o/r/(git/ref/heads/main|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\?per_page=1|"
+                              r"deployments\?environment=github-pages&per_page=100|"
+                              r"deployments/[0-9]+/statuses\?per_page=100)$")
+        check("tracker.yml newer: calls only main's ref, compare and the github-pages deployments, through gh api"
+              + ("" if all(allowed_.match(c) for c in calls_seen_) else
+                 f": {sorted(c for c in calls_seen_ if not allowed_.match(c))}"),
+              calls_seen_ and all(allowed_.match(c) for c in calls_seen_)
+              and "curl" not in script_ and "wget" not in script_ and script_.count("gh api") == 4)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
@@ -4155,22 +4885,21 @@ check("tracker.yml: restores under CI's key, and saves lean-cc's build under a k
 check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
-top = re.search(r"(?ms)^permissions:\n(.*?)^\S", wf)
+# The whole top-level mapping: up to the next line at column 0 that is
+# not blank or a comment (a comment may sit at any indentation).
+top = re.search(r"(?m)^permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?| +.*)\n)*)", wf)
 check("tracker.yml: workflow permissions are contents: read only",
-      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
-
-def job_perms(text):
-    """The (scope, level) pairs of a job's own `permissions:` block."""
-    m = re.search(r"(?ms)^    permissions:\n((?:      [a-z-]+: (?:read|write)\n)+)", text)
-    return re.findall(r"(?m)^      ([a-z-]+): (read|write)$", m.group(1)) if m else []
-
+      top and [re.sub(r"[ \t]+#.*", "", ln).strip() for ln in top.group(1).splitlines()
+               if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job has permissions of its own (contents read, pages and id-token write); "
-      "the others have the workflow's contents: read, all the newer check needs",
-      perms_.get("current") == [] and perms_.get("build") == [] and perms_.get("ready") == []
-      and perms_.get("deploy") == [("contents", "read"), ("pages", "write"), ("id-token", "write")]
-      and "deployments:" not in wf and "actions: read" not in wf)
+check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "
+      "id-token write); the others have the workflow's contents: read, all their newer check needs",
+      all(k in job_text and not re.search(r"""(?m)^ +["']?permissions["']?[ \t]*:""", job_text[k])
+          for k in ("current", "build", "ready"))
+      and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
+                                   ("id-token", "write")]
+      and wf.count("deployments: read") == 1 and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
@@ -4197,6 +4926,94 @@ check("packages: each of the five new tool records is of kind tool, with a licen
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
       and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
           os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# Codex #653 round 2: a string literal's label (Monocypher's
+# chacha20_constant initialiser) is strings, not names; a program's own
+# name is still names (the message lean-cc gives, Names.lean).
+SYM_ = ("the symbol '{}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a "
+        "digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)")
+check("classify: a string literal's label is strings; another symbol the slice does not take is names",
+      gen.classify("names.symbol", SYM_.format(".str.0"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format(".str.12"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format("f.counter"), rules) == "names"
+      and gen.classify("names.symbol", SYM_.format(".str.x"), rules) == "names")
+# Codex #653 round 4: a refused identity pointer cast (tiny-regex's
+# '(re_t) re_compiled', after the decay) is a pointer conversion, so
+# void-ptr ("and other pointer conversions"; the message lean-cc gives).
+check("classify: an identity pointer cast is void-ptr",
+      gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
+                   "is outside the slice", rules) == "void-ptr")
+# A conversion between pointer types with a float or double pointee
+# counts under floats, not also the pointer fallback's void-ptr (the
+# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
+# takes pointer conversions of slice types, 'void *' included), and an
+# initialiser of a subobject of a type refused for its own reason under
+# that type's unblocker, not also the catch-all's aggregates (linux-lib's
+# lib/sort.c:296). Each single-feature type gets its own unblocker alone;
+# a type naming two features keeps both (volatile double); a pointer
+# conversion with no typed cause is still the pointer fallback's void-ptr
+# (linux-lib's identity cast), and a structure subobject still aggregates.
+PCONV_ = ("a conversion between different pointer types from '{}' to '{}' is outside the slice (only between "
+          "pointer types of the slice, 'void *' included)")
+SUBINIT_ = "an initialiser of a subobject of type '{}' is outside the slice"
+check("classify_all: a float or double pointee conversion is floats only; a typed subobject initialiser is its type's",
+      ca_("slice.conv", PCONV_.format("pointer to double", "pointer to void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["floats", "volatile"]
+      and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
+      and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
+      and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
+              "the slice") == ["void-ptr"]
+      and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
+      and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
+      and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("unsigned __int128")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("long double _Complex")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["floats", "volatile"]
+      and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
+      and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
+      and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# The real programs and their backlog (docs/TRACKER.md, Packages, *Real
+# programs*): each record a tool record with its licence and evidence,
+# used by a row and named in the docs; the rows with a driver are linked
+# and run, the others compiled only.
+REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
+                "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
+    mtext_ = f.read()
+prow0_ = {p_["name"]: p_ for p_ in progs_}
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+    rdoc_ = f.read()
+check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
+      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+          and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
+          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
+# The nine rows that compile, link and run, each pinned to its record and
+# its driver; every other real row is compiled only.
+RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
+            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
+            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
+            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
+            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
+            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
+            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
+            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
+check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
+      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
+          and prow0_[n_].get("run") is True
+          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
+          for n_, (r_, d_) in RUN_ROWS.items())
+      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
+check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
+      len(real_rows_) >= 29
+      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
+                                                                   for x_ in p_.get("repo_srcs", []))
+              for p_ in real_rows_))
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}

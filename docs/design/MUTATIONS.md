@@ -1945,7 +1945,25 @@ storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = statics.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+
+## Ledger decision 49:d: the static objects, all of them placed at their labels
+
+The source's static objects (`C.Linked.statics`: the symbols, then the
+units' string literals) are the startup memory's blocks (`Main.ImageMem`),
+each at its label's address, revealed or not: the statements' initial
+memory records the image's placement (`Main.pins`, `Main.pin`,
+`Main.ImageStart`; issue #29). `tests/lean/ImageStartTests.lean` has a unit
+with a literal, `"hi"` at `u..str.0`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin T units L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
+| `imagestart-startup-unpinned` | VerifiedCCSpec/Correctness | ImageStart: `C.StartupOK` of `m`, not of `pin T units L m`, for the defined start | tests/lean/ImageStartTests `image_start_startup_pinned` | statement-deps (golden) |
+| `pins-syms-only` | VerifiedCCSpec/Correctness | pins: over `syms`, not `statics` | tests/lean/ImageStartTests `pins_Str` | statement-deps (golden) |
+| `imagemem-next-syms` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` | tests/lean/ImageStartTests `str_image_next` | statement-deps (golden) |
+| `imagemem-revealed-syms` | VerifiedCCSpec/Correctness | ImageMem: the revealed-address clause over `syms`, not `statics` | tests/lean/ImageStartTests `str_image_revealed` | statement-deps (golden) |
+| `statics-str-unit` | C/Program | Linked.statics: a literal named `⟨none, .str.N⟩`, not after its unit | tests/lean/ImageStartTests `statics_Str` | statement-deps (golden) |
 
 ## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
 
@@ -4080,8 +4098,8 @@ enclosing object, and the literals of pruned header definitions;
 `str-volstep-string` from its second (a later volatile store must not
 pass a pending volatile string step, C11 6.7.9p19); and
 `str-init-drop-siblings` from its seventh. The image's placement of
-literals (`Main.ImageMem`, `Main.pins`) is left to the PR that lets
-literals into the intake, so it has no mutations here.
+literals (`Main.ImageMem`, `Main.pins`) has its own mutations (*Ledger
+decision 49:d*, above).
 
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
@@ -4657,7 +4675,8 @@ tell it from a walk per export; it is not tested.
 | `so-locals-unique-blocker` | Target/Elf | rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-meta` | Target/Elf | rawSymbols: a section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
 | `so-locals-file` | Target/Elf | rawSymbols: a file symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
-| `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-exec` | Target/Elf | rawSymbols: a static executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `exe-locals-dyn` | Target/Elf | rawSymbols: a dynamically linked executable's localised definitions are left out of its loader view (#245) | Target/ElfTests `shared_locals` | |
 | `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
 | `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |
 | `so-entry` | Target/ImageCheck | entryProblemsOf: a shared object's entry point is checked as an executable's | Target/ImageTests `shared_entry` | |
@@ -6690,6 +6709,57 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## Issue #245: symbol visibility
+
+The source admits the `default` and `hidden` visibilities
+(`SymbolAttrs.visOnly`, `Slice.checkAttrs`), and the linked-image check
+compares the visibility our units give each of our symbols with the
+image's (`visProblems`, from `st_other`) for the checked set: the names
+our units define strongly, and those they make hidden (in a shared
+object, a default definition the image has only as a local symbol has
+no global entry and is not compared).
+`C.Linked.WF.visDef` is a proposition and `CLinkCheck.visDefB` its
+decision, proved sound against it (`visDefB_sound`, in
+`CLinkCheck.wfCore_sound`). The two sides behave differently under
+mutation: weakening `visDefB` while `WF.visDef` stays fixed makes the
+checker accept a link the proposition does not admit, which breaks the
+soundness proof, so the build rejects it; weakening `WF.visDef` (the
+specification) can leave the proof valid, since a stricter check stays
+sound, so that side has a test of the proposition itself
+(`SemTestsLinkAttrs.hidden_use_not_wf`, mutant `vis-wf-def`), beside the
+checker's `visibility_links` tests.
+`vis-img-defined` is killed at the helper: `modelWith` passes
+`visProblems` only the defined symbols (`Elf.File.definedSymbols`), so
+on that path it is equivalent.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vis-visonly-protected` | C/Program | SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it | DriverTests `visibility_links` | not measured |
+| `vis-wf-def` | C/Program | C.Linked.WF.visDef: a used hidden declaration needs no definition (the field's conclusion is True) | C/SemTestsLinkAttrs `hidden_use_not_wf` | not measured |
+| `vis-slice-protected` | Slice | Slice.checkAttrs: protected visibility is in the slice | IntakeTests `visibility_attrs` | not measured |
+| `vis-elf-bits` | Elf | Symbol.vis: a symbol's visibility is the low bit of st_other, not the low two | ImageTests `visibility_checked` (ElfTests, which imports ImageTests, `elf_sym_vis` too) | not measured |
+| `vis-elf-offset` | Elf | parseSymbols: st_other (and so the visibility) is read from st_info | ElfTests `elf_sym_vis` | not measured |
+| `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
+| `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have neither a global nor a local definition in the image | ImageTests `visibility_checked` | not measured |
+| `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
+| `vis-img-calltarget` | ImageCheck | visProblems: a library or reserved name (memset) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-dunder` | ImageCheck | reservedName: a name with a leading __ (C17 7.1.3p1: __udivti3) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-upper` | ImageCheck | reservedName: a name of _ and an uppercase letter (C17 7.1.3p1: _GLOBAL_OFFSET_TABLE_) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-widen` | ImageCheck | reservedName: a name of _ and a lowercase letter (_lean_main, #243) is refused too | ImageTests `visibility_checked` | not measured |
+| `vis-name-library` | ImageCheck | libraryName: a C17 library function (fopen) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-any` | ImageCheck | visProblems: a hidden definition the image has as a local symbol only passes whether or not the reader kept it as a localised definition (#245) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-vis` | ImageCheck | visProblems: a localised definition standing for a hidden one of ours passes whatever its ELF visibility, protected or internal included (#245, round 3 of PR #677) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-shared` | ImageCheck | visProblems: a shared object's localised hidden definition passes (#245: refused for now) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-ref` | ImageCheck | visProblems: a localised definition of a name only another unit's reference makes hidden passes (#245) | ImageTests `visibility_checked` | not measured |
+| `vis-img-default-local` | ImageCheck | visProblems: in an executable, a default definition of ours the linker made local, kept as a localised definition, passes (#677 round 1) | ImageTests `visibility_checked` | not measured |
+| `img-localised-foreign` | ImageCheck | ImageCheck.modelWith: in an executable, a foreign localised definition binds our references (#245) | ImageTests `foreign_localised_unbound` | not measured |
+| `img-witness-def` | ImageCheck | localWitness: a unit's anchor that is a name it defines, made local by the linker, witnesses its local symbols (#245) | ImageTests `discards_unwitnessed` | not measured |
+| `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
+| `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
+
 ## Issue #244: units the link discarded
 
 A `--gc-sections` link can discard a recorded unit whole
@@ -6959,6 +7029,21 @@ GCC's static flexible-member initialiser (#214).
 | `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign loses its slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
 | `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
 | `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element loses its slice.init refusal (its type keeps slice.type) | tests/lean/IntakeTests `flex_init_rejected` | not measured |
+
+## The lean-c-frontend 92db4912 bump (GNU labels as values)
+
+The intake's refusals of lean-c-frontend#283's labels as values: the
+node, the statement, the owner and the flattened item; and `prune`
+keeping the function whose label a kept object takes.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-label-addr` | Frontend/Slice | Slice.ExprNode.forbidden?: the address of a label loses its early slice.label-address refusal (checkNode's remains) | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-computed-goto` | Frontend/Slice | Slice.checkStmt: a computed goto loses its slice.computed-goto refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-label-owner` | Frontend/Slice | Slice.checkGlobal: an object that records the function whose label its initialiser takes loses its slice.label-address refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-label-data` | Frontend/Slice | Slice.checkGlobal: a label address in a flattened initialiser loses its slice.label-address refusal (DataItem.inSlice keeps slice.init) | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-prune-label-owner` | Frontend/Slice | Slice.prune: an object's labelOwner does not keep the function, so a folded label address (a _Bool) loses it | tests/lean/IntakeTests `prune_keeps_label_owner` | not measured |
+| `s1-prune-label-shared` | Frontend/Slice | Slice.prune: a labelOwner naming a shared-name inline body (sharedFunctions) does not keep its symbol | tests/lean/IntakeTests `prune_keeps_label_owner` | not measured |
 
 ## Issue #244: `.text` and `.rodata` share a rank
 

@@ -1,0 +1,4 @@
+/* Includes <hvref-p.h> as a system header (C_INCLUDE_PATH=sys); h is
+   defined hidden in another unit, hdef-h.c (round 11 of PR #469). */
+#include <hvref-p.h>
+int main(void) { return 0; }

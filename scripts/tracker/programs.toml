@@ -442,25 +442,23 @@ witness = "strings"
 
 [[program]]
 name = "roman"
-title = "Roman numerals (a string initialiser)"
+title = "Roman numerals"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["roman.c"]
 link = true
 run = true
-witness = "string-init"
 
 [[program]]
 name = "listsort"
-title = "Linked-list merge sort (malloc and free)"
+title = "Linked-list merge sort"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["listsort.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "mandel"
@@ -494,3 +492,683 @@ srcs = ["vfilter.c"]
 link = true
 run = true
 witness = "abi-domain"
+
+[[program]]
+name = "arena"
+title = "A bump allocator aligned through uintptr_t"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["arena.c"]
+link = true
+run = true
+witness = "void-ptr"
+
+[[program]]
+name = "bytes"
+title = "FNV-1a hashes, byte by byte through a cast"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bytes.c"]
+link = true
+run = true
+witness = "provenance"
+
+[[program]]
+name = "trace"
+title = "A variadic trace hook (library unit)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["trace.c"]
+link = false
+run = false
+witness = "varargs-defs"
+
+[[program]]
+name = "heapsort"
+title = "Heap sort of records (structure assignment)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["heapsort.c"]
+link = true
+run = true
+witness = "aggregates"
+
+[[program]]
+name = "rpn"
+title = "Reverse Polish calculator (a function-pointer table)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["rpn.c"]
+link = true
+run = true
+witness = "fn-ptr"
+
+[[program]]
+name = "gcdkr"
+title = "GCD and LCM tables (K&R definitions)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["gcdkr.c"]
+link = true
+run = true
+witness = "functions"
+
+[[program]]
+name = "bubble"
+title = "Bubble sort with a backward goto"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bubble.c"]
+link = true
+run = true
+witness = "jumps"
+
+[[program]]
+name = "bufsize"
+title = "Bounded copy sized by __builtin_object_size"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bufsize.c"]
+link = true
+run = true
+witness = "builtins"
+
+[[program]]
+name = "lights"
+title = "Traffic-light state machine (an enumerated type)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["lights.c"]
+link = true
+run = true
+witness = "enums-abi"
+
+[[program]]
+name = "hooks"
+title = "Adler checksum with a weak hook"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["hooks.c"]
+link = true
+run = true
+witness = "attributes"
+
+[[program]]
+name = "kadane"
+title = "Maximum subarray (statement-expression max)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["kadane.c"]
+link = true
+run = true
+witness = "gnu-ext"
+
+[[program]]
+name = "dot"
+title = "Dot products (#pragma GCC unroll)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dot.c"]
+link = true
+run = true
+witness = "pragma"
+
+[[program]]
+name = "lcg"
+title = "The C standard's example PRNG (a block-scope static)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["lcg.c"]
+link = true
+run = true
+witness = "names"
+
+[[program]]
+name = "states"
+title = "Vending machine (an initialiser naming a constant)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["states.c"]
+link = true
+run = true
+witness = "driver"
+
+[[program]]
+name = "cells"
+title = "Lisp-style cells (a union holding a pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cells.c"]
+link = true
+run = true
+witness = "d72-ptr-bytes"
+
+[[program]]
+name = "endian"
+title = "Bytes of integers through a union"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["endian.c"]
+link = true
+run = true
+witness = "d72-unions"
+
+[[program]]
+name = "digits"
+title = "Decimal digits into a global buffer"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["digits.c"]
+link = true
+run = true
+witness = "d72-sequencing"
+
+[[program]]
+name = "ptrdiff"
+title = "First occurrences (pointer subtraction)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["ptrdiff.c"]
+link = true
+run = true
+witness = "ptr-diff"
+
+[[program]]
+name = "rgb"
+title = "Alpha blending (seven parameters)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["rgb.c"]
+link = true
+run = true
+witness = "bounds"
+
+[[program]]
+name = "popcount"
+title = "Population counts (-fvisibility=protected)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["popcount.c"]
+defs = ["-fvisibility=protected"]
+link = true
+run = true
+witness = "pic"
+
+[[program]]
+name = "isqrt"
+title = "Integer square roots (-fno-omit-frame-pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["isqrt.c"]
+defs = ["-fno-omit-frame-pointer"]
+link = true
+run = true
+witness = "codegen-settings"
+
+[[program]]
+name = "pascal"
+title = "Pascal's triangle modulo a prime (a VLA)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["pascal.c"]
+link = true
+run = true
+witness = "vla"
+
+[[program]]
+name = "tlscount"
+title = "A parser with a thread-local error count"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tlscount.c"]
+link = true
+run = true
+witness = "tls"
+
+[[program]]
+name = "crc32"
+title = "CRC-32 (-g)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["crc32.c"]
+defs = ["-g"]
+link = true
+run = true
+witness = "hardening-debug"
+
+[[program]]
+name = "refcount"
+title = "Reference counts with C11 atomics"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["refcount.c"]
+link = true
+run = true
+witness = "atomics"
+
+[[program]]
+name = "barrier"
+title = "A benchmark loop with an asm barrier"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["barrier.c"]
+link = true
+run = true
+witness = "asm"
+
+[[program]]
+name = "gauss"
+title = "Powers of 1 + i (double _Complex)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["gauss.c"]
+link = true
+run = true
+witness = "complex"
+
+[[program]]
+name = "tentative"
+title = "Letter tally (-fcommon)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tentative.c"]
+defs = ["-fcommon"]
+link = true
+run = true
+witness = "common"
+
+[[program]]
+name = "fact128"
+title = "Factorials to 34! (unsigned __int128)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fact128.c"]
+link = true
+run = true
+witness = "unsupported"
+
+[[program]]
+name = "threaded"
+title = "A threaded-code interpreter (computed goto)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["threaded.c"]
+link = true
+run = true
+witness = "computed-goto"
+
+[[program]]
+name = "floorprobe"
+title = "A configure-style probe for __builtin_floor"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["floorprobe.c"]
+link = true
+run = true
+witness = "math-builtins"
+
+[[program]]
+name = "wrap"
+title = "Void functions returning void calls (-std=c17)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["wrap.c"]
+defs = ["-std=c17"]
+link = true
+run = true
+witness = "return-void-expr"
+
+[[program]]
+name = "defaults"
+title = "Settings with GNU ?: fallbacks"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["defaults.c"]
+link = true
+run = true
+witness = "frontend"
+
+[[program]]
+name = "packet"
+title = "A frame with an empty flexible payload"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["packet.c"]
+link = true
+run = true
+witness = "flexible-init"
+
+# --- Real programs and libraries (docs/TRACKER.md, Packages, *Real
+# programs*): small, permissively licensed third-party code, each a
+# tests/MANIFEST record, pinned and fetched by checksum. The rows with a
+# driver of ours (scripts/tracker/packages/) are linked and run; the rest
+# are compiled only, the backlog of real code that lean-cc does not take
+# yet, each shown with what blocks it. When an unblocker lands, re-survey
+# them and give each one that now compiles a driver.
+
+[[program]]
+name = "bcon-md5"
+title = "Brad Conte's crypto-algorithms: MD5"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["md5.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/md5-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-sha1"
+title = "Brad Conte's crypto-algorithms: SHA-1"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["sha1.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/sha1-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-sha256"
+title = "Brad Conte's crypto-algorithms: SHA-256"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["sha256.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/sha256-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-md2"
+title = "Brad Conte's crypto-algorithms: MD2"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["md2.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/md2-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-arcfour"
+title = "Brad Conte's crypto-algorithms: ARCFOUR (RC4)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["arcfour.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/arcfour-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-base64"
+title = "Brad Conte's crypto-algorithms: Base64"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["base64.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/base64-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-rot13"
+title = "Brad Conte's crypto-algorithms: ROT-13"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["rot-13.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/rot-13-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "wjcrypt-aes"
+title = "WjCryptLib: AES"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Aes.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/wjaes-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "zlib-adler32"
+title = "zlib 1.3.1: Adler-32"
+kind = "software"
+record = "zlib"
+root = "zlib/unpacked/zlib-1.3.1"
+srcs = ["adler32.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/zlib-adler32/driver.c"]
+defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
+link = true
+run = true
+
+# The backlog: compiled only.
+
+[[program]]
+name = "bcon-aes"
+title = "Brad Conte's crypto-algorithms: AES (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["aes.c"]
+incs = ["."]
+
+[[program]]
+name = "bcon-blowfish"
+title = "Brad Conte's crypto-algorithms: Blowfish (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["blowfish.c"]
+incs = ["."]
+
+[[program]]
+name = "bcon-des"
+title = "Brad Conte's crypto-algorithms: DES (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["des.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-aes-modes"
+title = "WjCryptLib: AES-CBC, AES-CTR, AES-OFB (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-md5"
+title = "WjCryptLib: MD5 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Md5.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-rc4"
+title = "WjCryptLib: RC4 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Rc4.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha1"
+title = "WjCryptLib: SHA-1 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha1.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha256"
+title = "WjCryptLib: SHA-256 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha256.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha512"
+title = "WjCryptLib: SHA-512 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha512.c"]
+incs = ["."]
+
+[[program]]
+name = "siphash"
+title = "SipHash reference (library)"
+kind = "software"
+record = "siphash"
+root = "siphash/unpacked/SipHash-32d067603b93b47828700880649198e0bfbbcffa"
+srcs = ["siphash.c"]
+incs = ["."]
+
+[[program]]
+name = "halfsiphash"
+title = "HalfSipHash reference (library)"
+kind = "software"
+record = "siphash"
+root = "siphash/unpacked/SipHash-32d067603b93b47828700880649198e0bfbbcffa"
+srcs = ["halfsiphash.c"]
+incs = ["."]
+
+[[program]]
+name = "blake2b"
+title = "BLAKE2b reference (library)"
+kind = "software"
+record = "blake2"
+root = "blake2/unpacked/BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref"
+srcs = ["blake2b-ref.c"]
+incs = ["."]
+
+[[program]]
+name = "blake2s"
+title = "BLAKE2s reference (library)"
+kind = "software"
+record = "blake2"
+root = "blake2/unpacked/BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref"
+srcs = ["blake2s-ref.c"]
+incs = ["."]
+
+[[program]]
+name = "monocypher"
+title = "Monocypher 4.0.3 (library)"
+kind = "software"
+record = "monocypher"
+root = "monocypher/unpacked/Monocypher-4.0.3/src"
+srcs = ["monocypher.c"]
+incs = ["."]
+
+[[program]]
+name = "tiny-aes"
+title = "tiny-AES-c (library)"
+kind = "software"
+record = "tiny-aes"
+root = "tiny-aes/unpacked/tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d"
+srcs = ["aes.c"]
+incs = ["."]
+
+[[program]]
+name = "tiny-regex"
+title = "tiny-regex-c (library)"
+kind = "software"
+record = "tiny-regex"
+root = "tiny-regex/unpacked/tiny-regex-c-f2632c6d9ed25272987471cdb8b70395c2460bdb"
+srcs = ["re.c"]
+incs = ["."]
+
+[[program]]
+name = "heatshrink"
+title = "heatshrink 0.4.1 (library)"
+kind = "software"
+record = "heatshrink"
+root = "heatshrink/unpacked/heatshrink-0.4.1"
+srcs = ["heatshrink_encoder.c", "heatshrink_decoder.c"]
+incs = ["."]
+
+[[program]]
+name = "jsmn"
+title = "jsmn (library)"
+kind = "software"
+record = "jsmn"
+root = "jsmn/unpacked/jsmn-25647e692c7906b96ffd2b05ca54c097948e879c"
+srcs = []
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/jsmn/unit.c"]
+
+[[program]]
+name = "branchless-utf8"
+title = "branchless-utf8 (library)"
+kind = "software"
+record = "branchless-utf8"
+root = "branchless-utf8/unpacked/branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1"
+srcs = []
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/branchless-utf8/unit.c"]
+
+[[program]]
+name = "amosnier-sha256"
+title = "sha-2 (amosnier): SHA-256 (library)"
+kind = "software"
+record = "sha-2"
+root = "sha-2/unpacked/sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c"
+srcs = ["sha-256.c"]
+incs = ["."]

@@ -26,10 +26,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`), with two documented exceptions, accepted though the backend
+`refusal`), with three documented exceptions, accepted though the backend
 does nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout), and
-`-fstack-clash-protection` (the dated exception of decision 62:b);
+`-fdata-sections` (the backend keeps its layout),
+`-fstack-clash-protection` (the dated exception of decision 62:b), and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the unwind
+tables are emitted all the same);
 `docs/DRIVER.md` lists what each field promises and which the current
 backend honours.
 
@@ -115,7 +117,10 @@ structure Codegen where
   /-- `-f[no-]asynchronous-unwind-tables`: unwind tables precise at every
   instruction. -/
   asyncUnwindTables : Option Bool := none
-  /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
+  /-- `-fexceptions`: unwinding (a foreign exception, a forced unwind)
+  through the compiled C frames to foreign handlers; the verified backend
+  carries it out by its unwind tables, and compiles no cleanup handler of
+  its own. -/
   exceptions : Bool := false
   /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
   its library semantics beyond the generic external-call contract. -/
@@ -307,6 +312,13 @@ def classifyF (a body : String) : Verdict :=
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
   | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
   -- Changes the meaning of programs.
+  -- GCC emits the unused inline functions of the system headers, static
+  -- inline ones included, which the intake prunes, where
+  -- `Driver.prunedEmittedRef` counts only those an emitted definition
+  -- reaches (issue #245, rounds 12 and 13 of PR #469). (-fkeep-static-functions
+  -- keeps the static functions that are not inline, which the check
+  -- counts as emitted at every level already: accepted.)
+  | "keep-inline-functions" => rej "it makes GCC emit unused inline functions, static inline ones included, which lean-cc's intake leaves out (Slice.prune): their calls could change a hidden symbol's linked binding (issue #245, docs/COMPLETENESS.md)"
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
   | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
@@ -440,5 +452,11 @@ def classify (a : String) : Verdict :=
       || a == "--pedantic-errors" then .accept id
   else if a.startsWith "--param=" then .accept fun c => { c with tuning := c.tuning.push a }
   else .other
+
+/-- `-fvisibility=hidden` is in effect: the verified backend gives the
+external definitions without a `visibility` attribute hidden visibility
+(`Compile.Opts.hiddenDefault`; `protected` and `internal` it refuses,
+`Build.verifiedUnhonoured`). -/
+def Codegen.hidden (c : Codegen) : Bool := c.visibility == .hidden
 
 end Driver

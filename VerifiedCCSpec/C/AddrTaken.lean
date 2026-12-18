@@ -43,7 +43,7 @@ overridden designated initialiser's expression (C17 6.7.9p19); a
 associations; and `_Alignas(0)`. An object whose only address use or alignment the
 frontend erases is taken as `register`-like, less defined than C17
 (docs/C-SEMANTICS.md, `c17-140`, blocked on lean-c-frontend#285, merged
-92db4912, lvcc repin pending, which covers every use the frontend erases).
+92db4912, in the pin, `LocalVar.notRegisterable` not yet used, which covers every use the frontend erases).
 
 Within what the AST keeps, it over-approximates the objects C17
 6.3.2.1p2 excludes, statically (an assignment anywhere excludes the
@@ -106,7 +106,7 @@ def ExprNode.addrTaken : ExprNode → List String
       | some e => Expr.addrTaken e
       | none => [])
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   termination_by structural x => x
 
 def Expr.argsAddrTaken : Array Expr → List String
@@ -154,7 +154,7 @@ def Stmt.addrTaken : Stmt → List String
     (match c with | some c => Expr.addrTaken c | none => []) ++
     (match st with | some st => Expr.addrTaken st | none => []) ++ Stmt.addrTaken b
   | .case _ _ b | .default b | .label _ b => Stmt.addrTaken b
-  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.addrTaken e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.addrTaken e
   | .vlaExit _ j => Stmt.addrTaken j
   | .asm _ outs ins => Expr.asmAddrTaken outs.toList ++ Expr.asmAddrTaken ins.toList
   | .ret none | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []

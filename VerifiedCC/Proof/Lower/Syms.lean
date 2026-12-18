@@ -87,13 +87,6 @@ theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
     · cases h
   · cases h
 
-/-- The intake's decision accepts every unit with the source predicates,
-`Typed` and `Scoped`. -/
-theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed p)
-    (hs : Proof.Progress.Scoped p) : sourceCheck p = .ok () := by
-  unfold sourceCheck
-  simp only [hr, ite_true, show Frontend.Typed.check p = true from ht,
-    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 /-! ### The intake and the lowering at the flag -/
 
@@ -121,6 +114,14 @@ def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
     if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
+
+/-- The intake's decision at the flag accepts every unit with the source
+predicates, `TypedAt` and `Scoped`. -/
+theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
+    (ht : Frontend.TypedAt fl p) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p = .ok () := by
+  unfold sourceCheckAt
+  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
+    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 theorem sourceCheckAt_false : sourceCheckAt false = sourceCheck := rfl
 
@@ -161,6 +162,15 @@ theorem lowerAt_ok {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .
     exact ⟨(sourceCheckAt_ok hc).1, (sourceCheckAt_ok hc).2.1, h⟩
   · cases h
 
+/-- A unit that lowers at the flag is `Scoped`. -/
+theorem lowerAt_scoped {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+    Proof.Progress.Scoped p := by
+  unfold lowerAt at h
+  split at h
+  · rename_i hc
+    exact (sourceCheckAt_ok hc).2.2
+  · cases h
+
 /-- What a successful lowering gives: the source predicates, `Typed`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
@@ -171,19 +181,27 @@ theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
     exact ⟨(sourceCheck_ok hc).1, (sourceCheck_ok hc).2.1, h⟩
   · cases h
 
-/-- A unit that lowers has no string literals (the intake's
-`slice.string`, `Frontend.Slice.InSlice.strings`). -/
-theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : p.strings = #[] := by
-  have hs := congrArg Array.size (Array.isEmpty_iff.1 (lower_ok h).1)
-  unfold sourceRejections at hs
+/-- A unit that lowers, at either flag, has no string literals (the
+`slice.string` guard of `Slice.checkAt fl`). -/
+theorem lower_strings {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) : p.strings = #[] := by
+  have hs := congrArg Array.size (Array.isEmpty_iff.1 (lowerAt_ok h).1)
+  unfold sourceRejectionsAt at hs
   simp only [Array.size_append, List.size_toArray, List.length_nil] at hs
-  apply Frontend.Slice.InSlice.strings
-  unfold Frontend.Slice.InSlice
-  rw [Array.isEmpty_iff, ← Array.size_eq_zero_iff]; omega
+  have hc : (Frontend.Slice.checkAt fl p).isEmpty = true := by
+    rw [Array.isEmpty_iff, ← Array.size_eq_zero_iff]; omega
+  cases hp : p.strings.isEmpty
+  · unfold Frontend.Slice.checkAt at hc
+    simp only [hp, Bool.false_eq_true, ↓reduceIte] at hc
+    have := congrArg Array.size (Array.isEmpty_iff.1 hc)
+    simp only [Array.size_append, List.size_toArray, List.length_singleton, List.length_nil] at this
+    omega
+  · exact Array.isEmpty_iff.1 hp
 
-/-- Units that lower have no string literals, so their startup memories
-have no blocks of them (`C.Linked.strs`, `C.InitMem.strs`). -/
-theorem strs_nil_of_lower {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
+/-- Units that lower, at either flag, have no string literals, so their
+startup memories have no blocks of them (`C.Linked.strs`,
+`C.InitMem.strs`). -/
+theorem strs_nil_of_lower {fl : Bool} {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit}
+    (h : ps.mapM (lowerAt fl) = .ok us) :
     (⟨T, ps, pf⟩ : C.Linked).strs = [] := by
   have hall : ∀ p ∈ ps, p.strings = #[] := by
     have hpw := forall₂_of_mapM h

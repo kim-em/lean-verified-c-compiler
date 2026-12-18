@@ -57,7 +57,8 @@ docs/design/SLICES.md).
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
-  `visibility`, `used`). An initialiser's folding evaluated no floating
+  `used`) but a visibility, the default or hidden (`protected` and
+  `internal` are outside). An initialiser's folding evaluated no floating
   operation whose result C does not fix (`GlobalInit.freeFloat`), and
   gives no element of a flexible array member (`GlobalInit.flexCount`, a
   GNU extension). Their
@@ -608,6 +609,7 @@ def ExprNode.what : ExprNode → String
   | .floatConst _ => "a floating constant" | .complexConst .. => "a complex constant"
   | .stringLit _ => "a string literal"
   | .sizeofType .. => "sizeof" | .alignofType .. => "_Alignof"
+  | .labelAddr .. => "the address of a label"
   | .vlaSizeof .. => "sizeof of a variable length array"
   | .conv k _ _ _ => s!"the {ConvKind.show k}" | .unary .. => "a unary operator" | .logNot _ => "'!'"
   | .arith .. => "an arithmetic operator" | .cmp .. => "a comparison"
@@ -812,7 +814,7 @@ def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
 
 def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.anyNode f e
@@ -860,7 +862,7 @@ def Stmt.anyNode (f : ExprNode → Bool) : Stmt → Bool
   | .for c st b _ => Expr.anyOpt f c || Expr.anyOpt f st || Stmt.anyNode f b
   | .case _ _ b | .default b | .label _ b => Stmt.anyNode f b
   | .ret e => Expr.anyOpt f e
-  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.anyNode f e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.anyNode f e
   | .vlaExit _ j => Stmt.anyNode f j
   | .asm _ outs ins => Expr.anyArgs f outs || Expr.anyArgs f ins
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
@@ -952,6 +954,11 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .copysign .. => some ("slice.builtin", "__builtin_copysign and its variants are outside the slice")
   | .builtin (.elementwise _) .. =>
     some ("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice")
+  -- GNU labels as values (lean-c-frontend#283, docs/AST.md, *Labels as
+  -- values*): the semantics has no rule for a label's address, nor for
+  -- `goto *` (`checkStmt`, `slice.computed-goto`).
+  | .labelAddr .. =>
+    some ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
@@ -1362,6 +1369,9 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- variable length array are integer constants too (C17 6.5.3.4p2, p3),
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _, _ | .sizeofType .., _ | .alignofType .., _ => ok
+  -- Refused by `ExprNode.forbidden?` before this is reached.
+  | .labelAddr .., _ =>
+    reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
   | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
@@ -1697,7 +1707,7 @@ def Expr.namesLocal (x : String) : Expr → Bool
 def ExprNode.namesLocal (x : String) : ExprNode → Bool
   | .var (.local y) => y == x
   | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => Expr.namesLocal x e
@@ -1949,7 +1959,7 @@ def casePastInit (seen : Bool) : Stmt → Bool
   | .ite _ t e => casePastInit seen t || casePastInit seen e
   | .while _ b | .doWhile b _ | .for _ _ b _ => casePastInit seen b
   | .vlaExit _ j => casePastInit seen j
-  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => false
 
 def casePastInitArr (seen : Bool) : Array Stmt → Bool
@@ -2004,7 +2014,8 @@ def sites (inits : List String) (blks : List Nat) (scope : List String) (n : Nat
     (b.1, a.2 ++ b.2)
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits blks scope n b
   | .vlaExit _ j => sites inits blks scope n j
-  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null
+  -- A `goto *` is refused (`slice.computed-goto`); it has no named target.
+  | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => (n, [])
 
 def sitesArr (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
@@ -2064,7 +2075,7 @@ def hasJumps : Stmt → Bool
   | .ite _ t e => hasJumps t || hasJumps e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => hasJumps b
   | .vlaExit _ j => hasJumps j
-  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null
+  | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => false
 
 def hasJumpsArr : Array Stmt → Bool
@@ -2134,6 +2145,11 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .case _ _ s, fl | .default s, fl => checkStmt loc s fl
   | .label _ s, fl => checkStmt loc s fl
   | .goto _, _ => ok
+  -- GNU `goto *e` (lean-c-frontend#283, docs/AST.md, *Labels as values*):
+  -- the semantics has no rule for it. Its operand is not checked: the
+  -- statement is refused whatever it is.
+  | .computedGoto e, _ =>
+    reject "slice.computed-goto" e.loc "a computed goto ('goto *', a GNU extension) is outside the slice"
   | .break, _ | .continue, _ => ok
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
@@ -2188,13 +2204,17 @@ def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floa
         reject "slice.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
 
 def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
-  if a == {} then ok else
+  -- A visibility alone, the default or hidden, is in the slice
+  -- (`C.Linked.WF.noObjAttrs`: it does not change the C semantics of an
+  -- executable); `protected` and `internal` are not.
+  if a == {} || a == { visibility := some .default } || a == { visibility := some .hidden } then ok else
     reject "slice.attribute" loc
-      s!"{what} has symbol attributes (section, alias, weak, visibility or used), outside the slice"
+      s!"{what} has symbol attributes (section, alias, weak, used, or a visibility other than default or hidden), outside the slice"
 
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
   | .zeros _, _ | .addr _ _, _ => true
+  | .labelAddr _ _, _ => false
   | .int w _, _ => w == 1 || w == 2 || w == 4 || w == 8
   -- With `floats`, the bit patterns of `float` and `double` objects.
   | .float32 _, fl | .float64 _, fl => fl
@@ -2265,6 +2285,17 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   -- semantics' linking (a tentative definition is a definition) does not do.
   (if g.common then
     reject "slice.global" g.loc s!"{what} is a common symbol (the common attribute), outside the slice" else ok) ++
+  -- GNU labels as values (lean-c-frontend#283): an object whose
+  -- initialiser takes the address of a label (`GlobalVar.labelOwner`, the
+  -- function that declares it), and the label addresses of its flattened
+  -- initialiser (`DataItem.labelAddr`). The semantics has no rule for them.
+  (if g.labelOwner.isSome then
+    reject "slice.label-address" g.loc s!"the initialiser of {what} takes the address of a label ('&&label', a GNU extension), outside the slice" else ok) ++
+  (match g.init with
+    | some i => if i.flat.any (fun | .labelAddr .. => true | _ => false) then
+        reject "slice.label-address" g.loc s!"the initialiser of {what} has the address of a label ('&&label', a GNU extension), outside the slice"
+      else ok
+    | none => ok) ++
   (match g.init with
     | none => ok
     | some i =>
@@ -2746,7 +2777,7 @@ def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
   | .vlaBoundExpr .. | .vmPtrCompoundAssign .. | .vmPtrIncDec ..
   | .intPtrAddAssign .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
-  | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ => ok
+  | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
 
 def compArgs (cs : Array Composite) : Array Expr → Result
   | ⟨es⟩ => compExprList cs es
@@ -3296,7 +3327,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     Expr.facts cs addr track c ++ Expr.facts cs addr track t ++ Expr.facts cs addr track e
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
-  | .compoundLit _ _, _ | .stmtExpr _ _ _, _ => {}
+  | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .labelAddr .., _ => {}
   termination_by structural x => x
 
 def Expr.argsFacts (cs : Array Composite) (addr : List String) (track : Bool) : Array Expr → FullFacts
@@ -3418,7 +3449,8 @@ def ExprNode.addrLocals : ExprNode → List String
   | .call f args _ _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
   | .builtin _ args _ _ => Expr.argsAddrLocals args
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
+  | .labelAddr .. => []
   termination_by structural x => x
 
 def Expr.argsAddrLocals : Array Expr → List String
@@ -3485,7 +3517,8 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .vmPtrCompoundAssign c t e _ =>
     d72Expr cs c ++ d72Expr cs t ++ d72Expr cs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
+  | .labelAddr .. => ok
   termination_by structural x => x
 
 /-- The pointer operand of `*`: an address taken there only to be
@@ -3781,7 +3814,7 @@ def exprStrs : Ast.Expr → List String
 def nodeStrs : ExprNode → List String
   | .stringLit s => [s]
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprStrs e
@@ -3827,7 +3860,7 @@ def stmtStrs : Stmt → List String
   | .for c st b _ => optStrs c ++ optStrs st ++ stmtStrs b
   | .case _ _ b | .default b | .label _ b => stmtStrs b
   | .ret e => optStrs e
-  | .vlaBound _ e | .vlaAlloc _ e _ => exprStrs e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => exprStrs e
   | .vlaExit _ j => stmtStrs j
   | .asm _ outs ins => exprArrStrs outs ++ exprArrStrs ins
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
@@ -3872,7 +3905,9 @@ GCC emits a `used` one whether or not the unit refers to it (code outside
 C, an `asm` statement say, may), and one in a `section` (`.init_array`,
 say) is reached through the section, not a symbol. So a definition with
 any symbol attribute is kept, and the slice then checks it (it refuses
-the attribute, `checkAttrs`) rather than leaving it out of the object
+the attribute, `checkAttrs`, but for a default or hidden visibility,
+which makes nothing reachable and keeps such a definition only as a
+conservative choice) rather than leaving it out of the object
 silently (issue #132's follow-up, Codex's first and second reviews of
 PR #135). The frontend refuses `constructor` and `destructor` itself,
 and drops the attributes it does not keep (`retain`, `noinline`, `cold`,
@@ -3918,10 +3953,21 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   -- use, C11 6.7.4p7): they go with it.
   let refsOf (f : FunctionDecl) : List String :=
     funRefs f ++ (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap funRefs
+  -- What an object refers to, with the symbol of the function that
+  -- declares it when its initialiser takes a label's address
+  -- (`GlobalVar.labelOwner`, a C name, which the frontend's checker
+  -- requires of every label address, also when the folded bytes hold none,
+  -- `static _Bool b = &&L;`), in `functions` or `sharedFunctions` (an
+  -- inline body whose symbol another definition owns): kept with it
+  -- (refused by `checkGlobal`).
+  let grefsOf (g : GlobalVar) : List String :=
+    globalRefs g ++ match g.labelOwner with
+      | some o => ((p.functions.toList ++ p.sharedFunctions.toList).filter (·.name == o)).map (·.symbol)
+      | none => []
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap refsOf ++
-    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs
+    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap grefsOf
   let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
-    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, globalRefs g))
+    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, grefsOf g))
   let kept := reachable cs roots
   let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
   let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol

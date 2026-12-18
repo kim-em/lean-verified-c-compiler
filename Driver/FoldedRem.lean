@@ -72,7 +72,7 @@ def exprRems : Ast.Expr → List SrcPos
 
 def nodeRems : ExprNode → List SrcPos
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRems e
@@ -118,7 +118,7 @@ def stmtRems : Stmt → List SrcPos
   | .for c st b _ => optRems c ++ optRems st ++ stmtRems b
   | .case _ _ b | .default b | .label _ b => stmtRems b
   | .ret e => optRems e
-  | .vlaBound _ e | .vlaAlloc _ e _ => exprRems e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => exprRems e
   | .vlaExit _ j => stmtRems j
   | .asm _ outs ins => exprArrRems outs ++ exprArrRems ins
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
