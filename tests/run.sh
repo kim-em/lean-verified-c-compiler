@@ -417,9 +417,17 @@ for m in -pie -no-pie; do
 import re, sys
 e, s = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
 i = s.index(b"\n\t.section .note.vcc.unit,")
-note = s[i:]
 assert e and e == s[:i]
-assert re.fullmatch(rb"\n\t\.section \.note\.vcc\.unit,\"\",@note\n(\t\.(balign|long|byte) [^\n]*\n)+", note), note[:200]' "$app.e.s" "$app.s" \
+# The suffix is one whole note and nothing after it (as the -S check of
+# issue #110 reads it): its header, descsz bytes of description, then
+# the final alignment.
+ls = s[i:].decode().split("\n")
+assert ls[:4] == ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"], ls[:4]
+m = re.fullmatch(r"\t\.long (0|[1-9][0-9]*)", ls[4]); assert m, ls[4]
+assert ls[5:7] == ["\t.long 1", "\t.byte 86, 67, 67, 0"] and ls[-2:] == ["\t.balign 4", ""], ls
+body = ls[7:-2]
+assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
+assert sum(l.count(",") + 1 for l in body) == int(m.group(1))' "$app.e.s" "$app.s" \
        && has -E '^\.Lv[^ ]*_a:' < "$app.e.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.e.s" \
        && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
@@ -433,6 +441,21 @@ assert re.fullmatch(rb"\n\t\.section \.note\.vcc\.unit,\"\",@note\n(\t\.(balign|
     else fail "code model: the $flag unit under a $m default: $(head -3 "$out/fakepie/err")"; fi
   done
 done
+# The last code-model flag wins in --c-unit and --emit-c-unit, as in a
+# compile: -fPIE -fPIC is -fPIC (the image of the -fPIC compile agrees,
+# and the emitted text is -fPIC's), -fPIC -fPIE is -fPIE (the image does
+# not agree: pc.c takes its __PIE__ branch).
+app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/lw"*.s
+if fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIE -fPIC 2>"$out/fakepie/err" \
+   && ! fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIC -fPIE 2>/dev/null \
+   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIE -fPIC -o "$out/fakepie/lw1.s" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -o "$out/fakepie/lw2.s" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -fPIE -o "$out/fakepie/lw3.s" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIE -o "$out/fakepie/lw4.s" 2>>"$out/fakepie/err" \
+   && cmp -s "$out/fakepie/lw1.s" "$out/fakepie/lw2.s" && cmp -s "$out/fakepie/lw3.s" "$out/fakepie/lw4.s" \
+   && ! cmp -s "$out/fakepie/lw1.s" "$out/fakepie/lw3.s"; then
+  pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins (-fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE)"
+else fail "code model: the last code-model flag in --c-unit or --emit-c-unit: $(head -3 "$out/fakepie/err")"; fi
 # A -fPIC unit in a freestanding link (-nostdlib: static, the driver's
 # _start calling its main), checked; and in a hosted one, a -fPIC unit
 # making both an alias call of its own function and a call of a libc
@@ -574,13 +597,13 @@ PY
 then
   if ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/st.o" -o "$out/fakepie/st" 2>"$out/fakepie/err" \
      && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err" && [ ! -e "$out/fakepie/st" ] \
-     && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$app.o" -o "$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
-     && fp -pie "$cc" --check-image="$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
-     && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$out/fakepie/st.o" -o "$out/fakepie/st-gcc" 2>>"$out/fakepie/err" \
+     && { gcc -pie -Wl,-z,now -Wl,--emit-relocs "$app.o" -o "$out/fakepie/st-ctl" \
+          && fp -pie "$cc" --check-image="$out/fakepie/st-ctl" \
+          && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$out/fakepie/st.o" -o "$out/fakepie/st-gcc"; } 2>"$out/fakepie/err4" \
      && ! fp -pie "$cc" --check-image="$out/fakepie/st-gcc" 2>"$out/fakepie/err3" \
      && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err3"; then
     pass "code model: a -fPIC object whose note's assembly hash is stale is refused by the checked link and by --check-image of an eagerly bound gcc link, whose control (the fresh object) passes"
-  else fail "code model: the stale -fPIC note: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err3" 2>/dev/null)"; fi
+  else fail "code model: the stale -fPIC note: the checked link: $(head -2 "$out/fakepie/err"); the gcc control and link: $(head -2 "$out/fakepie/err4" 2>/dev/null); the standalone check: $(head -2 "$out/fakepie/err3" 2>/dev/null)"; fi
 else fail "code model: the stale -fPIC note could not be made"; fi
 #     A recorded -U__PIE__ still applies at replay: the level seeds the
 #     macros, then the recorded options undefine __PIE__ (__PIC__ stays 2).

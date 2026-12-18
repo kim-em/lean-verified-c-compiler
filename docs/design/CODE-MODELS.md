@@ -1798,8 +1798,8 @@ Each PR is reported before it starts.
    two-unit test lands here (6b). Before 6a, a unit's record (`Driver/UnitRecord.lean`)
    held only a numeric PIE level, which `Driver/CUnit.lean`
    replayed as a PIE setting. 6a gives it a distinct code-model kind (PIC or
-   PIE, and the level), so that a `-fPIC` object replays with
-   `__pic__` and `__PIC__` and without `__PIE__`. The local aliases
+   PIE, and the level), so that a `-fPIC` object's replay seeds
+   `__pic__` and `__PIC__` and no `__PIE__`, before its recorded `-D` and `-U` apply. The local aliases
    (PR 3) depend on that kind alone, not on whether the invocation also
    links with `-shared`: every PIC compile emits them for its non-weak
    definitions, so that a replay from the record reproduces the

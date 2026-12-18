@@ -328,7 +328,7 @@ asks of the backend:
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
-| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the host's default is never PIC without PIE). It seeds `__pic__` and `__PIC__` as the level, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one that took none of the recorded units from its archives. `-fvcc-require-image-check` refuses each of those). A shared library (`-shared`) is refused until the shared-library check lands. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
+| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the host's default is never PIC without PIE). It seeds `__pic__` and `__PIC__` as the level, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose image has no lean-cc unit at all (none compiled in the invocation, and none of the recorded units taken from its archives). `-fvcc-require-image-check` refuses each of those). A shared library (`-shared`) is refused until the shared-library check lands. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -508,21 +508,29 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 `-I`, `-include`, `-std=`, `-w`, `-pthread`, and the code-model flags
 (`-fpie`, `-fPIE`, `-fpic`, `-fPIC`, `-fno-pie`, ...), given to `--check-image`, which replays
 them for every `--c-unit`, one common set for all of them: a unit compiled with `-DVAL=2` is checked with
-`-DVAL=2`, and units compiled with different options (one with `-fPIC`,
-another with `-fPIE`, say) cannot be given together this way, so their
-link is checked from the records alone (`--check-image=FILE` with no
-`--c-unit`); without a code-model flag the units are elaborated with the
-host gcc's default's PIE macros, as the driver compiles them, and
-`--emit-c-unit=FILE.c [-o OUT]` too. `--emit-c-unit` takes no
-frontend option but the code-model flags: its `-fpie`, `-fPIE` or
-`-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
-default (and `-fpic` or `-fPIC` likewise, `CheckImage.pieArgs`), so
-that it reproduces the assembly of a standalone compile at another PIE or PIC
-level whose other frontend settings are its defaults (a unit compiled
-with `-DVAL=2` is not reproduced this way); #187's first and tenth reviews), and with the foreign functions the units call declared with
+`-DVAL=2`. Units compiled with different options (one with `-fPIC`,
+another with `-fPIE`, say) can still be given together under one
+common set where it gives the image's code (a same-unit alias call and
+an ordinary call can link alike), which checks the image's agreement
+with that set; replaying each unit with its own recorded options is
+the record-only check (`--check-image=FILE` with no `--c-unit`).
+Without a code-model flag the units are elaborated with the
+host gcc's default's PIE macros, as the driver compiles them (#187's
+first and tenth reviews); with several, the last wins, as in a
+compile. The foreign functions the units call are declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review). The given
+with the prototype is refused; PR 21's eleventh review).
+`--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
+code-model flags: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
+`-fno-pic`, `-fno-PIC`) overrides the host default, and `-fpic` or
+`-fPIC` likewise, the last of them winning (`CheckImage.pieArgs`). It
+elaborates the source afresh, so it reproduces the assembly an earlier
+compile wrote before its unit note when it gets the same elaborated
+unit: the same code-model level, the other frontend settings at their
+defaults (a unit compiled with `-DVAL=2` is not reproduced this way),
+and the same headers and include-path variables (`CPATH`,
+`C_INCLUDE_PATH`). The given `--c-unit`
 units are refused when none of them has code or data
 (`CUnit.hasCheckedBytes`; declarations alone, say), since nothing
 would be compared with the image (#447); one unit with code or data
@@ -898,8 +906,10 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   replay again, before the replay applies the recorded preprocessing
   options (a recorded `-U__PIE__` still undefines it), and whose code
   model it compiles under, whatever the host's default at the check
-  (#187's first review; a `-fPIC` object replays with `__pic__` and
-  `__PIC__` and without `__PIE__`, and with its local aliases);
+  (#187's first review; a `-fPIC` object's replay starts from
+  `__pic__` and `__PIC__` at 2 and no `__PIE__`, before its recorded
+  `-D` and `-U` apply, and compiles under `pic`, whose local aliases a
+  unit has when it defines an external function);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment
