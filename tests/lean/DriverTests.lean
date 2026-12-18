@@ -2751,12 +2751,23 @@ theorem unit_records : True := by
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
-  -- The previous format, which has no level, is refused by name, not
-  -- replayed at a guessed level.
+  -- An earlier format, `vcc-unit-3`, which has no level or visibility, is
+  -- refused by name, not replayed at a guessed level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+  -- Both layouts that were `vcc-unit-4` (main's #469, the visibility and
+  -- no level; this PR's before the merge, the level and no visibility),
+  -- complete, are refused by name too: neither has a field guessed.
+  run_tac (expectEq (match UnitRecord.decode (let r := { sampleRecord with hidden := true }
+      String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        UnitRecord.codeModelWord r.pie r.pic, "hidden", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
@@ -3594,7 +3605,7 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":4.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- A record of another version has no identity here, though its other
--- members are those of a version-4 record with one (version 3's
+-- members are those of a version-4 record with one (#469's version 3's
 -- `optLevel` was provenance: its `-O0` unit selected the optional
 -- rules); the encoding of the inputs alone (`identityOfInputs`), which
 -- reads no version, is the version-4 record's.
@@ -3612,8 +3623,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     Driver.AstRecord.identity v2 : Except String String) with
   | .error e => e == "an AST record of another version than this lean-cc's (4) has no identity here" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
--- (and `config` beyond the tag, the profile, the code model of the PIE and PIC levels and the
--- effective visibility, `hiddenDefault`), and the order of the
+-- (and `config` beyond the tag, the profile, the code model of the PIE and PIC levels, the
+-- effective visibility, `hiddenDefault`, and the level, `optLevel`), and the order of the
 -- profile's members.
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"format\":\"vcc-ast-record\",\"version\":4,\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}},\"object\":1}"
@@ -3688,12 +3699,15 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     let pic1 ← mk "{\"pie\":0,\"pic\":1,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
     let pie2 ← mk "{\"pie\":2,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
     let non ← mk "{\"pie\":0,\"pic\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
-    let both ← mk "{\"pie\":2,\"pic\":2,\"optLevel\":\"O0\"}"
-    let none_ ← mk "{\"pie\":0,\"optLevel\":\"O0\"}"
+    let both ← mk "{\"pie\":2,\"pic\":2,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
+    let none_ ← mk "{\"pie\":0,\"visibility\":\"default\",\"optLevel\":\"O0\"}"
     return (← Driver.AstRecord.sameIdentity pic2 pic1) && !(← Driver.AstRecord.sameIdentity pic2 pie2)
       && !(← Driver.AstRecord.sameIdentity pic2 non)
       && ((Driver.AstRecord.identity pic2).toOption.map (·.splitOn "\"codeModel\":\"pic\"" |>.length)) == some 2
-      && (Driver.AstRecord.identity both).toOption.isNone && (Driver.AstRecord.identity none_).toOption.isNone
+      && (match Driver.AstRecord.identity both with
+          | .error e => e == "the record's nonzero PIC level needs PIE level 0" | .ok _ => false)
+      && (match Driver.AstRecord.identity none_ with
+          | .error e => e == "the record has no member 'config.codegen.pic'" | .ok _ => false)
     : Except String Bool).toOption == some true
 -- The identity's spelling of the code model, at levels 0 and 1.
 #guard (do

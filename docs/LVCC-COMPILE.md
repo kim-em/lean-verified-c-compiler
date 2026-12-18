@@ -139,7 +139,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 
 | Member | Contents |
 |---|---|
-| `format`, `version` | `"vcc-ast-record"`, `4` (version 3 left the optimisation level out of the proof identity, #424; `2` before the visibility became a theorem input, #245; version 1's profile had no `std`). Until records are kept across lean-cc versions (greenfield development), the version is not a compatibility discriminator: two lean-cc builds that both write version 4 can require different members, and the check refuses any version but this lean-cc's. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `4`, `4.0` and `40e-1` are the same `version`. This lean-cc's version 4 requires the PIC fields (`config.codegen.pic`, and in a `c-source` record `source.pic`; a `frozen-ast` record has no `source`): a record without them is refused (this project keeps no compatibility path for its own earlier records). |
+| `format`, `version` | `"vcc-ast-record"`, `4` (version 3, as #469 wrote it, left the optimisation level out of the proof identity, #424; `2` before the visibility became a theorem input, #245; version 1's profile had no `std`). Until records are kept across lean-cc versions (greenfield development), the version is not a compatibility discriminator: two lean-cc builds that both write version 4 can require different members, and the check refuses any version but this lean-cc's. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `4`, `4.0` and `40e-1` are the same `version`. This lean-cc's version 4 requires the PIC fields (`config.codegen.pic`, and in a `c-source` record `source.pic`; a `frozen-ast` record has no `source`): a record without them is refused (this project keeps no compatibility path for its own earlier records). |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (`lean-cc --compile-frozen`, *Frozen units*); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; lean-cc must be run directly (docs/DRIVER.md, the paragraph before *The threat model*); the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
@@ -186,7 +186,7 @@ visibility at `O0`, whose document is `D` has the identity
 `-std=c99` has `"std":"c99"` in its place.
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
 check replays the pruning of (check 5), what the tag is derived from, the
-PIE and PIC levels beyond their code model (PIC levels 1 and 2 contribute the same code model, `pic`), the `codegen` settings other than `pie`, `pic` and `optLevel`, how the record was produced (`producer`,
+PIE and PIC levels beyond their code model (PIC levels 1 and 2 contribute the same code model, `pic`), the `codegen` settings other than `pie`, `pic`, `visibility` (as `hiddenDefault`) and `optLevel`, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. Equal
@@ -197,7 +197,7 @@ identity is the ordered list of its units' identities. The version names
 the record's members as this lean-cc writes them (see `format`, `version`), not the identity's rendering: identities are
 compared as one lean-cc computes them, not persisted across lean-cc
 versions. `identity` reads only a record of this lean-cc's format and
-version (another version's members have another meaning: version 3's
+version (another version's members have another meaning: #469's version 3's
 `optLevel` was provenance, and its `-O0` unit selected the optional
 rules), so a version-3 record has no identity to compare; the encoding
 of theorem inputs a caller supplies directly, with no version, is
@@ -643,11 +643,11 @@ replayed from its source, which needs that unit's source and the other
 inputs its note names, as for any image (docs/DRIVER.md, *Checking
 separate links*). Each frozen note in the image is bound to the record whose
 replay gives exactly that note (its tag, assembly hash, PIE level,
-namespace, root and path); a frozen note that no record gives is
+optimisation level, namespace, root and path); a frozen note that no record gives is
 refused, naming the unit (a frozen unit is replayed from its AST record,
 never from source, and is not taken as foreign code; a record of the
-unit rebuilt since, with other assembly or another tag, gives another
-note). A record given twice, or one whose unit is not in the image, is
+unit rebuilt since, with other assembly or another tag, or compiled at
+another `-O`, gives another note). A record given twice, or one whose unit is not in the image, is
 refused. The bound replays are the units the image check then compares
 with the image, as a source note's replay is (`CUnit.unitOfObj`): the
 discards, the one-tag-per-unit rule (two distinct notes of one tag are
@@ -699,7 +699,9 @@ without a certificate (once the inventory has passed: a repeated frozen
 note is refused first, so nothing is listed then), and is not one of the compared units. The check
 then runs the image check on exactly that list. `ImageCert.check` gives
 the list as `LinkedFrom` takes it, each program with its record's tag
-and code model (the PIE level's: `.nonPic` at 0, `.pie` at 1 and 2) and
+and code model (the PIE level's: `.nonPic` at 0, `.pie` at 1 and 2), its
+optimisation level (the note's, which the replay compiled at), the
+default visibility of a frozen compile (`hiddenDefault := false`) and
 its profile (`Compile.Opts`): the interface a consumer's handoff uses.
 `--certificate=` and `--ast-record=` check an image's own units: with
 `--unit`, `--c-unit`, `--loader-only` or `--emit-unit` they are refused.
@@ -709,9 +711,13 @@ programs and profiles are compared with the replays; the tags and code
 models are the records', checked by the replay to be the accepted
 configuration and bound to the image's notes, and the image's placement
 checks the tags where a unit has code or data. The optimisation level
-and the section flags are only checked to be accepted spellings: they
-change no compiled code (docs/DRIVER.md, *Code-generation settings*), so
-a record that names `-O2` for an `-O0` compile is not told apart. Matching
+is the records' too: the replay compiles at it (a level-sensitive unit's
+assembly differs between levels) and the image's note binds it, so a
+record naming another level than its unit's compile does not replay or
+bind; the certificate itself supplies only the programs and profiles.
+The section flags (Booleans) are provenance, only checked to be accepted
+spellings: they change no compiled code (docs/DRIVER.md,
+*Code-generation settings*). Matching
 version, toolchain and pin strings do not establish that a record and
 image come from the same effective build as the checker (a locally
 modified or overridden build can keep all three): the replay and the

@@ -217,6 +217,19 @@ if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O
    && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
   pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
+# The level and the visibility together: an -O1 -fvisibility=hidden
+# record of the level-sensitive unit names both (the settings, the
+# identity), and checks; its visibility or its level edited alone is
+# refused.
+if "$cc" -O1 -fvisibility=hidden -c lvs.c -o lvsh.o -fvcc-ast-record=lvsh.rec > r.log 2>&1 \
+   && py 'import json; r = json.load(open("lvsh.rec")); c = r["config"]["codegen"]; assert (c["optLevel"], c["visibility"]) == ("O1", "hidden"), c' \
+   && "$cc" --check-ast-record=lvsh.rec lvsh.o > k.log 2>&1 && has "matches lvsh.o" < k.log \
+   && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["visibility"] = "default"; json.dump(r, open("lvshv.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvshv.rec lvsh.o > k.log 2>&1 \
+   && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvshl.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvshl.rec lvsh.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
+  pass "check: an -O1 -fvisibility=hidden record names both and checks; either edited alone is refused"
+else fail "check: -O1 hidden record ($(tail -2 r.log k.log))"; fi
 # The level and an explicit PIE level together: -O1 -fpie and -O1
 # -fno-pie records of the level-sensitive unit each name both, and check;
 # the -fpie one's PIE level edited to 0 is refused (the note records 1).

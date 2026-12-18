@@ -509,9 +509,11 @@ level (a unit compiled in the same invocation uses that invocation's) (`CUnit.co
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level can fail to match. So PR 1 adds the level to the unit record and
-bumps its format word (`vcc-unit-4`, since #245's visibility field, to `vcc-unit-5`), so that in a
+bumps its format word (to `vcc-unit-5`: main's `vcc-unit-4`, #469, has the
+visibility field and no level, and this branch's earlier `vcc-unit-4` the
+level and no visibility), so that in a
 checked separate link an older
-record, which has no level, is refused by name with the existing
+record, which lacks one of them, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
 an `-O0` object with an `-O1` object (section 3.3). The AST record's

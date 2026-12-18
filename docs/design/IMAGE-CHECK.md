@@ -481,14 +481,15 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**Accepted configurations.** `compileProgram path tag prof cm lvl`
+**Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
 takes the tag, the semantic profile, the code model `cm`, the third
 field of `Compile.Opts`, which the driver derives from the recorded PIE
 and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
 level above 0, else `pic` at a PIC level above 0, else `nonPic`; so
 `pie = 0, pic = 2` is `.pic`, with its local aliases), and (since #424,
-after the reviewed baseline) the optimisation level `lvl`, its fourth
-field `optLevel` (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+after the reviewed baseline) the optimisation level `lvl`, its fifth
+field `optLevel` (the fourth, `hiddenDefault`, is `hidden`, `false` for a
+frozen compile and its replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,
@@ -578,7 +579,9 @@ never by re-elaborating source: it recomputes the post-intake unit as
 `intake ast inputs`, checks it is the unit the record embeds, and
 compiles it with `compileProgram` under the recorded configuration.
 Each visible note is bound to its replay: the selected sidecar's
-replay must give the note's tag and assembly hash, as today's record
+replay must give exactly the note (its whole descriptor: tag, assembly
+hash, PIE level, optimisation level, namespace, root and path), as
+today's record
 replay checks (`Driver.AstRecord.checkWith`, `CUnit.compileRecorded`).
 So a stale sidecar is refused when the note's tag or hash shows it,
 and a rebuilt unit's new code is not then modelled as foreign. A

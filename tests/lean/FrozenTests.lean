@@ -329,7 +329,8 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
              compileSrc "c17" "long at(long *p, long i) { return p[i]; }\n" with
   | .ok o1, .ok o0 => o1.opts.optLevel == .O1 && o1.settings.optLevel == .O1 && o1.note.level == .O1 &&
       o0.opts.optLevel == .O0 && o0.note.level == .O0 &&
-      (o1.asm.splitOn ",8), ").length > 1 && (o0.asm.splitOn ",8), ").length == 1
+      ((o1.asm.splitOn "\n").any fun l => (l.splitOn "lea").length > 1 && (l.splitOn ",8), ").length > 1) &&
+      (o0.asm.splitOn ",8), ").length == 1
   | _, _ => false
 -- The output names the compile's inputs and settings, and the AST's
 -- digest is that of its canonical encoding.

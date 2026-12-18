@@ -1665,7 +1665,7 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
   && grep -q "check was not run: the link included none of the lean-cc units" "$out/stage.err" \
   && pass "separate link: without the flag, that link gets a note that nothing was checked" \
   || fail "separate link: unused archive without the flag: $(head -3 "$out/stage.err")"
-#     A unit record of the previous format (`vcc-unit-3`, which has no
+#     A unit record of an earlier format (`vcc-unit-3`, which has no
 #     level): an object given to the link, or an archive member it takes,
 #     is refused by name (rebuild it) and nothing is published; a member
 #     the link does not take has its notes scanned but is not replayed, so

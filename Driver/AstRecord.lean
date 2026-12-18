@@ -33,7 +33,8 @@ theorems' `Compile.compileObj` projects it to their `Object` with
 `X64.Obj.toObject`, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
 (`.note.vcc.unit`, `UnitRecord`), whose hash, tag and level must be those
-of the replayed compilation. The intake is replayed from the record's
+of the replayed compilation, and whose visibility (a source note's) must
+be the record's `config.codegen.visibility`. The intake is replayed from the record's
 pre-intake AST and intake inputs: a C source's system files, or a frozen
 unit's manifest and pinned record (`FrozenIntake.intake`), never from
 source.
@@ -408,8 +409,8 @@ def identityOfInputs (j : Json) : Except String String := do
 
 /-- **The proof identity of a record** (`identityOfInputs`), for a record
 of this lean-cc's format and version only: the members of another
-version have another meaning (version 3's `config.codegen.optLevel` was
-provenance, its `-O0` unit compiled with the optional rules, so it is
+version have another meaning (main's version 3, #469, whose
+`config.codegen.optLevel` was provenance, its `-O0` unit compiled with the optional rules, so it is
 not version 4's `-O0` input), and are not read as this version's. -/
 def identity (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"

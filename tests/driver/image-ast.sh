@@ -448,6 +448,33 @@ if unit p b.c pkg bo1.o -O1 && member bo1.o.vcc.json config.codegen.optLevel | h
   refused "driver: the -O0 record does not bind an -O1 frozen note" "optimisation level O1) has no AST record" lk15.log \
     "$cc" -nostdlib a.o bo1.o -o lk15 $(fr a.o.vcc.json b.o.vcc.json)
 else fail "setup: bo1.o at -O1: $(tail -2 bo1.o.log bo1.o.fx.log)"; fi
+# A level-sensitive frozen unit (p[i]'s scaled-index lea at -O1, which
+# -O0 does not emit): the -O1 object, its record replayed at O1, is
+# checked by the driver's link and by --check-image (with a certificate)
+# alike, and runs.
+mkpkg lp
+cat > lp/src/b.c <<'C'
+long tab[2] = { 2, 0 };
+long at(long *p, long i) { return p[i]; }
+int g(int x) { return (int)at(tab, x - 2) * 3 + 1; }
+C
+if unit lp a.c pkg la.o && unit lp b.c pkg lb1.o -O1 && member lb1.o.vcc.json config.codegen.optLevel | has -x O1 \
+   && LC_ALL=C objdump -d lb1.o | has 'lea .*,8),'; then
+  "$cc" -nostdlib la.o lb1.o -o lk16 $(fr la.o.vcc.json lb1.o.vcc.json) > lk16.log 2>&1 && ./lk16 && ! has "was not run" < lk16.log \
+    && pass "driver: a level-sensitive -O1 frozen object is checked from its record and runs" || fail "driver: level-sensitive -O1: $(tail -2 lk16.log)"
+  if link applv la.o lb1.o; then
+    cert clv.json la.o.vcc.json lb1.o.vcc.json
+    "$cc" --check-image=applv --ast-record=la.o.vcc.json --ast-record=lb1.o.vcc.json --certificate=clv.json > lk17.log 2>&1 \
+      && pass "check: an image of a level-sensitive -O1 frozen unit is replayed at O1 and is the certificate's" || fail "check: level-sensitive -O1: $(tail -2 lk17.log)"
+  else fail "setup: ld cannot link la.o lb1.o"; fi
+else fail "setup: lb1.o at -O1: $(tail -2 lb1.o.log lb1.o.fx.log)"; fi
+# An AST record of an earlier version (3), otherwise valid, is refused by
+# version in both the image check and the checked link.
+py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":4," in s; open(sys.argv[2],"w").write(s.replace("\"version\":4,", "\"version\":3,", 1))' b.o.vcc.json bv3.json || fail "setup: bv3.json"
+refused "check: a version-3 AST record is refused" "another version" lk18.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv3.json
+refused "driver: a version-3 AST record is refused" "another version" lk19.log \
+  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv3.json)
 
 echo "image-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

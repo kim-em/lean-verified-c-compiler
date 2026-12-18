@@ -387,7 +387,8 @@ def sidecarOf (version file text : String) : Except String Sidecar := do
   let name := note.root ++ "/" ++ note.path
   let cm := CUnit.codeModelOf note.pie 0
   let replay : ImageCert.Replay :=
-    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof }
+    { name := name, tag := note.tag, codeModel := cm, doc := r.unitDoc, unit := r.unit, profile := prof,
+      optLevel := note.level }
   return { file := file, note := note, ob := ob, replay := replay }
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
