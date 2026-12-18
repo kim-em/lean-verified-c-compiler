@@ -86,7 +86,8 @@ compatible type is a bit-field's, `IntKind.bits`, whose width the
 encoding drops) is refused: the record names a program by its encoding, and two programs
 with one encoding would have one identity (`AstRecord.identity`). A
 program with a type of more than `maxTypeTree` nodes as a tree is refused
-too, before the comparison, which would take exponential time. -/
+too, before the comparison, which can take time exponential in the size of the shared type
+graph (a type with no shared parts takes time linear in its tree). -/
 def roundTrip (what : String) (p : Ast.Program) : Except String String := do
   let doc ← (Ast.JsonCodec.encodeChecked p).mapError (s!"{what} cannot be encoded: {·}")
   let j ← (Json.parse doc).mapError (s!"{what}: its encoding does not parse: {·}")
@@ -147,6 +148,9 @@ structure Output where
   unit : Ast.Program
   astDocument : String
   unitDocument : String
+  /-- The SHA-256 of `astDocument`: the AST's hash, as its record names
+  it (`ast.sha256`). -/
+  astSha256 : String
   /-- The compiled unit (`CUnit.compileProgram`) and its printed
   assembly. -/
   obj : Backend.X64.Obj
@@ -195,7 +199,8 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let prof := VerifiedCC.C.Profile.base
   let obj ← CUnit.compileProgram what tag prof s.pie unit
   let asm := obj.asm.print
-  return { input := i, settings := s, unit, astDocument, unitDocument, obj, asm,
+  return { input := i, settings := s, unit, astDocument, unitDocument,
+           astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie },
            note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, ns, root, path } }
 

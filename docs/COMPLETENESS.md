@@ -118,7 +118,8 @@ while keeping the unit well typed (#368).
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (an enumeration whose
 compatible type is a bit-field's), and, before its structural comparison
-(the derived `BEq`, exponential on types shared as a graph), a program
+(the derived `BEq`, which can take time exponential in the size of a
+type graph with shared parts, and linear in the tree of one without), a program
 with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;
 three typedefs, each a pointer to a function taking 16 parameters of
 the last, reach it). Measured on #483 over a selected corpus of 132 C

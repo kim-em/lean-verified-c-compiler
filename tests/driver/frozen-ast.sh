@@ -39,6 +39,7 @@ static inline int ghelp(int x) { return x + 7; }
 C
   cat > "$1/src/m.c" <<'C'
 #include <./h.h>
+int counter = 5;
 int f(int x) { return helper(x) + 1; }
 C
 }
@@ -134,6 +135,28 @@ if fixture e fe && frozen e fe pkg e.o -fPIE > c6.log 2>&1 && [ "$(fns e.o.vcc.j
   pass "intake: a header with conflicting roles keeps its unused helper"
 else fail "intake: conflicting roles: unit '$(fns e.o.vcc.json unit 2>/dev/null)' ($(cat fe.fx.log c6.log k3.log 2>/dev/null | tail -2))"; fi
 
+# A system header that includes itself (quoted, inside its include
+# guard) is its own includer: still system, so its unused long double
+# helper is pruned.
+mkdir -p si/src si/sys
+cp a/m.json si/m.json
+cat > si/sys/s.h <<'C'
+#ifndef S_H
+#define S_H
+#include "s.h"
+static inline long double unused_ld(void) { return 1.0L; }
+static inline int helper(int x) { return x * 3; }
+#endif
+C
+cat > si/src/m.c <<'C'
+#include <s.h>
+int f(int x) { return helper(x) + 1; }
+C
+if fixture si fsi && frozen si fsi pkg si.o -fPIE > c7.log 2>&1 && [ "$(fns si.o.vcc.json unit)" = "helper f" ] \
+   && grep -q '"quoted":true' fsi.record.json && "$cc" --check-ast-record=si.o.vcc.json si.o > k4.log 2>&1; then
+  pass "intake: a system header that includes itself stays system (its unused helper pruned)"
+else fail "intake: self-include: unit '$(fns si.o.vcc.json unit 2>/dev/null)' ($(cat fsi.fx.log c7.log k4.log 2>/dev/null | tail -2))"; fi
+
 # The settings: the PIE level, the last given, and the optimisation and
 # section flags as provenance (the object unchanged at one PIE level).
 frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-pie -fpie > s1.log 2>&1 \
@@ -141,8 +164,8 @@ frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-p
   && [ "$(member s0.o.vcc.json config.codegen.pie)" = 0 ] && [ "$(member s1.o.vcc.json config.codegen.pie)" = 1 ] \
   && [ "$(member s2.o.vcc.json config.codegen.pie)" = 2 ] && [ "$(member s2.o.vcc.json config.codegen.optLevel)" = O2 ] \
   && [ "$(member s2.o.vcc.json config.codegen.functionSections)" = True ] && [ "$(member s2.o.vcc.json config.codegen.dataSections)" = True ] \
-  && cmp -s s2.o a.o && "$cc" --check-ast-record=s0.o.vcc.json s0.o > s3.log 2>&1 && "$cc" --check-ast-record=s1.o.vcc.json s1.o >> s3.log 2>&1 \
-  && pass "settings: PIE levels 0, 1 and 2 (the last flag given), -O and the section flags recorded, the object unchanged" \
+  && LC_ALL=C nm a.o | has ' D counter' && cmp -s s2.o a.o && "$cc" --check-ast-record=s0.o.vcc.json s0.o > s3.log 2>&1 && "$cc" --check-ast-record=s1.o.vcc.json s1.o >> s3.log 2>&1 \
+  && pass "settings: PIE levels 0, 1 and 2 (the last flag given), -O and the section flags recorded, the object (with an initialized global) unchanged" \
   || fail "settings: $(cat s0.log s1.log s2.log s3.log | tail -2)"
 
 # Refusals of the compile.
@@ -183,6 +206,18 @@ exec 3<&-
 [ "$ul" -ne 0 ] && has "names one of the inputs" < r10.log && cmp -s ul.o fa.ast.json \
   && pass "refuse: an output that is a hard link of an input given by the descriptor of an unlinked file, which is kept" \
   || fail "refuse: unlinked descriptor input: $(tail -1 r10.log)"
+# ... also in a PID namespace of its own whose /proc is the outer one
+# (this process's PID there is not getPID's), where unshare can make one.
+if timeout 10 unshare -Urpf true 2>/dev/null; then
+  cp fa.ast.json ns.ast.json; ln -f ns.ast.json ns.o
+  exec 3< ns.ast.json; rm -f ns.ast.json
+  unshare -Urpf "$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -o ns.o -fvcc-ast-record=ns.rec -fPIE > r11.log 2>&1; ns=$?
+  exec 3<&-
+  [ "$ns" -ne 0 ] && has "names one of the inputs" < r11.log && cmp -s ns.o fa.ast.json \
+    && pass "refuse: the unlinked descriptor input, in a PID namespace whose /proc is another's" \
+    || fail "refuse: unlinked descriptor input in a PID namespace: $(tail -1 r11.log)"
+else echo "SKIP refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
 # A streamed input (a pipe) aliases no output: a rebuild over existing
 # outputs (another valid pair, of PIE level 0) from a piped AST replaces
 # both, and the result replays.
@@ -235,6 +270,10 @@ gate 'r["frozen"]["noteFormat"]="vcc-unit-frozen-2"' g3.json "frozen member name
 gate 'r["frozen"]["manifest"]="0"*64' g4.json "frozen member names another" "another frozen.manifest"
 gate 'r["frozen"]["main"]="src/x.c"' g5.json "frozen member names another" "another frozen.main"
 gate 'r["config"]["codegen"]["visibility"]="hidden"' g6.json "visibility is not the default" "a frozen record with visibility hidden"
+gate 'r["config"]["unitTag"]["namespace"]="@"+r["frozen"]["manifest"]' g7.json "not a package name with its manifest's digest" "a namespace with an empty package name"
+gate 'r["config"]["unitTag"]["namespace"]="pkg@"+"0"*64' g8.json "not a package name with its manifest's digest" "a namespace with another digest"
+gate 'r["config"]["unitTag"]["root"]="lib"' g9.json "names another root or path" "another unit tag root"
+gate 'r["config"]["unitTag"]["path"]="x.c"' g10.json "names another root or path" "another unit tag path"
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \
@@ -267,11 +306,12 @@ if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -o gcclinked 2>/dev/nul
 else fail "check-image: gcc cannot link the fixture"; fi
 # A partial link replays no note: it neither checks nor refuses the
 # frozen one, which it keeps.
-"$cc" -r a.o -o part.o > l3.log 2>&1 && LC_ALL=C readelf -x .note.vcc.unit part.o 2>/dev/null | has "vcc-unit-frozen" \
+"$cc" -r a.o -o part.o > l3.log 2>&1 && LC_ALL=C readelf -x .note.vcc.unit a.o > note-a.txt 2>&1 \
+  && LC_ALL=C readelf -x .note.vcc.unit part.o > note-part.txt 2>&1 && has "vcc-unit-frozen" < note-part.txt && cmp -s note-a.txt note-part.txt \
   && pass "link: a partial link (-r) keeps a frozen object's note" || fail "link: -r: $(tail -1 l3.log)"
 # An unchecked final link (no record among its inputs) still reads the
 # output's notes, and refuses the frozen one a linker script brought in.
-printf 'INPUT(%s)\n' "$PWD/a.o" > in.ld
+printf 'INPUT(a.o)\n' > in.ld
 "$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
   || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit" < l4.log && [ ! -e scripted ] \
        && pass "link: an unchecked final link refuses a frozen note a linker script brought in, publishing nothing" \

@@ -105,7 +105,7 @@ and `--check-image` replay a unit from its source (`CUnit.compileRecorded`),
 which a frozen unit does not have; the replay of frozen units in images is
 not implemented yet (docs/design/IMAGE-CHECK.md, section 9, PR 6). -/
 def frozenRefusal : String :=
-  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: a link or image check of it is not supported yet (only lean-cc --check-ast-record checks a frozen unit, against its AST record)"
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: the automatic replay of this note (by a checked link, or --check-image from the image's notes) is not supported yet; lean-cc --check-ast-record checks a frozen unit's object against its AST record"
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
 of the printed assembly (as `Record`'s), the PIE level, and what the tag

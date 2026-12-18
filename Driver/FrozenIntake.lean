@@ -33,12 +33,14 @@ of the manifest and the record alone, so it replays exactly
 * the role of an included file is that of the search entry it was found
   through: system for a root with `system`, user otherwise;
 * a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if that directory has at least one other
-  included file and none of them may be user (the record does not name
-  the includer). The files that may be user are a least fixed point:
-  those with a user role, and those found beside one; the rest are
-  system, so that quoted siblings of a system header that include one
-  another (or are included by it alone) are system;
+  directory) is system only if none of the included files of that
+  directory, itself included, may be user (the record does not name the
+  includer), and a chain of such hits reaches it from a file found
+  through a system entry. The files that may be user are a least fixed
+  point: those with a user role, and those found beside one. So quoted
+  siblings of a system header that include one another, and a header
+  that includes itself inside its include guard, are system; a beside
+  hit no system entry leads to is not;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
   not show (a `#line` name, a file found by no recorded search), is user;
@@ -136,10 +138,11 @@ or not, is user. -/
 def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.run do
   let rs := roles m r
   let paths := rs.toArray.map (·.1)
-  -- The other files of the directory `d` (with its final `/`) the record
-  -- names: the includers a beside-includer hit can have.
-  let siblings (d f : String) : Array String :=
-    paths.filter fun p => p != f && InternalCpp.dirOf p == d
+  -- The files of the directory `d` (with its final `/`) the record names:
+  -- the includers a beside-includer hit can have (itself included, for a
+  -- header that includes itself inside its include guard).
+  let siblings (d : String) : Array String :=
+    paths.filter fun p => InternalCpp.dirOf p == d
   let ids := identities r
   let idOf (p : String) : String := ids.getD p p
   let rd := reads r
@@ -147,27 +150,39 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   let mainSha := rd.get? r.main
   -- The paths that may have been included as user ones, a least fixed
   -- point: a path not `allowed`, one with no role, a user role or a user
-  -- entry, or found beside an includer that may be user (one of the
-  -- other files of its directory, `siblings`) or that the record does not
-  -- show (none). The system paths are the rest: every inclusion of one
-  -- comes through a system entry, or from an includer beside it that is
-  -- itself one, so every chain of inclusions reaching it starts at a
-  -- system entry (the record names each hit, not its includer).
+  -- entry, or found beside an includer that may be user (a file of its
+  -- directory, `siblings`) or that the record does not show (none). The
+  -- system paths are the rest that a chain of beside hits reaches from a
+  -- system entry: every inclusion of one comes through a system entry, or
+  -- from an includer beside it that is itself one (the record names each
+  -- hit, not its includer), and some inclusion of it does start at a
+  -- system entry.
   let systemOf (allowed : Std.HashSet String) : Std.HashSet String := Id.run do
     let mut user : Std.HashSet String := Std.HashSet.ofArray <| paths.filter fun p =>
       let ps := rs.getD p #[]
       !allowed.contains p || ps.isEmpty || ps.any fun
         | .entry b => !b
-        | .beside d => (siblings d p).isEmpty
+        | .beside d => (siblings d).isEmpty
         | .user => true
     for _ in [0:paths.size + 1] do
       let next := paths.filter fun p =>
         !user.contains p && (rs.getD p #[]).any fun
-          | .beside d => (siblings d p).any user.contains
+          | .beside d => (siblings d).any user.contains
           | _ => false
       if next.isEmpty then break
       user := next.foldl (·.insert ·) user
-    return Std.HashSet.ofArray (paths.filter (!user.contains ·))
+    let cand := paths.filter (!user.contains ·)
+    let mut reached : Std.HashSet String := Std.HashSet.ofArray <| cand.filter fun p =>
+      (rs.getD p #[]).any (· == .entry true)
+    for _ in [0:paths.size + 1] do
+      let r := reached
+      let next := cand.filter fun p =>
+        !r.contains p && (rs.getD p #[]).any fun
+          | .beside d => (siblings d).any r.contains
+          | _ => false
+      if next.isEmpty then break
+      reached := next.foldl (·.insert ·) reached
+    return reached
   -- The vetoes, through the identities: a canonical identity is system
   -- only if every path of it is, and it is not the primary file's (its
   -- identity, or its bytes). A vetoed path is removed from `allowed` and

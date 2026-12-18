@@ -140,7 +140,7 @@ def codegenJson (c : Codegen) (pie : Nat) : Json :=
 /-- The members both producers' records begin with: the format, the
 producer (`input` names which), the toolchain, the pins, and the
 pre-intake AST (`ast`, its canonical encoding `doc`). -/
-def head (version exe input doc : String) : Array (String × Json) := #[
+def head (version exe input doc : String) (sha : String := Sha256.hashString doc) : Array (String × Json) := #[
     ("format", .str formatName), ("version", num formatVersion),
     ("producer", .obj #[("tool", .str "lean-cc"), ("version", .str version), ("input", .str input),
                         ("executableSha256", .str exe)]),
@@ -148,7 +148,7 @@ def head (version exe input doc : String) : Array (String × Json) := #[
                          ("leanGithash", .str Lean.githash)]),
     ("pins", .obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))),
     ("ast", .obj #[("encoding", .str Ast.JsonCodec.formatName), ("encodingVersion", num Ast.JsonCodec.formatVersion),
-                   ("sha256", .str (Sha256.hashString doc)), ("document", .str doc)])]
+                   ("sha256", .str sha), ("document", .str doc)])]
 
 /-- The `object` member: the object's digest and size, and its printed
 assembly's digest. -/
@@ -217,7 +217,7 @@ member (the note's format, the manifest's digest and the logical primary
 file) in place of `source`. -/
 def frozenToJson (s : FrozenSource) : Json :=
   let o := s.out
-  .obj (head s.version s.executableSha256 "frozen-ast" o.astDocument ++ #[
+  .obj (head s.version s.executableSha256 "frozen-ast" o.astDocument o.astSha256 ++ #[
     ("intakeInputs", .obj #[("kind", .str pinnedRecordKind),
                             ("manifest", .str (FrozenIntake.manifestText o.input.manifest)),
                             ("record", .str o.input.record.render)]),

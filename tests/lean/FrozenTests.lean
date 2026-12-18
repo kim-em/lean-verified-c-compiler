@@ -75,9 +75,14 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 #guard sys #[find "h.h" false none "elsewhere/h.h"] == #[]
 #guard !(sys #[find "h.h" false none "sys/h.h"]).contains "sys/line.h"
 
--- A beside hit whose directory has no other file the record names:
--- the classification cannot tell, so it is user.
+-- A beside hit whose directory has no other file the record names, and
+-- no system entry leading to it: the classification cannot tell, so it
+-- is user; so are quoted siblings no system entry leads to.
 #guard sys #[find "lone.h" true (some "sys/sub/") "sys/sub/lone.h"] == #[]
+#guard sys #[find "one.h" true (some "sys/") "sys/one.h", find "two.h" true (some "sys/") "sys/two.h"] == #[]
+-- A system header that includes itself (quoted, inside its include
+-- guard): its own includer, so system.
+#guard sys #[find "h.h" false none "sys/h.h", find "h.h" true (some "sys/") "sys/h.h"] == #["sys/h.h"]
 
 -- Quoted siblings of a system header that include each other: every
 -- includer they can have is system, so both are (no user origin).
@@ -170,7 +175,23 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
 #guard (Frozen.typeTreeSizes (Json.obj #[("types", .arr #[
     .obj #[("kind", .str "int")],
     .obj #[("kind", .str "function"), ("f", .obj #[("ret", .num 0 0), ("params", .arr #[.num 0 0, .num 0 0])])],
-    .obj #[("kind", .str "pointer"), ("pointee", .num 1 0)]])])).toOption == some #[1, 4, 5]
+    .obj #[("kind", .str "pointer"), ("pointee", .num 1 0)],
+    .obj #[("kind", .str "array"), ("elem", .num 2 0)],
+    .obj #[("kind", .str "atomic"), ("base", .num 3 0)]])])).toOption == some #[1, 4, 5, 6, 7]
+-- At the bound: a chain of pointers whose last tree has exactly
+-- `maxTypeTree` nodes, then one over it, then the saturated size.
+def chain (n : Nat) : Json := .obj #[("types", .arr <| #[.obj #[("kind", .str "int")]] ++
+  (List.range n).toArray.map fun i => .obj #[("kind", .str "pointer"), ("pointee", .num i 0)])]
+#guard ((Frozen.typeTreeSizes (chain (Frozen.maxTypeTree + 1))).toOption.map (·.extract (Frozen.maxTypeTree - 1) (Frozen.maxTypeTree + 2))) ==
+  some #[Frozen.maxTypeTree, Frozen.maxTypeTree + 1, Frozen.maxTypeTree + 1]
+-- A program with a type over the bound is refused by the round trip
+-- (function types of function types: 3^9 nodes as a tree).
+#guard match LeanCFrontend.elaborate {} ("typedef int (*T0)(int, int);\n" ++
+    String.join ((List.range 9).map fun i => s!"typedef T{i} (*T{i+1})(T{i}, T{i});\n") ++ "T9 v;\n") "src/m.c" with
+  | .ok e => match Frozen.roundTrip "p" e.program with
+    | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
+    | .ok _ => false
+  | .error _ => false
 
 -- The round trip (`Frozen.roundTrip`, #480), through the library entry
 -- `Frozen.compile`: a program whose encoding reads back as itself
@@ -180,25 +201,45 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
 def plainManifest : Pinned.Manifest :=
   { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
     source := "src" }
-def compileSrc (dialect src : String) (target := Target.x86_64_linux) : Except String Frozen.Output :=
+def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
+    (events : Array Pinned.Event := #[]) : Except String Frozen.Output :=
   match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
   | .ok e =>
     let m := { plainManifest with target }
     Frozen.compile { program := e.program, manifest := m, package := "p",
-                     record := { manifest := m.digest, main := "src/m.c", events := #[] } } { pie := 2 }
+                     record := { manifest := m.digest, main := "src/m.c", events } } { pie }
   | .error _ => .error "not elaborated"
+-- The PIE levels the library takes, and the code model it returns.
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1)).toOption.map (·.opts.codeModel)) == some .pie
+#guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 2)).toOption.map (·.opts.codeModel)) == some .pie
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 3) with
+  | .error e => (e.splitOn "PIE level is not 0, 1 or 2").length == 2
+  | .ok _ => false
+-- The output names the compile's inputs and settings, and the AST's
+-- digest is that of its canonical encoding.
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1) with
+  | .ok o => o.settings.pie == 1 && o.note.pie == 1 && o.input.package == "p" &&
+      o.astSha256 == Sha256.hashString o.astDocument &&
+      some o.astDocument == (Ast.JsonCodec.encodeChecked o.input.program).toOption
+  | .error _ => false
 #guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
 #guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
   | .error e => (e.splitOn "is not the program its encoding reads back as").length == 2
   | .ok _ => false
 -- The frontend's checker runs before the pruning: a program it rejects
--- (one function defined twice, which elaboration never gives) is refused
--- by its diagnostic.
+-- (an unused internal function of a system header defined twice, which
+-- elaboration never gives, and which the pruning would remove) is
+-- refused by its diagnostic.
+def sysEvents : Array Pinned.Event := #[.query (.find "#include" "h.h" false none 0 (some "frontend/h.h"))]
+def sysSrc : String := "#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
 def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
   Frozen.compile { program := p, manifest := plainManifest, package := "p",
-                   record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } } { pie := 2 }
-#guard match LeanCFrontend.elaborate {} "static int g(int x) { return x; }\nint f(int x) { return x; }\n" "src/m.c" with
-  | .ok e => match compileProgram' { e.program with functions := e.program.functions ++ e.program.functions } with
+                   record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents } } { pie := 2 }
+-- (Without the duplicate, the pruning removes `g`.)
+#guard ((compileSrc "c17" sysSrc (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["f"]
+#guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
+  | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
     | .ok _ => false
   | .error _ => false

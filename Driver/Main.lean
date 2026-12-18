@@ -461,20 +461,26 @@ The type is that of the file opened through the name, in this process
 (`System.FilePath.metadata`). The identity is `stat`'s, in a child, of a
 name that means the same there: the real path (`IO.FS.realPath`), or,
 for a file with none (one unlinked after it was opened), the name with
-this process's descriptors spelled by its process ID (`/proc/self/`,
-`/dev/fd/`, `/dev/stdin` as `/proc/PID/...`). A regular file whose
-identity cannot be found is refused, not skipped. -/
+this process's descriptors spelled by the directory `/proc/self`
+resolves to here (`/proc/self/`, `/dev/fd/`, `/dev/stdin` as
+`/proc/PID/...`, PID in the namespace of the mounted `/proc`). A regular
+file whose identity cannot be found is refused, not skipped. (Only names
+compared with an existing destination are looked up: `frozenSameFile`.) -/
 def frozenFileId (p : String) : IO (Option String) := do
   let some md ← (try pure (some (← System.FilePath.metadata p)) catch _ => pure none) | return none
   unless md.type == .file do return none
-  let pid ← IO.Process.getPID
-  let own : Option String :=
-    if let some r := p.dropPrefix? "/proc/self/" then some s!"/proc/{pid}/{r.toString}"
-    else if let some r := p.dropPrefix? "/dev/fd/" then some s!"/proc/{pid}/fd/{r.toString}"
+  -- This process's directory as the mounted `/proc` names it (its PID in
+  -- the mount's PID namespace, which `getPID`'s need not be), as
+  -- `AstRecord.executableSha256` finds it.
+  let dir : Option String ←
+    try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self")).toString) catch _ => pure none
+  let own : Option String := dir.bind fun d =>
+    if let some r := p.dropPrefix? "/proc/self/" then some s!"{d}/{r.toString}"
+    else if let some r := p.dropPrefix? "/dev/fd/" then some s!"{d}/fd/{r.toString}"
     else match p with
-      | "/dev/stdin" => some s!"/proc/{pid}/fd/0"
-      | "/dev/stdout" => some s!"/proc/{pid}/fd/1"
-      | "/dev/stderr" => some s!"/proc/{pid}/fd/2"
+      | "/dev/stdin" => some s!"{d}/fd/0"
+      | "/dev/stdout" => some s!"{d}/fd/1"
+      | "/dev/stderr" => some s!"{d}/fd/2"
       | _ => none
   let name ← try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure own
   let unknown := s!"lean-cc: --compile-frozen: {p}: a regular file whose device and inode cannot be found, so it cannot be told apart from the outputs; refused"
