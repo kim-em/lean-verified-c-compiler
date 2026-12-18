@@ -71,10 +71,16 @@ recognisable.
 
 - **GCC 14.2.1** (`gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)`,
   package `gcc14-14.2.1-7.amzn2023.0.3`), run as `gcc14-gcc`
-  (`compare.py`'s `PINNED_GCC`). In this document `gcc` names this
-  baseline GCC, so `gcc -O1` is `gcc14-gcc -O1`. The machine's plain
-  `gcc` is its system GCC 11.5, the host toolchain, which is not a
-  baseline (protocol version 5).
+  (`compare.py`'s `PINNED_GCC`). As a baseline label (`gcc -O1`, the
+  `gcc-O1.json` results, the targets' base) `gcc` names this GCC, so the
+  baseline `gcc -O1` is `gcc14-gcc -O1`; a command that runs another GCC
+  (the hosted smoke check, *Nightly runs*) or a past measurement says
+  which. The machine's plain `gcc` is its system GCC 11.5, the host
+  toolchain, which is not a baseline (protocol version 5). Its default
+  target is `-march=x86-64-v2`; GCC 14's and Clang 20's is
+  `-march=x86-64` (`-Q --help=target`, `-###`), and no `-march` is given,
+  so a comparison with protocol 4's GCC 11.5 results also compares the
+  two defaults.
 - **Clang 20.1.8** (`clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)`,
   package `clang20-20.1.8-4.amzn2023.0.1`), run as `clang-20
   --no-default-config` (`compare.py`'s `PINNED_CLANG`), for the clang
@@ -86,7 +92,8 @@ recognisable.
   and `libgcc`) and links with the system `ld`. The flags below are
   Clang's too, after `--no-default-config`. Clang is not a base of the
   targets.
-- **Runtime baseline: `gcc -O1`.** Every runtime ratio is against it.
+- **Runtime baseline: `gcc -O1`.** Every runtime target is against it
+  (other levels, and clang's, are reported beside it).
 - **Code size:** reported against both `gcc -O1` and `gcc -Os`.
 - **Compile time:** against `gcc -O1` on `sqlite3.c`.
 - No other flags: no `-march`, no `-fPIC` or `-fPIE` beyond the
@@ -171,10 +178,12 @@ Notes on the selection:
 
 `bench/expected.tsv` holds the value each timed run's output must
 reproduce: a sha256 of stdout, or the string a check regex extracts. The
-values were recorded with `gcc -O0` (`run.sh --update-expected`), and the
-`gcc -O1` run reproduces each of them; `coremark@target` (the target-mode
-CoreMark run, whose `crcfinal` depends on the iteration count) was recorded
-with `gcc -O1` and reproduced by `gcc -O0`. Independently of GCC, the Benchmarks
+values were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
+before protocol 5, and its `-O1` run reproduced each of them;
+`coremark@target` (the target-mode CoreMark run, whose `crcfinal` depends
+on the iteration count) was recorded with GCC 11.5 at `-O1` and
+reproduced at `-O0`. Every protocol-5 baseline run (GCC 14 and Clang 20,
+`-O0` to `-O3`) reproduces every one of them. Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
 check their own results, and speedtest1 and the Lua scripts are checked for
@@ -673,8 +682,8 @@ two modes:
 - **Target mode** (`--mode target`, the default, and the only mode
   `compare.py --targets` accepts): 400000 iterations, about 13.9 s at
   `gcc -O1` on the pinned machine (about 28700 iterations/s), so a
-  compiler up to about 1.39x faster than `gcc -O1` on CoreMark still meets
-  the 10 s minimum (the fastest baseline, `gcc -O2`, takes 12.3 s). Both the timed performance runs and the untimed
+  compiler up to about 1.39x faster than `gcc -O1`'s median on CoreMark
+  should still meet the 10 s minimum (an estimate: every run must) (the fastest baseline, `gcc -O2`, takes 12.3 s). Both the timed performance runs and the untimed
   validation run (same iteration count) must print CoreMark's
   "Correct operation validated." with no `ERROR!` and no "Errors
   detected"; CoreMark itself counts a run shorter than 10 s as an error, so
@@ -721,7 +730,7 @@ from `compare.py --targets`; the job still records it.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
---cpu -1` (no pinning: hosted runners have fewer than 9 CPUs). It caches
+--cpu -1` with the container's plain `gcc`, GCC 11 (no pinning: hosted runners have fewer than 9 CPUs). It caches
 the downloads with `actions/cache`, keyed on `tests/MANIFEST` and
 `bench/fetch.sh`; `fetch.sh` verifies every checksum and every unpacked
 tree on a cache hit just as after a download.
@@ -731,10 +740,14 @@ tree on a cache hit just as after a download.
 `bench/results/` holds results files from the pinned machine (our own
 measurements, not third-party material), taken on 2026-12-19 between
 07:45 and 08:57 AEDT under protocol version 5, from commit `a961f855e`
-(the workload table, `tests/MANIFEST` and the repository inputs of this
-version, which are protocol 4's). They are one matched set: one
-protocol version, the same input fingerprints and the same machine
-(`tests/bench-smoke.sh` checks it). `lean-cc` is protocol 4's binary,
+(the workload table and the repository's workload sources are protocol
+4's; the recorded `tests/MANIFEST` fingerprint is that commit's whole
+manifest, which records other than the benchmark inputs have changed
+since protocol 4's measurement). They are one matched set: one protocol
+version, the same input fingerprints and the same machine
+(`tests/bench-smoke.sh` checks it; a later edit of `tests/MANIFEST`
+leaves the set matched but makes `compare.py --targets` report stale
+fingerprints, as under *Targets*). `lean-cc` is protocol 4's binary,
 built on the pinned machine from commit `946415805`, run as
 `--cc lean-cc`, from `PATH`, and re-measured so that its results are of
 this protocol version too. Every run started with every load average at
@@ -790,7 +803,9 @@ Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
 
 Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
 little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
-compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s.
+compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s. The two also
+differ in their default target (`-march=x86-64` against `x86-64-v2`,
+above), so these differences are not GCC 14's alone.
 
 ## TODO
 

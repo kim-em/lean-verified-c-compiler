@@ -103,7 +103,8 @@ Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
 11 reference for compile times, not the protocol's pinned baseline GCC 14.2.1;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
-any; without one the clang columns are empty and the page says so),
+any; without one the clang compile-time and host-runtime columns are empty and the page says so;
+the benchmark ratios against clang come from `bench/results`, not from the collector),
 `--levels`, `--only a,b`.
 
 A unit is *refused* when lean-cc exits with status 1, the last line of

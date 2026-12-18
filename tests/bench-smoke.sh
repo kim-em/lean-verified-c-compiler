@@ -636,22 +636,29 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
 # The committed results are one matched set (docs/BENCHMARKS.md, *Sample
-# results*): every file at this protocol version, with this checkout's
-# input fingerprints and the pinned machine's identity, each gcc file
-# built by the pinned GCC 14 and each clang file by the pinned Clang 20
-# with --no-default-config, and every baseline level of both present.
+# results*): exactly the documented files, every one at this protocol
+# version, all with the same input fingerprints (each other's, not this
+# checkout's: a later tests/MANIFEST edit leaves the set matched; compare.py
+# --targets reports stale fingerprints) and the pinned machine's identity,
+# each gcc file built by the pinned GCC 14 and each clang file by the
+# pinned Clang 20 with --no-default-config, and every workload measured
+# (none recorded as failed) in every gcc and clang file.
 py -c 'import glob, json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import compare, run
-fps = run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST"))
+fps = None
+canon = [w["name"] for w in run.WORKLOADS]
 bad, names = [], set()
 for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     n = os.path.basename(p)[:-5]
     names.add(n)
     d = json.load(open(p))
     h, pr = d["host"], d["protocol"]
+    fps = pr["inputs"] if fps is None else fps
     if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
         bad.append(n + ": protocol version or inputs")
+    if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sorted(canon)):
+        bad.append(n + ": a workload failed or is missing")
     if (h["machine_id"], h["os"], h["libc_release"], h["kernel"]) != (compare.PINNED_MACHINE_ID, compare.PINNED_OS,
                                                                        compare.PINNED_LIBC_RELEASE, compare.PINNED_KERNEL):
         bad.append(n + ": host")
@@ -661,7 +668,7 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
                                    or "--no-default-config" not in d["cflags"]):
         bad.append(n + ": not the pinned Clang")
 want = {f"{c}-O{l}" for c in ("gcc", "clang") for l in "0123"} | {"gcc-Os-size", "lean-cc-O1"}
-assert not bad and want <= names, (bad, sorted(want - names))' "$root" \
+assert not bad and want == names, (bad, sorted(want ^ names))' "$root" \
   && pass "bench/results: one matched set (protocol, inputs, host; gcc files the pinned GCC 14, clang files the pinned Clang 20)" \
   || fail "bench/results: the committed results are not one matched set"
 
