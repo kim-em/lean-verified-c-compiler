@@ -4008,8 +4008,10 @@ passes=$((passes + $(grep -c '^PASS ' "$out/daily-main-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/daily-main-test.log")))
 if [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; then
   fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"
-elif ! grep -q '^PASS ' "$out/daily-main-test.log"; then
-  fail "daily-main unit tests: no test ran: $(tail -3 "$out/daily-main-test.log")"; fi
+elif [ "$(tail -1 "$out/daily-main-test.log")" != "daily-main: $(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log") tests" ] \
+     || ! grep -q '^PASS ' "$out/daily-main-test.log"; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
 fi # scripts
 
 if area tracker; then

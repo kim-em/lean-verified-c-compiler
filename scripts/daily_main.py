@@ -36,8 +36,16 @@ end: no timeout or kill, and for the tests their summary), so a run whose
 build failed, and so skipped the rest, or that was cut short, does not make
 the next day's old failures new. A failure is new if its key is not in its
 source's baseline. New failures that could not be filed (gh failing,
---no-issue, or more than one issue body holds) are carried forward in each
-report's "unfiled" until a run files them, whether or not they still fail.
+--no-issue, or more than one issue body holds) are kept in
+STATE/pending.json until a run files them, whether or not they still fail;
+they go first in the next issue. Before filing, the open issues are
+checked for one that already lists the batch, so a run that filed and then
+stopped before its report does not file the same issue again.
+
+A run whose suite was started but whose state.txt does not say "done" was
+interrupted; that is a setup failure. Exit statuses from 124 up (timeouts,
+signals, launch failures) mean a check was cut short: its FAIL lines count,
+but it is no baseline.
 """
 import argparse
 import collections
@@ -57,28 +65,56 @@ MAX_BODY = 60000
 DETAIL_LINES = 15
 LINE_CHARS = 400
 TAIL_LINES = 15
-INCOMPLETE = {"124", "137", "143"}  # timeout, SIGKILL, SIGTERM: cut short
+KEY_CHARS = 1500
+MAX_FAILS = 5000
+MAX_TARGETS = 1000
+MAX_ERRORS = 1000
+
+
+def cut_short(status):
+    """A status that means the check did not run to its end: none recorded,
+    a timeout (124), a launch failure (126, 127) or a signal (128 + N)."""
+    return status is None or not status.isdigit() or int(status) >= 124
 
 
 def zone():
-    try:
-        from zoneinfo import ZoneInfo
-        return ZoneInfo("Australia/Sydney")
-    except Exception:  # no tz database: fixed AEDT
-        return datetime.timezone(datetime.timedelta(hours=11), "AEDT")
+    from zoneinfo import ZoneInfo  # no tz database: fails, and the caller falls back to date(1)
+    return ZoneInfo("Australia/Sydney")
 
 
 def clip(s, n=LINE_CHARS):
     return s if len(s) <= n else s[: n - 3] + "..."
 
 
+def lines_of(f, chunk=8192):
+    """The lines of F, each cut to KEY_CHARS characters plus a digest of the
+    whole line when longer, reading at most CHUNK characters at a time."""
+    while True:
+        part = f.readline(chunk)
+        if not part:
+            return
+        if part.endswith("\n") or len(part) < chunk:
+            yield part.rstrip("\n")
+            continue
+        head, h = part, hashlib.sha256(part.encode(errors="replace"))
+        while True:
+            more = f.readline(chunk)
+            h.update(more.encode(errors="replace"))
+            if not more or more.endswith("\n") or len(more) < chunk:
+                break
+        yield head[:KEY_CHARS] + " ...#" + h.hexdigest()[:12]
+
+
 class Log:
     """One pass over a log, keeping bounded parts of it: its FAIL lines, its
-    first error lines, the targets Lake reports failing, its last lines, and
-    its summary (tests/run.sh's last line, "N passed, M failed...")."""
+    error lines, the targets Lake reports failing, its last lines, and its
+    summary (tests/run.sh's last line, "N passed, M failed..."). Past each
+    bound, an order-independent digest of what is left out is kept, so that
+    a change there is still a change."""
 
-    def __init__(self, path, max_fail=5000):
+    def __init__(self, path, norm=lambda s: s):
         self.fails, self.errors, self.failed_targets = [], [], []
+        self.over = {"FAIL lines": [0, 0], "error lines": [0, 0], "failed targets": [0, 0]}
         self.tail = collections.deque(maxlen=TAIL_LINES)
         self.summary = None
         try:
@@ -86,22 +122,34 @@ class Log:
         except OSError:
             return
         with f:
-            for raw in f:
-                l = raw[:4 * LINE_CHARS].rstrip("\n")
-                if l.startswith("FAIL ") and len(self.fails) < max_fail:
-                    self.fails.append(l)
-                if len(self.errors) < DETAIL_LINES and re.search(r"error|fail|FAIL|Error|sorry", l):
-                    self.errors.append(clip(l))
+            for l in lines_of(f):
+                if l.startswith("FAIL "):
+                    self.keep(self.fails, MAX_FAILS, "FAIL lines", norm(l))
+                elif re.search(r"error|fail|FAIL|Error|sorry", l):
+                    self.keep(self.errors, MAX_ERRORS, "error lines", norm(l))
                 m = re.match(r"✖ \[\d+/\d+\] \S+ (\S+)", l)
-                if m and len(self.failed_targets) < 1000:
-                    self.failed_targets.append(m.group(1))
+                if m:
+                    self.keep(self.failed_targets, MAX_TARGETS, "failed targets", m.group(1))
                 if l.strip():
-                    self.tail.append(clip(l))
+                    self.tail.append(l)
         if self.tail and re.fullmatch(r"\d+ passed, \d+ failed.*", self.tail[-1]):
             self.summary = self.tail[-1]
 
+    def keep(self, lst, bound, what, l):
+        if len(lst) < bound:
+            lst.append(l)
+        else:
+            o = self.over[what]
+            o[0] += 1
+            o[1] = (o[1] + int(hashlib.sha256(l.encode()).hexdigest()[:15], 16)) % (1 << 60)
+
+    def overflow(self, name):
+        return [(name, f"{name}: {n} more {what} past the first {b} (digest {d:015x})", [f"{n} {what} not listed"])
+                for (what, (n, d)), b in zip(self.over.items(), (MAX_FAILS, MAX_ERRORS, MAX_TARGETS)) if n]
+
     def detail(self):
-        return list(self.errors) if self.errors else (list(self.tail) or ["(no output)"])
+        pick = self.errors[:DETAIL_LINES] if self.errors else list(self.tail)
+        return [clip(l) for l in pick] or ["(no output)"]
 
 
 class Normaliser:
@@ -118,11 +166,17 @@ class Normaliser:
     def __call__(self, s):
         for p, name in self.paths:
             s = s.replace(p, name)
-        # mktemp names (PREFIX.XXXXXX, PREFIX-XXXXXX, tmpXXXXXXXX) in a
-        # temporary directory: the run's TMPDIR, /var/tmp or /tmp.
-        s = re.sub(r"((?:<run>/tmp|/var/tmp|/tmp)/(?:[^/\s:'\"),]*?[.-])?)[A-Za-z0-9_]{6,12}(?=[/\s:'\"),]|$)",
+        # Temporary names: the first component under the run's TMPDIR
+        # (every name there is made by a test), and under /var/tmp and /tmp a
+        # component ending in a mktemp suffix (.XXXXXX or -XXXXXX, six to
+        # twelve letters and digits, not all digits) or tmpXXXXXXXX
+        # (Python's); gcc's ccXXXXXX names keep their LTRANS suffixes.
+        s = re.sub(r"(<run>/tmp/)[^/\s:'\"),]+", r"\1XXXXXX", s)
+        s = re.sub(r"((?:^|[\s'\"(=:])(?:/var)?/tmp/(?:[^/\s:'\"),]*?[.-]|tmp))(?![0-9]+(?:[/\s:'\"),]|$))[A-Za-z0-9_]{6,12}(?=[/\s:'\"),]|$)",
                    r"\1XXXXXX", s)
-        s = re.sub(r"\btmp\.[A-Za-z0-9]{6,}", "tmp.XXXXXX", s)
+        s = re.sub(r"(/cc)[A-Za-z0-9]{6}(?=\.)", r"\1XXXXXX", s)
+        # mktemp's default template, a whole path component anywhere.
+        s = re.sub(r"(/tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
         # User-space addresses (ASLR): twelve hexadecimal digits from 0x55,
         # 0x56 or 0x7f. Other hexadecimal values are data and are kept.
         s = re.sub(r"\b0x(?:55|56|7f)[0-9a-f]{10}\b", "0xADDR", s)
@@ -140,6 +194,10 @@ def collect(run):
     for l in read_small(run / "setup.txt"):
         if l.strip():
             fails.append(("setup", "setup: " + norm(l.strip()), [clip(l)]))
+    stage = "".join(read_small(run / "state.txt")).strip()
+    if stage != "done":
+        fails.append(("setup", f"setup: the run was interrupted ({stage or 'before its state was recorded'})",
+                      ["state.txt: " + (stage or "missing")]))
     plan = [l.strip() for l in read_small(run / "plan.txt") if l.strip()]
     rows = {}
     for l in read_small(run / "checks.tsv"):
@@ -155,13 +213,13 @@ def collect(run):
         if status == "skip":
             continue
         seen_sources.add(name)
-        log = Log(run / "logs" / f"{name}.log")
-        cut = status is None or status in INCOMPLETE
+        log = Log(run / "logs" / f"{name}.log", norm)
+        cut = cut_short(status)
         fails += check_failures(name, status, cmd, log, norm)
         if cut:
             fails.append((name, f"{name}: did not run to the end"
                           + (" (the suite stopped before it finished)" if status is None else f" (exit status {status})"),
-                          list(log.tail) or ["(no output)"]))
+                          [clip(l) for l in log.tail] or ["(no output)"]))
         elif name != "tests" or log.summary:
             complete.add(name)
     out = {}
@@ -182,40 +240,52 @@ def read_small(p, limit=1 << 20):
         return []
 
 
+def fingerprint(lines):
+    """A digest of a check's error lines, digits left out (line numbers and
+    counts move), so that another error is another failure."""
+    h = hashlib.sha256("\n".join(sorted(re.sub(r"\d+", "#", l) for l in lines)).encode())
+    return h.hexdigest()[:12]
+
+
 def check_failures(name, status, cmd, log, norm):
     if name == "tests":
         return tests_failures(log, status, norm)
-    out = [(name, f"{name}: " + norm(l[5:].strip()), [clip(l)]) for l in log.fails]
+    out = [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in log.fails]
     if name == "build":
         out += [(name, f"build: {t} failed", log.detail()) for t in dict.fromkeys(log.failed_targets)]
-    if status not in (None, "0") and not out:
-        out.append((name, f"{name}: {cmd} failed", [f"exit status {status}"] + log.detail()))
+    out += log.overflow(name)
+    if not cut_short(status) and status != "0" and not out:
+        # No FAIL line or failing target: the error lines' fingerprint
+        # tells one failure from another.
+        out.append((name, f"{name}: {cmd} failed (output {fingerprint(log.errors or [norm(l) for l in log.tail])})",
+                    [f"exit status {status}"] + log.detail()))
     return out
 
 
 def tests_failures(log, status, norm):
-    out = [("tests", "tests: " + norm(l[5:].strip()), [clip(l)]) for l in log.fails]
-    tail = list(log.tail) or ["(no output)"]
-    last = list(log.tail)[-1] if log.tail else "(no output)"
+    out = [("tests", "tests: " + l[5:].strip(), [clip(l)]) for l in log.fails] + log.overflow("tests")
+    tail = [clip(l) for l in log.tail] or ["(no output)"]
+    last = norm(log.tail[-1]) if log.tail else "(no output)"
+    if cut_short(status):
+        return out
     if not log.summary:
         # Stopped before its summary: the key keeps its last line, so that
         # another reason to stop is another failure.
-        if status is not None and status not in INCOMPLETE:
-            out.append(("tests", "tests: tests/run.sh stopped before its summary: " + norm(last), [f"exit status {status}"] + tail))
+        out.append(("tests", "tests: tests/run.sh stopped before its summary: " + last, [f"exit status {status}"] + tail))
         return out
-    summary = log.summary
-    m = re.match(r"(\d+) passed, (\d+) failed", summary)
+    m = re.match(r"(\d+) passed, (\d+) failed", log.summary)
     passed, failed = int(m.group(1)), int(m.group(2))
-    if status not in (None, "0", "1") and status not in INCOMPLETE:
+    if status not in ("0", "1"):
         out.append(("tests", f"tests: tests/run.sh exited {status} after its summary", tail))
-    if failed > len(log.fails):
-        out.append(("tests", "tests: the summary counts more failures than there are FAIL lines", [summary] + tail))
+    nfail = len(log.fails) + log.over["FAIL lines"][0]
+    if failed > nfail:
+        out.append(("tests", "tests: the summary counts more failures than there are FAIL lines", [log.summary] + tail))
     if status == "0" and failed:
-        out.append(("tests", "tests: tests/run.sh exited 0 with failures counted", [summary]))
-    if status not in (None, "0") and not log.fails and not failed:
-        out.append(("tests", "tests: tests/run.sh failed without a FAIL line: " + norm(last), [f"exit status {status}"] + tail))
+        out.append(("tests", "tests: tests/run.sh exited 0 with failures counted", [log.summary]))
+    if status != "0" and not nfail and not failed:
+        out.append(("tests", "tests: tests/run.sh failed without a FAIL line: " + last, [f"exit status {status}"] + tail))
     if passed == 0:
-        out.append(("tests", "tests: tests/run.sh passed no test", [summary]))
+        out.append(("tests", "tests: tests/run.sh passed no test", [log.summary]))
     return out
 
 
@@ -265,7 +335,7 @@ def issue_body(meta, run, items, totals, base):
         f"The daily full local run of main (`scripts/daily-main.sh`, docs/TESTING.md, *Daily local run of main*) "
         f"found {n} failure{'s' if n != 1 else ''} that the runs before had not, or had not filed.",
         "",
-        f"- Main revision: `{meta['rev']}` ({meta.get('subject', '')})",
+        f"- Main revision: `{meta['rev']}` ({clip(meta.get('subject', ''), 200)})",
         f"- Run: {meta['date']}; logs in `{run}` on the dev host",
         "- Compared with: " + (", ".join(f"{s}: {b or 'no earlier run'}" for s, b in sorted(base.items()))),
         f"- Totals: {totals}",
@@ -290,14 +360,15 @@ def issue_body(meta, run, items, totals, base):
             names.append(f"(and {len(keys) - len(names)} more: see the logs)")
             break
         names.append(clip(k, 300))
-    tail = ["## All failures in this issue", ""] + fence(names) + [""] + end
+    tail = ["## The failures in this issue", ""] + fence(names) + [""] + end
     budget = MAX_BODY - len("\n".join(head + tail)) - 100
     detail, used = [], 0
     for k in keys:
         e = items[k]
+        today = {True: "still failing.", False: "not failing in this run.", None: "not observed in this run."}
         origin = "" if e.get("run") in (None, run.name) else \
             f"First seen in run {e['run']} ({e.get('date')}, `{e.get('rev', '?')[:12]}`), not filed then; " + \
-            ("still failing." if e.get("today") else "not failing in this run.")
+            today[e.get("today")]
         b = [f"### {clip(k, 200)}", ""] + ([origin, ""] if origin else []) + fence(e["detail"]) + [""]
         size = len("\n".join(b)) + 1
         if used + size > budget:
@@ -315,7 +386,8 @@ def gh(*args):
 
 
 def open_issue_hashes(slug):
-    """[(number, set of key hashes)] of the open issues titled TITLE_PREFIX..."""
+    """[(number, set of key hashes)] of the open issues titled TITLE_PREFIX...,
+    from the marker that ends each body."""
     r = gh("-R", slug, "issue", "list", "--state", "open", "--limit", "5000", "--json", "number,title,body")
     if r.returncode != 0:
         raise RuntimeError(f"gh issue list failed: {r.stderr.strip()[:500]}")
@@ -323,44 +395,58 @@ def open_issue_hashes(slug):
     for i in json.loads(r.stdout):
         if not i["title"].startswith(TITLE_PREFIX):
             continue
-        hs = set()
-        for m in re.finditer(re.escape(KEYS_MARK) + r"([0-9a-f ]*)" + re.escape(KEYS_END), i.get("body") or ""):
-            hs |= set(m.group(1).split())
-        out.append((i["number"], hs))
+        m = re.search(re.escape(KEYS_MARK) + r"([0-9a-f ]*)" + re.escape(KEYS_END) + r"\s*\Z", i.get("body") or "")
+        out.append((i["number"], set(m.group(1).split()) if m else set()))
     return out
+
+
+def load_pending(state):
+    try:
+        return json.loads((Path(state) / "pending.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save(path, data):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.replace(tmp, path)
 
 
 def report(args):
     run = Path(args.run).resolve()
+    state = Path(args.state).resolve()
     meta = json.loads((run / "meta.json").read_text())
     failures, complete, seen_sources = collect(run)
-    earlier = reported_runs(args.state, run)
+    earlier = reported_runs(state, run)
     new, base = compare(failures, seen_sources, earlier)
-    tl = Log(run / "logs" / "tests.log", max_fail=0)
+    tl = Log(run / "logs" / "tests.log")
     totals = (f"tests/run.sh: {tl.summary}" if tl.summary else "tests/run.sh: no summary") + \
         f"; {len(failures)} failure{'s' if len(failures) != 1 else ''} in all"
-    # What to file: today's new failures, then those earlier runs could not file.
+    # What to file: the failures earlier runs could not file first, then
+    # this run's new ones.
+    pending = load_pending(state)
     items = {}
+    for k, e in pending.items():
+        src = e.get("source")
+        items[k] = dict(e, today=(k in failures) if src in complete or k in failures else None)
     for k in new:
-        items[k] = dict(failures[k], run=run.name, date=meta["date"], rev=meta["rev"], today=True)
-    if earlier:
-        for k, e in earlier[-1][1].get("unfiled", {}).items():
-            if k not in items:
-                items[k] = dict(e, today=k in failures)
+        if k not in items:
+            items[k] = dict(failures[k], run=run.name, date=meta["date"], rev=meta["rev"], today=True)
     rep = {"rev": meta["rev"], "date": meta["date"], "complete": sorted(complete), "seen": sorted(seen_sources),
-           "failures": failures, "new": new, "baseline": base, "unfiled": {}, "issue": None}
-    msg = []
+           "failures": failures, "new": new, "baseline": base, "issue": None, "filed": []}
+    msg, filed = [], []
     if items:
         try:
             if args.no_issue:
                 raise RuntimeError("--no-issue")
-            hashes = {key_hash(k) for k in items}
+            body, keys = issue_body(meta, run, items, totals, base)
+            hashes = {key_hash(k) for k in keys}
             covered = [num for num, hs in open_issue_hashes(args.slug) if hashes <= hs]
             if covered:
                 rep["issue"] = f"#{covered[0]} (open, already lists them)"
-                msg.append(f"{len(items)} new failures, all listed in open issue #{covered[0]}: no issue filed")
+                msg.append(f"{len(keys)} new failures, all listed in open issue #{covered[0]}: no issue filed")
             else:
-                body, keys = issue_body(meta, run, items, totals, base)
                 n = len(keys)
                 title = f"{TITLE_PREFIX}{meta['date']}: {n} new failure{'s' if n != 1 else ''}"
                 (run / "issue.md").write_text(body)
@@ -368,16 +454,17 @@ def report(args):
                 if r.returncode != 0:
                     raise RuntimeError(f"gh issue create failed: {r.stderr.strip()[:500]}")
                 rep["issue"] = r.stdout.strip()
-                rep["unfiled"] = {k: {x: e[x] for x in ("source", "detail", "run", "date", "rev")}
-                                  for k, e in items.items() if k not in keys}
                 msg.append(f"filed {rep['issue']}: {title}")
+            filed = keys
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
-            rep["unfiled"] = {k: {x: v[x] for x in ("source", "detail", "run", "date", "rev")} for k, v in items.items()}
             msg.append(f"{len(items)} new failures, not filed ({e}); the next run files them")
     else:
         msg.append("no new failures")
-    (run / "report.tmp").write_text(json.dumps(rep, indent=1))
-    os.replace(run / "report.tmp", run / "report.json")
+    left = {k: {x: e[x] for x in ("source", "run", "date", "rev")} | {"detail": e["detail"][:5]}
+            for k, e in items.items() if k not in filed}
+    rep["filed"], rep["unfiled"] = filed, sorted(left)
+    save(state / "pending.json", left)
+    save(run / "report.json", rep)
     print(f"daily-main: {run.name}: {totals}")
     for k in sorted(failures):
         print(("NEW  " if k in new else "OLD  ") + k)

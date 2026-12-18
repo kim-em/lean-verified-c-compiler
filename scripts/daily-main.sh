@@ -29,22 +29,14 @@
 #    the next one first. If the report step itself fails, one issue says so.
 #
 # Run by cron, from the installed copy in $DAILY_MAIN_BIN (outside
-# /var/tmp, whose idle entries are cleaned), which replaces itself with
-# main's version of this script and scripts/daily_main.py whenever main's
-# differ and pass a syntax check. One run at a time (flock); a run that
+# /var/tmp, whose idle entries are cleaned). When main's version of this
+# script and scripts/daily_main.py differ, it runs them instead, and
+# installs them once they get as far as a report; if they do not, it runs
+# itself and reports that. One run at a time (flock); a run that
 # finds another still going exits, and the next run reports that. Exit
 # status: 0 no failures, 1 failures, 2 a usage error or no report.
 set -uo pipefail
-slug=kim-em/lean-verified-c-compiler
-repo=$(readlink -f "${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}")
-mkdir -p "${DAILY_MAIN_STATE:-/var/tmp/daily-main}" || exit 2
-state=$(readlink -f "${DAILY_MAIN_STATE:-/var/tmp/daily-main}")
-warm=${VCC_WARM:-/var/tmp/vcc-warm}
-wt=$state/wt
-bin=${DAILY_MAIN_BIN:-$HOME/.local/share/vcc-daily-main}
 self=$(readlink -f "$0"); here=$(dirname "$self"); helper=$here/daily_main.py
-export LAKE_ARTIFACT_CACHE=${LAKE_ARTIFACT_CACHE:-true} LAKE_CACHE_DIR=${LAKE_CACHE_DIR:-$HOME/.cache/lake}
-export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 # --- The suite, inside the scope: scripts/daily-main.sh --suite WT RUN CACHE.
 if [ "${1:-}" = --suite ]; then
@@ -54,7 +46,8 @@ if [ "${1:-}" = --suite ]; then
   mkdir -p "$run/tmp" "$cache" && [ -w "$run/tmp" ] || { echo "daily-main: no scratch directory $run/tmp" >&2; exit 3; }
   export TMPDIR=$run/tmp LEAN_NUM_THREADS=32 BENCH_CACHE=$cache
   ulimit -f $((10 * 1024 * 1024))  # KiB: no file over 10 GiB
-  names=(fetch build statement-deps check-axioms audit spec-imports pipefail-lint mutation-check-test tracker-test tests)
+  ulimit -c 0  # no core dumps (systemd-coredump would handle them outside the scope)
+  names=(fetch-c-testsuite fetch-actionlint build statement-deps check-axioms audit spec-imports pipefail-lint mutation-check-test tracker-test tests)
   printf '%s\n' "${names[@]}" > "$run/plan.txt" || exit 3
   # step NAME LIMIT CMD...: run CMD under `timeout LIMIT`, its output in
   # logs/NAME.log, and record its exit status in checks.tsv.
@@ -67,8 +60,9 @@ if [ "${1:-}" = --suite ]; then
   }
   # Staging left by an interrupted fetch goes first.
   find "$cache" -mindepth 1 -maxdepth 1 -name '.tmp*' -exec rm -rf {} +
-  step fetch 30m bench/fetch.sh c-testsuite actionlint
-  [ -x "$cache/actionlint/unpacked/actionlint" ] && export ACTIONLINT="$cache/actionlint/unpacked/actionlint"
+  step fetch-c-testsuite 30m bench/fetch.sh c-testsuite
+  # actionlint only as fetched and verified by this run.
+  step fetch-actionlint 30m bench/fetch.sh actionlint && export ACTIONLINT="$cache/actionlint/unpacked/actionlint"
   if step build 4h lake build; then
     step statement-deps 1h bash scripts/statement-deps.sh
     step check-axioms 1h bash scripts/check-axioms.sh
@@ -79,10 +73,20 @@ if [ "${1:-}" = --suite ]; then
     step tracker-test 1h python3 -I tests/tracker_test.py
     step tests 8h tests/run.sh
   else
-    for n in "${names[@]:2}"; do printf '%s\tskip\t(the build failed)\n' "$n" >> "$run/checks.tsv" || exit 3; done
+    for n in "${names[@]:3}"; do printf '%s\tskip\t(the build failed)\n' "$n" >> "$run/checks.tsv" || exit 3; done
   fi
   exit 0
 fi
+
+slug=kim-em/lean-verified-c-compiler
+repo=$(readlink -f "${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}")
+mkdir -p "${DAILY_MAIN_STATE:-/var/tmp/daily-main}" || exit 2
+state=$(readlink -f "${DAILY_MAIN_STATE:-/var/tmp/daily-main}")
+warm=${VCC_WARM:-/var/tmp/vcc-warm}
+wt=$state/wt
+bin=${DAILY_MAIN_BIN:-$HOME/.local/share/vcc-daily-main}
+export LAKE_ARTIFACT_CACHE=${LAKE_ARTIFACT_CACHE:-true} LAKE_CACHE_DIR=${LAKE_CACHE_DIR:-$HOME/.cache/lake}
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 no_issue=
 if [ $# -gt 0 ]; then
@@ -90,6 +94,9 @@ if [ $# -gt 0 ]; then
   no_issue=--no-issue
 fi
 
+for t in git lake python3 gh systemd-run systemctl timeout flock sha256sum; do
+  command -v "$t" > /dev/null || { echo "daily-main: $t is not on PATH ($PATH)" >&2; exit 2; }
+done
 mkdir -p "$state/runs" "$bin" || exit 2
 # One run at a time: the rest of this script runs under flock(1), which
 # holds the lock itself (-o: the run's processes do not inherit it, so none
@@ -106,20 +113,33 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
   fi
   exit "$rc"
 fi
-errs=()
-err() { errs+=("$*"); echo "daily-main: setup: $*" >&2; }
-for t in git lake python3 gh systemd-run systemctl timeout flock; do
-  command -v "$t" > /dev/null || err "$t is not on PATH ($PATH)"
-done
-
 # rmtree DIR: remove a tree whose .lake files are read-only hardlinks into
 # the Lake cache: only its directories are made writable.
 rmtree() { find "$1" -type d -exec chmod u+w {} +; rm -rf "$1"; }
 
+# err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
+# is a run directory (so that an interrupted run still has it).
+errs=(); run=
+err() {
+  errs+=("$*"); echo "daily-main: setup: $*" >&2
+  [ -z "$run" ] || printf '%s\n' "$*" >> "$run/setup.txt" || echo "daily-main: cannot write $run/setup.txt" >&2
+}
+# The scopes of this state's runs are named daily-main-STATEHASH-RUN.
+scope_prefix=daily-main-$(printf '%s' "$state" | sha256sum | cut -c1-8)
+
+# --- Anything left by a run that was killed: its scope (which would still
+#     be using the worktree) and scratch.
+mapfile -t stale < <(systemctl --user list-units --all --plain --no-legend "$scope_prefix-*.scope" 2> /dev/null | awk '{print $1}')
+for u in "${stale[@]}"; do
+  echo "daily-main: stopping $u, left by an earlier run"
+  systemctl --user stop "$u" || { echo "daily-main: cannot stop $u" >&2; exit 2; }
+done
+for d in "$state"/runs/2*/tmp; do [ ! -d "$d" ] || rmtree "$d"; done
+
 # --- origin/main, and the worktree at it.
 fetched=0
 for i in 1 2 3; do
-  if timeout -k 1m 10m git -C "$repo" fetch -q origin main; then fetched=1; break; fi
+  if timeout -k 1m 10m git -C "$repo" fetch -q --no-auto-maintenance origin '+refs/heads/main:refs/remotes/origin/main'; then fetched=1; break; fi
   sleep 60
 done
 [ "$fetched" = 1 ] || err "git fetch origin main failed three times (testing the last fetched origin/main)"
@@ -157,19 +177,26 @@ if [ -d "$wt" ]; then
 fi
 
 # --- Main's version of this script, if it has one that differs from the
-#     running one and passes a syntax check: installed and run instead.
+#     running one and parses: run as a candidate, still under this lock,
+#     and installed only if it gets as far as a report (exit 0 or 1).
+#     Otherwise this, the installed version, goes on and reports that.
 if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ] \
    && ! { cmp -s "$wt/scripts/daily-main.sh" "$self" && cmp -s "$wt/scripts/daily_main.py" "$helper"; }; then
   if bash -n "$wt/scripts/daily-main.sh" && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$wt/scripts/daily_main.py"; then
-    new=$bin/new.$$; rm -rf "$new"; mkdir -p "$new" \
-      && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$new/" && chmod +x "$new/daily-main.sh" "$new/daily_main.py" \
-      && mv -f "$new/daily_main.py" "$bin/daily_main.py" && mv -f "$new/daily-main.sh" "$bin/daily-main.sh" \
-      || { echo "daily-main: could not install main's version" >&2; exit 2; }
-    rmdir "$new"
+    cand=$bin/candidate; rm -rf "$cand"; mkdir -p "$cand" \
+      && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" \
+      || { echo "daily-main: could not copy main's version" >&2; exit 2; }
     echo "daily-main: running main's version of this script"
-    exec env DAILY_MAIN_FROM_MAIN=1 bash "$bin/daily-main.sh" "$@"
+    DAILY_MAIN_FROM_MAIN=1 bash "$cand/daily-main.sh" "$@"; crc=$?
+    if [ "$crc" = 0 ] || [ "$crc" = 1 ]; then
+      mv -f "$cand/daily_main.py" "$bin/daily_main.py" && mv -f "$cand/daily-main.sh" "$bin/daily-main.sh" && rmdir "$cand" \
+        || echo "daily-main: could not install main's version" >&2
+      exit "$crc"
+    fi
+    err "main's version of scripts/daily-main.sh exited $crc without a report; the installed version ran instead"
+  else
+    err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
   fi
-  err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; running the installed version"
 fi
 
 # --- Lock skips recorded since the last run.
@@ -191,7 +218,8 @@ id=$(date -u +%Y%m%dT%H%M%SZ)-${rev:0:12}
 run=$state/runs/$id; i=1
 while ! mkdir "$run" 2> /dev/null; do i=$((i+1)); [ "$i" -le 9 ] || exit 2; run=$state/runs/$id-$i; done
 id=$(basename "$run")
-mkdir "$run/logs" || exit 2
+mkdir "$run/logs" && echo setup > "$run/state.txt" || exit 2
+[ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt"
 date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")
 python3 -I -c 'import json,sys; json.dump(dict(rev=sys.argv[1], subject=sys.argv[2], date=sys.argv[3], wt=sys.argv[4], state=sys.argv[5]), open(sys.argv[6], "w"))' \
@@ -205,11 +233,12 @@ echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 if [ -n "$have" ]; then
   mh=$(sha256sum "$wt/tests/MANIFEST" | cut -c1-16)
   find "$state" -mindepth 1 -maxdepth 1 -name 'bench-cache*' ! -name "bench-cache-$mh" -exec rm -rf {} +
-  unit=daily-main-$id
+  unit=$scope_prefix-$id
   envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
         LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
   [ -n "${LANG:-}" ] && envs+=(LANG="$LANG")
-  trap 'systemctl --user stop "$unit.scope" 2> /dev/null; exit 2' INT TERM HUP
+  trap 'systemctl --user stop "$unit.scope" 2> /dev/null; [ ! -d "$run/tmp" ] || rmtree "$run/tmp"; exit 2' INT TERM HUP
+  echo suite > "$run/state.txt"
   systemd-run --user --scope --quiet --collect --unit="$unit" -p MemoryMax=64G -p MemorySwapMax=0 -p CPUQuota=3200% \
     -- env -i "${envs[@]}" bash "$self" --suite "$wt" "$run" "$state/bench-cache-$mh"
   src=$?
@@ -219,7 +248,7 @@ if [ -n "$have" ]; then
   [ "$src" = 0 ] || [ ! -s "$run/plan.txt" ] || err "the suite's scope exited $src"
   [ ! -d "$run/tmp" ] || rmtree "$run/tmp"
 fi
-if [ "${#errs[@]}" -gt 0 ]; then printf '%s\n' "${errs[@]}" > "$run/setup.txt" || echo "daily-main: cannot write $run/setup.txt" >&2; fi
+echo done > "$run/state.txt" || err "cannot write $run/state.txt"
 
 python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_issue; rrc=$?
 
@@ -233,7 +262,7 @@ if [ ! -f "$run/report.json" ]; then
   if [ -z "$no_issue" ]; then
     t="Daily main run $date_aedt: the report step failed"
     if titles=$(timeout 5m gh -R "$slug" issue list --state open --limit 5000 --json title --jq '.[].title') \
-       && ! grep -q -- ': the report step failed$' <<< "$titles"; then
+       && ! grep -q -- '^Daily main run .*: the report step failed$' <<< "$titles"; then
       timeout 5m gh -R "$slug" issue create --title "$t" \
         --body "scripts/daily-main.sh's report step (scripts/daily_main.py) exited $rrc without writing report.json for run $id (main at \`$rev\`), so the daily run of main reports nothing until it is fixed. The run's logs are in \`$run\` on the dev host."
     fi
