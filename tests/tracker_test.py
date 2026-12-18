@@ -588,14 +588,18 @@ try:
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
         # The pid file is made here, readable, and the sleeps start only
-        # once the shell has written it, so teardown knows their group;
-        # they do not hold the captured pipes, so run_bounded's
-        # communicate() returns once the shell is gone, whatever is left.
+        # once the shell has written it, so teardown knows their group.
+        # The shell then lets go of the captured pipes before it forks, so
+        # run_bounded's communicate() returns once the shell is gone,
+        # whatever is left, and turns job control off (bash as sh with an
+        # exported SHELLOPTS=monitor would put each sleep in a group of its
+        # own); `>|` writes the pid file under an inherited noclobber.
         # SIGINT is blocked for the whole fixture (the interrupt case is a
         # SIGALRM), so a Ctrl-C waits until it has reaped and restored.
         def group_left_(how):
-            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
             try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
                 return group_left_masked_(how)
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
@@ -604,9 +608,13 @@ try:
             pidf = os.path.join(work, "run-bounded.pid")
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(pidf)
-            os.close(os.open(pidf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            cmd = ["sh", "-c", f'echo $$ > "{pidf}" || exit 1; sleep 77 >/dev/null 2>&1 & '
-                               'sleep 77 >/dev/null 2>&1; wait']
+            fd = os.open(pidf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
+            cmd = ["sh", "-c", f'echo $$ >| "{pidf}" || exit 1; exec >/dev/null 2>&1; set +m; '
+                               'sleep 77 & sleep 77; wait']
 
             def interrupt(*_):
                 raise KeyboardInterrupt
@@ -625,8 +633,10 @@ try:
                 except (subprocess.TimeoutExpired, KeyboardInterrupt):
                     pass
                 finally:
-                    signal.setitimer(signal.ITIMER_REAL, 0)
-                    signal.signal(signal.SIGALRM, old_h)
+                    try:
+                        signal.setitimer(signal.ITIMER_REAL, 0)
+                    finally:
+                        signal.signal(signal.SIGALRM, old_h)
                 with open(pidf) as f:
                     pg = int(f.read())
                 left = True
