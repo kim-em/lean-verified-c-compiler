@@ -435,6 +435,39 @@ an integer-to-pointer conversion to a function pointer type does
 environment wrote into shared memory as integer bytes can be called
 (`env_callback_bytes`; PR 10's fourth review).
 
+A byte that `__builtin_memcpy` copies from a pointer is that pointer's
+fragment wherever it lands (`Red.memcpy` copies abstract bytes), and a
+fragment has an integer value only while the object its pointer points
+to is alive (`Mem.intByte`): an integer read of it exposes that object
+and gives the byte of its address (`Decode.int`); once the object's
+lifetime has ended, it is indeterminate (`ExposeFrags.fragDead`), so a
+character read of it gives `undef` and a wider read a `mixed` value. For the
+bytes of the pointer object itself this is the reading of 6.2.4p2 that
+*The edition and the C99 citations* gives (`indet.charRead`), and a whole
+copy into another pointer object is a pointer to the same object. For a
+copy into an object that is not a pointer, an `unsigned char` say, it is
+not. With `unsigned char saved, before;` both
+outliving `int local`, and `int *p = &local; unsigned char *q =
+(unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1);`,
+C17 gives `saved` the character it copied (6.2.6.1p4, 7.24.1p3,
+7.24.2.1p2), so `saved == before` is 1 after `local`'s lifetime ends,
+as GCC 11.5 gives it. Here `saved` then reads as `undef`, and the
+comparison is undefined (`SemTestsLostFrag.lost_frag_live`,
+`lost_frag_dead`, `lost_frag_use_no_step`, with the control
+`lost_frag_use_control`). <a id="c17-140"></a>*Less defined than C17
+(6.2.6.1p4, 7.24.1p3): blocking* the per-bit PR 4 of
+docs/design/C17-PROFILE.md (section 9, *Deferred to PR 4*), tracked by
+[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
+The intake refuses the direct form, `__builtin_memcpy(&saved, &p, 1)`
+(`slice.ptr-bytes`: a copy from an object holding a pointer into an
+object of another type; tests/intake/reject/ptr-bytes-memcpy.c checks
+that rule), but not a copy through a pointer read from an object or
+returned by a call, as `q` above. Refusing that would mean refusing
+every `__builtin_memcpy` whose source is such a pointer, which is most
+copies in helper functions. Whether such a copy reads pointer storage,
+and whether the pointee then dies before the copy is used, is a property
+of the execution.
+
 ### Effective types
 
 Not enforced (the spike's decision): an object may be accessed through an
@@ -10665,6 +10698,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
 | [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p2, p4–5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
+| [Pointers through bytes](#c17-140) (a byte `__builtin_memcpy` copied from a pointer into an object that is not a pointer, read after the pointee's lifetime ends) | 6.2.6.1p4, 7.24.1p3 | blocking: the per-bit PR 4 (docs/design/C17-PROFILE.md, section 9, *Deferred to PR 4*), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`); the direct copy is refused by `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-memcpy.c), a copy through a pointer read from an object or returned by a call is not |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 

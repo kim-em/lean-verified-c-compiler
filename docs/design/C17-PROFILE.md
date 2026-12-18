@@ -1139,6 +1139,12 @@ each:
 - scalar CAS operands read through #267's indeterminate-read fix first;
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
+- `c17-140` (#514): a byte `Red.memcpy` copied from a live pointer into
+  an object that is not a pointer keeps the value C17 gives it
+  (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime ends, where rule 3
+  of section 5.1 as written, like main, makes a dead block's fragment
+  indeterminate at every load; `SemTestsLostFrag.lost_frag_dead` and
+  `lost_frag_use_no_step` pin main's loss and are replaced then;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
@@ -1233,9 +1239,12 @@ stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
 **Blocking refusal follow-ups** (decision 72): none open among the
-refusals. A semantic blocker is tracked in docs/C-SEMANTICS.md instead:
+refusals. Two semantic blockers are tracked in docs/C-SEMANTICS.md instead:
 `c17-129` (a checked conversion whose alignment an unrevealed block may
-or may not meet), blocked on the choice-oracle work and #433. The driver test
+or may not meet), blocked on the choice-oracle work and #433; and
+`c17-140` (a byte `__builtin_memcpy` copied from a pointer into an
+object that is not a pointer, which loses its value when the pointee's lifetime ends),
+blocked on PR 4 and tracked by #514 (*Deferred to PR 4*). The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
