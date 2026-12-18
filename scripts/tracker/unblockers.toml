@@ -836,6 +836,14 @@ unblocker = "tls"
 code = "driver.option"
 unblocker = "unsupported"
 
+# A string literal's label (the frontend's '.str.N', for the static array
+# of C17 6.4.5p6): the literal is what the slice refuses, not a name of
+# the program's.
+[[rule]]
+code = "names.symbol"
+match = "^the symbol '\\.str\\.[0-9]+' "
+unblocker = "strings"
+
 [[rule]]
 code = "names.*"
 unblocker = "names"
