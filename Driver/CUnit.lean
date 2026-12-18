@@ -376,8 +376,9 @@ bundled header whose text differs, and refuses the run if any other entry
 is there (`Headers.materialiseIn`; with neither variable set the probe
 fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
 the directory's own name from its bundled headers in memory, and reads
-nothing in the directory from the disk under any spelling (`Env.frontendPath?`, `Env.onDiskIO`,
-`intakeCppHost`). The external one also checks the
+no header or resource in the directory from the disk under any spelling
+(`Env.frontendPath?`, `Env.onDiskIO`,
+`intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
 directory again before the host compiler runs and, when the run returns
 a captured result, again before that result is used (`Headers.validate`;
 an I/O error of the run is `cpp.failed` at once). What remains trusted is in docs/TRUST.md. The location can still change the include search:

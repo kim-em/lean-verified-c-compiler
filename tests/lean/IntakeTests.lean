@@ -1890,9 +1890,14 @@ private def floatsOnly (src : String) : Bool :=
 -- an integral value, `copysign` and Clang's elementwise minimum and
 -- maximum (`slice.builtin`; tests/intake/reject/builtin-rounding.c and
 -- builtin-copysign.c).
-#guard idsAt? true "double f(double x) { return __builtin_floor(x); }" == some ["slice.builtin"]
+-- With the exact messages that tests/tracker_test.py classifies.
+#guard (elab? "double f(double x) { return __builtin_floor(x); }").map (fun p =>
+  (checkAt true p).toList.map (fun r => (r.id, r.message))) == some [("slice.builtin",
+  "__builtin_floor, __builtin_ceil, __builtin_trunc, __builtin_round, __builtin_rint and their variants are outside the slice")]
 #guard idsAt? true "double f(double x) { return __builtin_rint(x); }" == some ["slice.builtin"]
-#guard idsAt? true "double f(double x, double y) { return __builtin_copysign(x, y); }" == some ["slice.builtin"]
+#guard (elab? "double f(double x, double y) { return __builtin_copysign(x, y); }").map (fun p =>
+  (checkAt true p).toList.map (fun r => (r.id, r.message))) ==
+  some [("slice.builtin", "__builtin_copysign and its variants are outside the slice")]
 #guard (ExprNode.forbidden? (.builtin (.elementwise .minimum) #[] "__builtin_elementwise_minimum" false)).map (·.1)
   == some "slice.builtin"
 #guard (ExprNode.forbidden? (.builtin (.toIntegral .trunc) #[] "__builtin_truncf" false)).map (·.1)
@@ -1903,7 +1908,8 @@ private def floatsOnly (src : String) : Bool :=
 #guard (elab? "float f(float x) { return __builtin_truncf(x); }").map (fun p =>
   (checkAt true p).toList.any (·.id == "slice.builtin")) == some true
 #guard (elabEw? "double f(double x, double y) { return __builtin_elementwise_minimum(x, y); }").map
-  (fun p => (checkAt true p).toList.map (·.id)) == some ["slice.builtin"]
+  (fun p => (checkAt true p).toList.map (fun r => (r.id, r.message))) ==
+  some [("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice")]
 
 /-- The refusals of the lean-c-frontend#228, #230 and #195 nodes, on the
 nodes themselves: a call flagged as generated (`slice.atomic`; the same

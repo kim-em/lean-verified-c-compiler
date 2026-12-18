@@ -3697,7 +3697,7 @@ directory of the frontend's own headers off the disk, as the frontend's
 directory holding a placed file, neither the placed file nor a bundled
 header is read from the disk, by the directory's own name or through a
 symbolic link, `./` or `..`. The bundled header is still answered by its
-own name, from memory, and a file outside the directory is read.
+own name, from memory (its bundled bytes, with the file on the disk changed), and a file outside the directory is read.
 Without the guard, every one of these disk spellings is read. The
 result lists the spellings the host gets wrong. -/
 def intakeHostDiskGuard : IO (List String) := do
@@ -3713,6 +3713,12 @@ def intakeHostDiskGuard : IO (List String) := do
     let env : LeanCFrontend.Env := { frontendIncludeDir := dir.toString }
     let host := intakeCppHost env
     let mut bad : List String := []
+    -- The bundled bytes, not the disk's, by the directory's own name: the
+    -- file on the disk is changed after the materialisation.
+    let some bundled := LeanCFrontend.Headers.headers.lookup "stddef.h" | return ["no bundled stddef.h"]
+    IO.FS.writeFile (dir / "stddef.h") "#define CHANGED 1\n"
+    if ((← host.readFile (dir / "stddef.h").toString).map (·.data)) != some bundled.toUTF8.data then
+      bad := bad ++ ["stddef.h not the bundled bytes"]
     for d in [dir.toString, (base / "alias").toString, (base / "." / "include").toString,
         (base / "x" / ".." / "include").toString] do
       for h in ["site-length.h", "stddef.h"] do
@@ -3739,7 +3745,8 @@ the own name), each whether the unit is accepted. -/
 def intakeSliceDiskGuard : IO (Option (Bool × Bool)) := do
   let fo : LeanCFrontend.Options := {}
   let .ok checked ← LeanCFrontend.ExternalCpp.probeChecked fo | return none
-  let dir := checked.env.frontendIncludeDir
+  -- The cache's spelling on the search list (`InternalCpp.envOf`).
+  let dir := (← LeanCFrontend.InternalCpp.envOf checked.env fo).frontendIncludeDir
   if dir.isEmpty then return none
   let d ← scratchDir "cachealias"
   try
