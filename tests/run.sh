@@ -468,6 +468,7 @@ for c in "-no-pie:-fPIE -fPIC:-fPIC:-fPIE" "-no-pie:-fPIC -fPIE:-fPIE:-fPIC" "-n
          "-pie:-fPIC -fno-PIC:-fno-pie:-fPIC" "-pie:-fPIC -fno-pic:-fno-pie:-fPIC" "-pie:-fPIC -fno-PIE:-fno-pie:-fPIC" \
          "-pie:-fpic -fno-pie:-fno-pie:-fpic"; do
   IFS=: read -r def fl last wrong <<< "$c"
+  rm -f "$out/fakepie/lw-e.s"
   # shellcheck disable=SC2086
   if ! fp $def "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
     lw_err="$lw_err [$fl ($def default) against $last's image: $(head -1 "$out/fakepie/err")]"
@@ -505,6 +506,7 @@ done
 # aliases: the assembly is the plain -fPIC compile's.
 si_err=
 for si in -fsemantic-interposition -fno-semantic-interposition; do
+  rm -f "$out/fakepie/si.s"
   fp -pie "$cc" -fPIC $si -S "$out/fakepie/pc.c" -o "$out/fakepie/si.s" 2>"$out/fakepie/err" \
     && cmp -s "$out/fakepie/si.s" "$out/fakepie/pc-pie-fPIC.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$out/fakepie/si.s" \
     || si_err="$si_err [$si: $(head -1 "$out/fakepie/err")]"
@@ -573,7 +575,7 @@ cat > "$out/fakepie/c99pic.c" <<'EOF'
 int helper(int v) { return v + 1; }
 int main(void) { return helper(1) - 2; }
 EOF
-app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec" "$out/fakepie/c99pic.err"
+app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec" "$out/fakepie/c99pic.err"; c99_rc=
 if fp -pie "$cc" -std=c99 -fPIC -c "$out/fakepie/c99pic.c" -o "$app.o" -fvcc-ast-record="$app.rec" 2>"$out/fakepie/err" \
    && [ "$(cm_word "$app.o")" = pic2 ] \
    && fp -pie "$cc" -std=c99 -fPIC -S "$out/fakepie/c99pic.c" -o "$app.s" 2>>"$out/fakepie/err" \
@@ -590,10 +592,17 @@ c = j["config"]
 assert c["profile"]["std"] == "c99" and c["codegen"]["pie"] == 0 and c["codegen"]["pic"] == 2
 assert j["source"]["std"] == "c99" and j["source"]["pie"] == 0 and j["source"]["pic"] == 2
 ' "$app.rec" \
-   && ! fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -fPIC 2>"$out/fakepie/c99pic.err" \
+   && { fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -fPIC 2>"$out/fakepie/c99pic.err"; c99_rc=$?; [ "$c99_rc" != 0 ]; } \
    && has 'not C99 at PIC level 2' < "$out/fakepie/c99pic.err"; then
   pass "code model: a -std=c99 -fPIC unit replays under its edition and the pic model (checked link, record-only image check, AST record); without -std=c99 its source replay is refused"
-else fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err"); the control without -std=c99: $(head -3 "$out/fakepie/c99pic.err" 2>/dev/null || echo 'not run')"; fi
+else
+  case $c99_rc in
+    "") c99_ctl="not run (an earlier step failed)" ;;
+    0) c99_ctl="it succeeded, but should be refused" ;;
+    *) c99_ctl="refused (exit $c99_rc) without the #error: $(head -3 "$out/fakepie/c99pic.err")" ;;
+  esac
+  fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err"); the control without -std=c99: $c99_ctl"
+fi
 # The AST record's replay is under the recorded model: the record of a
 # -fPIC compile with its PIC level changed to 0 names other assembly.
 app="$out/fakepie/pc-pie-fPIC"
