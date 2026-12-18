@@ -36,6 +36,10 @@ environment contract violation after a prefix of its trace.
 
 On that setting, entering `f` with `x = -0.0` binds C's parameters as
 the lowered binding does (`actR_entry`), `-0.0` stored with its sign.
+The lowered unit's declarations of `g` agree with the call's signature
+(`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
+`true` only, and a startup memory of it has objects of positive sizes
+(`objPos_init`).
 -/
 
 namespace VerifiedCC.Proof.Lower.ClosedAtTests
@@ -174,18 +178,62 @@ def negZero64 : BitVec 64 := 0x8000000000000000
 parameters to the same values (`C.BindParams`, from `actR_entry` on the
 closed setting), with the activations related at `true`; `-0.0` is its
 own value at entry (`C.entryVal`, a prototyped `double` parameter), so
-C stores exactly its bits, sign included, in the parameter object of
-`x`, which the lowering gives slot 0 as binary64. -/
+C initialises the parameter object of `x` with it at the chunk of a
+binary64 (`C.accessOf`), whose eight little-endian bytes end in `0x80`,
+the sign (`C.Mem.encode`); the lowering gives `x` slot 0 as binary64. -/
 example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
     (h : BindParams fn.slots (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
     C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
+    C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
+    C.Mem.encode (.flt .f64) (.f64 negZero64) = some ([0, 0, 0, 0, 0, 0, 0, 0x80].map .int) ∧
     fn.params[0]? = some (0, .flt .f64) := by
   have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
   have hD := cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf
   have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
     .cons rfl (.cons (by unfold EntryId; decide) .nil)
-  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, by rw [cF_params hf]; rfl⟩
+  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
+
+/-! ### The external call's signature -/
+
+/-- **The lowered unit's declarations of `g` agree with the call's
+signature** (`Lc.ExtSigOK`, which `Lc.CallStep.external` asks), decided
+by the kernel on the lowered unit, and there is such a declaration. -/
+example : Lc.ExtSigOK (cLcs.map (·.decls)) "g" ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩ ∧
+    ∃ ds ∈ cLcs.map (·.decls), ∃ d ∈ ds, d.name = { name := "g", internal := false } :=
+  ⟨by unfold Lc.ExtSigOK; decide +kernel, by decide +kernel⟩
+
+/-! ### A floating object at startup -/
+
+/-- `double d0 = -0.0;`, a definition. -/
+def d0 : GlobalVar :=
+  { name := "d0", symbol := "d0", type := dblTy, linkage := .external, status := .definition, threadLocal := false,
+    align := 8, init := some { typed := .scalar (dc 0x8000000000000000), flat := #[.float64 0x8000000000000000] },
+    readOnly := false, loc := pos0 }
+
+def dUnit : Program := { (default : Program) with target := "x86_64-linux", globals := #[d0] }
+
+def dLcs : List Lc.Unit := match [dUnit].mapM (lowerAt true) with | .ok u => u | .error _ => []
+
+/-- The lowering at `true` accepts it and the lowering without the
+floats slice refuses it. -/
+theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lower dUnit).isOk = false := by
+  have h : ([dUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
+  refine ⟨?_, by decide +kernel⟩
+  unfold dLcs
+  revert h
+  cases [dUnit].mapM (lowerAt true) with
+  | ok u => intro _; rfl
+  | error e => intro h; cases h
+
+instance : Profiles [dUnit] := ⟨fun _ => C.Profile.base⟩
+
+/-- **A startup memory of a unit defining a `double` object** has
+objects of positive sizes (`objPos_init` at `true`, through
+`objDef_pos` at the `double`'s size, 8 bytes). -/
+example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
+    CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
+  ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
 
 end VerifiedCC.Proof.Lower.ClosedAtTests

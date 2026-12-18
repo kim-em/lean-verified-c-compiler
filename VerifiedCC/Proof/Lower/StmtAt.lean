@@ -123,7 +123,11 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
 (`ObjPos`): `Lower.correct`'s conclusion at `fl`. `correctAt` discharges
-both premises from the lowering at `fl` (`settingAt`, `objPos_init`). -/
+both premises: the setting from the lowering at `fl` and the linked
+source's `WF` (`settingAt`; the units' lowerings alone do not give it,
+since two of them may define one external symbol, C17 6.9p5), and the
+object sizes from the lowering and the startup memory's `InitMem`
+(`objPos_init`). -/
 theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hm : C.InitMem (srcL ps) m₀) (hpos : CStep.ObjPos m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
@@ -144,8 +148,9 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources,
 refine them. At `false` this is `Lower.correct`'s conclusion; at `true`
-it covers the floats slice, with `Typed` and `Scoped` from the lowering
-itself (`lowerAt fl` runs `sourceCheckAt fl`). -/
+it covers the floats slice, with `TypedAt fl` and `Scoped` from the
+lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
+`sourceCheckAt fl`). -/
 theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=

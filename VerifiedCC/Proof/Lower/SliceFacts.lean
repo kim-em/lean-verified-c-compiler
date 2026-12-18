@@ -194,8 +194,8 @@ theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType
 
 /-! ### The facts of a definition -/
 
-/-- What `Slice.check` and `Typed` say of a definition of a unit that
-lowers at the flag `fl`: each parameter is of a slice type, received as
+/-- What `Slice.checkAt fl` and `TypedAt fl` say of a definition of a
+unit that lowers at the flag `fl`: each parameter is of a slice type, received as
 it, at that type's alignment, or (at `true`) of a floating type,
 received as it, at its alignment (`Slice.fltAlign`). -/
 structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
@@ -334,7 +334,8 @@ theorem styOf?_sliceAt {fl : Bool} {q : QualType} {τ : Frontend.Slice.Ty} (h : 
     exact styOf?_slice h
 
 /-- A floating type of the floats slice: its lowered type at `true`, its
-access at its alignment (`Slice.fltAlign`) and its size. -/
+access at its alignment (`Slice.fltAlign`), that `sizeOf` succeeds on
+it, and the type itself. -/
 theorem flt_facts {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
     ∃ t, styOf? Target.x86_64_linux q.ty true = some t ∧
       C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf t, Slice.fltAlign k) ∧
@@ -351,8 +352,6 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn) : DefOKAt fl P d body fn := by
   have hlen := params_length hf
-  have hna : ∀ (q : QualType), (∀ e n, q.ty = .array e n → False) → ∀ e n, q.ty ≠ .array e n :=
-    fun q h e n he => h e n he
   refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht

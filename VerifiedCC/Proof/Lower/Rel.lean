@@ -202,7 +202,8 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
 abbrev MS := MSAt EM ps us false
 
 /-- **The overall relation**, at the flag `fl` of the lowering. The
-trace logs are equal, and C has gone wrong, or silently reaches a
+trace logs are equal, and C silently reaches undefined behaviour or an
+environment contract violation (`SilentBad`), or silently reaches a
 matching state with the invariants. -/
 def RelAt (fl : Bool) (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
   t.2 = s.2 ∧ (SilentBad (C.openLTS (srcL ps) E) s ∨

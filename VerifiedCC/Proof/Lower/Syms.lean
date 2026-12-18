@@ -181,7 +181,7 @@ theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
   · cases h
 
 /-- A unit that lowers, at either flag, has no string literals (the
-intake's `slice.string`, `Frontend.Slice.InSlice.strings`). -/
+`slice.string` guard of `Slice.checkAt fl`). -/
 theorem lower_strings {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) : p.strings = #[] := by
   have hs := congrArg Array.size (Array.isEmpty_iff.1 (lowerAt_ok h).1)
   unfold sourceRejectionsAt at hs
