@@ -486,8 +486,10 @@ order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
 `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT`; and the full image check
 (not the reader, so not `--loader-only`) refused an object of size 0
 starting in `PT_GNU_RELRO` (`__dso_handle` was exempt only in a PIE;
-since #244's foreign-RELRO PR only objects our units mention are
-refused there, in either kind, docs/TRUST.md, *The dynamic loader*)
+since #244's foreign-RELRO PR the object predicate of `Problem.relro`
+refuses only objects our units mention, in either kind, while a range a
+writable extent meets is still dropped and refused, `relroDropped`;
+docs/TRUST.md, *The dynamic loader*)
 (#169's twenty-fourth review).
 
 ## 6. The driver
@@ -693,8 +695,10 @@ have (docs/C-SEMANTICS.md, *Restrictions*,
 global and weak ones) whose recorded extent meets the range was
 refused even when our units only read it (`dynamicProblems`, settled on
 this PR, with a `__dso_handle` exception). Since #244's foreign-RELRO
-PR only an object our units mention is refused there, with the size-0
-cases; its full rule is in docs/TRUST.md, *The dynamic loader*. The link drops
+PR the object predicate of `Problem.relro` refuses only an object our
+units mention there, with the size-0 cases, and a range a writable
+extent meets is still dropped and refused (`relroDropped`); its full
+rule is in docs/TRUST.md, *The dynamic loader*. The link drops
 rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
@@ -1510,11 +1514,12 @@ exception or keeps the old interception rule alive.
   it, with GNU ld's default script; for a lazy link the lazily bound
   slots, which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
-  our pieces, no code, and no extent of an object symbol of `L.symbols`
-  under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
-  symbol by its address in the range, a mentioned one, of unknown
-  extent, whenever it starts below the range's end, and a PIE's
-  unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
+  our pieces, no code, and, as PR 2 had it, no extent of an object
+  symbol of `L.symbols`: an unmentioned size-0 symbol by its address in
+  the range, a mentioned one, of unknown extent, whenever it starts
+  below the range's end, and a PIE's unmentioned 8-byte `__dso_handle`
+  exempt; since #244's foreign-RELRO PR only objects our units mention,
+  `dynamicProblemsWith`'s current predicate, docs/TRUST.md, *The
   dynamic loader*; and every page is mapped); the header is optional:
   the shared-object check (PR 4) is to require the
   protection its rules ask for, the `JUMP_SLOT` slots a modelled call

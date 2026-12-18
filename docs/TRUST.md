@@ -1827,15 +1827,19 @@ executables*) passes the linked-image check when the reader
     word of our pieces refers to; the check treats one whose modeled
     size is 0, after the reader's symbol processing
     (`Elf.File.dsoHandleSize`), as of unknown extent, its size being
-    unavailable for an assembly definition without `.size`, say, or one
-    our units declare as an array of unknown size, and
+    unavailable for an assembly definition without `.size`, say (the
+    rule reads the resolved symbol's modeled size, not a C
+    declaration's bound: an array declared with unknown size may
+    resolve to a definition of known size), and
     `dynamicProblems` refuses the range when it starts below the
     range's end, wherever it starts) (an object our units do not
-    mention may lie there, as a foreign unit's local objects such as
-    `.data.rel.ro.local` may, *What the open target semantics assumes of
+    mention may lie there, as a foreign unit's local objects may (a
+    `static` table of relocated pointers, say, which gcc places in
+    `.data.rel.ro.local`), *What the open target semantics assumes of
     the environment*: foreign `.data.rel.ro`, the Lean runtime's C++
-    typeinfo and vtables, a PIE's `__dso_handle`; no source block there
-    is writable. Our code names no such object, so a pointer to it that
+    typeinfo and vtables, a PIE's `__dso_handle`; no initial source
+    block there is writable, and no announcement the target accepts
+    creates one, as follows. Our code names no such object, so a pointer to it that
     our code uses comes from outside our units: from foreign memory (a
     foreign initializer's pointer bytes, which the model reads as
     integers, with no provenance; docs/C-SEMANTICS.md, *Restrictions*,
@@ -1847,8 +1851,10 @@ executables*) passes the linked-image check when the reader
     provenance for that object in the source (docs/C-SEMANTICS.md,
     *Restrictions*, 8 (d)); whatever its size, and for an object the
     model has no symbol for, `Open.Ops.alloc` refuses an announcement
-    of a kept range's byte (8 (a)), and `Image.perms` refuses our write
-    there. If a unit keeps a `const` declaration of it, its block is
+    of a kept range's byte (8 (a)), so no announcement the target
+    accepts creates a block there (a fact about the matched target
+    operations: the source's own `Mem.EnvOps.alloc` is not constrained
+    by it), and `Image.perms` refuses our write there. If a unit keeps a `const` declaration of it, its block is
     read-only (`C.InitBlock.objEnv`, C17 6.7.3p6); if a non-`const`
     one, its extent is writable (`Component.writable`), and a resolved
     writable extent meeting the range drops it (`Linked.relroKept`),

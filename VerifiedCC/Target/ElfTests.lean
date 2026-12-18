@@ -2168,10 +2168,12 @@ def farLUsed (base : Nat) : Link.Linked :=
       if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p) ++
       [Link.opaquePiece .data base 8 [("far", 0)]] }
 
-/-- An object of size 0 our units mention has an unknown extent
-(an array of unknown size declared elsewhere): refused when it starts in `PT_GNU_RELRO`, or below
-it, but not above it (#169's first review). -/
+/-- An object of modeled size 0 our units mention (a definition whose
+symbol records no size, as an assembly one without `.size`) has an
+unknown extent: refused when it starts in `PT_GNU_RELRO`, at its start
+too, or below it, but not above it (#169's first review). -/
 theorem relro_unknown_extent : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405000)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
@@ -2258,6 +2260,10 @@ theorem relro_foreign_objects : True := by
   -- and one of size 0 below it, pass too.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 9 0x404ff8)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x404f00)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x405000)) []
+  -- A shared object (`ET_DYN`, no program interpreter): the same rule.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farL 8) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]
   -- Mentioned by our units: refused.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]

@@ -1246,8 +1246,10 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
   -- symbol processing, `Elf.File.dsoHandleSize`) that our units mention
   -- as of unknown extent, which may reach any address above its start
   -- (#169's first review): its size can be unavailable, for an assembly
-  -- definition without `.size`, say, or one our units declare as an
-  -- array of unknown size (C17 6.7.6.2p4). Read only
+  -- definition without `.size`, say. The rule reads the resolved
+  -- symbol's modeled size, not a C declaration's bound: an array
+  -- declared with unknown size (C17 6.7.6.2p4) may resolve to a
+  -- definition of known size. Read only
   -- when some range is protected (#169's twenty-fourth review).
   -- An empty range (both ends on one page) protects nothing: glibc
   -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
@@ -1281,7 +1283,8 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- from anywhere below its end. An object our units do not mention
     -- may (issue #244: the Lean runtime's C++ typeinfo and vtables in
     -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
-    -- objects may: no source block there is writable. Our code names
+    -- objects may: no initial source block there is writable, and no
+    -- announcement the target accepts creates one. Our code names
     -- no such object, so a pointer to it that our code uses comes from
     -- outside our units: from foreign memory (a foreign initializer's
     -- pointer bytes, which the model reads as integers, with no
@@ -1294,7 +1297,9 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- object in the source (docs/C-SEMANTICS.md, *Restrictions*, 8 (d));
     -- and whatever its size, and for an object the model has no symbol
     -- for, `Open.Ops.alloc` refuses an announcement of a kept range's
-    -- byte, so no environment block there is writable either. A kept
+    -- byte, so no environment announcement the target performs creates
+    -- a block there (a fact about the matched target operations; the
+    -- source's own `Mem.EnvOps.alloc` is not constrained by it). A kept
     -- `const` declaration makes its block read-only
     -- (`C.InitBlock.objEnv`); a kept non-`const` one makes its extent
     -- writable, and a resolved writable extent meeting the range drops
