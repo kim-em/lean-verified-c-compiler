@@ -480,7 +480,8 @@ indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
 character read of a pointer-fragment byte, live or dead, yields that
 byte of the pointer's address under the run's placement; C1, #532,
 covers a character read of a stored indeterminate byte), whose result the per-bit PR 4 keeps
-(docs/design/C17-PROFILE.md, section 5.1, rule 3), tracked by
+(docs/design/C17-PROFILE.md, section 5.1, rule 3, for the character
+load, and section 5.2, *Boundaries*, for the boundary reads), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
 `slice.ptr-bytes` examines each `__builtin_memcpy` operand's expression
 and the types along it, through casts, pointer arithmetic, comma,
@@ -499,8 +500,12 @@ char *)&src`, or at a variable index into a pointer array in a
 structure, it is refused). Decision (b) for #514 adds no refusal by a
 pointer's origin: the check stops following an operand at a pointer
 read from an object or returned by a call, so a character or `void`
-pointer there shows no pointer storage, and the copy passes when the
-other operand shows none either, as for `q` above with `&saved` (the
+pointer there shows no pointer storage, and the copy passes this check
+when the other operand shows none either and the range check passes
+(`Slice.memcpyRangeOk`, which applies to an operand through a visible
+member of a structure or union holding a pointer: `&s.bytes[i]` with a
+variable `i` in `struct S { unsigned char bytes[2]; int *p; }` is
+refused), as for `q` above with `&saved` (the
 same guards check that the whole example, a `void *` read from an object
 and both kinds of call result are accepted). The pairwise type and size
 rule still applies when the other operand shows a pointer
@@ -513,19 +518,21 @@ initialiser, and in general whether such a copy reads pointer storage,
 and whether the pointee then dies before the copy is used, depends on
 the execution; these forms stay admitted until C2 lands. The loss
 reaches the environment boundary too: an environment read of such a byte
-(`Mem.ReadOK`, and `AsmOps.read` for `asm`) and a return's snapshot
-(`Mem.SnapOK`) constrain a byte only where `Mem.intByte` gives one, so a
-foreign function passed `&saved`, or a caller reading a shared `saved`
-after the return, may see a byte other than the one copied, where C17
-keeps it (`SemTestsLostFrag.bnd_read_any`, `bnd_read_wrong`, for
+(`Mem.ReadOK`, and `AsmOps.read` and `AsmBadOps.read` for `asm`, and
+`EnvPlaceFail.readClosure`) and a return's snapshot (`Mem.SnapOK`)
+constrain a byte only where `Mem.intByte` gives one, so a foreign
+function passed `&saved` may read, and a return's snapshot of a `saved`
+that outlives the return (an exported one) may carry, a byte other than
+the one copied, where C17 keeps it (`SemTestsLostFrag.bnd_read_any`, `bnd_read_wrong`, for
 `ReadOK`); this entry covers those reads as well, blocked on C2, which
 must cover these boundary paths as well as the character load
 (docs/design/CHOICE-ORACLE.md, section 9, the C2 bullet).
 
 The same holds for the bytes of the pointer object itself, while they
-still hold the pointer's fragments (a character store of a byte, even
-`q[0] = q[0]`, replaces the fragment by an integer byte, which keeps its
-value). With `static int *p;`, `unsigned char *q = (unsigned char *)&p;
+still hold the pointer's fragments (a character store of a determinate
+byte, such as `q[0] = q[0]` while the pointee lives, replaces the
+fragment by an integer byte, which keeps its value; the same assignment
+after the pointee died stores `undef`). With `static int *p;`, `unsigned char *q = (unsigned char *)&p;
 { int x; p = &x; } return q[0] <= 255;` reads a byte of `p` after `x`'s
 lifetime ends (`255` is `UCHAR_MAX` on the pinned target). C17
 makes `p`'s value indeterminate then (6.2.4p2), and a character read of
@@ -10608,7 +10615,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | 6.2.6.1p6, p7; 6.7.8p9 (unnamed members indeterminate even after initialisation), p10, p21 | C99 leaves more freedom (no zero padding for an omitted subobject); C11's is kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | 6.7.8p10 (null pointers and arithmetic zeros, with no clause on padding), p19, p21, p9; 6.2.6.1p6, p7 | C99 leaves more freedom (padding need not be zero). The model takes the bytes of the frontend's flattened initialiser as given, padding included (`initBytes`); `Linked.WF`'s `initOK` checks only that they are in the slice and have the object's length, not that padding is zero. A tentative definition is all zeros (`initBytes`). The pinned frontend writes zero into the padding of what it initialises, omitted members included (`struct O { int x; struct S { char c; int i; } s; } a = { 1 };`), which meets C11/17 at both editions; that zero padding is a property of the pinned frontend, not a condition of `Linked.WF` |
 | `atomic.weakCas` | 7.17.7.4p3, p4, p5, in C17's numbering (N2176), as the choice record cites. C17 corrected the rule as well as renumbering it: N1570 7.17.7.4p2 compares the values, N2176 p3 the contents of memory (representations: `+0.0` and `-0.0` compare unequal), and the choice record takes C17's rule | none: C99 has no atomics | C17's (the representation comparison), reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. On the literal N1256 reading, such a pointer keeps its value when the object dies, so a use of one of its bytes read through a character type is defined in C99 and goes `wrong` here (`int f(void) { int *p; { int a[1]; p = a + 1; } return ((unsigned char *)&p)[0] + 1; }`: the byte read is of the live `p`, N1256 6.2.6.1p4, p5, and the model decodes the dead block's pointer fragment as indeterminate). Against C17 the same decode is less defined in its own way: 6.2.4p2 makes the pointer's value indeterminate and a character read of it gives an unspecified byte (6.2.6.1p4, p5), not `undef` (`c17-144`). That is a case less defined than C99's words, apart from `c17-127`; the interpretation taken is that N1256 6.2.4p2's pointer "to" the object includes one just past it, as C11 makes explicit, so that the model is the same at both editions. The choice record's DR 451 reading (a report against C11) is docs/design/CHOICE-ORACLE.md's proposal, not today's rule |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. On the literal N1256 reading, such a pointer keeps its value when the object dies, so a use of one of its bytes read through a character type is defined in C99 and goes `wrong` here (`int f(void) { int *p; { int a[1]; p = a + 1; } return ((unsigned char *)&p)[0] + 1; }`: the byte read is of the live `p`, N1256 6.2.6.1p4, p5, and the model decodes the dead block's pointer fragment as indeterminate).. That is a case less defined than C99's words, apart from `c17-127`; the interpretation taken is that N1256 6.2.4p2's pointer "to" the object includes one just past it, as C11 makes explicit, so that the model is the same at both editions. The choice record's DR 451 reading (a report against C11) is docs/design/CHOICE-ORACLE.md's proposal, not today's rule The example is the semantics' (the intake refuses its inline spelling, `slice.pun`). Against C17 the same decode is less defined in its own way: 6.2.4p2 makes the pointer's value indeterminate and a character read of it gives an unspecified byte (6.2.6.1p4, p5), not `undef` (`c17-144`). |
 | `strings` | 6.4.5p7, 6.5.2.5p7 (p5 for the storage duration) | 6.4.5p6, 6.5.2.5p8 (p6 for the storage duration) | the same |
 | `inline` | 6.7.4p7 | 6.7.4p6 | the same |
 | `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
@@ -10791,8 +10798,8 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, its read loses the determinate value, and a use that needs it, such as `==`, is undefined) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); `slice.ptr-bytes` refuses such a partial copy when an operand's expression, down to a pointer read from an object or returned by a call, shows the pointer storage (`Slice.memcpyChain`; tests/lean/StructsTests.lean, the `c17-143` guards); decision (b) adds no refusal by origin: the check stops at a pointer read from an object or returned by a call, so a character or `void` pointer there passes it when the other operand shows no pointer (the pairwise rule and the ordinary operand checks still apply) |
-| [Pointers through bytes](#c17-144) (a character read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it made then: `undef` here, an unspecified byte in C17, so a use that needs it is undefined) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, its read here loses the determinate value, so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); `slice.ptr-bytes` refuses such a partial copy when an operand's expression, down to a pointer read from an object or returned by a call, shows the pointer storage (`Slice.memcpyChain`; tests/lean/StructsTests.lean, the `c17-143` guards); decision (b) adds no refusal by origin: the check stops at a pointer read from an object or returned by a call, so a character or `void` pointer there passes it when the other operand shows no pointer and the range check passes (the pairwise rule, `Slice.memcpyRangeOk` and the ordinary operand checks still apply) |
+| [Pointers through bytes](#c17-144) (a character read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it made then: C17 gives an unspecified byte; here the read gives `undef`, so a use that needs it is undefined here) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*;
@@ -11201,7 +11208,7 @@ out (the slice check with the driver's frontend profile,
 `frontendProfile`, which refuses some sources, such as a folded
 `__atomic_is_lock_free`, before the tree the check sees; a client of the
 tree alone does not get those refusals). Not all are kept out yet: the
-open exceptions are the entries under *Not yet kept out* below (*Using
+documented exceptions, which need not be all, are the entries under *Not yet kept out* below (*Using
 an indeterminate value* among them), and the blocking entries of *The
 profile and its costs*' less-defined table, whose programs stay
 admitted until their refusal PR or semantic fix lands (`c17-129`,

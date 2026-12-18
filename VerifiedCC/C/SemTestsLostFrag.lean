@@ -61,7 +61,7 @@ These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: a character read of a
 pointer-fragment byte, live or dead, yields that byte of the pointer's
 address under the run's placement). When C2 lands, `own_bytes_dead`,
-`lost_frag_dead` and
+`bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison.
@@ -388,17 +388,19 @@ of `saved` (`Mem.ReadOK`) accepts any byte, `0x35` as well as the copied
 `0x34`, since the fragment's block is dead and `Mem.intByte` gives no
 value; C17 keeps the copied character. -/
 
-/-- `saved` after the copy, shared with the environment and placed. -/
+/-- `saved` after the copy, placed, exposed and shared, as `Mem.Share`
+leaves it when `&saved` is passed out. -/
 def savedShared : Block :=
-  { objN 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with addr := some 0x1010, shared := true }
+  { objN 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+    addr := some 0x1010, exposed := true, shared := true }
 
 /-- `lfDead` with `saved` shared. -/
 def bndDead : Mem := { lfDead with blocks := fun b => if b = 1 then some savedShared else lfDead.blocks b }
 
 /-- **An environment read of `saved` accepts any byte**, also one other
 than the copied `0x34`. This flips when C2 of #267's indeterminate-read
-fix lands, if C2 covers the boundary reads (docs/design/CHOICE-ORACLE.md,
-section 9, the C2 bullet). -/
+fix lands: C2 must cover the boundary reads (docs/design/CHOICE-ORACLE.md,
+section 9, the C2 bullet), and then rejects `0x35`. -/
 theorem bnd_read_any (v : BitVec 8) : Mem.ReadOK bndDead 0x1010 v bndDead := by
   have hnl : ¬ Mem.LivePtr bndDead (bndDead.norm (.blk 2 0)) := by
     rintro ⟨blk, hb, ha⟩

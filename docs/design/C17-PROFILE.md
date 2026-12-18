@@ -42,10 +42,11 @@ is a later task that builds on this one (section 8).
 
 ## 1. The principle
 
-The C semantics is **exactly as defined as C17, within an explicit
-profile**. An execution of the supported domain that C17 defines stays
-defined (the goal is that the intake's documented refusals, such as
-PR 5's atomic aggregates, keep the rest out; the open exceptions are
+The goal is that the C semantics is **exactly as defined as C17, within
+an explicit profile**. An execution of the supported domain that C17 defines stays
+defined (that is the goal: the intake's documented refusals, such as
+PR 5's atomic aggregates, are to keep the rest out; the documented
+exceptions, which need not be all, are
 docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
 indeterminate value* among them, and the blocking rows of its
 less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
@@ -1149,10 +1150,17 @@ each:
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
   ends (today it is lost once the fragment's pointer, normalised, is
   into a dead block). C2 of #267's indeterminate-read fix gives it that value
-  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, and rule 3 of
-  section 5.1 keeps it ("unless #267's representation read rule applies
-  first"); PR 4's regressions check that it does.
-  `SemTestsLostFrag.lost_frag_dead` pins main's loss until C2;
+  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
+  character load and on the boundary reads (`Mem.ReadOK`,
+  `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
+  `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
+  rule 3 of section 5.1 keeps it for the load ("unless #267's
+  representation read rule applies first"), and the *Boundaries*
+  provision of section 5.2, whose "any byte agreeing with the
+  determinate bits" must not apply to such a byte, keeps it at the
+  boundary, `Mem.SnapOK` included; PR 4's regressions check both.
+  `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
+  until C2;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
@@ -1257,7 +1265,8 @@ is into a dead block), blocked
 on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
 tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
 character read of a pointer object's own byte, while it still holds the
-pointer's fragment, after its pointee's lifetime ends), on the same fix. The driver test
+pointer's fragment, after its pointee's lifetime ends, or of a copy of
+it made then), on the same fix. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

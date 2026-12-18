@@ -898,9 +898,13 @@ a defined C99 behaviour.
   stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
   `c17-143`, #514, a detached copy's byte lost when its pointee dies; C2 must
   give the same byte on the environment-boundary paths as well as the
-  character load: `Mem.ReadOK`'s `intByte = none` branch, VerifiedCCSpec/C/Mem.lean
-  around line 895, `Mem.AsmOps.read`, VerifiedCCSpec/C/Asm.lean around
-  line 146, and `Mem.SnapOK` at a return, Mem.lean around line 910,
+  character load, with one byte-agreement rule for the normal, the
+  violation and the resource-failure paths alike: `Mem.ReadOK`'s
+  `intByte = none` branch, VerifiedCCSpec/C/Mem.lean around line 895,
+  `Mem.AsmOps.read` and `Mem.AsmBadOps.read`, VerifiedCCSpec/C/Asm.lean
+  around lines 146 and 169 (the latter before `Step.asmBad` classifies
+  a response), `EnvPlaceFail.readClosure`, VerifiedCCSpec/C/Env.lean
+  around line 241, and `Mem.SnapOK` at a return, Mem.lean around line 910,
   used by `Step.retOut`, VerifiedCCSpec/C/Step.lean around line 1921;
   `SemTestsLostFrag.bnd_read_any` pins today's `ReadOK`); for a live pointee that is today's result, and a
   dead block's address legitimises nothing about the dead block (ruling
