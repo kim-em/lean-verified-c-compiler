@@ -70,7 +70,8 @@ need the byte lemmas of the address encoding, out of this file's scope).
   steps, `*slot < *slot` 0 and `p <= p` 1, as under either
   interpretation of TS 6010, are VerifiedCC/C/SemTestsPtrBytesRed.lean
   `boundary_rel` on the operand values with empty footprints, and
-  `boundary_rel_reads` with a read of `p`'s slot in each (#440). Two ambiguities that share exactly
+  `boundary_rel_reads`, a positive witness with one supplied read of
+  `p`'s slot per operand (#440). Two ambiguities that share exactly
   one candidate are both in it, in either order, and both record it
   (`sameObj_shared_amb`). With either raw operand of the same two
   candidates already committed, no rule applies
@@ -945,10 +946,12 @@ theorem sameObj_distinct_amb (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (hi
   | ambLowUp hac => exact absurd rfl hac
 
 /-- With one of two distinct identifiers already committed (a raw
-pointer, before normalisation), no rule relates them, in either order:
-`link i j` would make the unresolved `j` inherit `i`'s choice while the
-rule reports the upper block, and `link j i` would make `i` follow `j`'s
-class, discarding `i`'s choice. -/
+pointer, before normalisation), no rule relates them, in either order.
+When `j` is in another, unresolved class, `link i j` would make `j`
+inherit `i`'s choice while the rule reports the upper block, and
+`link j i` would make `i` follow `j`'s class, discarding `i`'s choice;
+when the two already share a class, the link changes nothing, and the
+premise that neither has a choice is what rules the pair out. -/
 theorem sameObj_amb_committed_none (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (s : Bool)
     (hi : m.choiceOf i = some s) (m' : Mem) (b : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ ∧
@@ -1034,8 +1037,8 @@ ambiguities with successive identifiers (`boundary_load_every_ints`),
 `Mem.norm` keeps them, and `Mem.SameObj` relates them only by linking
 them, at equal offsets; the comparison steps themselves, `<` 0 and `<=`
 1, are VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on the
-operand values with empty footprints, and `boundary_rel_reads` with the
-reloads' reads of `p`'s slot (#440;
+operand values with empty footprints, and `boundary_rel_reads`, a
+positive witness with one supplied read of `p`'s slot per operand (#440;
 subtraction only in the semantics: the intake refuses the `int *`
 subtraction by `slice.expr`, and one of variably modified pointers by
 `slice.vla`). -/
@@ -1057,8 +1060,8 @@ theorem boundary_load_every_ints (n : Nat) (b : BlockId) (off : Nat) (m' : Mem) 
 
 /-- **The memory premise of `p <= p` after `v[7] = v[7]` at the
 boundary**: the same, for the bytes the character copy leaves (the
-comparison step: `boundary_rel`, and with the reloads' reads,
-`boundary_rel_reads`). -/
+comparison step: `boundary_rel`, and with one supplied read of `p`'s
+slot per operand, `boundary_rel_reads`). -/
 theorem boundary_two_loads_stored :
     (qm true 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 pStored) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 pStored) (.ptr (.amb 2 0 1)) ∧

@@ -17,9 +17,9 @@ about the step itself, with every result where it says *every*.
   ambiguities with the same candidates (`qm true 2 c`, identifiers 0 and
   1): `<` is 0 and `<=` is 1, `-` is 0, each linking them, in every step
   on operand values with empty footprints (`boundary_rel`,
-  `boundary_diff`), and `<` 0 and `<=` 1 have a step with a read of `p`'s
-  slot in each operand's footprint (`boundary_rel_reads`, one positive
-  witness each); `==` is 1 in every step and links
+  `boundary_diff`), and `<` 0 and `<=` 1 have a step with a synthetic read
+  of `p`'s slot in each operand's footprint (`boundary_rel_reads`, one
+  positive witness each); `==` is 1 in every step and links
   nothing (`boundary_eq_no_link`); with the operands' evaluations writing
   and reading `p`'s slot unsequenced, neither `<` nor `-` has a step
   (`boundary_conflict_none`, 6.5p2).
@@ -31,13 +31,14 @@ about the step itself, with every result where it says *every*.
   choice recorded through identifier 2 is read through 0 and 1
   (`link_merges_class`).
 * With `z` (block 3) just above `x`, the start of `x` and one past it,
-  each reconstructed as an ambiguity and each linked to a second
-  identifier (`tmL`): in that order their difference is `-1` element and
+  each standing for a reconstructed ambiguity linked to a second
+  identifier (`tmL`, a synthetic state with seeded identifiers): in that order their difference is `-1` element and
   `<` is 1, in the other `1` and 0, and every step commits both classes to
   `x`, after which all four pointers normalise into `x` (`shared_diff`,
   `shared_diff_every`, `shared_rel`, `shared_sameObj_every`); the
-  malformed strides 3 and 0 have no step (`shared_diff_nondivisible`,
-  `shared_diff_zero_scale`).
+  malformed stride 3 has no step (`shared_diff_nondivisible`), nor has
+  stride 0 on the boundary pair, which `SameObj` would link at offsets 0
+  and 0 (`shared_diff_zero_scale`).
 * Threaded commitments: with the class of one past `x` committed to `x`,
   the comparison through an alias commits the other to `x` too
   (`alias_shared_choice`); committed to `z`, it has no step in either
@@ -93,7 +94,10 @@ def subStrideR (sz : Nat) (p q : Ptr) : RExpr :=
 def decR (p : Ptr) (n : Int) : RExpr :=
   .op (.ptrAdd pE (ex (.intConst 1)) 4 true) intPtrQT [.val (.ptr p) [], .val (.int n) []]
 
-/-- The memory after two reconstructed loads at the boundary. -/
+/-- The boundary memory with the identifier counter at 2: after two loads
+of `p` at the boundary when each issues an ambiguity (`boundary_two_loads`
+gives the byte premises; with intact fragments, `pFrags`, the loads keep
+the stored ambiguity and the counter instead). -/
 abbrev M2 (c : Nat → AByte) : Mem := qm true 2 c
 
 theorem x_live (m : Mem) (h : m.blocks 0 = some (xBlk true)) : m.isLiveObject 0 := ⟨_, h, rfl, rfl⟩
@@ -191,9 +195,10 @@ theorem noConflict_rr : NoConflict [[rP], [rP]] := by
     simp [rP, wP] at hw
 
 /-- **Two reads of the slot are no conflict** (6.5p2): with each operand's
-footprint a read of `p`'s slot (`rP`, standing for the read each reload
-of `*slot < *slot` or `p <= p` appends through `Red.load`), `<` is still
-0 and `<=` 1, the footprints kept, and the pair linked. -/
+footprint a synthetic read of `p`'s slot (`rP`, one supplied read per
+operand; the touch an actual reload appends through `Red.load` can differ,
+`repr` for `*slot`, and `slot`'s own read besides), `<` has a step to 0
+and `<=` to 1, the footprints kept, and the pair linked. -/
 theorem boundary_rel_reads (c : Nat → AByte) :
     Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 0) [rP, rP]) ((M2 c).link 0 1) ∧
       Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 1) [rP, rP])
@@ -231,7 +236,8 @@ abbrev MO (c : Nat → AByte) : Mem := ((M2 c).commit (.amb 2 0 0) true).commit 
 /-- **Committed apart, they are in different objects**: the first is `&x`,
 the second one past `y`; `<` and `-` have no step (6.5.8p5, 6.5.6p9),
 while `==` is 1, the two addresses being equal (`Mem.PtrEq.known`; 6.5.9p6
-for one past `y` and the start of `x` adjacent to it). -/
+for one past `y` and the start of `x` adjacent to it, with 6.5.9p7 for
+the standalone `int` `x` as an array of one element). -/
 theorem committed_apart (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
     (MO c).norm (.amb 2 0 0) = .blk 0 0 ∧ (MO c).norm (.amb 2 0 1) = .blk 2 16 ∧
       ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (MO c) r' m' ∧
@@ -321,10 +327,12 @@ theorem link_merges_class (m : Mem) (hm : m.ambRep = fun k => if k = 2 then 0 el
 /-- `z`, block 3, `int`, exposed just above `x`. -/
 def zBlk : Block := { xBlk true with addr := some 0x1004, born := 3 }
 
-/-- `y`, `x`, `z` adjacent and exposed. The boundary of `y` and `x` was
-reconstructed as identifiers 0 and 2 (one class, representative 0), that
-of `x` and `z` as 1 and 3 (representative 1); `ch` gives the recorded
-choices. -/
+/-- A synthetic state (not reachable as given: `next` is 4 and there is no
+block 1): `y`, `x`, `z` adjacent and exposed, with seeded identifiers and
+representatives standing for the boundary of `y` and `x` as identifiers
+0 and 2 (one class, representative 0), and that of `x` and `z` as 1 and 3
+(representative 1); `ch` supplies the recorded choices. For direct
+reduction tests. -/
 def tmL (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (xBlk true) else if b = 2 then some yBlk
       else if b = 3 then some zBlk else none,
@@ -420,8 +428,8 @@ theorem shared_diff_nondivisible (r' : RExpr) (m' : Mem) :
     exact absurd hmod (by decide)
 
 /-- **An element size of 0 has no step**, even where the rest of the
-rule holds: the linked boundary pair is one object at offsets 0 and 0
-(`boundary_diff`), so the distance 0 is a multiple of 0 (`0 % 0 = 0`)
+rule holds: the boundary pair, which `SameObj` would link, is one object
+at offsets 0 and 0 (`boundary_diff`), so the distance 0 is a multiple of 0 (`0 % 0 = 0`)
 and only `0 < sz` rejects it. -/
 theorem shared_diff_zero_scale (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (subStrideR 0 (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' := by
@@ -549,7 +557,8 @@ are the ambiguities 0 and 1, which `<` links; a third, after the class is
 committed to `x` through the second (a direct `Mem.commit`, standing for
 a use such as a load, `link_load_then_sub`), is the fresh identifier 2,
 its own representative, with no recorded choice, while 0 and 1 still
-normalise to `&x`; and a direct commit of 2 to `y` leaves 0 at `&x`. -/
+normalise to `&x`; and a direct commit of 2 to `y` leaves 0 and 1 at
+`&x`. -/
 theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c : Nat → AByte) :
     OfAbi T cs es (qm true 0 c) (.pointer intTy) (.mk 64 0x1000) (qm true 1 c) (.ptr (.amb 2 0 0)) ∧
       OfAbi T cs es (qm true 1 c) (.pointer intTy) (.mk 64 0x1000) (M2 c) (.ptr (.amb 2 0 1)) ∧
@@ -563,6 +572,8 @@ theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c
       ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 2) =
         .blk 2 16 ∧
       ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 0) =
+        .blk 0 0 ∧
+      ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 1) =
         .blk 0 0 := by
   refine ⟨.ptr (q := intTy) (fun _ h => by cases h) (.two (b₁ := 2) (b₂ := 0) (by decide) (y_cand true 0 c) (x_cand_qm 0 c) rfl rfl),
     .ptr (q := intTy) (fun _ h => by cases h) (.two (b₁ := 2) (b₂ := 0) (by decide) (y_cand true 1 c) (x_cand_qm 1 c) rfl rfl),
@@ -573,6 +584,7 @@ theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, M2, qm],
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, M2, qm],
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, M2, qm, yBlk],
+    by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, M2, qm],
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, M2, qm]⟩
 
 /-- `x` as a synthetic environment-heap block (owner `.envHeap`, so
@@ -629,18 +641,24 @@ theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem
 
 /-- **The free keeps the class and its choice**: `Mem.free` (the
 operation `Mem.EnvOps.free` applies, whose witnesses are in `free_upper`
-and `free_other_branches`) records `x`'s death and advances the clock,
-and leaves `ambRep` and `ambChoice` as they were: after freeing `x`, identifier 1 is still in 0's
-class with no choice; committed to `x` first, the class keeps that choice,
-and both aliases normalise to `&x`, which is dead. -/
+and `free_other_branches`) leaves `ambRep` and `ambChoice` as they were,
+in both branches; after freeing `x`, identifier 1 is still in 0's class
+with no choice; committed to `x` first, the class keeps that choice, both
+aliases normalise to `&x`, and `x` is dead. -/
 theorem free_keeps_class (c : Nat → AByte) :
-    (((ME c).link 0 1).free 0 xE).ambRep 1 = 0 ∧
+    (((ME c).link 0 1).free 0 xE).ambRep = ((ME c).link 0 1).ambRep ∧
+      (((ME c).link 0 1).free 0 xE).ambChoice = ((ME c).link 0 1).ambChoice ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).ambRep =
+        (((ME c).link 0 1).commit (.amb 2 0 1) true).ambRep ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).ambChoice =
+        (((ME c).link 0 1).commit (.amb 2 0 1) true).ambChoice ∧
+      (((ME c).link 0 1).free 0 xE).ambRep 1 = 0 ∧
       (((ME c).link 0 1).free 0 xE).choiceOf 1 = none ∧
       ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).choiceOf 0 = some true ∧
       ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 0) = .blk 0 0 ∧
       ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 1) = .blk 0 0 ∧
       ¬ ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).isLiveObject 0 := by
-  refine ⟨by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm],
+  refine ⟨rfl, rfl, rfl, rfl, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm],
     by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, ME, M2, qm],
     by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, ME, M2, qm],
     by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm],

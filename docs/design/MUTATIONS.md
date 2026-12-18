@@ -6177,7 +6177,8 @@ a candidate in the same position has no rule. `ambLink` does not apply
 once either side has a recorded choice (`sameObj_amb_committed_none`),
 nor do the crossed rules (VerifiedCC/C/SemTestsPtrBytesRed.lean
 `sameObj_crossed_committed_none`; one side
-normalised to its other candidate, `sameObj_shared_committed_other_none`,
+normalised to its other candidate, VerifiedCC/C/SemTestsPtrBytes.lean
+`sameObj_shared_committed_other_none` and SemTestsPtrBytesRed.lean
 `alias_other_choice`). That file also checks the steps that consume the
 rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases,
 unsequenced operands, the environment's returns and frees;

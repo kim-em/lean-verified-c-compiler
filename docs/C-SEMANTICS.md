@@ -567,7 +567,9 @@ modification (`const_local_init_ok`).
   operands with the same two candidates, at equal offsets, are linked so
   that later uses pick alike (`ambLink`, `Mem.link`: a recorded choice is
   read through `Mem.ambRep`, `Mem.choiceOf`); two sharing exactly one
-  candidate are both committed to it (`ambUpLow`, `ambLowUp`); neither
+  candidate, the upper of one and the lower of the other, with distinct
+  representatives, are both committed to it (`ambUpLow`, `ambLowUp`; a
+  pair sharing a candidate in the same position has no rule); neither
   applies once either has a recorded choice (restriction 3). All of these
   find a common storage block, at the model's block granularity: like
   two block pointers, they do not check C17's typed same-object or
@@ -11024,7 +11026,8 @@ over-approximation, and refuses more than the programs it is for:
   (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
   `g`'s byte member that the environment computed from `&g`, which the
   units' code cannot see. Test: tests/intake/reject/union-unseq.c.
-* `[slice.ptr-bytes]`: a member access to a union of two or more
+* `[slice.ptr-bytes]` (a retained intake restriction since #440 PR 2,
+  which #440 PR 3 lifts): a member access to a union of two or more
   members that holds a pointer at some depth, and a `__builtin_memcpy`
   to or from an object holding a pointer other than between objects of
   the same type up to qualifiers (the same slice type, or the same
@@ -11252,8 +11255,8 @@ environment, has no such refusal.
   does not tell apart, so it picks neither and links the two identifiers
   (`Mem.link`, `Mem.choiceOf`), so that later uses of either pick alike
   (the steps: VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on
-  the operand values with empty footprints, `boundary_rel_reads` with a
-  read of `p`'s slot in each operand's footprint; the
+  the operand values with empty footprints, `boundary_rel_reads`, a
+  positive witness with one supplied read of `p`'s slot per operand; the
   loads and the memory premise: `boundary_two_loads_ints`,
   `boundary_load_every_ints`, `sameObj_distinct_amb`, `link_picks_alike`). The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
@@ -11300,7 +11303,9 @@ environment, has no such refusal.
   the same position, `(a, b)` against `(a, c)` or `(a, c)` against
   `(b, c)`, both still ambiguous after `Mem.norm` (a raw pair whose
   other candidate has died normalises to a block pointer, which the block
-  and ambiguity rules take), need a zero-size block, which no program the intake accepts
+  and ambiguity rules take when the normalised operands still admit a
+  common live candidate and no earlier choice picked the freed one; with
+  that candidate dead too, or chosen, no rule relates them, 6.2.4p2), need a zero-size block, which no program the intake accepts
   reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses

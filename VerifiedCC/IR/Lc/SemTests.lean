@@ -347,11 +347,13 @@ theorem lc_ptrAdd_member_commits :
 /-- A live, revealed, exposed 16-byte object at `a`. -/
 def blkAt (a : Nat) : Block := { arr with addr := some a, exposed := true }
 
-/-- Three adjacent exposed objects, blocks 0, 1 and 2 at `0x100`, `0x110`
-and `0x120`, after four reconstructions (`ambNext = 4`, as
-`Mem.IntToPtr.two` issues them): identifiers 0 and 1 at the boundary of
-blocks 0 and 1, 2 and 3 at that of 1 and 2, with 3 linked to 2; `ch`
-gives the recorded choices. -/
+/-- A synthetic fixture: three adjacent exposed objects, blocks 0, 1 and 2
+at `0x100`, `0x110` and `0x120`, with the counter, representatives and
+choices installed directly, standing for four issued identifiers
+(`ambNext = 4`): 0 and 1 at the boundary of blocks 0 and 1, 2 and 3 at
+that of 1 and 2, with 3 linked to 2; `ch` supplies the choice entries
+(it may put one under a nonrepresentative, which no link-and-commit
+history leaves). -/
 def irM (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
       else if b = 2 then some (blkAt 0x120) else none,
@@ -375,8 +377,8 @@ theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 
 
 /-- **`ptrCmp` and `ptrDiff` on two distinct ambiguities with the same
 candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
-`<` is 0, `<=` is 1 and the difference 0, and each step's memory links
-the two identifiers, so a later choice through either is read through the
+witnessed steps with `<` 0, `<=` 1 and the difference 0, each of whose
+memories links the two identifiers, so a later choice through either is read through the
 other: the upper through 1 is read through 0, the lower through 0 through
 1. -/
 theorem lc_amb_link :
@@ -421,9 +423,9 @@ theorem lc_amb_crossed :
   refine ⟨.ptrDiff (o₁ := 0) (o₂ := 16) ρI_eval.1 ρI_eval.2.2.1 hs (by decide) (by decide) (by decide), ?_, ?_, ?_⟩ <;>
     simp [Mem.commit, Mem.choiceOf, irM]
 
-/-- **The crossed rule in IR, relational**: the start of block 1
-`<` one past it is 1, and 0 in the other order, each step committing both
-classes to block 1 (`ambUpLow`, `ambLowUp`). -/
+/-- **The crossed rule in IR, relational**: witnessed steps with the start
+of block 1 `<` one past it 1, and 0 in the other order, each witness's
+memory committing both classes to block 1 (`ambUpLow`, `ambLowUp`). -/
 theorem lc_amb_crossed_rel :
     InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨4⟩)) (irM fun _ => none)
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1))
