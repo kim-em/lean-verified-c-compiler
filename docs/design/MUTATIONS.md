@@ -924,6 +924,10 @@ loaded).
 | `link-dup-local` | Link | `wfErrors`: a label may be defined twice | LinkTests `dup_local` |
 | `link-instr-data` | Link | `wfErrors`: an instruction may sit outside `.text` | LinkTests `instr_in_data` |
 | `link-env-ret` | Link | `envRet` need not be in foreign code | LinkTests `env_not_foreign` |
+| `link-env-ret-lib` | Link | a `lib` link asks for the return label | LinkTests `lib_env_not_checked` |
+| `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
+| `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions | LinkTests `lib_exports_none` |
+| `link-exe-exports` | Link | `toImageAs`: an `exe` image exports nothing | LinkTests `exe_exports` |
 | `link-no-gap` | Link | `layoutFrom`: gaps between pieces dropped | LinkTests `fixture_addrs` |
 | `link-ro-none` | Link | `toImage`: no read-only data | LinkTests `fixture_image` |
 | `tgt-ro-ignored` | X64 | `Image.perms`: a mapped read-only span is writable | LinkTests `rodata_write_refused` |

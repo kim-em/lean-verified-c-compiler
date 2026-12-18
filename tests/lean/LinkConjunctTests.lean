@@ -155,7 +155,7 @@ theorem pair_fit : ForeignFor [] pair "__vcc_env_ret" where
       simp only [Reserved, String.startsWith_string_iff, String.toList_append, List.not_mem_nil, false_and,
         exists_false, or_false, List.exists_mem_cons, List.exists_mem_nil] <;> decide
   definedLabels := by simp [none_defined]
-  envRetLabel := ⟨by simp [none_defined], 2, _, rfl, _, List.mem_singleton_self _, rfl, by decide⟩
+  envRetLabel := fun _ => ⟨by simp [none_defined], 2, _, rfl, _, List.mem_singleton_self _, rfl, by decide⟩
   arity n j d _ hw _ k hk := by
     obtain ⟨c, hc, hd, hn⟩ := LinkOk.mem_defsOf.mp (LinkOk.winner_mem hw)
     rcases pair_defs (List.mem_of_getElem? hc) hd with h | h | ⟨hw', hname⟩
@@ -285,7 +285,7 @@ theorem foreignFor_iff {envRet : Label} : ForeignFor units foreign envRet ↔ Fo
   constructor
   · intro h
     refine ⟨h.isForeign, h.defines, oneStrong_iff.mp h.oneStrong, h.weakOfDefined, h.defLabels, h.labelsNodup,
-      h.labelsApart, h.definedLabels, ⟨h.envRetLabel.1, idx_ex.mp h.envRetLabel.2⟩, arity_iff.mp h.arity,
+      h.labelsApart, h.definedLabels, ⟨(h.envRetLabel rfl).1, idx_ex.mp (h.envRetLabel rfl).2⟩, arity_iff.mp h.arity,
       hasArity_iff.mp h.hasArity, fun c hc p hp d hd => ?_, idx_all.mp h.writable⟩
     rcases h.opaqueDirs c hc p hp d hd with h' | h'
     · exact .inl ((zeroLabel_iff d).mp h')
@@ -293,7 +293,7 @@ theorem foreignFor_iff {envRet : Label} : ForeignFor units foreign envRet ↔ Fo
   · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, ⟨h9, h9'⟩, h10, h11, h12, h13⟩
     exact { isForeign := h1, defines := h2, oneStrong := oneStrong_iff.mpr h3, weakOfDefined := h4,
             defLabels := h5, labelsNodup := h6, labelsApart := h7, definedLabels := h8,
-            envRetLabel := ⟨h9, idx_ex.mpr h9'⟩, arity := arity_iff.mpr h10, hasArity := hasArity_iff.mpr h11,
+            envRetLabel := fun _ => ⟨h9, idx_ex.mpr h9'⟩, arity := arity_iff.mpr h10, hasArity := hasArity_iff.mpr h11,
             opaqueDirs := fun c hc p hp d hd => (h12 c hc p hp d hd).imp (zeroLabel_iff d).mpr (isBlank_iff d).mpr,
             writable := idx_all.mpr h13 }
 

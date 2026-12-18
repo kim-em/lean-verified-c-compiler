@@ -402,7 +402,7 @@ theorem cc_boundary : X64.Boundary ccI where
     rw [cc_addr, cc_addrs.2.1] at ha; cases ha
     rw [cc_addr, show ccI.envRet = envRetL from rfl, cc_addrs.2.2.1]; decide
   entry f pc hf hpc h := by
-    have : f = "f" := by simpa [ccI, Linked.toImage, ccL'] using hf
+    have : f = "f" := by simpa [ccI, Linked.toImageAs, Linked.toImage, ccL'] using hf
     subst this
     rw [cc_addr, cc_addrs.1] at hpc; cases hpc
     rcases cc_intercepted h with h | h <;> revert h <;> decide
@@ -411,17 +411,16 @@ theorem cc_boundary : X64.Boundary ccI where
     exact ⟨_, by rw [cc_addr, cc_addrs.2.1]⟩
   envAddr f hf := ⟨_, by rw [cc_addr, show ccI.envRet = envRetL from rfl, cc_addrs.2.2.1]⟩
   entryFetch f hf := by
-    have : f = "f" := by simpa [ccI, Linked.toImage, ccL'] using hf
+    have : f = "f" := by simpa [ccI, Linked.toImageAs, Linked.toImage, ccL'] using hf
     subst this
     exact ⟨_, by rw [cc_addr, cc_addrs.1], cc_fetch⟩
 
 /-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
-theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
+theorem cc_image_loaded : X64.Loaded ccI ccState := by
   have hc := cc_code
   have hs : ccI.guardLo = 0x10000 ∧ ccI.stackLo = 0x11000 ∧ ccI.top = 0x11020 := ⟨rfl, rfl, rfl⟩
-  refine ⟨by decide +kernel, ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩,
-    ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
+  refine ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
+    .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩
   · rw [hc.1] at h1; rw [hc.2.1] at h2
     exact ccMem_none a (by omega)
   · rw [hc.2.1]; decide
@@ -441,6 +440,14 @@ theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
   · rw [hc.2.1]; decide
   · exact ccMem_none a (by omega)
   · rw [hc.2.2] at hr; cases hr
+
+/-- An executable's image is `toImage` (`Linked.toImageAs`). -/
+theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L.toImage st := by
+  simp only [Linked.toImageAs, Linked.toImage, true_and]
+
+theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
+  refine ⟨by decide +kernel, (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
+    ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   all_goals
     simp only [ccL', List.mem_cons, List.not_mem_nil, or_false] at hp
     rcases hp with rfl | rfl <;> first | exact absurd rfl hk | exact absurd hk (by decide)

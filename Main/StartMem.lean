@@ -31,6 +31,8 @@ from the layout (`FlatLayout.WF.globalAlign`) and the link's
 
 namespace VerifiedCC.Main.StartBuild
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
@@ -664,18 +666,18 @@ theorem typed_of_units {units : List (Opts × Ast.Program)} (h : ∀ u ∈ units
 startup block and the mapping of the environment's objects (both from
 `Open.declsFit` and the layout). -/
 theorem startMemPiece_of
-    (halign : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-      StartPremises units lcs objs bases foreign envRet L st s₀ →
+    (halign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+      StartPremises prof units lcs objs bases foreign envRet L st s₀ →
       ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ a, (X64.Emit.layout L objs st).symAddr s = some a → a % symAlign (srcOf .x86_64_linux units) s = 0)
-    (hmapped : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-      StartPremises units lcs objs bases foreign envRet L st s₀ →
+    (hmapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+      StartPremises prof units lcs objs bases foreign envRet L st s₀ →
       ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
         (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).owner = .env →
         (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).isObject = true →
         (X64.Emit.layout L objs st).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
         (Proof.Emit.flatOf s₀ (a + i)).isSome) :
     StartMemPiece := by
-  intro units lcs objs bases foreign envRet L st s₀ hP
+  intro prof units lcs objs bases foreign envRet L st s₀ hP
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
@@ -690,11 +692,11 @@ theorem startMemPiece_of
   have hLF : LinkFacts (srcOf .x86_64_linux units) (lcs.map middle) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) := {
     syms := by
       rw [Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
-    size s hs := startSize units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s hs _
+    size s hs := startSize prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s hs _
       (initBlock_blockFor hB hs _ _ false)
-    align := halign units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
+    align := halign prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
     envMapped b s a hs ho hobj ha i hi :=
-      hmapped units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
+      hmapped prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
   exact ⟨_, startMem_spec hB (addrFacts_of hWF hLF)⟩
 
 /-! ### The alignments and the mapping, from the link -/
@@ -795,7 +797,7 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
 /-- The facts of the premises the startup memory uses: the lowering, the
 blocks' facts, and the layout's well-formedness. -/
 theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
-    (hP : StartPremises units lcs objs bases foreign envRet L st s₀) :
+    (hP : StartPremises prof units lcs objs bases foreign envRet L st s₀) :
     (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf .x86_64_linux units) ∧
       (X64.Emit.layout L objs st).WF (lcs.map middle) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
@@ -812,10 +814,10 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
 
 /-- **`halign`**: under the premises, every symbol's address is aligned
 for its startup block. -/
-theorem startAlign : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises units lcs objs bases foreign envRet L st s₀ →
+theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ a, (X64.Emit.layout L objs st).symAddr s = some a → a % symAlign (srcOf .x86_64_linux units) s = 0 := by
-  intro units lcs objs bases foreign envRet L st s₀ hP s hs a ha
+  intro prof units lcs objs bases foreign envRet L st s₀ hP s hs a ha
   obtain ⟨hl, hB, hWF⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2
@@ -827,14 +829,14 @@ theorem startAlign : ∀ (units : List (Opts × Ast.Program)) lcs objs bases for
 
 /-- **`hmapped`**: under the premises, an object of the environment is
 mapped in the loaded memory (`declsFit_env`, `Link.InitMem.mapped`). -/
-theorem startMapped : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises units lcs objs bases foreign envRet L st s₀ →
+theorem startMapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
       (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).owner = .env →
       (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) false s).isObject = true →
       (X64.Emit.layout L objs st).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
       (Proof.Emit.flatOf s₀ (a + i)).isSome := by
-  intro units lcs objs bases foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
+  intro prof units lcs objs bases foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
   obtain ⟨-, hB, -⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2

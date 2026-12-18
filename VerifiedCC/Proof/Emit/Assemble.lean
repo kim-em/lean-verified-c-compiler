@@ -78,6 +78,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -203,7 +205,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
 /-- **`Emit.correct` from the hypotheses**: a placement of every link of
 emitted units meeting `Placed` and `EmitHyps`. -/
 theorem emitCorrect_of_hyps
-    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
+    (h : ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
       (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
@@ -211,12 +213,12 @@ theorem emitCorrect_of_hyps
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
       ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ EmitHyps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
-    let ⟨pl, hP, H⟩ := h os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
+    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## The units' foreign functions -/
@@ -419,7 +421,7 @@ theorem extAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Ass
 /-- **`Emit.correct` from the link's gaps** (`LinkGaps`) and `EmitGaps`,
 for every placement meeting `Placed`. -/
 theorem emitCorrect_of_gaps
-    (h : ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
+    (h : ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
       (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
@@ -427,17 +429,17 @@ theorem emitCorrect_of_gaps
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms al objs L st F pl) → EmitGaps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
-    let ⟨hLG, hG⟩ := h os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
+    let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms al objs L st F pl)
+      (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hld.boundary hFL (extAddr_ctxOf os ms al objs L st F pl)
       (callIndArgs_of he hl)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)

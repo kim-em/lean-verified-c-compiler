@@ -24,6 +24,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -269,7 +271,7 @@ abbrev compLabels (cs : List Link.Component) (ci : Link.Component × Nat) : List
 
 /-- The labels of the linked pieces, by component, are distinct. -/
 theorem compLabels_nodup {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hL : Link.link cs envRet = .ok L) (hwf : L.wfErrors = []) : (cs.zipIdx.flatMap (compLabels cs)).Nodup := by
+    (hL : Link.link cs envRet prof = .ok L) (hwf : L.wfErrors = []) : (cs.zipIdx.flatMap (compLabels cs)).Nodup := by
   have h1 := wf_labels_nodup hwf
   rw [link_pieces hL] at h1
   rw [((perm_sortBy (·.base) _).flatMap_right Link.Piece.labels).nodup_iff, List.flatMap_assoc] at h1
@@ -279,7 +281,7 @@ theorem compLabels_nodup {cs : List Link.Component} {envRet : _root_.Label} {L :
 theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (hne : un.funcs ≠ []) :
     ∃ c, (compsOf objs bases foreign)[u]? = some c ∧
@@ -311,7 +313,7 @@ function's label is in its unit's linked `.text` piece. -/
 theorem funcLabelsDistinct_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     FuncLabelsDistinct os ms := by
@@ -386,7 +388,7 @@ read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
 the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
 every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
+    (h : Link.link cs envRet prof = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
     (st : Link.Linked.Stack) {y : Nat} (hy1 : a.toBitVec.toNat ≤ y) (hy2 : y < a.toBitVec.toNat + n) :
     ¬ (L.toImage st).ReadOnlyAt y := by
@@ -462,8 +464,8 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : X64.Loaded (L.toImage st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hld : X64.Loaded (L.toImageAs prof st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
   intro h y hH hro
   unfold Mx.writable
   simp only [Bool.or_eq_false_iff]

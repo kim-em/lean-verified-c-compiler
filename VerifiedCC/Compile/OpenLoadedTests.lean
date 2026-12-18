@@ -53,7 +53,7 @@ def idMem : DataMem := fill (fun _ => 0) ∅ 0x11000 16
 
 def idState : MachineState := ⟨{ dmem := idMem }, 0⟩
 
-abbrev idI : Image := idL.toImage ldSt
+abbrev idI : Image := idL.toImageAs .exe ldSt
 
 theorem byte_idMem (a : Nat) : byte idMem a = if 0x11000 ≤ a ∧ a < 0x11000 + 16 then some 0 else none := by
   unfold idMem
@@ -99,7 +99,7 @@ theorem id_fetch : Fetch idI (Int64.ofNat 0x401000) := by
 theorem id_addr (l : Label) : idI.addr l = idL.addr l := idL.addr_eq l
 
 theorem id_boundary : X64.Boundary idI :=
-  Boundary.of_none (fun _ => rfl) (fun _ h => by cases h) (by rw [id_addr]; exact id_addr_env)
+  Boundary.of_none (fun _ => rfl) (fun _ h => by cases h.2) (by rw [id_addr]; exact id_addr_env)
 
 /-- **The hand-built program is loaded** (`Link.LinkLoaded`). -/
 theorem id_link_loaded : Link.LinkLoaded idL ldSt idState := by
@@ -280,7 +280,7 @@ def tcL : Linked where
 /-- The interface: the entry `int f(int)`, the import `int g(int)`. -/
 def tcF : Open.Iface := { ext := [("g", ⟨[.int 32], some (.int 32)⟩)], entries := [⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩] }
 
-abbrev tcI : Image := tcL.toImage ldSt
+abbrev tcI : Image := tcL.toImageAs .exe ldSt
 
 theorem tc_code : tcI.codeLo = 0x401000 ∧ tcI.codeHi = 0x401020 ∧ tcI.readOnly = [] := by
   refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
@@ -352,12 +352,12 @@ theorem tc_boundary : X64.Boundary tcI where
   extInj g g' n n' pc h h' _ _ := by rw [(tc_ext_some h).1, (tc_ext_some h').1]
   extRet g n pc h ha := by
     rw [tc_addr, show tcI.envRet = envRetL from rfl, tc_addrs.2.2]; nofun
-  entry f pc hf := absurd hf (by simp [tcI, Linked.toImage, tcL])
+  entry f pc hf := absurd hf (by simp [tcI, Linked.toImageAs, Linked.toImage, tcL])
   extAddr g n h := by
     obtain ⟨rfl, -⟩ := tc_ext_some h
     exact ⟨_, by rw [tc_addr, tc_addrs.2.1]⟩
-  envAddr f hf := absurd hf (by simp [tcI, Linked.toImage, tcL])
-  entryFetch f hf := absurd hf (by simp [tcI, Linked.toImage, tcL])
+  envAddr f hf := absurd hf (by simp [tcI, Linked.toImageAs, Linked.toImage, tcL])
+  entryFetch f hf := absurd hf (by simp [tcI, Linked.toImageAs, Linked.toImage, tcL])
 
 /-- **The program is loaded** (`Link.LinkLoaded`). -/
 theorem tc_link_loaded : Link.LinkLoaded tcL ldSt idState := by

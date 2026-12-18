@@ -395,6 +395,15 @@ theorem bss_before_data : errors (link [{ unitA with pieces := unitA.pieces ++
 theorem env_not_foreign : errors (link [unitA, libc] "main") = [.envRet "main"] := by
   decide +kernel
 
+/-- A shared object (`Profile.lib`, PIC PR 5) has no environment return
+label: the link `env_not_foreign` rejects is accepted. -/
+theorem lib_env_not_checked : errors (link [unitA, libc] "main" .lib) = [] := by
+  decide +kernel
+
+/-- A shared object's link keeps every other check. -/
+theorem lib_undefined_ref : errors (link [unitA, libcNoHelper] envRetL .lib) = [.undefinedRef 0 "helper"] := by
+  decide +kernel
+
 /-! ### Read-only data in the image -/
 
 /-- The data memory with the first byte of `.rodata` mapped. -/
@@ -660,7 +669,7 @@ theorem dirsAt_eq (e : Executable) (pc : Int64) : e.directivesAtAddress pc = dir
   unfold Kraken.Executable.directivesAtAddress dirsAt
   rw [← withAddrs_eq e.program e.startAddr e.resolve?]
 
-abbrev ldI : Image := fixtureL.toImage ldSt
+abbrev ldI : Image := fixtureL.toImageAs .exe ldSt
 
 theorem ld_addr (l : Label) : ldI.addr l = fixtureL.addr l := fixtureL.addr_eq l
 
@@ -677,9 +686,16 @@ theorem ld_ext_some {g : Label} {n : Nat} (h : ldI.extArity g = some n) : g = "h
     rw [this] at h; cases h
 
 theorem ld_exp {f : Label} (h : ldI.exported f) : f = "main" := by
-  have h : f ∈ fixtureL.exported := h
+  have h : f ∈ fixtureL.exported := h.2
   rw [fixture_boundary.2] at h
   simpa using h
+
+/-- A shared object's image exports no function (`Linked.toImageAs`):
+the milestone-2 call-in protocol is not its start. -/
+theorem lib_exports_none (f : Label) : ¬ (fixtureL.toImageAs .lib ldSt).exported f := nofun
+
+/-- An executable's image exports what the link exports. -/
+theorem exe_exports : (fixtureL.toImageAs .exe ldSt).exported "main" := ⟨rfl, by rw [fixture_boundary.2]; simp⟩
 
 theorem ld_addrs : fixtureL.addr "main" = some (Int64.ofNat 0x401000) ∧
     fixtureL.addr "helper" = some (Int64.ofNat 0x401010) ∧ fixtureL.addr envRetL = some (Int64.ofNat 0x401018) := by

@@ -19,6 +19,8 @@ declarations (`callDecl`, `extDecl`; at most six parameters, emission's
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
 
 variable {al : Mx.Func → Assignment}
@@ -62,7 +64,7 @@ declaration of the call's widths (`callDecl`), at most six parameters
 theorem extDirect_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
+    (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
     let E := ctxOf os ms al objs L st F pl
     ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
       E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧

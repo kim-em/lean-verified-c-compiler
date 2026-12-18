@@ -935,8 +935,8 @@ names another, and that PR may refine, merge or replace them.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
-  A positive fixture, planned with D4's statement (PR 5; not yet in
-  tests/link-image.sh), will test that boundary. A foreign constructor, in a
+  A positive fixture, planned for PR 6b with the checked `-shared`
+  link (not yet in tests/link-image.sh), will test that boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object
   but the CRT's, D1), calls a checked export during the same `dlopen`,
   after relocation and before `dlopen` returns. The export updates a
@@ -1534,6 +1534,18 @@ exception or keeps the old interception rule alive.
   before any code. The draft says that the library's own calls to
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
+
+  PR 5 (#646) implements the start-only part. The statements quantify
+  over a link profile (`Link.Profile`: `exe` or `lib`). For `lib`,
+  `Link.link` asks for no return label, `ForeignFor.envRetLabel` asks
+  for none, and the image exports no function
+  (`Link.Linked.toImageAs`), so the milestone-2 call-in protocol, the
+  only reader of `envRet` and `exported`, does not apply. The bias, the
+  stack, the entries, `ImageStart` and the footprint are as for an
+  executable. The proofs prove both profiles, and for `exe` the
+  statements are unchanged. The start's trusted premises are in
+  docs/TRUST.md, *Shared objects*. The simulation work after the start
+  is #645.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
@@ -1924,7 +1936,8 @@ Each PR is reported before it starts.
    of other foreign objects (`link.shared.foreign`), which also
    authenticates the initialiser and finaliser targets as GCC's CRT
    code, needs the link map and goes with the driver (PR 6).
-5. The library statement (D4), through Kim's review.
+5. The library statement (D4), through Kim's review: start-only, PR 5
+   (#646, above); the work after the start is #645.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
    undefined. A driver fixture tells the two PIC levels apart, and both

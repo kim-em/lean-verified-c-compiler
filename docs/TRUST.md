@@ -2401,17 +2401,20 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PRs 4a and 4b)
+### Shared objects (milestone 6, PIC PRs 4a, 4b and 5)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
 `Elf.File.isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
 test) and which the reader then accepts, with its dynamic linking
 information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
-refused). No correctness statement covers a shared object yet: the
-library statement is PR 5's (D4), and the driver does not link one with
-`-shared` before PR 6. What the check establishes of one, and the
-facts it trusts, are recorded here for that statement.
+refused). The statements cover a shared object as the profile `lib`
+(`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
+*Executables and shared objects*), for the start only: the caller-owned
+stack buffers that change the transitions after the start are #645's.
+The driver does not link one with `-shared` before PR 6. What the check
+establishes of one, and the facts the statement trusts, are recorded
+here.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   PIE's bias relocations but for an `R_X86_64_64` naming the file's own
@@ -2590,15 +2593,27 @@ facts it trusts, are recorded here for that statement.
     guarantee: the check uses it as it does an executable's (`Link.link`
     places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
     foreign function's address fails), but no guarantee about a shared
-    object will read it, since each call in has its own return
-    address.
-- **Premises, not yet stated; PR 5's D4 statement takes them**
-  (docs/design/CODE-MODELS.md, section 10):
-  - the library profile's return label: each call in returns to its own
-    return address, in the environment's code outside the image or in
-    the authenticated CRT code inside it, in place of Theorem 1's
-    `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) and
-    `Link.link`'s return label;
+    object reads it: a `lib` link asks for no return label (`Link.link`,
+    `ForeignFor.envRetLabel`), and a `lib` image has no exported
+    function, so the milestone-2 call-in protocol, the only reader of
+    `envRet`, does not apply (`Link.Linked.toImageAs`).
+- **Premises of the library statement** (PR 5; docs/design/CODE-MODELS.md,
+  section 10), trusted facts about the real load and its environment,
+  not hypotheses of the theorems:
+  - the return addresses: each call in returns to its own return
+    address, in the environment's code outside the image or in the
+    authenticated CRT code inside it (`Open.ForeignRet`), in place of an
+    executable's return label; the environment enters our units only by
+    such a call, never by a tail jump that keeps a return address of
+    ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
+  - the start: the statement's initial state is the library's after
+    `ld.so` has relocated it and applied its `PT_GNU_RELRO` protection,
+    before any initialiser runs, so no call into our units happens before
+    then, and the bytes the check read are the ones there then;
+  - one loaded instance, from that start until a `dlclose` unloads it
+    (a later load is a fresh start), and one caller stack: every call
+    into our units, those from initialisers and finalisers included,
+    runs on the stack `st` the statement fixes (`Open.Step.callIn`);
   - the loader environment: `LD_PROFILE` unset, and no active auditing
     however the auditor was loaded (`LD_AUDIT`, the host's `DT_AUDIT`, a
     `DT_DEPAUDIT`);
