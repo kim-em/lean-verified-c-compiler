@@ -1688,7 +1688,7 @@ def bigTls : GlobalVar :=
 def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[bigTls] #[]] }
 
 /-- A memory with no block, at time 1. -/
-def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A thread of `LBig` does not start, though the memory before it has
 a placement** (`2 ^ 47` bytes; see `ThreadStart`, `Block.Fits`). -/

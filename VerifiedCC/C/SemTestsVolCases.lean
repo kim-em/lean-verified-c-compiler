@@ -793,7 +793,7 @@ as block 1. -/
 def dupBlk : Block := { SemTestsDeep.oneBlk with size := 4 }
 def dupMem : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.fullBlk else if b = 1 then some dupBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Every `Mem.RevealMore` from `dupMem` is `dupMem`. -/
 theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupMem := by
