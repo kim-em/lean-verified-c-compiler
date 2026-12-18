@@ -974,11 +974,27 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- among its inputs (PR 61's fifth review): foreign code, as
         -- lean-cc's objects are never LTO bytecode.
         let tmp ← UnitRecord.gccTempDir
+        -- Under `-shared`, a linker script the link loaded (by any
+        -- library option, gcc's own `-lc` and `-lgcc_s` among them) is the
+        -- toolchain's, in one of gcc's or ld's own directories (by real
+        -- path): one a `-L` directory of the user's supplies, or a
+        -- sysroot moved, is a script of the link's own (D1).
+        let toolDirs ← if o.shared then
+            List.filterMapM (fun (d : String) => do
+              try pure (some (← IO.FS.realPath d).toString) catch _ => pure none) pre.toolDirs
+          else pure []
         for l in UnitRecord.mapLoads mapText do
           unless ← System.FilePath.pathExists l do
             if pre.lto && UnitRecord.isLtransTemp tmp l then continue
             die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so whether it is a shared library with lean-cc's units cannot be known; not supported for a checked link"
           if ← System.FilePath.isDir l then continue
+          if o.shared then
+            let head ← try (do (← IO.FS.Handle.mk l .read).read 8) catch _ => pure ByteArray.empty
+            unless head.isEmpty || UnitRecord.isElf head || UnitRecord.isArchive head do
+              let rp ← try pure (← IO.FS.realPath l).toString catch _ => pure l
+              let dir := ((System.FilePath.mk rp).parent.map (·.toString)).getD ""
+              unless toolDirs.contains dir do
+                die s!"lean-cc: {out}: the link loaded the linker script '{l}', which is not one of the toolchain's (in gcc's or ld's own library directories): a script of the link's own can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
           if ← UnitRecord.sharedWithRecords l then
             die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile"
         -- The recorded units, recompiled as they were compiled

@@ -996,8 +996,10 @@ names another, and that PR may refine, merge or replace them.
   routine counts, not only its entry: a custom linker script could add
   bytes to the output `.init` without a foreign input, and `_init`
   would fall through them before reaching `crtn.o`. So a `-shared`
-  link with a user linker script (by option, or as an input that is
-  neither ELF nor an archive) is refused in the first slice.
+  link with a user linker script (by option, as an input that is
+  neither ELF nor an archive, or loaded from outside gcc's and ld's own
+  library directories) is refused in the first slice, and the output
+  `.init` and `.fini` must be exactly the two CRT parts by size.
 
   What the check establishes about the CRT, and what it trusts, are
   kept apart. Foreign code stays opaque (docs/TRUST.md): the model never
@@ -2064,7 +2066,10 @@ Each PR is reported before it starts.
    (`CheckImage.sharedProvenanceProblems`). The link takes only the
    linker options and `-z` keywords the driver lists
    (`Build.sharedLdOptions`, `Build.sharedZKeywords`), and no input
-   given to the linker itself.
+   given to the linker itself (but one spelled as an input the driver
+   is also given, the same file). A linker script the link loads is
+   the toolchain's, in gcc's or ld's own library directories (read from
+   the map's `LOAD` rows).
    `VerifiedCC/Target/LibLink.lean` relates the check's link to PR 5's
    `.lib` profile: a link that succeeds under either profile succeeds
    under `.lib`, with the same pieces. Tests (`tests/run.sh`, the driver

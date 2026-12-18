@@ -1719,7 +1719,11 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
     if isPartialLink o then some (rejectMsg "-shared" "a partial link (-r) is an object, not a shared object")
     else if isFreestanding o then some (rejectMsg "-shared" "a freestanding link (-nostdlib) has none of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only foreign objects a checked shared object may hold")
     else if hasDriverFlag items "-nostartfiles" then some (rejectMsg "-nostartfiles" "a checked shared object's CRT objects are the ones gcc links by default (crti.o, crtbeginS.o, crtendS.o, crtn.o), compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
-    else if let some w := o.tools.flatten.find? (fun w => w.startsWith "-B" || w.startsWith "--sysroot") then
+    else if let some w := o.tools.flatten.find? (fun w => w.startsWith "-B" || w.startsWith "--sysroot") <|>
+        -- GNU ld takes a `--sysroot=` word wherever it is among its
+        -- arguments, an option's operand too (`-u --sysroot=DIR`,
+        -- `-Wl,-soname,--sysroot=DIR`).
+        (o.items.toList.findSome? fun | .arg a => (a.splitOn ",").find? (·.startsWith "--sysroot") | _ => none) then
       some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
     else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then
       some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")

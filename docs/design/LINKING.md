@@ -244,7 +244,9 @@ gives them) with the model:
 ### Reading the linked file (`Target/Elf.lean`)
 
 `Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file, or
-an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), as
+an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), or an
+`ET_DYN` shared object (no `PT_INTERP`; docs/design/CODE-MODELS.md,
+section 10), as
 the gABI lays it out: the file header (with extended numbering), the
 program headers, the section headers and their names, the symbol table
 and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
@@ -278,7 +280,9 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  docs/design/CODE-MODELS.md), or an eagerly bound shared object, read
+  likewise (by `lean-cc --check-image`, and by the post-link check of
+  the driver's `-shared`; docs/design/CODE-MODELS.md, section 10); no `STT_GNU_IFUNC`; thread-local storage
   only another object's (see `File.tlsErrors`, *Foreign thread-local
   storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
@@ -311,8 +315,8 @@ review).
   segment without `PF_X` is refused (its bytes would not execute), and a
   segment more permissive than its sections (a writable `.rodata`) makes
   them so, which `check` refuses;
-* the entry point `e_entry` is in an executable section
-  (`Elf.Error.entry`);
+* an executable's entry point `e_entry` is in an executable section
+  (`Elf.Error.entry`; a shared object's `e_entry` is not read);
 * every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
   user half; sectionless segments included), and one that is not
   writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
@@ -916,7 +920,7 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
   and the image gets a TLS block per thread.
 * Shared objects: `pre` from `CodeModel.indirectName`, interposition
   (`LinkModel.interpose`), RELRO (read-only after relocation) as a
-  section kind; the import slots' protection is already checked of a
+  section kind; the `R_X86_64_JUMP_SLOT` fields' protection is already checked of a
   shared object (docs/design/CODE-MODELS.md, section 10). PIEs are
   done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
   the run-time addresses (`Linked.rebase β`), our address words are the

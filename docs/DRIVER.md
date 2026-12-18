@@ -580,9 +580,10 @@ otherwise `lean-cc` fails listing every problem:
   before anything sets it up can fault, and the image check, which does
   not model TLS set-up, can pass such a link.
 
-Only an executable's link the user asks to be outside the check's scope
-is not checked (`Driver.uncheckedReason`; under `-shared` each of these
-is refused, *Shared objects*): their `-static` (a static glibc; it
+Of an executable's links with checked bytes, only one the user asks to
+be outside the check's scope is not checked (`Driver.uncheckedReason`;
+under `-shared` each of these is refused, *Shared objects*; a link with
+no checked bytes, below, gets a note): their `-static` (a static glibc; it
 also overrides `-pie`, as in GCC) or `-z lazy` (`-Wl,-z,lazy`,
 `-Xlinker`), which win over the driver's flags. Each is decided on the
 effective options, in link order: the last of the linker's `-z lazy` and
@@ -862,7 +863,7 @@ objects*). With `-c`, `-S` or `-E` it changes nothing. The driver adds
 its linker flags: the dynamic link's `-z now` and `--emit-relocs`, then
 `-shared -z relro -Bsymbolic-functions` (`Build.sharedLinkArgs`). What
 the check establishes does not rest on the flags alone: it requires
-eager binding and the import slots wholly on the pages `PT_GNU_RELRO`
+eager binding and the `R_X86_64_JUMP_SLOT` fields wholly on the pages `PT_GNU_RELRO`
 protects, and
 refuses an `R_X86_64_JUMP_SLOT` for a name the library's `.dynsym`
 defines, so a call of ours that `-Bsymbolic-functions` failed to bind
@@ -902,7 +903,8 @@ the standalone `--check-image` takes `__vcc_env_ret` when the image
 defines it).
 Refused with `-shared`, each with no new image published (an earlier
 output of the name is left as it was, though an auxiliary output the
-user names, such as `--time-report=`, is still written: *Staging*):
+user names, such as `--time-report=`, is still written, at its own path,
+which should differ from the output's: *Staging*, *The threat model*):
 * what changes which CRT objects or linker gcc uses: `-nostdlib`,
   `-nostartfiles`, `-B`, `--sysroot`, and `GCC_EXEC_PREFIX`,
   `COMPILER_PATH` or `LIBRARY_PATH` set (the first and last change
@@ -912,9 +914,14 @@ user names, such as `--time-report=`, is still written: *Staging*):
   `--section-ordering-file`, and a linker input that is neither an ELF
   file nor an archive (GNU ld reads it as a script), given directly or
   named by `-l:FILE`, or found by `-lNAME` in a `-L` directory of the
-  user's (`UnitRecord.prescan`). The toolchain's scripts, which
-  `-lNAME` finds in gcc's or ld's own directories (as `-lc` finds the C
-  library's `libc.so`), are read. Whatever a script adds to the output
+  user's (`UnitRecord.prescan`), and, after the link, any script its
+  map says it loaded (`LOAD`) that is not in one of gcc's or ld's own
+  library directories, by real path, such as a copy of `libc.so` that
+  gcc's own `-lc` finds in a `-L` directory of the user's. The
+  toolchain's scripts there (as `-lc` finds the C library's `libc.so`)
+  are read. A `--sysroot=` word anywhere among the link's arguments (an
+  option's operand too) is refused, and so is a library search the
+  pre-scan does not model (`-L=DIR`). Whatever a script adds to the output
   `.init` or `.fini` is refused in any case: each must be exactly
   `crti.o`'s and `crtn.o`'s parts (below);
 * any linker option not in the driver's list (`Build.sharedLdOptions`:
@@ -925,9 +932,11 @@ user names, such as `--time-report=`, is still written: *Staging*):
   `--allow-multiple-definition`, `-z muldefs`), and an input given to
   the linker itself (`-Wl,FILE`, `-Xlinker FILE`) rather than to the
   driver (one spelled as an input the driver is also given names that
-  same file, and passes: the link reads it as the input; a direct `-u`,
-  which can extract an archive member, extracts only members whose
-  records the link's checks then read);
+  same file, and passes: the link reads it as the input; a direct `-u`
+  can make the link extract any archive member that defines the
+  symbol, recorded or not, and each member extracted goes through the
+  record and owner checks of every input, so a foreign one is refused,
+  `link.shared.foreign`);
 * among those, with reasons of their own: the linker's
   `-Bsymbolic` (it also binds data references locally, which the model
   does not cover) and every other `-Bsymbolic` variant but

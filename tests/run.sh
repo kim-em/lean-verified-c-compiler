@@ -720,6 +720,8 @@ shref "-static" "a static link is outside the checked shared profile" -fPIC -sha
 shref "-pie" "select an executable's kind" -fPIC -shared -pie "$shd/d1g.c"
 shref "-no-pie" "select an executable's kind" -fPIC -shared -no-pie "$shd/d1g.c"
 shref "-r" "a partial link (-r)" -shared -r "$shd/d1g.o"
+shref "-Wl,-r" "a partial link (-r)" -shared -Wl,-r "$shd/d1g.o"
+shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocatable "$shd/d1g.o"
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
 # D1's provenance: what a file with records places in the image's
@@ -735,6 +737,12 @@ ld -r "$shd/d1g.o" "$shd/gc.o" -o "$shd/mixed.o" && ld -r "$shd/d1g.o" "$shd/cm.
   && ld -r "$shd/d1f.o" "$shd/d1g.o" -o "$shd/pure.o" || fail "shared: ld -r (test setup)"
 shref "a partial link of a lean-cc unit with gcc's code" "the input section .text of '$shd/mixed.o'" -shared "$shd/mixed.o"
 shref "a partial link of a lean-cc unit with a common symbol" "the input section COMMON of '$shd/mixc.o'" -shared "$shd/mixc.o"
+# The map's columns are bytes: a UTF-8 section name (-ffunction-sections
+# of an identifier with a non-ASCII letter) is read, and refused.
+printf 'int caf\xc3\xa9(void) { return 3; }\n' > "$shd/u8.c"
+gcc -fPIC -O1 -ffunction-sections -fno-asynchronous-unwind-tables -c "$shd/u8.c" -o "$shd/u8.o" \
+  && ld -r "$shd/d1g.o" "$shd/u8.o" -o "$shd/mixu8.o" || fail "shared: ld -r of a UTF-8 section (test setup)"
+shref "a partial link with a UTF-8 section name" "the input section .text.café of '$shd/mixu8.o'" -shared "$shd/mixu8.o"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
     pass "shared: a partial link of lean-cc's units alone links into a checked library"
@@ -775,6 +783,12 @@ mkdir -p "$shd/sl" && cp "$shd/extra.ld" "$shd/sl/libxs.so"
 shref "a linker script by -l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -l:extra.ld
 shref "a linker script by -Wl,-l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -Wl,-l:extra.ld
 shref "a linker script by -lNAME in a -L directory" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd/sl" "$shd/d1g.c" -lxs
+# gcc's own -lc finds a copy of the C library's script in a -L
+# directory of the user's: the link loaded it, and it is refused.
+mkdir -p "$shd/sdk" && cp "$(gcc -print-file-name=libc.so)" "$shd/sdk/libc.so"
+shref "gcc's -lc finding a script in a -L directory" "the link loaded the linker script '$shd/sdk/libc.so', which is not one of the toolchain's" -fPIC -shared -L"$shd/sdk" "$shd/d1g.c"
+shref "a -L directory read against the sysroot" "is read against the sysroot" -fPIC -shared -L="$shd/sdk" "$shd/d1g.c" -lc
+shref "a --sysroot= word as an option's operand" "'--sysroot=/' is not supported" -fPIC -shared -u --sysroot=/ "$shd/d1g.c"
 shref "the linker's -pie" "the linker's -pie" -fPIC -shared -Wl,-pie "$shd/d1g.c"
 shref "-init" "'-init' is not supported: it changes the binding" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
 shref "-fini" "'-fini' is not supported: it changes the binding" -fPIC -shared -Wl,-fini,g "$shd/d1g.c"

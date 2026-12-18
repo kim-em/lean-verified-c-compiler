@@ -2785,7 +2785,9 @@ recorded here.
     (`Build.sharedCrtObjects`); `-B`, `--sysroot`, `-nostartfiles`,
     `-nostdlib`, a linker script of the user's (by option, as an input
     that is neither ELF nor an archive, or named by `-l:FILE` or found
-    by `-lNAME` in a `-L` directory of the user's), and those variables set,
+    by `-lNAME` in a `-L` directory of the user's, and any script the
+    map says the link loaded outside gcc's and ld's own library
+    directories), and those variables set,
     are refused, so the link selects its CRT objects as that lookup does;
   - each nonempty input section a file with records gives to an
     allocated output section is exactly its units' pieces in the model,
@@ -2817,15 +2819,15 @@ recorded here.
   of its own, beyond the import stubs and slots the reader models and
   the checks above establish (a PLT entry our call reaches, its GOT
   slot, *Relocations, protection and initialisers*), and the data
-  statements of a linker script the link finds itself (the C library's
-  `libc.so`), are reached by nothing the check accepts but the loader's
+  statements of a toolchain linker script the link loads from gcc's or
+  ld's own library directories (the C library's `libc.so`), are reached by nothing the check accepts but the loader's
   and the CRT's own uses. Every unit is compiled as PIC, and the link has
   `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
   binding the library's calls of its own functions; options that would
   undo the binding (`-Bno-symbolic`, `--dynamic-list`, the other
   `-Bsymbolic` variants) are refused. The outcome needs no trust in the
   flags: the shared-object check itself requires eager binding, the
-  import slots wholly on the pages `PT_GNU_RELRO` protects, and no `R_X86_64_JUMP_SLOT`
+  `R_X86_64_JUMP_SLOT` fields wholly on the pages `PT_GNU_RELRO` protects, and no `R_X86_64_JUMP_SLOT`
   for a name the library's `.dynsym` defines (D1, above), and the byte
   comparison checks where each modelled call of ours goes. The CRT's
   own references (`crti.o`'s `__gmon_start__`) are the exception D1

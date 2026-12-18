@@ -866,6 +866,10 @@ holds GCC LTO bytecode (`lto`). -/
 structure Prescan where
   found : List String := []
   lto : Bool := false
+  /-- gcc's and ld's own library directories (`gccLibraryDirs`,
+  `ldDefaultDirs`), read for a `-shared` link or one with `-l`: where
+  the toolchain's linker scripts (`libc.so`) are. -/
+  toolDirs : List String := []
 
 
 /-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
@@ -911,11 +915,12 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   -- found there is refused below, since where ld then looks (the script's
   -- own `SEARCH_DIR`s) is not modelled.
   let ownScript := ownLinkScript o.items
-  let (defaults, defaultsWhy) ← if needLibs && !ownScript then ldDefaultDirs tools ldSysroot
+  let needDirs := needLibs || o.shared
+  let (defaults, defaultsWhy) ← if needDirs && !ownScript then ldDefaultDirs tools ldSysroot
     else pure ([], none)
   -- Then the default script's directories, after every `-L` (Codex
   -- round 6 on PR 61).
-  let gccDirs ← if needLibs then gccLibraryDirs tools else pure []
+  let gccDirs ← if needDirs then gccLibraryDirs tools else pure []
   let dirs := driverL ++ gccDirs ++ ldL ++ defaults
   let mut unmodelled : Option String :=
     (driverL ++ ldL).find? (fun d => d.startsWith "=" || d.startsWith "$SYSROOT") |>.map
@@ -987,11 +992,23 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
       throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile")
     out := out ++ ns
   if let some why := unmodelled then
-    unless out.isEmpty do
+    -- A `-shared` link is always checked, its units compiled here or not.
+    unless out.isEmpty && !o.shared do
       throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
-  return { found := out, lto }
+  return { found := out, lto, toolDirs := gccDirs ++ defaults }
 
 /-! ## What the link included (its map) -/
+
+/-- The line `l` of GNU ld's map by its bytes, one `Char` for each:
+ld pads the map's columns by bytes, so a column is a byte offset (a
+UTF-8 section name such as `.text.café` is longer in bytes than in
+characters; Codex round 5 on PR #667). `ofMapCols` reads such a span
+back as text. -/
+def mapCols (l : String) : Array Char := l.toUTF8.data.map fun b => Char.ofNat b.toNat
+
+/-- The text of the bytes `cs` (`mapCols`), decoded as UTF-8. -/
+def ofMapCols (cs : List Char) : String :=
+  (String.fromUTF8? ⟨(cs.map fun c => c.toNat.toUInt8).toArray⟩).getD (String.ofList cs)
 
 /-- The file a line of GNU ld's map (`-Map`) names as an input section's
 owner, read by the columns ld prints (PR 61's second review): an input
@@ -1007,7 +1024,7 @@ line without an address at column 16. A line with an address at column
 16 that is none of these cannot be read with confidence: `.error`. The
 owner is never judged by its spelling (a relative path `0x1.o` is one). -/
 def mapRowOwner (l : String) : Except Unit (Option String) := do
-  let cs := l.toList.toArray
+  let cs := mapCols l
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 := cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' &&
     (List.range 16).all fun k => hex cs[18 + k]!
@@ -1023,7 +1040,7 @@ def mapRowOwner (l : String) : Except Unit (Option String) := do
   unless (if j > 35 then k == 45 else k ≥ 45) do throw ()
   if k == cs.size then return none
   if cs[k]! != ' ' then throw ()
-  let owner := String.ofList (cs.toList.drop (k + 1))
+  let owner := ofMapCols (cs.toList.drop (k + 1))
   return if owner.isEmpty then none else some owner
 
 /-- The names of the files that gave the link its input sections, kept or
@@ -1079,9 +1096,9 @@ def mapRows (text : String) (keep : String → Bool := fun _ => true) : Except S
   let ls := (text.splitOn "\n").toArray
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 (l : String) : Bool :=
-    let cs := l.toList.toArray
+    let cs := mapCols l
     cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' && (List.range 16).all fun k => hex cs[18 + k]!
-  let field (l : String) (a b : Nat) : String := (String.ofList ((l.toList.drop a).take (b - a))).trimAscii.toString
+  let field (l : String) (a b : Nat) : String := (ofMapCols (((mapCols l).toList.drop a).take (b - a))).trimAscii.toString
   let mut discarded := false
   let mut started := false
   let mut current := ""
@@ -1107,7 +1124,7 @@ def mapRows (text : String) (keep : String → Bool := fun _ => true) : Except S
       -- trailing spaces included (#467's eleventh review).
       let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
       unless keep name do continue
-      let cs := l.toList
+      let cs := (mapCols l).toList
       let addr := hexValue ((cs.drop 18).take 16)
       let size := hexValue (((cs.drop 34).dropWhile (· == ' ')).drop 2 |>.takeWhile hex)
       out := out.push { name, owner, out := if discarded then none else some current, addr, size }

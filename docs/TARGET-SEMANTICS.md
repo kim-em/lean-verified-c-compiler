@@ -1468,7 +1468,7 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   section kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared
-  object's import slots on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,
+  object's `R_X86_64_JUMP_SLOT` fields on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,
   *Shared objects*): a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
   executables*), and the pages `PT_GNU_RELRO` protects are checked to meet none of our

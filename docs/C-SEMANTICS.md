@@ -9532,8 +9532,9 @@ refused by resolution (`ResolveOK.noCommon`) and by the intake
 (`Slice.checkGlobal`). The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
-`pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object's are
-all `pic`); a definition in the executable binds every reference from
+`pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
+driver's `-shared` links has `pic` units alone, a requirement of the
+driver's, not of the `lib` profile or the standalone check); a definition in the executable binds every reference from
 the executable: no other component can interpose it. In a shared object
 the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
 function the library defines binds to that definition whatever another
