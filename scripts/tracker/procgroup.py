@@ -2,15 +2,18 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 """scripts/tracker/procgroup.py: run a command in a process group of its
 own, bounded, and leave nothing of it behind (docs/TRACKER.md), save a
-member stuck past the reap's 5 s limit.
+member still not reaped 5 s after the leader.
 
 run_group is subprocess.run for the tracker: on a timeout, an
 interrupt or the command's own exit, its whole process group (a
-compiler driver's cc1, as and ld too) is killed and reaped (within the
-5 s limit) before the result or the exception, which is unchanged. collect.py runs a row's
+compiler driver's cc1, as and ld too) is killed and reaped (the leader,
+then the rest for up to 5 s) before the result or the exception, which
+is unchanged. collect.py runs a row's
 generation step with it (Program.generate), and tests/tracker_test.py
 its compiler and demo checks (run_bounded). Linux only (prctl, waitid,
-sigtimedwait).
+sigtimedwait). The caller must be single-threaded while it runs: the
+signals it blocks stay deliverable to any other thread, and Popen's
+preexec_fn may deadlock in a threaded fork.
 """
 import ctypes
 import locale
@@ -28,6 +31,11 @@ NO_INPUT = object()
 # The signals whose default action leaves a process running (ignore, or
 # continue): taken at SIG_DFL, they let the wait go on.
 HARMLESS = frozenset({signal.SIGCHLD, signal.SIGWINCH, signal.SIGURG, signal.SIGCONT})
+# The signals that cannot be blocked, and the terminal stops (at SIG_DFL
+# they would stop this process, or be discarded in an orphaned group):
+# refused in TAKEN.
+UNBLOCKABLE = frozenset({signal.SIGKILL, signal.SIGSTOP})
+STOPS = frozenset({signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU})
 
 
 def prctl(op, arg):
@@ -128,13 +136,15 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
 
     - Its whole process group (a compiler driver's cc1, as and ld too) is
       killed once the leader is done, timed out or interrupted, and the
-      leader and every member left are reaped (within the limit below)
-      before the result or the exception, which is unchanged. This
+      leader and every member left are reaped (the leader, then the rest
+      within the limit below) before the result or the exception, which
+      is unchanged. This
       process is a child subreaper meanwhile, so the members the leader
       leaves are its children, reaped here, not zombies under a PID 1
       that never reaps.
     - Input and output are files, not pipes: an INPUT of None gives an
-      empty stdin (only an omitted INPUT inherits this process's stdin),
+      empty stdin, subprocess.DEVNULL gives /dev/null (only an omitted
+      INPUT inherits this process's stdin),
       and the wait is for the leader alone, so a child left holding the
       output open cannot hold it up. KEEP, if given, keeps only the last
       KEEP bytes of each stream (a verbose log is not read whole); it is
@@ -147,8 +157,9 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
       (wait_leader), where subprocess.run may also time out a leader
       already done. TimeoutExpired, with CMD, TIMEOUT and the raw bytes
       captured on each stream (None for none), is made after the cleanup.
-    - The reap of the group's members gives up after 5 s (a member stuck
-      in uninterruptible I/O): one left then stays this process's child, a
+    - Once the leader is reaped (a wait without a bound), the reap of the
+      group's other members gives up after 5 s (a member stuck in
+      uninterruptible I/O): one left then stays this process's child, a
       zombie once it dies.
 
     The leader is waited for without being reaped (waitid WNOWAIT), so its
@@ -160,8 +171,10 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
     less those the caller has blocked (which stay blocked), are blocked
     from the launch on and taken in the wait (wait_leader), the leader
     still running or waitable: a handler that raises does so there, so
-    the group is still killed. SIGCHLD is refused in TAKEN (any child's
-    exit would end the wait).
+    the group is still killed. Refused in TAKEN: SIGCHLD (a handler of the
+    caller's, run for any child's exit, could end the wait), SIGKILL and
+    SIGSTOP (they cannot be blocked), and SIGTSTP, SIGTTIN and SIGTTOU at
+    SIG_DFL (a stop, not an end).
     They stay blocked while the group is killed and reaped, and one that
     arrives then goes to its handler when the caller's mask is restored,
     its exception going on with the one already going on as its context,
@@ -190,7 +203,12 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     wanted = frozenset(taken)
     if signal.SIGCHLD in wanted:
-        raise ValueError("run_group: SIGCHLD cannot be taken: the wait would end at any child's exit")
+        raise ValueError("run_group: SIGCHLD cannot be taken: a handler run at any child's exit could end the wait")
+    if wanted & UNBLOCKABLE:
+        raise ValueError(f"run_group: {sorted(wanted & UNBLOCKABLE)} cannot be blocked, so cannot be taken")
+    stops = {s_ for s_ in wanted & STOPS if signal.getsignal(s_) == signal.SIG_DFL}
+    if stops:
+        raise ValueError(f"run_group: {sorted(stops)} at SIG_DFL stop, not end, so cannot be taken")
     taken = set(wanted) - old_mask
     ign_chld = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
     was_subreaper = subreaper()
@@ -204,9 +222,11 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
             signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     with tempfile.TemporaryFile(dir=tmpdir) as fi, tempfile.TemporaryFile(dir=tmpdir) as fo, \
             tempfile.TemporaryFile(dir=tmpdir) as fe:
-        if input is not NO_INPUT and input is not None:
+        devnull = isinstance(input, int) and not isinstance(input, bool) and input == subprocess.DEVNULL
+        if input is not NO_INPUT and input is not None and not devnull:
             fi.write(input.encode(enc) if text else input)
             fi.seek(0)
+        stdin = None if input is NO_INPUT else subprocess.DEVNULL if devnull else fi
         pr, again = None, None
         try:
             signal.pthread_sigmask(signal.SIG_BLOCK, taken)
@@ -214,7 +234,7 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
                 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
             prctl(36, 1)  # PR_SET_CHILD_SUBREAPER
             deadline = None if bound is None else time.monotonic() + bound
-            pr = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=None if input is NO_INPUT else fi,
+            pr = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=stdin,
                                   stdout=fo, stderr=fe, start_new_session=True, preexec_fn=child_setup)
             timed_out, again = wait_leader(pr.pid, deadline, taken)
         finally:

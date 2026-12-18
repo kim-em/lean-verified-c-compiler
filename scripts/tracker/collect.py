@@ -863,6 +863,11 @@ class Program:
         gendir = os.path.join(tmp, self.name + "-generated")
         os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
+        # Without job control (an inherited SHELLOPTS of `monitor`): Bash
+        # would put each job in a process group of its own, out of the
+        # reach of the step's group kill.
+        if "SHELLOPTS" in env:
+            env["SHELLOPTS"] = ":".join(o for o in env["SHELLOPTS"].split(":") if o != "monitor")
         g = os.path.join(REPO, self.gen[0])
         # Published (results.json, the program page): the step's path in
         # this repository, or its basename, never a host path.
@@ -870,8 +875,8 @@ class Program:
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
         # procgroup.run_group: in a process group (session) of its own,
-        # which is killed and reaped, every member (a member stuck past
-        # the reap's 5 s limit aside), when the step exits, times out or
+        # which is killed and reaped, every member (the leader, then the
+        # rest for up to 5 s), when the step exits, times out or
         # is cancelled, so that no compiler or generator it started keeps
         # running (or writing into GENDIR) after it. Its
         # output goes to files, not pipes, so the wait is for the step
@@ -882,7 +887,7 @@ class Program:
         # arrives while the group is killed and reaped goes to _terminate
         # when the mask is restored, after.
         try:
-            r = procgroup.run_group(cmd, TIMEOUT, cwd=REPO, env=env, input=None, keep=4000,
+            r = procgroup.run_group(cmd, TIMEOUT, cwd=REPO, env=env, input=subprocess.DEVNULL, keep=4000,
                                     taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT}, tmpdir=tmp)
         except subprocess.TimeoutExpired:
             return f"{shown}: TimeoutExpired"
@@ -1096,11 +1101,17 @@ def main(argv=None):
     every child at exit, and subprocess would report each compile and
     run that it could not wait for as exiting 0; and every child,
     generation steps too, would inherit it, so a step's own tools would
-    lose their statuses the same way."""
+    lose their statuses the same way.
+
+    The collection owns this process's children while it runs: a caller
+    that runs it in process must have no children of its own then (one
+    that exits stays a zombie until the caller reaps it, and a generation
+    step's subreaper may adopt one's orphans). collect.py's own command
+    line has none."""
     old_chld = signal.getsignal(signal.SIGCHLD)
-    if old_chld == signal.SIG_IGN:
-        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     try:
+        if old_chld == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         return _collect(argv)
     finally:
         if old_chld == signal.SIG_IGN:
@@ -1339,7 +1350,8 @@ def _terminate(signum, _frame):
     this in its wait as it takes one (its SystemExit going on through the
     cleanup), or as the mask is restored if one arrives while the group is
     killed and reaped: either way the step's process group is killed, and
-    reaped (within the reap's 5 s limit), before the exit goes on."""
+    reaped (the leader, then the rest for up to 5 s), before the exit
+    goes on."""
     raise SystemExit(128 + signum)
 
 
