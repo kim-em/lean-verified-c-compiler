@@ -2113,24 +2113,29 @@ review). `Elf.parse` still decodes its header and name, and its name
 still counts in `rawSections`' duplicate-name check (#488's seventh
 review). A nonempty one is left out
 of the section view (docs/TRUST.md) only when all four hold: the
-section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
+section is named `.relro_padding`; it is `SHT_NOBITS` and its header
+has `SHF_WRITE` (the section's own flag, not its segment's `PF_W`); no
 symbol of the symbol table or the dynamic symbol table is in it; and it
 ends
 exactly where a `PT_GNU_RELRO` segment ends. A symbol is in it when
 its section index names it, whatever its type (an ordinary index: a
 reserved one such as `SHN_ABS` names no section, even where extended
 numbering gives a section that number; #488's fifth review). A symbol is also in it
-when its value is an address in it, unless it is thread-local: a
-thread-local symbol's value is an offset in the TLS block, not an
-address. A nonempty one is still read as any
+when its raw `st_value` lies in `[sh_addr, sh_addr + sh_size)`, unless it
+is thread-local (its value is an offset in the TLS block): the
+comparison is numeric, whatever the symbol's section, so an absolute
+constant (`SHN_ABS`) whose value falls there keeps the section too
+(#488's eighth review). A nonempty one is still read as any
 section first: its segment must load it and grant its flags
 (`rawSection`), and it may not overlap another nonempty allocated
 section in image memory (`sectionOverlapErrors`, which leaves out
 `.tbss`); `rawSections` keeps it when its segment is executable, so that
-the image is still refused: by the writable-and-executable check
-(`loaderFileProblems`, which `--loader-only` reports), or, in the full
-check, possibly first by the model's layout, where it is a `.text`
-piece. -/
+an image the rest of the reader accepts (`toRawImage`, which can still
+refuse it first, for a missing symbol table, say) is refused by the
+writable-and-executable check (`loaderFileProblems`, which
+`--loader-only` reports); the full check may refuse it earlier, while
+building the model (its layout, where it is a `.text` piece, or a
+missing environment return label). -/
 def relroPadding (s : Section) : Bool :=
   s.name == ".relro_padding" && s.nobits && s.write &&
     !((f.symbols ++ f.dynsyms).any fun y =>
