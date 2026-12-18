@@ -18,9 +18,10 @@ flag qualify this: the layout requests `-ffunction-sections` and
 observations that depend on where objects are placed (C17 6.5.9p6), and
 which this backend accepts and leaves its layout unchanged for
 (*Code-generation settings*); and `-fstack-clash-protection`, the dated
-exception below. (*Code-generation settings* lists every flag accepted
-though the backend does nothing for it, `-fno-unwind-tables` and
-`-fno-asynchronous-unwind-tables` among them.) Nothing is silently
+exception below. (A separate rule, that an accepted setting is carried
+out, has three documented exceptions, these two and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables`, which ask for
+less than the backend gives: *Code-generation settings*.) Nothing is silently
 dropped: an accepted flag is *recorded*, either in the code-generation
 settings the backend reads (`Driver.Codegen`) or by forwarding it to the
 host steps it concerns, and usually both.

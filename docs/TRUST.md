@@ -2852,9 +2852,11 @@ relocations against `.text`. These unwind tables are
   epilogue's `ret`) is not proved; tests/run.sh's `unwind` area checks it
   against gcc's backtrace on one program at each optimisation level, at
   call sites (the rows an unwinder reads in a caller's frame), one of
-  them after an epilogue in address order: the return addresses, so the
-  CFA rules there; it does not check the recovered values of the saved
-  registers, nor the rows between a prologue's or an epilogue's
+  them after an epilogue in address order: that each step of the walk
+  reaches the caller's function (the FDE region each recovered return
+  address lies in), so the CFA rules at those calls; it does not compare
+  the exact return addresses, nor check the recovered values of the
+  saved registers, nor the rows between a prologue's or an epilogue's
   instructions.
 - **What trusts them.** Only unwinders, at run time: `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
@@ -2874,8 +2876,9 @@ relocations against `.text`. These unwind tables are
   bytes: their address ranges are opaque foreign pieces
   (`ImageCheck.foreignPieces`), placed, mapped and laid out by the same
   rules (a read-only one counts in the `.rodata` hull), whoever
-  contributed them, our own objects included, with their relocations
-  into `.text`, in non-PIE, PIE and Lake links alike. It does not
+  contributed them, our own objects included (whose `.eh_frame` the
+  assembler wrote with input relocations against `.text`, which the link
+  applies, and may retain), in non-PIE, PIE and Lake links alike. It does not
   interpret the FDEs, and no compiled code reads them; their consumers
   are unwinders (and tools that inspect the ELF).
 - **Not every function gets CFI.** A function whose frame's CFA offset

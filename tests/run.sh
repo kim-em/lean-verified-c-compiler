@@ -4079,8 +4079,10 @@ PY
   # backtrace; without its CFI the walk ends normally at h's frame, which
   # has no region (FDE), so it is named "?"; without
   # its remember/restore pairs it gets past h (so the run reached the
-  # unwinder) and then goes wrong, or crashes. A timeout or a failed
-  # launch fails the control.
+  # unwinder) and then names a wrong or incomplete chain, whether it ends
+  # normally, with an error status or by a signal (128 + n). A timeout
+  # (124), timeout's own failure (125) or a failed launch (126, 127) fails
+  # the control.
   ctl() {  # ctl NAME PCRE: -O1's assembly without the matching lines, linked and run; sets crc
     crc=127; grep -vP -- "$2" "$uo/chain-O1.s" > "$uo/$1.s" && gcc -no-pie "$uo/$1.s" "$uw/bt.c" -o "$uo/$1" \
       && { timeout 20 "$uo/$1" > "$uo/$1.txt" 2>/dev/null; crc=$?; }
@@ -4091,9 +4093,8 @@ PY
   if ctl nocfi '^\t\.cfi_' && [ "$crc" -eq 0 ] && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "? " ]; then
     pass "unwind: without its CFI the backtrace ends at h's frame, which has no FDE (the test sees the CFI)"
   else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
-  if ctl norr '^\t\.cfi_(remember|restore)_state' && [ "$crc" -ne 124 ] && [ "$crc" -lt 126 ] \
-     && [ "$(head -1 "$uo/norr.txt")" = h ] \
-     && { [ "$crc" -ne 0 ] || [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; }; then
+  if ctl norr '^\t\.cfi_(remember|restore)_state' && { [ "$crc" -lt 124 ] || [ "$crc" -gt 127 ]; } \
+     && [ "$(head -1 "$uo/norr.txt")" = h ] && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
     pass "unwind: without its remember/restore pairs the walk passes h, then goes wrong (exit $crc: the test sees them)"
   else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' < "$uo/norr.txt" 2>/dev/null)"; fi
 else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
@@ -4102,7 +4103,8 @@ else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' '
 if "$cc" -S "$uw/chain.c" -o "$uo/fl0.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl0.s")" = 4 ]; then
   for fl in -fno-unwind-tables -fno-asynchronous-unwind-tables "-fno-unwind-tables -fno-asynchronous-unwind-tables" \
             -funwind-tables -fasynchronous-unwind-tables -fexceptions "-funwind-tables -fno-asynchronous-unwind-tables" \
-            "-fasynchronous-unwind-tables -fno-unwind-tables" "-fexceptions -fno-unwind-tables -fno-asynchronous-unwind-tables"; do
+            "-fasynchronous-unwind-tables -fno-unwind-tables" "-fexceptions -fno-unwind-tables -fno-asynchronous-unwind-tables" \
+            -fno-exceptions "-fexceptions -fno-exceptions"; do
     # shellcheck disable=SC2086
     if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && cmp -s "$uo/fl.s" "$uo/fl0.s"; then
       pass "unwind: $fl: the default assembly, CFI included"
