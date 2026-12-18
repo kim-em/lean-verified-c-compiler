@@ -2225,9 +2225,25 @@ written, `Driver.VisAttr`, below). What is trusted:
   `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
   executable (a static non-PIE link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
-  tail call's branch; measured with the executables of tests/visibility) is refused for now
-  (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
-  definitions stay global is checked.
+  tail call's branch; measured with the executables of tests/visibility)
+  is checked, in a dynamically linked executable (a PIE or not), as a
+  localised definition: the ELF reader keeps a local function or object
+  of nonzero size inside its allocated section whose name no other local
+  symbol, no non-local symbol and no dynamic symbol has
+  (`Elf.File.rawSymbols`, the rule PIC PR 4b gave shared objects), and
+  the model compares it at our definition's address, with its size and
+  type (`LinkCheck.symErrors`), so a local symbol elsewhere is refused.
+  Any other local-only hidden definition is refused
+  (`hiddenLocalUnwitnessed`: a static executable, whose locals the
+  reader does not read, or a second local or a dynamic symbol of the
+  name, as a foreign file-scope `static` of it), and in a shared object
+  every one, for now (`hiddenLocalized`). A localised definition stands
+  only for a hidden definition of ours: in an executable the model takes
+  no foreign definition from one (`ImageCheck.modelWith`), so a reference
+  of ours never binds to a foreign file-scope `static` that happens to
+  have a unique name (tests/visibility's refstatic.c with sfoo.c, linked
+  with the unresolved reference ignored, is refused). A hidden definition
+  that stays global is checked, PIE or not.
 * **References a compiler may drop or add (refused by the image check
   and the intake, conservatively).** A
   hidden declaration's undefined symbol makes the linked definition
@@ -2255,10 +2271,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   symbol GCC emits default for a call it makes itself, and whose hidden
   definition GNU ld makes local in a PIE when such a call refers to it
   (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
-  image); in a position-independent image, every hidden function a PIC
-  unit defines with a local alias, called or not (where the unit calls
-  it and GCC emits the call, it is through `R_X86_64_PLT32` and GNU ld then localises
-  it: `hiddenAliased`, conservative); and an unused system-header
+  image); and an unused system-header
   definition GCC at `-O0` may emit (the driver's root set, a
   conservative approximation of GCC's: a static function that is not
   inline, or whose inline declaration may follow its definition, a

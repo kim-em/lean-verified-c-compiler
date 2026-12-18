@@ -418,19 +418,34 @@ explicit hidden attribute on it, a declaration's included, in every
 unit, and give its definition `visibility("default")` or compile that
 unit without `-fvisibility=hidden`.
 
-**Refused in a position-independent image: a hidden function a PIC unit
-defines with a local alias** (#245, `ImageCheck.hiddenAliased`, round
-10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
-function it defines a local alias, which the unit's own calls bind to;
-GCC calls the function, where it emits the call, through an `R_X86_64_PLT32` relocation, and in a
-PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
-lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses every
-hidden function with a local alias in a position-independent image
-(`ET_DYN`), conservatively, whether or not a unit calls it (an uncalled
-one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too, unless
-something else localises it, `--export-dynamic` say); without PIE both keep it `GLOBAL HIDDEN` and the link is
-checked (tests/visibility's `picinner.c`). Workaround: link with
-`-no-pie`.
+**Refused: a hidden definition the linker made local, outside a
+dynamically linked executable or beside another symbol of its name**
+(#245, `ImageCheck.hiddenLocalUnwitnessed` and `hiddenLocalized`). GNU
+ld makes a hidden definition local in a PIE when an `R_X86_64_PLT32`
+relocation refers to it and under `--export-dynamic`; lld always does.
+In a dynamically linked executable the image check reads such a local
+symbol as our definition when no other symbol of either table has its
+name, and compares it at our definition's address
+(`Elf.File.rawSymbols`). It refuses:
+- a localised hidden definition in a static executable (the reader does
+  not read a static executable's locals): GNU ld keeps hidden
+  definitions global in a static non-PIE link, so this is lld's static
+  links (workaround: link with GNU ld, or dynamically);
+- one beside another symbol of its name, such as a foreign object's
+  file-scope `static` of it (tests/visibility's `fstatic.c` with
+  `picinner.c`; workaround: rename one of them);
+- in a shared object, every localised hidden definition, for now
+  (`hiddenLocalized`; the shared-object slice after PIC PR 5).
+
+**Refused: a link with `-x` (`--discard-all`)** (#244, #245). `-x`
+strips the input objects' local symbols, among them the tagged
+section-start labels that place our units' pieces, and keeps the hidden
+definitions the linker made local (GNU ld 2.41 and lld, measured). The
+check cannot tell such a link from one that discarded our units, and a
+localised definition is no witness that the labels were not stripped
+(`ImageCheck.localWitness`), so it refuses (`allDiscarded`,
+`discardUnwitnessed` or `discardDefined`; tests/visibility). Workaround:
+link without `-x`, or with `-X`, which keeps them.
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an

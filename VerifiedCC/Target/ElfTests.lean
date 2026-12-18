@@ -1687,10 +1687,19 @@ def locDyn : List Elf.Symbol :=
    { index := 1, name := "dyn", value := 0, size := 0, bind := 1, type := 2, shndx := 0 },
    { index := 2, name := "ldyn", value := 0x10a8, size := 4, bind := 0, type := 2, shndx := 1 }]
 
-/-- **A shared object's local definitions** (GNU ld's hidden ones): its
-loader view's symbols are the global ones and each local function or
-object of nonzero size inside its allocated section whose name no other
-local, no non-local symbol and no dynamic symbol has (`localsSyms`); an
+/-- `localsF` as a dynamically linked executable (`ET_EXEC` with a
+program interpreter), or a position-independent one (`ET_DYN` with it). -/
+def localsExe (syms : List Elf.Symbol) (pie : Bool) (dyn : List Elf.Symbol := []) : Elf.File :=
+  let f := localsF syms (shared := pie) (dyn := dyn)
+  let interp : Elf.Segment :=
+    { index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 }
+  { f with segments := [interp] }
+
+/-- **The local definitions of a shared object or a dynamically linked
+executable** (GNU ld's and lld's hidden ones, #245): its loader view's
+symbols are the global ones and each local function or object of nonzero
+size inside its allocated section whose name no other local, no
+non-local symbol and no dynamic symbol has (`localsSyms`); a static
 executable's are the global ones alone. -/
 theorem shared_locals : True := by
   run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
@@ -1701,6 +1710,9 @@ theorem shared_locals : True := by
            { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
   run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
     (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
+  run_tac (expectEq (((localsExe localsSyms false (dyn := locDyn)).rawSymbols).toOption,
+      ((localsExe localsSyms true (dyn := locDyn)).rawSymbols).toOption)
+    (((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption, ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption))
   -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial

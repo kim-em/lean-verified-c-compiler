@@ -4657,7 +4657,8 @@ tell it from a walk per export; it is not tested.
 | `so-locals-unique-blocker` | Target/Elf | rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-meta` | Target/Elf | rawSymbols: a section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
 | `so-locals-file` | Target/Elf | rawSymbols: a file symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
-| `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-exec` | Target/Elf | rawSymbols: a static executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `exe-locals-dyn` | Target/Elf | rawSymbols: a dynamically linked executable's localised definitions are left out of its loader view (#245) | Target/ElfTests `shared_locals` | |
 | `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
 | `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |
 | `so-entry` | Target/ImageCheck | entryProblemsOf: a shared object's entry point is checked as an executable's | Target/ImageTests `shared_entry` | |
@@ -6720,7 +6721,11 @@ on that path it is equivalent.
 | `vis-name-library` | ImageCheck | libraryName: a C17 library function (fopen) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |
-| `vis-img-aliased` | ImageCheck | visProblems: a hidden function a PIC unit calls through its local alias passes in a position-independent image | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-any` | ImageCheck | visProblems: a hidden definition the image has as a local symbol only passes whether or not the reader kept it as a localised definition (#245) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-shared` | ImageCheck | visProblems: a shared object's localised hidden definition passes (#245: refused for now) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-ref` | ImageCheck | visProblems: a localised definition of a name only another unit's reference makes hidden passes (#245) | ImageTests `visibility_checked` | not measured |
+| `img-localised-foreign` | ImageCheck | ImageCheck.modelWith: in an executable, a foreign localised definition binds our references (#245) | ImageTests `foreign_localised_unbound` | not measured |
+| `img-witness-def` | ImageCheck | localWitness: a unit's anchor that is a name it defines, made local by the linker, witnesses its local symbols (#245) | ImageTests `discards_unwitnessed` | not measured |
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
 

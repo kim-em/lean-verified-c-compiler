@@ -223,13 +223,28 @@ rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
 version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
 linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
 under all three, measured with GNU ld 2.41);
-what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`. The check
-refuses a localised one by name for now (`hiddenLocalized`), since it
-reads our definitions from the image's global symbols, and checks an
-image whose hidden definitions stay global, PIE or not; accepting them
-(a local symbol of the name, which no static of ours has, since our
-internal symbols carry the unit tag, at the model's address inside our
-pieces) is #245's second part, with #244's `lld` support. A name our
+what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
+in a dynamically linked executable, a localised one: a local function or
+object of nonzero size inside its allocated section whose name no other
+local symbol, no non-local symbol and no dynamic symbol has, which the
+ELF reader keeps (`Elf.File.rawSymbols`, PIC PR 4b's rule for shared
+objects, extended to dynamically linked executables by #245's second
+part) and the model compares at our definition's address, with its size
+and type (`LinkCheck.symErrors`). No static of ours has the name, since
+our internal symbols carry the unit tag; a foreign file-scope `static`
+of it makes two locals of the name, and the link is refused
+(`hiddenLocalUnwitnessed`), as is a localised definition in a static
+executable, whose locals the reader does not read. A localised
+definition stands only for one of our hidden definitions: in an
+executable, the model takes no foreign definition from one, so that a
+reference of ours does not bind to a foreign `static` with a unique
+name. A shared object's localised hidden definitions are refused for
+now (`hiddenLocalized`; the shared-object slice after PIC PR 5). Under
+`-x`, which strips the input objects' local symbols but keeps the
+linker's localised definitions, our units' anchors (their tagged
+section-start labels, `Emit.startLabel`) are gone, and a localised
+definition is no witness that they were not stripped
+(`ImageCheck.localWitness`): the link is refused, as before. A name our
 units make hidden must also be one a unit of ours defines hidden
 (`hiddenByReference`): a hidden declaration's reference alone would make
 a default definition hidden, and whether a compiler keeps the reference
@@ -252,11 +267,13 @@ static function that is not inline or whose inline declaration may
 follow its definition, a file-scope static object) and every removed
 definition the roots reach through internal references. An emitted one
 with assembly is refused whatever it names, because the references of
-an `asm` template are not C references. In a
-position-independent image, every hidden function a PIC unit defines
-with a local alias is refused, called or not (`hiddenAliased`): where
-the unit calls it and GCC emits the call, it is through `R_X86_64_PLT32`, which makes
-GNU ld localise it.
+an `asm` template are not C references. A hidden function a PIC unit
+defines with a local alias is checked as any hidden definition: its
+unit's calls bind to the alias, so GNU ld keeps it `GLOBAL HIDDEN` in a
+PIE where GCC's `R_X86_64_PLT32` call makes it local; both are hidden,
+neither is in `.dynsym`, and the image's binding is the one the program
+and the flags require (round 10 of PR #469 refused it, as a difference
+from GCC's binding, until #245's second part).
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with

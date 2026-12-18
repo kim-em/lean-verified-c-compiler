@@ -2278,8 +2278,9 @@ def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
     | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
     | none => false
 
-/-- The global and weak symbols the check sees, and a shared object's
-local definitions (the localised ones, below). -/
+/-- The global and weak symbols the check sees, and the local
+definitions of a shared object or a dynamically linked executable (the
+localised ones, below). -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
   let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s
@@ -2295,12 +2296,16 @@ def rawSymbols : R (List RawSym) := do
     out := out.push
       { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
         weak := s.bind == STB_WEAK }
-  -- In a shared object, a definition made local by its visibility or a
-  -- version script (GNU ld 2.41 turns a hidden external definition into
-  -- an `STB_LOCAL` one of `.symtab` and leaves it out of `.dynsym`;
-  -- docs/TRUST.md, *The dynamic loader*), so that a model symbol of ours
-  -- made local is checked at its address all the same
-  -- (docs/design/CODE-MODELS.md, section 10). A candidate is a local
+  -- In a shared object or a dynamically linked executable, a definition
+  -- made local by its visibility or a version script (GNU ld 2.41 turns
+  -- a hidden external definition into an `STB_LOCAL` one of `.symtab`
+  -- and leaves it out of `.dynsym`, in a shared object, in a PIE for one
+  -- an `R_X86_64_PLT32` relocation refers to and under
+  -- `--export-dynamic`; lld does always; docs/TRUST.md, *The dynamic
+  -- loader*), so that a model symbol of ours made local is checked at its
+  -- address all the same (docs/design/CODE-MODELS.md, section 10; #245
+  -- for executables, where `ImageCheck.modelWith` takes no foreign
+  -- definition from one). A static executable's locals are not read. A candidate is a local
   -- function or object of nonzero size inside the allocated section its
   -- section index names (`localCandidate`), whose name
   -- * no other local symbol of `.symtab` has, whatever its type, size or

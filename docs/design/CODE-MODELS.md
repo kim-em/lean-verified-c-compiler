@@ -1707,7 +1707,9 @@ Each PR is reported before it starts.
    hidden to comply with D2. `Elf.File.rawSymbols` discarded local
    definitions before PIC PR 4a, so `LinkCheck.symErrors` reported the
    model symbol missing; it now keeps a shared object's qualifying
-   locals (`Elf.File.localCandidate`). The shared profile therefore validates localised
+   locals (`Elf.File.localCandidate`), and since #245's second part a
+   dynamically linked executable's too, where the model takes no foreign
+   definition from one (`ImageCheck.modelWith`). The shared profile therefore validates localised
    definitions separately from the dynamic exports. A model symbol of
    ours that is not in `.dynsym` must be a `.symtab` definition, local
    or global, under its own name, at its checked address, in our
