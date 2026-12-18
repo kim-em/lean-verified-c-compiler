@@ -662,8 +662,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   only as far as a load or a call result, and still apply to what they
   see; it is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* case,
   whose former gap, a later relational comparison of distinct unresolved
-  ambiguous pointers that share a candidate, is now defined as TS 6010
-  does, at the model's block granularity (`Mem.SameObj.ambLink`,
+  ambiguous pointers that share a candidate (the condition taken after
+  `Mem.norm` at the comparison; docs/C-SEMANTICS.md restriction 3 gives
+  the supported shapes), is now defined as TS 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
   `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
