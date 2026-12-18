@@ -6483,7 +6483,7 @@ its own fixture and mutant in #519.
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
-| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every return in the trace, not only the invocation's own, must keep the invariant: a nested callback's return inside the call (the callback fixtures' return of 8) and a later call's return after it | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |

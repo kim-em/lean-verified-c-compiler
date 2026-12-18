@@ -18717,7 +18717,7 @@ MUTATIONS += [
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    invDepth 0 t = some 0 → c.1 = .wait stk' m' → True\n")],
          test=(C_TESTS_CS, "h_breaks_priv")),
     dict(id="cs-keepsinv-ret-depth",
-         what="KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant",
+         what="KeepsInv.ret: every return in the trace, not only the invocation's own, must keep the invariant: a nested callback's return inside the call (the callback fixtures' return of 8) and a later call's return after it",
          file=C_CALLSPEC,
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    c.1 = .wait stk' m' → Inv m'\n")],
          test=(C_TESTS_CS, "h_keeps_of")),
