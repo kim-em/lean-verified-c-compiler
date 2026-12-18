@@ -33,8 +33,8 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 /-- The rest of `Red.compound` after the load of `x` into `m₁`. -/
 def CompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (p : Ptr) (y : Int)
     (f₁ f₂ : Footprint) (c : Chunk) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
-  ∃ m₂ a s w z m₃ z' m₄, Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) ∧ arithIntOf k = some (s, w) ∧
-    intArith o s w a y = some z ∧ Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' ∧
+  ∃ m₂ a s w z m₃ z' m₄, Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) ∧ arithIntOf k = some (s, w) ∧
+    intArith o s w a y = some z ∧ Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' ∧
     m₃.Store c al p z' b off m₄ ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, C.touchKind c l⟩
 
 /-- The rest of `Red.ptrCompound` after the load of `x` into `m₁`. -/
@@ -60,8 +60,8 @@ def PtrIncDecTail (r : Bool) (inc : Bool) (sz : Nat) (p : Ptr) (fp : Footprint) 
 /-- The rest of `Red.fcompound` after the load of `x` into `m₁`. -/
 def FCompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (p : Ptr)
     (y : Val) (f₁ f₂ : Footprint) (c : Chunk) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
-  ∃ m₂ a f z m₃ z' m₄, Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a ∧ arithFltOf X.L.target k = some f ∧
-    FltArith f o a y z ∧ Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' ∧
+  ∃ m₂ a f z m₃ z' m₄, Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a ∧ arithFltOf X.L.target k = some f ∧
+    FltArith f o a y z ∧ Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' ∧
     m₃.Store c al p z' b off m₄ ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩
 
 /-- The rest of `Red.fincDec` after the load of `x` into `m₁`. -/

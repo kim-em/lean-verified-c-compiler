@@ -182,23 +182,23 @@ def storeResult (t : CType) (v : Val) : Val :=
 
 /-- The new value of an atomic read-modify-write on an object of
 (non-atomic) type `A`, from the old value `x` and the operand `y`
-(lean-c-frontend `AtomicRMWOp`): `AtomicRMWNew T A op m x y m' z`. -/
-inductive AtomicRMWNew (T : Target) (A : CType) : AtomicRMWOp → Mem → Val → Val → Mem → Val → Prop
+(lean-c-frontend `AtomicRMWOp`): `AtomicRMWNew T P A op m x y m' z`, in the unit `P`. -/
+inductive AtomicRMWNew (T : Target) (P : Program) (A : CType) : AtomicRMWOp → Mem → Val → Val → Mem → Val → Prop
   /-- As compound assignment computes (6.5.16.2p3): the old value
   converted to the computation type, combined with the operand by an
   integer operation (undefined in the cases of `intArith`: a signed
   overflow of `x += 1` on an `_Atomic int`, 6.5p5; the fetch builtins
   compute in the unsigned type, so they wrap, 7.17.7.5p3), and converted
   back. -/
-  | arith {o k ct tc fc fe m x b m₁ a s w z m₂ z'} : Conv T m tc A ct.ty x m₁ (.int a) →
-      arithIntOf k = some (s, w) → intArith o s w a b = some z → Conv T m₁ fc ct.ty A (.int z) m₂ z' →
-      AtomicRMWNew T A (.arith o k ct tc fc fe) m x (.int b) m₂ z'
+  | arith {o k ct tc fc fe m x b m₁ a s w z m₂ z'} : Conv T P m tc A ct.ty x m₁ (.int a) →
+      arithIntOf k = some (s, w) → intArith o s w a b = some z → Conv T P m₁ fc ct.ty A (.int z) m₂ z' →
+      AtomicRMWNew T P A (.arith o k ct tc fc fe) m x (.int b) m₂ z'
   /-- GCC's nand: `~(old & operand)` in the computation type, converted
   back (GCC's manual, *__atomic Builtins*). -/
-  | nand {k ct tc fc m x b m₁ a s w z z₁ m₂ z'} : Conv T m tc A ct.ty x m₁ (.int a) →
+  | nand {k ct tc fc m x b m₁ a s w z z₁ m₂ z'} : Conv T P m tc A ct.ty x m₁ (.int a) →
       arithIntOf k = some (s, w) → intArith .bitAnd s w a b = some z → intUnary .bitNot s w z = some z₁ →
-      Conv T m₁ fc ct.ty A (.int z₁) m₂ z' →
-      AtomicRMWNew T A (.nand k ct tc fc) m x (.int b) m₂ z'
+      Conv T P m₁ fc ct.ty A (.int z₁) m₂ z' →
+      AtomicRMWNew T P A (.nand k ct tc fc) m x (.int b) m₂ z'
   /-- The same on `float` and `double` (6.5.16.2p3, F.3): the old value
   converted to the computation type, the floating operation (`FltArith`,
   never undefined), and converted back. The whole is one indivisible
@@ -208,14 +208,14 @@ inductive AtomicRMWNew (T : Target) (A : CType) : AtomicRMWOp → Mem → Val �
   under `#pragma STDC FENV_ACCESS ON` (`fenvAccess`), which the semantics
   does not support. The conversion back to an `_Atomic _Bool` is the
   comparison with zero (6.3.1.2, `fltBack`, as for `Red.fcompound`). -/
-  | farith {o k ct tc fc m x m₁ a f b z m₂ z'} : arithFltOf T k = some f → Conv T m tc A ct.ty x m₁ a →
-      FltArith f o a b z → Conv T m₁ (fltBack fc A) ct.ty A z m₂ z' →
-      AtomicRMWNew T A (.arith o k ct tc fc false) m x b m₂ z'
+  | farith {o k ct tc fc m x m₁ a f b z m₂ z'} : arithFltOf T k = some f → Conv T P m tc A ct.ty x m₁ a →
+      FltArith f o a b z → Conv T P m₁ (fltBack fc A) ct.ty A z m₂ z' →
+      AtomicRMWNew T P A (.arith o k ct tc fc false) m x b m₂ z'
   /-- `p += n`, `p -= n`, `p++`, `p--` on an atomic pointer: pointer
   arithmetic scaled by the element size (6.5.16.2p3, 6.5.6p8), undefined
   out of the object, as `Red.ptrCompound`. -/
   | ptrAdd {sz : Nat} {sub m q n q'} : m.PtrAdd (m.norm q) ((if sub then -n else n) * sz) q' →
-      AtomicRMWNew T A (.ptrAdd sz sub false) m (.ptr q) (.int n)
+      AtomicRMWNew T P A (.ptrAdd sz sub false) m (.ptr q) (.int n)
         (m.commitAdd q ((if sub then -n else n) * sz)) (.ptr q')
   /-- The fetch builtins on a pointer (`address`): on the address,
   `(A)((uintptr_t)old ± (uintptr_t)n * sz)`, wrapping, never undefined
@@ -223,10 +223,10 @@ inductive AtomicRMWNew (T : Target) (A : CType) : AtomicRMWOp → Mem → Val �
   not scale, `sz` 1). The conversions are the ordinary ones: the old
   pointer's address is exposed, and the result designates an object
   only as an integer-to-pointer conversion of it does (TS 6010). -/
-  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : Conv T m .pointerToInt A (.int T.uintptrT) (.ptr q) m₁ (.int a) →
-      Conv T m₁ .intToPointer (.int T.uintptrT) A
+  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : Conv T P m .pointerToInt A (.int T.uintptrT) (.ptr q) m₁ (.int a) →
+      Conv T P m₁ .intToPointer (.int T.uintptrT) A
         (.int (convInt T T.uintptrT (a + (if sub then -1 else 1) * convInt T T.uintptrT n * sz))) m₂ v →
-      AtomicRMWNew T A (.ptrAdd sz sub true) m (.ptr q) (.int n) m₂ v
+      AtomicRMWNew T P A (.ptrAdd sz sub true) m (.ptr q) (.int n) m₂ v
 
 /-- The read-modify-write operations the semantics covers, on an object
 of (non-atomic) type `A`: integer operations, `+ - * /` on `float` and
@@ -296,7 +296,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   order is allowed. -/
   | rmw {op obj val old o ty p y f₁ f₂ m c al b off m₁ x m₂ z m₃} :
       atomicAccessNV X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] →
-      AtomicRMWNew X.L.target obj.ty.ty.nonAtomic op m₁ x y m₂ z → Mem.ARmw o m c al p b off m₁ x m₂ z m₃ →
+      AtomicRMWNew X.L.target (X.L.prog X.act.unit) obj.ty.ty.nonAtomic op m₁ x y m₂ z → Mem.ARmw o m c al p b off m₁ x m₂ z m₃ →
       AtomicStep X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m
         (.access (labelOrder o) b off c.size (some x) (some z)) (.val (if old then x else z) (f₁ ++ f₂).settleCall) m₃
   /-- A compare-exchange that succeeds (7.17.7.4p3): the object holds the
@@ -407,9 +407,9 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | farithBack {o k ct tc fc obj val old ord ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k obj.ty.ty.nonAtomic ct.ty tc fc →
       atomicAccessNV X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] →
-      Mem.ALoad ord m c al p b off m₁ x → Conv X.L.target m₁ tc obj.ty.ty.nonAtomic ct.ty x m₂ a →
+      Mem.ALoad ord m c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc obj.ty.ty.nonAtomic ct.ty x m₂ a →
       arithFltOf X.L.target k = some f → FltArith f o a y z →
-      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →
+      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →
       AtomicUBSome X (.op (.atomicRMW (.arith o k ct tc fc false) obj val old ord) ty [.loc p f₁, .val y f₂]) m
   /-- A compare-exchange that may fail (the values differ, or it is weak,
   7.17.7.4p5, or a pointer comparison may go either way) and whose

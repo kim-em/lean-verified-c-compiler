@@ -16,6 +16,8 @@ arithmetic is over `Rat`, so the tests evaluate it with `decide +kernel`
 
 namespace VerifiedCC.C.SemTestsFloat
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
@@ -77,7 +79,7 @@ theorem toInt_boundaries :
 
 /-- `(int)2147483648.0` has no conversion: undefined (6.3.1.4p1). -/
 theorem conv_toInt_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .double) (.int .int) (.f64 two31) m' v := by
+    ¬ Conv T P m .cast (.float .double) (.int .int) (.f64 two31) m' v := by
   intro h
   cases h with
   | fltToFlt _ _ _ hd => cases hd
@@ -100,8 +102,8 @@ theorem toInt_float_boundaries :
 /-- So `(int)-2.5f` converts, to `-2`, and `(int)2147483648.0f` has no
 conversion: undefined (6.3.1.4p1). -/
 theorem conv_float_toInt (m m' : Mem) (v : Val) :
-    Conv T m .cast (.float .float) (.int .int) (.f32 negTwoPt5f) m (.int (-2)) ∧
-      ¬ Conv T m .cast (.float .float) (.int .int) (.f32 two31f) m' v := by
+    Conv T P m .cast (.float .float) (.int .int) (.f32 negTwoPt5f) m (.int (-2)) ∧
+      ¬ Conv T P m .cast (.float .float) (.int .int) (.f32 two31f) m' v := by
   refine ⟨.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel), fun h => ?_⟩
   cases h with
   | fltToFlt _ _ _ hd => cases hd
@@ -116,13 +118,13 @@ theorem conv_float_toInt (m m' : Mem) (v : Val) :
 
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
-    Conv T m .cast (.float .double) (.int .uint) (.f64 negPoint9) m (.int 0) :=
+    Conv T P m .cast (.float .double) (.int .uint) (.f64 negPoint9) m (.int 0) :=
   .fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel)
 
 /-- A conversion to `_Bool` is a comparison with 0 (6.3.1.2, `toBool`),
 not a truncation: no `(_Bool)0.5` is `0`. -/
 theorem conv_toBool_not_trunc (m m' : Mem) :
-    ¬ Conv T m .cast (.float .double) (.int .bool) (.f64 half64) m' (.int 0) := by
+    ¬ Conv T P m .cast (.float .double) (.int .bool) (.f64 half64) m' (.int 0) := by
   intro h
   cases h with
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
@@ -134,9 +136,9 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
 `0.5` and a NaN are `1`, `-0.0` is `0`. -/
 theorem conv_toBool_values (m : Mem) :
-    Conv T m .toBool (.float .double) (.int .bool) (.f64 half64) m (.int 1) ∧
-      Conv T m .toBool (.float .double) (.int .bool) (.f64 qnan64) m (.int 1) ∧
-      Conv T m .toBool (.float .double) (.int .bool) (.f64 negZero64) m (.int 0) := by
+    Conv T P m .toBool (.float .double) (.int .bool) (.f64 half64) m (.int 1) ∧
+      Conv T P m .toBool (.float .double) (.int .bool) (.f64 qnan64) m (.int 1) ∧
+      Conv T P m .toBool (.float .double) (.int .bool) (.f64 negZero64) m (.int 0) := by
   refine ⟨.toBool (t := true) ?_, .toBool (t := true) ?_, .toBool (t := false) ?_⟩ <;>
     simp only [truth] <;> decide +kernel
 
@@ -144,7 +146,7 @@ theorem conv_toBool_values (m : Mem) :
 an integer type (6.3.1.8p1: the common real type of a floating operand is
 floating). -/
 theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
-    ¬ Conv T m .usualArith (.float .double) (.int .int) (.f64 one64) m' v := by
+    ¬ Conv T P m .usualArith (.float .double) (.int .int) (.f64 one64) m' v := by
   intro h
   cases h with
   | fltToInt hk => rcases hk with h | h <;> cases h
@@ -171,8 +173,8 @@ theorem fromInt :
 *Small constructs*), not by the 64-bit conversions: `2^64` becomes `2^64`,
 never `0.0` (its low 64 bits). -/
 theorem int128_toFlt_not_low64 (m m' : Mem) :
-    Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64) ∧
-      ¬ Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m' (.f64 0) := by
+    Conv T P m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64) ∧
+      ¬ Conv T P m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m' (.f64 0) := by
   refine ⟨.wideToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel), fun h => ?_⟩
   cases h with
   | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
@@ -476,13 +478,13 @@ def two24p1d : BitVec 64 := 0x4170000010000000  -- 16777217.0
 /-- `x + 1 == x`: `1` converts to `1.0f` (6.3.1.8, `Conv.intToFlt`); the
 `float` sum is `16777216.0f` (`farith_float_steps`) and `==` gives `1`
 (`cmpFlt_float_eq`). -/
-theorem mixed_float_conv (m : Mem) : Conv T m .usualArith (.int .int) (.float .float) (.int 1) m (.f32 one32) :=
+theorem mixed_float_conv (m : Mem) : Conv T P m .usualArith (.int .int) (.float .float) (.int 1) m (.f32 one32) :=
   .intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)
 
 /-- `x + 1.0 != x`: `x` widens exactly to `16777216.0` (`Conv.fltToFlt`),
 the `double` sum is `16777217.0`, exact, and `!=` gives `1`. -/
 theorem mixed_double (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
-    Conv T m .usualArith (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) ∧
+    Conv T P m .usualArith (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) ∧
       Red X (.op (.arith .add .double a b false) dblQT [.val (.f64 two24d) [], .val (.f64 one64) []]) m
         (.val (.f64 two24p1d) []) m ∧
       Red X (.op (.cmp .ne .double a b false) intQT [.val (.f64 two24p1d) [], .val (.f64 two24d) []]) m
@@ -506,7 +508,7 @@ theorem mixed_double (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) 
 `SemTestsFloatFrontend.frontend_promote_float`): `2^24` becomes the
 binary64 `2^24`, exactly. -/
 theorem promote_float (m : Mem) :
-    Conv T m .defaultArgPromotion (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) :=
+    Conv T P m .defaultArgPromotion (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) :=
   .fltToFlt (.inr (.inr (.inr rfl))) rfl rfl rfl rfl (.f32f64 (by decide +kernel))
 
 /-! ### Conversions between the formats (6.3.1.5) -/

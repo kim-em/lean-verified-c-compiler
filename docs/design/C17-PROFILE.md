@@ -1224,7 +1224,10 @@ and an `IntToPtr` rule for addresses several exposed literals cover.
 stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
-**Blocking refusal follow-ups** (decision 72): none open. The driver test
+**Blocking refusal follow-ups** (decision 72): none open among the
+refusals. A semantic blocker is tracked in docs/C-SEMANTICS.md instead:
+`c17-129` (a checked conversion whose alignment an unrevealed block may
+or may not meet), blocked on the choice-oracle work and #433. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
