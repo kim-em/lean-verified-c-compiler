@@ -220,7 +220,9 @@ theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩
 /-- **`Step.volRMW` makes the events pending, and the trace is the read,
 then the write:** after `v += 3` in a callback during the external call
 `f`, the open semantics makes the trace `[read, write]` and reaches the
-value 10, with both events in the call's history, in that order. -/
+value 10, with both events in the call's history, in that order (they
+go to the nearest pending frame, `recordEv`: an `asm` block's, in a
+callback from a block). -/
 theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     ∃ m', Star (openLTS L E) (.expr (vadd 3) .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven), log)

@@ -526,18 +526,19 @@ theorem discards_listed_on_refusal : True := by
 /-! ### The layout's diagnostic -/
 
 def lwText : Piece := { foreign := true, kind := .text, base := 0x401000, dirs := [blank 0x10] }
-def lwRo : Piece := { foreign := true, kind := .rodata, base := 0x400000, dirs := [blank 8] }
+def lwData : Piece := { foreign := true, kind := .data, base := 0x400000, dirs := [blank 8] }
 def lwOver : Piece := { lwText with foreign := false, base := 0x401008 }
 /-- An image with `.eh_frame` at `0x400000` and `.text` at `0x401000`. -/
 def lwImage : RawImage :=
   { sections := [{ name := ".eh_frame", addr := 0x400000, size := 8 },
       { name := ".text", addr := 0x401000, size := 0x20, exec := true }], symbols := [] }
 
-/-- A `.text` piece after a `.rodata` one, and two overlapping `.text`
+/-- A `.text` piece after a `.data` one (`.text` after `.rodata` is in
+order, the two sharing `SecKind.rank`), and two overlapping `.text`
 pieces: each named, with its kind, range and section. -/
 theorem layout_why : True := by
-  run_tac expectEq (linkProblems lwImage [lwText, lwRo] [.layout 0x401000]) <|
-    [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .rodata piece [0x400000, 0x400008) (section .eh_frame), against the model's section order .text, .rodata, .data, .bss"]
+  run_tac expectEq (linkProblems lwImage [lwText, lwData] [.layout 0x401000]) <|
+    [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .data piece [0x400000, 0x400008) (section .eh_frame), against the model's section order (.text and .rodata, then .data, then .bss)"]
   run_tac expectEq (linkProblems lwImage [lwText, lwOver] [.layout 0x401008]) <|
     [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
   trivial

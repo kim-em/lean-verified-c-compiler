@@ -862,7 +862,7 @@ MUTATIONS += [
                  "    if p.base ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none")],
          test=(LINKTESTS, "pieces_overlap")),
     dict(id="link-rank",
-         what="wfErrors: pieces need not follow the section order .text, .rodata, .data, .bss",
+         what="wfErrors: pieces need not follow the section order (.text and .rodata, then .data, then .bss)",
          file=LINK,
          hunks=[("    if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none",
                  "    if p.hi ≤ q.base then none")],
