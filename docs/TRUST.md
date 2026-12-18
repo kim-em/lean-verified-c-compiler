@@ -1319,8 +1319,9 @@ its boundary assumes of the other code in the process:
   guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
-  of `&a + 1 == &b`, or an address, that the image cannot have
-  (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
+  of `&a + 1 == &b`, or an address, that the image cannot have, and
+  whether its static initialisers are defined (`C.StartupOK`) is decided
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
   pointers in foreign data are outside the slice-1 guarantee. A
   foreign function that hands out a pointer to its own storage must
   announce the object in that response (`EnvOp.alloc` and `EnvOp.write`

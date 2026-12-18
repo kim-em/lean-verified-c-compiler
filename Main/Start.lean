@@ -80,12 +80,14 @@ def StartBlocksPiece : Prop :=
     StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ →
     Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) m₀
 
-/-- **Piece 3**: if its static initialisers are defined, the loaded flat
-memory holds its bytes (`Bridge.DataImage`). -/
+/-- **Piece 3**: if the addresses of its static initialisers are
+defined (`C.InitAddrsOK`, which reads only the blocks, so holds of the
+pinned memory exactly when of `m₀`), the loaded flat memory holds its
+bytes (`Bridge.DataImage`). -/
 def DataImagePiece : Prop :=
   ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,
     StartPremises units lcs objs bases foreign envRet L st s₀ → C.InitMem (srcOf .x86_64_linux units) m₀ →
-    StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ → C.StartupOK (srcOf .x86_64_linux units) m₀ →
+    StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ → C.InitAddrsOK (srcOf .x86_64_linux units) m₀ →
     Bridge.DataImage (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
 
 /-- The loader maps the stack (`X64.Loaded.stack`), which is the layout's. -/
@@ -213,7 +215,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
       ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
-        (C.StartupOK (srcOf .x86_64_linux units) m₀ →
+        (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
           InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀)) := by
   intro units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
@@ -225,7 +227,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
   exact Bridge.init hWF (startMem_pin hp hWF (h2 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh))
-    (h3 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok) (stack_of_loaded hld)
+    (h3 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok.1) (stack_of_loaded hld)
 
 /-- **The chain from the three pieces.** -/
 def Chain.ofPieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) : Chain where

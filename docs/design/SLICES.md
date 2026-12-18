@@ -1048,8 +1048,9 @@ literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchang
 entries that survive `prune`. For a literal as an
 expression see `Slice.checkExpr`, `Slice.prune` and `InSlice.strings`
 (`char *p = "hi";` is refused, `slice.string` and `slice.expr`): the main
-statements' `ImageMem` places the literal's block at its label
-`tag..str.N` (ledger decision 49:d), and the compiler does not emit the
+statements' initial memory places the literal's block at its label
+`tag..str.N` (`ImageStart`'s `pin`; `ImageMem` checks the address of a
+block revealed at startup; ledger decision 49:d), and the compiler does not emit the
 literals there yet (the next PRs).
 
 * The intake: for a static array's typed `StaticInit.string` see

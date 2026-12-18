@@ -138,7 +138,9 @@ theorem mU_image (s₀ : MachineState) : Main.ImageMem .x86_64_linux unitsU Targ
     exact ⟨"main", rfl, addr_main⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ho
 
-theorem mU_startupOK : StartupOK (Main.srcOf .x86_64_linux unitsU) mU := by
+/-- No unit defines an object, so the initialisers are defined in every
+memory, the pinned one included. -/
+theorem mU_startupOK (m : Mem) : StartupOK (Main.srcOf .x86_64_linux unitsU) m := by
   have hod : (Main.srcOf .x86_64_linux unitsU).objDefs ⟨none, "main"⟩ = [] := rfl
   refine ⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩ <;>
     (rw [syms_U, List.mem_singleton] at hs; subst hs; rw [hod] at hd; cases hd)
@@ -175,7 +177,7 @@ theorem image_start_witness (s₀ : MachineState) :
     Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mUp, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mUp, [])
         (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0)) (fun _ => none)]) := by
-  refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
+  refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK _, rfl⟩⟩, ?_⟩
   have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mUp 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] []))
@@ -328,6 +330,21 @@ theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
   obtain ⟨-, -, m₀, -, -, hs⟩ := h
   rcases hs with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
   · injection hc with _ hm; subst hm; exact pinned_image_placement m₀
+  · cases hc
+
+/-- **The static initialisers are judged under the image's placement**:
+an `ImageStart` state with the environment in control has the pinned
+memory, and its initialisers are defined in that memory (`C.StartupOK`
+of `Main.pin`), not in every placement of the unpinned one, so an
+address constant whose alignment the image's address meets (C17
+6.3.2.3p7) cannot make the start undefined. -/
+theorem image_start_startup_pinned {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {L : Target.Link.Linked}
+    (s₀ : MachineState) (c : State × List Event) (h : Main.ImageStart .x86_64_linux units L s₀ c)
+    (m : Mem) (hc : c.1 = .wait [] m) :
+    ∃ m₀, m = Main.pin .x86_64_linux units L m₀ ∧ StartupOK (Main.srcOf .x86_64_linux units) m := by
+  obtain ⟨-, -, m₀, -, -, hs⟩ := h
+  rcases hs with ⟨hok, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
+  · injection hc with _ hm; subst hm; exact ⟨m₀, rfl, hok⟩
   · cases hc
 
 /-! ### A string literal is a static object of the image (ledger decision 49:d)
@@ -522,7 +539,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     · left; decide
     · exact absurd rfl hne
 
-theorem mYr_startupOK (b0 : BitVec 8) : StartupOK (Main.srcOf .x86_64_linux unitsY) (mYr b0) := by
+theorem mYr_startupOK (m : Mem) : StartupOK (Main.srcOf .x86_64_linux unitsY) m := by
   have hy : (Main.srcOf .x86_64_linux unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
   have hm : (Main.srcOf .x86_64_linux unitsY).objDefs ⟨none, "main"⟩ = [] := rfl
   refine ⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩ <;>
@@ -565,7 +582,7 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
         (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) ∧
       ¬ Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀'
         (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) := by
-  refine ⟨⟨unitsY_wf, rfl, mYr 5, mYr_init 5, mYr_image 5 s₀ hb, .inl ⟨mYr_startupOK 5, rfl⟩⟩, ?_⟩
+  refine ⟨⟨unitsY_wf, rfl, mYr 5, mYr_init 5, mYr_image 5 s₀ hb, .inl ⟨mYr_startupOK _, rfl⟩⟩, ?_⟩
   rintro ⟨_, _, m, _, hm, hc⟩
   have hbl : m.blocks = (mYr 5).blocks := by
     rcases hc with ⟨_, h⟩ | ⟨_, h⟩

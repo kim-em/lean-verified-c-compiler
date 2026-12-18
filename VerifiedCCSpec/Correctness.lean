@@ -63,11 +63,12 @@ our pieces and the symbol table's objects; decision 12). Then some initial state
 semantics of the source units exists that matches the loaded image
 (`ImageStart`: a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
-startup if a static initialiser is undefined, `C.StartupOK`; `m₀`
-has no block but the static objects' (`C.Linked.statics`: the symbols,
-then the units' string literals), each placed at its label's address
-in the link (`pins`, which the initial state's memory records, `pin`)
-and revealed there, and the
+startup if a static initialiser is undefined, `C.StartupOK` of the
+pinned memory; `m₀` has no block but the static objects'
+(`C.Linked.statics`: the symbols, then the units' string literals),
+each one whose label the link places placed at that address (`pins`,
+which the initial state's memory records, `pin`), the revealed ones
+(`C.InitMem`) revealed there, and the
 foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`, the
 C semantics' events) is permitted by a behaviour of the linked C units
 (`C.openLTS`, whose states carry the trace so far, which the contracts
@@ -196,7 +197,8 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 (`C.Linked.statics`): its name for a symbol of external linkage,
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
-gives them, as `ifaceOf`'s entries). -/
+gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
+whose emission is later work). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
@@ -264,13 +266,17 @@ control with a startup memory, or undefined behaviour from startup if a
 static initialiser is undefined, `C.StartupOK`), for a startup memory
 that matches the image (`ImageMem`), and with the image's placement of
 the static objects' blocks recorded in the initial state's memory
-(`pin`). The statements choose their initial
+(`pin`); whether the static initialisers are defined is decided under
+that placement (`C.StartupOK` of the pinned memory: an address constant
+whose alignment C17 6.3.2.3p7 asks is defined when the image's address
+is aligned). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
 def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
     (c : C.State × List C.Event) : Prop :=
   (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
-    ((C.StartupOK (srcOf T units) m ∧ c.1 = .wait [] (pin T units L m)) ∨ (¬ C.StartupOK (srcOf T units) m ∧ c.1 = .wrong))
+    ((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wait [] (pin T units L m)) ∨
+      (¬ C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wrong))
 
 /-! ## What linking asks of the foreign components
 

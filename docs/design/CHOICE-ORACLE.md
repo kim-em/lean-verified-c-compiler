@@ -829,27 +829,22 @@ initialisers are outside the slice, so the compiler is unaffected by
 these today.
 
 **Pinned placements (decision 72(e), issue #29).** Done by ledger
-decision 49:d: `ImageStart`'s memory records `pins` for every static
-object (`Main.pin`), so the rest of this paragraph describes the state
-before it. Before it, `ImageStart` fixed the addresses of the revealed
-blocks only. A block of an
-internal-linkage object that is unrevealed at startup (not reachable
-from an exported object) stays unrevealed, and a placement may put it
-anywhere consistent, not where the image has it. The work:
+decision 49:d. `ImageStart`'s initial memory records `pins` for every
+static object whose label the link places (`Main.pin`): `C.InitMem`
+still asks no recorded comparisons, and the pins are added on top of a
+startup memory, so every placement of the initial memory puts each such
+block, revealed or not, where the image has it, and `C.StartupOK` is
+decided in that memory. Before it, `ImageStart` fixed the addresses of
+the revealed blocks only.
 
-* `C.InitMem` takes placement constraints, the `pins` that
-  `Correctness.lean` already computes;
-* the environment contracts respect them;
-* the placement point takes the pins, which the image-specific startup
-  predicate supplies, and σ_gcc permits exactly the placements that
-  honour the pins it is given. The pins are image-specific: two images
-  of the same units at different bases have the same `srcOf T units` and
-  different `pins T units L`, so a policy keyed only by link and origin
-  could not pick both images' addresses.
-
-This is a further change of statement text, so it waits for Kim in its
-own PR. Placement is unspecified (6.2.4p2), so both the pinned and the
-unpinned outcome are within C17's freedom.
+What is left is the oracle's: the placement point takes the pins, which
+the image-specific start supplies, and σ_gcc permits exactly the
+placements that honour the pins it is given. The pins are
+image-specific: two images of the same units at different bases have
+the same `srcOf T units` and different `pins T units L`, so a policy
+keyed only by link and origin could not pick both images' addresses.
+Placement is unspecified (6.2.4p2), so both the pinned and the unpinned
+outcome are within C17's freedom.
 
 **The over-approximations named in decision 72(d)** each get their own
 PR, before or alongside the milestone. Each is a place where the

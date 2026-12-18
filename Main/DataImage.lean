@@ -9,7 +9,7 @@ import Main.Start
 
 `DataImagePiece` (`Main/Start.lean`): for a startup memory `m₀` of the
 units' source (`C.InitMem`) of the shape `StartShape`, whose static
-initialisers are defined (`C.StartupOK`), the loaded flat memory holds,
+initialisers' addresses are defined (`C.InitAddrsOK`), the loaded flat memory holds,
 at each symbol's address, its object's startup bytes
 (`Bridge.DataImage`), under the startup placement (`Bridge.startTa`).
 
@@ -636,7 +636,7 @@ theorem dataImagePiece : DataImagePiece := by
         | some ini =>
           rw [hgi] at hm
           simp only [Option.map_some, Option.getD_some] at hm
-          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok.1 s hsm (u, g) hdm ini hgi sy off hm
+          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
           obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf (Proof.Lower.strs_nil_of_lower hlow) hused hres

@@ -11438,10 +11438,15 @@ justified*):
    `Mem.PtrEq.unknownMay`) or a revealed address (a conversion to an
    integer) could once take an outcome the image cannot have. The
    statements' initial memory now records the image's placement of
-   every static object's block (`Main.pin`, `Main.pins`, in
-   `Main.ImageStart`), so every placement of it is the image's
-   (`tests/lean/ImageStartTests.lean`, `pinned_image_placement`,
-   `image_start_pinned`). The chain of lemmas starts from that memory
+   every static object's block whose label the link places (`Main.pin`,
+   `Main.pins`, in `Main.ImageStart`), so every placement of it is the
+   image's (`tests/lean/ImageStartTests.lean`, `pinned_image_placement`,
+   `image_start_pinned`), and whether the static initialisers are
+   defined (`C.StartupOK`) is decided under that placement: an address
+   constant converted to a pointer type whose alignment the image's
+   address meets (C17 6.3.2.3p7) is defined (`image_start_startup_pinned`).
+   Pinning records placement only: which blocks start revealed is still
+   `C.InitMem`'s. The chain of lemmas starts from that memory
    (`Proof.Progress.InitMemUpTo`, `Bridge.StartMem`, `Main.startMem_pin`).
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the

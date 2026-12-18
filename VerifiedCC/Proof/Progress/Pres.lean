@@ -719,8 +719,11 @@ theorem SInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List 
 /-- **A startup memory up to recorded placement facts**: with its recorded
 comparisons dropped, `m` is a startup memory (`InitMem`), and some
 placement respects them (`Mem.Consistent`). The statements' initial
-memory is one: a startup memory with the image's placement of its
-blocks recorded (`Main.pin`, `Main.ImageStart`). -/
+memory, a startup memory with the image's placement of its blocks
+recorded (`Main.pin`, `Main.ImageStart`), is one when some placement
+respects the pins (for the compiled units, the bridge's placement,
+`Main.Chain.refines'`); a hand-built link may pin a block where its
+alignment fails, and then it is not. -/
 def InitMemUpTo (L : Linked) (m : Mem) : Prop :=
   InitMem L { m with constraints := [] } ∧ ∃ pl, Mem.Consistent m pl
 

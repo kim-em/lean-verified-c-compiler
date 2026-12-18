@@ -3362,6 +3362,12 @@ MUTATIONS += [
          file=MAIN_CORR,
          hunks=[("c.1 = .wait [] (pin T units L m)) ∨", "c.1 = .wait [] m) ∨")],
          test=("tests/lean/ImageStartTests.lean", "image_start_pinned")),
+    dict(id="imagestart-startup-unpinned",
+         what="ImageStart: whether the static initialisers are defined is decided in the unpinned memory, "
+              "so an address constant aligned at its image address can still make the start undefined",
+         file=MAIN_CORR,
+         hunks=[("((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1", "((C.StartupOK (srcOf T units) m ∧ c.1")],
+         test=("tests/lean/ImageStartTests.lean", "image_start_startup_pinned")),
     dict(id="pins-syms-only",
          what="pins: only the symbols' blocks are placed, not the string literals'",
          file=MAIN_CORR,
@@ -3380,7 +3386,7 @@ MUTATIONS += [
          test=("tests/lean/ImageStartTests.lean", "str_image_revealed")),
     dict(id="statics-str-unit",
          what="Linked.statics: a string literal is named as a symbol of external linkage, not after its "
-              "unit, so its label is `.str.N`, not the `tag..str.N` its unit emits",
+              "unit, so its label is `.str.N`, not the `tag..str.N` its unit is to emit (the fixture's label)",
          file=C_PROG,
          hunks=[("  L.syms ++ L.strs.map fun x => ⟨some x.1, x.2.symbol⟩\n", "  L.syms ++ L.strs.map fun x => ⟨none, x.2.symbol⟩\n")],
          test=("tests/lean/ImageStartTests.lean", "statics_Str")),

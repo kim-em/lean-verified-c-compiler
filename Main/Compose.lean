@@ -353,9 +353,10 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
 (`pin`). -/
 theorem imageStart_of_initMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
     {m₀ : C.Mem} (hwf : (srcOf .x86_64_linux units).WF) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) (hi : ImageMem .x86_64_linux units L s₀ m₀) :
-    (C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wait [] (pin .x86_64_linux units L m₀), [])) ∨
-      (¬ C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
-  by_cases h : C.StartupOK (srcOf .x86_64_linux units) m₀
+    (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧
+        ImageStart .x86_64_linux units L s₀ (.wait [] (pin .x86_64_linux units L m₀), [])) ∨
+      (¬ C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
+  by_cases h : C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀)
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, hi, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, hi, .inr ⟨h, rfl⟩⟩
 
@@ -440,7 +441,7 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
     (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
-      (C.StartupOK (srcOf .x86_64_linux units) m₀ →
+      (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
         InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
@@ -548,8 +549,9 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
 /-! ## Source progress -/
 
 /-- `C.progress` (lane A), as the composition uses it: no initial state
-of linked units that pass the intake check (`StartState`: one the
-statements choose) has a stuck source behaviour. -/
+of linked units that pass the intake check (`StartState`, a premise
+broader than the statements' choice: it includes the pinned states
+`Chain.refines'` gives) has a stuck source behaviour. -/
 def ProgressStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) c₀,
     (∀ u ∈ units, Intake u.2) → StartState (srcOf .x86_64_linux units) c₀ →
