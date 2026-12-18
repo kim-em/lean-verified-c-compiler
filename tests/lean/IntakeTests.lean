@@ -612,7 +612,7 @@ passes. For an automatic array's `InitStep.string` see
 #guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
 #guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
--- Its `slice.init` names the element type, not the fit (`Slice.strWhy`).
+-- For its `slice.init` message see `Slice.strWhy` and `QualType.show`.
 #guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
   ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a destination of type '" &&
     (m.message.splitOn "enum").length > 1 &&

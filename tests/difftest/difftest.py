@@ -882,8 +882,8 @@ def corpus_tally(results):
     """Two mappings of counts per corpus: the candidates and those in the
     slice (`{'dir': {'candidates': 1, 'in_slice': 0}}`), and the number
     the slice check excluded (`not-in-slice`, `{'dir': 1}`): the slice check's refusals,
-    of programs outside the slice and, with the lexical fallback, which
-    refuses what it cannot classify, of some inside it (docs/TESTING.md,
+    of programs outside the slice and, with the lexical fallback, of some
+    inside it (for the verdicts see `membership`; docs/TESTING.md,
     *Slice restriction*)."""
     by_corpus, not_in = {}, {}
     for r in results:

@@ -722,7 +722,8 @@ def main(argv):
     bad = 0
     for f in files:
         # newline="": the byte allowlist sees the file's own line endings;
-        # an undecodable byte becomes U+FFFD, which it refuses.
+        # an undecodable byte becomes U+FFFD, which withholds the strinit
+        # allowance (see `PLAIN_BYTES`).
         with open(f, newline="", errors="replace") as fh:
             for ln, msg in check(fh.read(), allow):
                 print(f"{f}:{ln}: {msg}")

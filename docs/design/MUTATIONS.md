@@ -3777,7 +3777,7 @@ literals*), each killed by a test of tests/lean/IntakeTests
 | `stri-arrok-volatile` | Frontend/Slice | strArrOk: an array with a volatile part is admitted | `string_arr_volatile` | |
 | `stri-arrok-vol-above` | Frontend/Slice | strArrOk: an array inside a volatile object is admitted | `string_arr_volatile` | |
 | `stri-arrok-kind` | Frontend/Slice | strArrOk: any integer kind (`__int128`) is admitted | `string_arr_kind` | |
-| `stri-typed-arrok` | Frontend/Typed | initStep: a string step without `strArrOk` | IR/Lc/LowerTests `typed_string_step` | the Lower and Progress proofs (`Typed.strStep_facts`) |
+| `stri-typed-arrok` | Frontend/Typed | initStep: a string step without `strArrOk` | IR/Lc/LowerTests `typed_string_step` | `Typed.strStep_facts` (Frontend/TypedFacts), then the Lower and Progress proofs |
 
 `str-slice-refusal` above still applies: the step of an array initialised
 from a literal has no `StringData`, so `InSlice.strings` is unchanged.

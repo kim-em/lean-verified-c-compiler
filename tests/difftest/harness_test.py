@@ -575,16 +575,16 @@ def run(d):
     os.makedirs(cds, exist_ok=True)
     with open(os.path.join(cds, "meta.json"), "w") as f:
         json.dump({"config": cfgs.to_json(), "result": {"class": "cut-compile-fail"}}, f)
-    t("reducer: a +strinit case under the lexical check has no interestingness test, under the real check it is reducible",
+    t("reducer: a +strinit case under the lexical check has no interestingness test, and configuring a real check "
+      "lifts the restriction",
       difftest.membership(wfile("jumpinit.c", "int main(void) { goto L; char a[] = \"x\"; L: return 0; }\n"), cfgs)[0] == "in"
       and cfgs.lexical_unreducible() is not None
       and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
     def reduce_status(case):
-        import contextlib as cl, io as sio  # both are locals of run, imported later
-        e = sio.StringIO()
-        with cl.redirect_stderr(e):
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e):
             r = difftest.cmd_reduce(type("A", (), {"case": case, "reducer": None})())
         return r, e.getvalue()
     rs, rerr = reduce_status(cds)
@@ -639,8 +639,6 @@ def run(d):
                                   slice_check=None, cc="gcc", size="small", timeout=1.0, interp=None,
                                   no_deliver=True, jobs=1, keep=False, reduce=True, reduce_max=3,
                                   reducer="builtin")
-        import contextlib
-        import io
         runlog = io.StringIO()
         try:
             with contextlib.redirect_stdout(runlog):
@@ -1125,7 +1123,7 @@ def run(d):
     nxt = os.path.join(d, "after-latin1.c")
     with open(nxt, "w") as fh:
         fh.write("long n;\n")
-    cli_out = __import__("io").StringIO()
+    cli_out = io.StringIO()
     with contextlib.redirect_stdout(cli_out):
         cli_rc = check_slice.main(["--allow", "strinit", lat, nxt])
     t("CLI: an undecodable byte withholds the strinit allowance and the check goes on to the next file",

@@ -2808,7 +2808,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
   -- flattened startup bytes; with a later designator overriding an
   -- element (`{ .a = "ab", .a[2] = 'x' }`), see
-  -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`.
+  -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
+  -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

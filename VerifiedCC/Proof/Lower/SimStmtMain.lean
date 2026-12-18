@@ -68,9 +68,8 @@ def ZeroRunH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
 /-- **The start of a string step** (the strings slice): C initialises the
-array from the literal's units (`C.Step.initString`), and the lowered
-code of the step (the stores of the units' bytes, `StrSt`, then the zero
-fill, `StrFill`): for its run see `ZeroRunS`. -/
+array from the literal's units (`C.Step.initString`); for the lowered
+code of the step and its run see `StrSt`, `StrFill` and `ZeroRunS`. -/
 def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},

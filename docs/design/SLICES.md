@@ -952,9 +952,9 @@ place the literal's block at its label, which the main statements'
   invariant; for the frontend's own check see `StringStepOK`; for the
   facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`.
   For a `volatile char s[3] = "ab"` see `Slice.compInitStep`
-  (automatic) and `Slice.checkGlobal` (file scope); a designated
-  initialiser of an automatic volatile object is refused first, by the
-  driver (see `Driver.VolInit`; `slice.volatile-designator`,
+  (automatic) and `Slice.checkGlobal` (file scope); for a designated
+  initialiser of an automatic volatile object see `Driver.frontendSlice`
+  and `Driver.VolInit.volDesignators` (`slice.volatile-designator`,
   tests/intake/reject/string-init-volatile-designator.c).
 * The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
   (`strData`, each unit little-endian at the element's width), stored

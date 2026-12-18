@@ -6,7 +6,8 @@
    the null dropped (tests/intake/accept/string-init.c) but not s[1],
    where the second unit would initialise no element: the constraint of
    6.7.9p2.
-   lean-c-frontend refuses it.
+   lean-c-frontend refuses it by default (see
+   LeanCFrontend.Elab.stringInitFor?).
    expect: init.string-too-long (frontend) */
 unsigned short s[1] = u"\U0001F600";
 int f(void) { return s[0]; }
