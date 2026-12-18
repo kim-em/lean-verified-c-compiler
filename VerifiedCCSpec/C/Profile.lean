@@ -11,14 +11,15 @@ The C semantics is exactly as defined as C17 within an explicit profile
 unit*; the design is docs/design/C17-PROFILE.md, section 3, PR #228). The profile names the choices C17 leaves
 to the implementation that GCC makes selectable by flags: effective
 types, `restrict`, contraction of floating expressions, the termination
-of iteration statements, and signed overflow.
+of iteration statements, and signed overflow. It also records the
+edition the unit is read under (`std`, decision 70(b)).
 
-Each field has one constructor: the semantics supports exactly these
+Each choice field has one constructor: the semantics supports exactly these
 choices, and an unsupported one cannot be written. Each type's
 documentation names the constructors planned for it; adding one is the
 PR that adds the rules reading the field and the driver flag that
-selects it. No rule reads the profile yet, since each field has one
-value.
+selects it. No rule reads the choice fields yet, since each has one
+value; the edition `std` has two (decision 70(b)).
 -/
 
 namespace VerifiedCC.C
@@ -71,19 +72,43 @@ inductive SignedOverflow where
   | undefined
   deriving DecidableEq, Repr, Inhabited
 
+/-- The C edition a unit is read under (decision 70(b);
+docs/design/CHOICE-ORACLE.md, section 4). -/
+inductive Std where
+  /-- ISO/IEC 9899:1999 with its technical corrigenda (`-std=c99`,
+  `-std=gnu99`, `-std=iso9899:1999`). -/
+  | c99
+  /-- ISO/IEC 9899:2011, and 9899:2018, which only corrects C11
+  (`-std=c11`, `-std=c17` and their GNU and ISO forms, and no `-std`:
+  the frontend's GNU17 default). docs/C-SEMANTICS.md cites C11 by its
+  N1570 numbering, with the C17 differences it lists. -/
+  | c17
+  deriving DecidableEq, Repr, Inhabited
+
 /-- The profile of a translation unit: the choices that C17 leaves to the
-implementation and that GCC makes selectable by flags. -/
+implementation and that GCC makes selectable by flags, and the edition
+(`std`, decision 70(b)). `std` has no field default, so a structure
+literal must give it; the derived `Inhabited` instance is not
+`Profile.base` (its `std` is `.c99`, `Std`'s first constructor), and no
+rule reads `default : Profile`. -/
 structure Profile where
   aliasing : Aliasing
   restrict : Restrict
   fpContract : FpContract
   loops : LoopProgress
   overflow : SignedOverflow
+  std : Std
   deriving DecidableEq, Repr, Inhabited
 
-/-- The profile with today's choices, the only one there is. -/
-def Profile.base : Profile :=
+/-- The profile with today's choices at the edition `std`. -/
+def Profile.ofStd (std : Std) : Profile :=
   { aliasing := .unchecked, restrict := .ignored, fpContract := .off, loops := .preserved,
-    overflow := .undefined }
+    overflow := .undefined, std }
+
+/-- The profile with today's choices at C11/17 (`Profile.ofStd .c17`):
+what a unit compiled with no `-std` gets, and what `Main.srcOf` gives
+a unit index past its list (`Linked.profile` is otherwise a supplied
+function, defined at every index). -/
+def Profile.base : Profile := Profile.ofStd .c17
 
 end VerifiedCC.C

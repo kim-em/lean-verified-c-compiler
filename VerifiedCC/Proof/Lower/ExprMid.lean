@@ -47,7 +47,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvAt fl ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
