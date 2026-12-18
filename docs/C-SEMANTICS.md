@@ -7351,10 +7351,19 @@ cases are `Abi.AbiMatch` (docs/design/ABI-MATCH.md); before it,
 arguments with its signature. `AbiMatch` reads the shapes of a call's
 values (their count, class and width) from the C event, and the machine
 state has no signatures. So the C side must say which event a machine
-event matches. Given the source state, the event's shapes fix which
-locations the relation reads, so two events that match one machine
-event do not differ in what they claim about it; and a covered call
-whose operations are admissible has a matching event. Four rules do it
+event matches. For a fixed covered callee and incoming shape (or a
+fixed outcome of the call's operations, which determines them), the
+event's shapes fix which locations the relation reads, so two events
+that match one machine event do not differ in what they claim about it;
+and a covered call whose operations are admissible has a matching
+event. The source state before the operations alone need not fix the
+callee: when the environment's operations read the representation of a
+function pointer a byte at a time (C17 6.2.6.1p4, 6.5p7; the #487
+fragmented-pointer fixture, `SemTestsCallInVis`), the same bytes can
+admit two placements of unrevealed static functions, `f(int)` at one
+address and `g(long)` at it in the other placement, so one machine call
+there has a covered 32-bit response and a covered 64-bit one from the
+same state. Four rules do it
 (ABI-MATCH.md, section 4), with exceptions: a no-target call in matches
 several argument lists, and a machine call the compiler never makes may
 match no event (a call out with `%al` above 8 matches no `extCall`,

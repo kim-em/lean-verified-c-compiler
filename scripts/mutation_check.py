@@ -3516,7 +3516,7 @@ MUTATIONS += [
                  "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ g sig, I.ext g = some sig → False\n")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_loaded")),
     dict(id="r6-extcall-no-slot",
-         what="Open.Step.callOut: the return slot need not be in the stack (a call out with rsp just below top is refused)",
+         what="Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused",
          file=OPEN,
          hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.callOut",
                  "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.callOut")],

@@ -970,9 +970,12 @@ one C event (`AbiMatch`):
   them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
   data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
 - `callIn pc d top ops` is `callIn pc vs ops` with the arguments where
-  the psABI puts them, read from the free stack below `top`
-  (`ArgsInAt`; an argument in a slot the environment could not pass is
-  `AbiVal.unread`), or `callInUncovered pc ops`;
+  the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
+  registers, and an argument that does not fit in its class's registers
+  in a stack slot above the return address, which must lie in the free
+  stack below `top` (`ArgsInAt`; an argument in a stack slot the
+  environment could not pass is `AbiVal.unread`; registers are always
+  readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
   `mainExit s` is `extCall "exit" [s]`.
 
@@ -982,11 +985,22 @@ register, a `float` in the next `%xmm` register. The machine label
 carries no class, so one machine call whose `%edi` holds `1` and whose
 `%xmm0` holds the bits of `1.0f` matches both an `int` and a `float`
 argument list; which of them the source has is the source's (the type it
-calls through at that state, `ToAbi`), so the relation checks the
-locations the source's types give, and a target that passes the value in
-the other class's register does not match. Aggregates, `_Complex`, `long double` (class X87)
-and a result of class MEMORY have no case, so no event with one matches:
-such calls are outside the domain (`C.SigCovered`, `C.DefCovered`).
+calls through at that state, `ToAbi`). The relation does not infer where
+the machine passed an argument: `ArgsAt` checks only that the locations
+the source's types give hold the values (so if `%edi` already holds `1`,
+code that writes `1.0f` only into `%xmm0` still matches the `int`
+list), and each of the two outbound matches also needs its own `AlOk`
+bound (the `float` list needs `%al` at least 1, so it fails with
+`%al = 0` even with both bit patterns present) and the common call
+guards. Whether the two source types are compatible is C's question,
+separately (C17 6.2.7p2, 6.5.2.2p9). Aggregates, `_Complex`, `long
+double` and a result of class MEMORY have no case, so no event with one
+matches: such calls are outside the domain (`C.SigCovered`,
+`C.DefCovered`). `long double` is excluded as a type, whatever the
+profile (class X87 on the default target): under `-mlong-double-64` it has `double`'s format and GCC 11.5
+passes and returns it in `%xmm0` (a bare `ret` for `long double id(long
+double x) { return x; }`), and it is still a distinct type (C17
+6.2.5p10), which `abiFmt` gives no ABI format.
 Every `%xmm` register is caller-saved
 (§3.2.1): `Saved` has none, so after `extRet`, and at a call in, every
 `%xmm` register holds any value. The classifier is trusted with the
@@ -1181,10 +1195,18 @@ address can equal the start of a function when a `noreturn` call ends
 the previous function, and a call of ours to it would otherwise be a
 return out. An `F.extNames` function only dead code names (`C.usedSyms`
 is syntactic) must have an address too; the image check's contract rule
-already refuses an image without one, so the driver accepts no fewer
-images (an external always has one). The image check models a foreign function with a contract
-as a function whatever its ELF type (an assembly label may be
-`STT_NOTYPE`), and the ELF reader refuses `STT_GNU_IFUNC` symbols.
+already refuses an image without one, so this missing-address
+strengthening makes the driver accept no fewer images (an external
+always has one). The image check models a foreign function with a
+contract as a function when the ELF type of the symbol the reader
+selected is a function's (`STT_FUNC`) or none (`STT_NOTYPE`: an assembly
+label may have no type); an `STT_OBJECT` stays an object, whether
+global, weak, or a shared object's localised definition the reader keeps
+(`RawSym.obj`), and its contract is refused ("declared foreign function
+get is not a function defined outside our units", tests/link-image.sh
+`get-obj.s`, statically and in a shared object). That object-kind rule
+is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
+reader refuses `STT_GNU_IFUNC` symbols.
 (e) every label our pieces mention (`ourMentionsOf`: instruction
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
@@ -1216,7 +1238,10 @@ covers it: the environment keeps its allocations out of our image.
 `callIn` at `main`'s address from `wait s₀ [] []` (the startup code calls
 `main`, with no listed memory operation), starting at the address of
 the label `main`. Which `main` that is, is no premise of the step since
-PR C2c: the closed theorem's applicability condition asks `int
+PR C2c (a `main` with parameters boots too when the machine guards
+hold): the planned applicability condition of the closed corollary,
+which is not proved yet (`Main/Compose` proves the open theorem; the
+freestanding driver has its own source restriction), asks `int
 main(void)` (`C.MainDef` with no parameters), one of the two forms the
 closed C semantics boots (the other, `int main(int argc, char
 *argv[])`, needs the System V entry stack, not modelled yet:

@@ -1164,8 +1164,13 @@ assumes of the other code in the process:
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
   function only dead code names must have an address too: the image
-  check's contract rule already refuses an image without one, so the
-  driver accepts no fewer images. That makes its
+  check's contract rule already refuses an image without one, so this
+  missing-address strengthening makes the driver accept no fewer images.
+  (The image check's object-kind rule does add a refusal: a declared
+  foreign function whose selected ELF symbol is an `STT_OBJECT`, global,
+  weak or a shared object's localised definition, `RawSym.obj`, is not
+  made a function by its contract; an `STT_FUNC` or `STT_NOTYPE` one is.)
+  That makes its
   address a foreign function symbol's, which `ForeignRet` excludes as a
   return address: a call in's return address can equal the start of a
   function when a `noreturn` call ends the previous function, and our

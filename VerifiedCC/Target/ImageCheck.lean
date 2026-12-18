@@ -249,10 +249,11 @@ inductive Problem where
   declarations say (`Open.declsFit`: aligned, inside one foreign data
   piece, disjoint, functions at an address in foreign code that labels
   them, with a function symbol, every label our pieces mention with an
-  address; `Open.LinkLoaded.declsFit`): `objs` are the objects that fail
-  its first parts (named when no function or label fails), `funs` the
-  functions that fail (c), `unaddressed` the labels our pieces mention
-  that have no address, (e) (all empty: another part fails). -/
+  address; `Open.LinkLoaded.declsFit`). Each list is filled from its
+  own clauses, independently of the others: `objs` are the objects that
+  fail (a), (b) or (d), `funs` the functions that fail (c),
+  `unaddressed` the labels our pieces mention that have no address, (e).
+  -/
   | declsFit (objs funs unaddressed : List Label)
   /-- A piece of the program starts at address 0 (`Link.LinkLoaded.pieces`:
   the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
