@@ -4004,10 +4004,19 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   -- use, C11 6.7.4p7): they go with it.
   let refsOf (f : FunctionDecl) : List String :=
     funRefs f ++ (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap funRefs
+  -- What an object refers to, with the function that declares it when its
+  -- initialiser takes a label's address (`GlobalVar.labelOwner`, a C name,
+  -- which the frontend's checker requires of every label address, also
+  -- when the folded bytes hold none, `static _Bool b = &&L;`): kept with
+  -- it (refused by `checkGlobal`).
+  let grefsOf (g : GlobalVar) : List String :=
+    globalRefs g ++ match g.labelOwner with
+      | some o => (p.functions.toList.filter (·.name == o)).map (·.symbol)
+      | none => []
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap refsOf ++
-    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs
+    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap grefsOf
   let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
-    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, globalRefs g))
+    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, grefsOf g))
   let kept := reachable cs roots
   let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
   let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
