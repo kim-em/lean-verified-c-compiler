@@ -109,7 +109,8 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
 
 # Deterministic; and the same package in another checkout gives the same
 # AST, record and object (the tag and the classification are of logical
-# names only), and its replay classifies as the original did.
+# names only): the records' intake inputs, of which the classification is
+# a function, are byte for byte the original's, and so is the pruned unit.
 frozen a fa pkg a2.o -fPIE > c2.log 2>&1 && cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
   || fail "compile: two compiles differ, or the second failed ($(tail -1 c2.log))"
 cp -r a b-elsewhere
@@ -348,7 +349,9 @@ PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-re
 # symbolic link to itself, ELOOP; a directory without search permission,
 # EACCES) is refused before anything runs, not taken as absent: it might
 # still be one of the inputs. No gcc runs, no record is written.
-mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' "touch \"$PWD/gcc-ran\"" 'exit 1' > fk-gccmark/gcc; chmod +x fk-gccmark/gcc
+# (The marker is written in the shim's working directory, inherited from
+# the compile's, so no path is expanded in the generated script.)
+mkdir -p fk-gccmark; printf '%s\n' '#!/bin/sh' 'touch gcc-ran' 'exit 1' > fk-gccmark/gcc; chmod +x fk-gccmark/gcc
 ln -sfn lp.o lp.o; mkdir -p noacc; rm -f lp.rec gcc-ran
 # (The EACCES case only where the mode bits hold: a runner that bypasses
 # them, CAP_DAC_OVERRIDE, can search the directory anyway.)
@@ -373,8 +376,11 @@ PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-r
        || fail "refuse: /dev/null object: $(tail -1 r17.log)"; }
 # A regular input whose device and inode cannot be found (stat failing
 # for it alone) is refused, the input kept.
-mkdir -p fk-stat; realstat=$(command -v stat)
-printf '%s\n' '#!/bin/sh' "case \"\$*\" in *sf.ast.json*) exit 1 ;; esac" "exec \"$realstat\" \"\$@\"" > fk-stat/stat; chmod +x fk-stat/stat
+# (The real tools are passed to the generated shims in the environment,
+# REALSTAT and REALGCC, not written into them, so a path with a `$` is
+# not expanded again.)
+mkdir -p fk-stat; REALSTAT=$(command -v stat); export REALSTAT
+printf '%s\n' '#!/bin/sh' 'case "$*" in *sf.ast.json*) exit 1 ;; esac' 'exec "$REALSTAT" "$@"' > fk-stat/stat; chmod +x fk-stat/stat
 cp fa.ast.json sf.ast.json; ln -f sf.ast.json sf.o
 PATH="$PWD/fk-stat:$PATH" "$cc" --compile-frozen --ast=sf.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o sf.o -fvcc-ast-record=sf.rec -fPIE > r14.log 2>&1 && fail "refuse: an input of unknown identity accepted" \
@@ -418,7 +424,7 @@ cp s0.o p.o && cp s0.o.vcc.json p.o.vcc.json && [ -s p.o ] && [ -s p.o.vcc.json 
 # standard input's descriptor (and answers for every other path), the
 # same rebuild succeeds.
 mkdir -p fk-stat0
-printf '%s\n' '#!/bin/sh' "case \"\$*\" in */fd/0*|*/dev/stdin*) exit 1 ;; esac" "exec \"$realstat\" \"\$@\"" > fk-stat0/stat; chmod +x fk-stat0/stat
+printf '%s\n' '#!/bin/sh' 'case "$*" in */fd/0*|*/dev/stdin*) exit 1 ;; esac' 'exec "$REALSTAT" "$@"' > fk-stat0/stat; chmod +x fk-stat0/stat
 cp s0.o p0.o && cp s0.o.vcc.json p0.o.vcc.json && [ -s p0.o ] && [ -s p0.o.vcc.json ] \
   && differ p0.o a.o && differ p0.o.vcc.json a.o.vcc.json \
   && cat fa.ast.json | PATH="$PWD/fk-stat0:$PATH" "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -547,18 +553,18 @@ done
 
 # The staged object's checks and the object's synchronisation, with the
 # host tools altered on PATH: each refused, the record not published.
-realgcc=$(command -v gcc)
+REALGCC=$(command -v gcc); export REALGCC
 mkfake() { mkdir -p "$1"; printf '%s\n' "#!/bin/sh" "$2" > "$1/$3"; chmod +x "$1/$3"; }
-mkfake fk-note "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --remove-section .note.vcc.unit \"\$o\"" gcc
-mkfake fk-mach "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\267' | dd of=\"\$o\" bs=1 seek=18 conv=notrunc 2>/dev/null" gcc
-mkfake fk-type "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\002' | dd of=\"\$o\" bs=1 seek=16 conv=notrunc 2>/dev/null" gcc
+mkfake fk-note "\"\$REALGCC\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --remove-section .note.vcc.unit \"\$o\"" gcc
+mkfake fk-mach "\"\$REALGCC\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\267' | dd of=\"\$o\" bs=1 seek=18 conv=notrunc 2>/dev/null" gcc
+mkfake fk-type "\"\$REALGCC\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\002' | dd of=\"\$o\" bs=1 seek=16 conv=notrunc 2>/dev/null" gcc
 mkfake fk-syncfail "exit 1" sync
 mkfake fk-syncflip "for f; do :; done; printf 'X' >> \"\$f\" || exit 1; exit 0" sync
-mkfake fk-exit "\"$realgcc\" \"\$@\"; exit 1" gcc
-mkfake fk-note2 "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --dump-section .note.vcc.unit=\"\$o.n\" \"\$o\" \"\$o.d\" && cat \"\$o.n\" \"\$o.n\" > \"\$o.n2\" && objcopy --update-section .note.vcc.unit=\"\$o.n2\" \"\$o\"" gcc
+mkfake fk-exit "\"\$REALGCC\" \"\$@\"; exit 1" gcc
+mkfake fk-note2 "\"\$REALGCC\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --dump-section .note.vcc.unit=\"\$o.n\" \"\$o\" \"\$o.d\" && cat \"\$o.n\" \"\$o.n\" > \"\$o.n2\" && objcopy --update-section .note.vcc.unit=\"\$o.n2\" \"\$o\"" gcc
 mkdir -p fk-notex; cat > fk-notex/gcc <<SH
 #!/bin/sh
-"$realgcc" "\$@" || exit
+"\$REALGCC" "\$@" || exit
 o=\$(for a; do [ "\$prev" = -o ] && echo "\$a"; prev=\$a; done)
 objcopy --dump-section .note.vcc.unit="\$o.n" "\$o" "\$o.d" || exit
 python3 -I -c 'import sys; p=sys.argv[1]; b=open(p,"rb").read(); open(p,"wb").write(b.replace(b"m.c\\0",b"n.c\\0",1))' "\$o.n"
@@ -835,9 +841,16 @@ else fail "check-image: gcc cannot link the fixture"; fi
 printf 'INPUT(a.o)\n' > in.ld
 "$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
   || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit, src/m.c" < l4.log \
-       && ! has "its .c source" < l4.log && ! has "automatic replay" < l4.log && [ ! -e scripted ] \
+       && ! has "its .c source" < l4.log && ! has "automatic replay" < l4.log && has "a checked link of a frozen unit is not supported yet" < l4.log && [ ! -e scripted ] \
        && pass "link: an unchecked final link refuses a frozen note a linker script brought in, and removes the rejected output" \
        || fail "link: linker script: $(tail -1 l4.log)"; }
+# ... and in a link outside the check's scope (-z lazy), it advises
+# naming the object, which that link then takes (above).
+"$cc" main.o in.ld -Wl,-z,lazy -o scripted2 > l5.log 2>&1 && fail "link: a frozen note from a linker script accepted in a -z lazy link" \
+  || { has "frozen-AST unit, src/m.c" < l5.log && has "name the object or archive that holds it on the command line" < l5.log \
+       && ! has "not supported yet" < l5.log && [ ! -e scripted2 ] \
+       && pass "link: in a -z lazy link, the inventory refusal advises naming the object, as the -z lazy link of main.o a.o does" \
+       || fail "link: linker script, -z lazy: $(tail -1 l5.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

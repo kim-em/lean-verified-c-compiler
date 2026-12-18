@@ -6761,7 +6761,9 @@ exchange and store (kim-em/lean-c-frontend#177; `frontend_flags`), but using `g`
 (`atomic_flag_decl_not_ok`).
 None of this is reachable from the compiler's source path yet, by two
 checks (a frozen AST, from its pinned elaboration's profile, meets only
-the second). The driver's frontend profile has no atomics (`frontendProfile`:
+the second, which judges only the entries the slice checks: an unused
+declaration of an `_Atomic` type, `extern _Atomic(int) x;`, is not one,
+and lowering omits it). The driver's frontend profile has no atomics (`frontendProfile`:
 `__STDC_NO_ATOMICS__`, and every use of `_Atomic` or an atomic builtin is
 refused during elaboration, before the slice check). The AST intake (`Slice.check`) refuses
 `_Atomic` types and every atomic node (`slice.atomic`), but not a
@@ -8665,7 +8667,8 @@ A member's recorded alignment (`Member.align`) is not compared
 (`compat_member_align`). The frontend does not keep alignment specifiers
 (`_Alignas(4) int x` and `int x` both have 4, the AST keeping only the
 effective alignment), and the driver's source path refuses them on
-members before elaboration (*Structures and unions*). So in the units
+members, scanning the retained syntax tree after elaboration and the
+intake's decision (*Structures and unions*). So in the units
 of the source path the field holds only GNU layout data (a frozen AST's
 can hold a specifier's effective alignment, `_Alignas(8) int x`'s 8,
 which the slice's natural-alignment checks still judge wherever they
@@ -12720,7 +12723,7 @@ refusal.
   size and alignment are still compared, so the two declarations
   describe the same bytes, and every access agrees. <a id="c17-110"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can). It is also out of
   reach of the driver's source path, which refuses alignment specifiers on members of
-  structures and unions before elaboration (`alignedMemberRejections`,
+  structures and unions on the retained syntax tree, after elaboration and the intake's decision (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its
   own gets the more defined reading (whose cost is the one above; matching layouts make the execution possible, they do not restore C17's incompatibility).
 * Enumerated types across units must have the same compatible integer

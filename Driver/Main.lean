@@ -818,7 +818,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- it in any case, and a frozen unit has no .c source to link.
           match UnitRecord.decodeFrozen r with
           | .ok n =>
-            die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line"
+            -- Named on the command line, it is found by the pre-scan: a
+            -- link outside the check's scope then takes it, a checked one
+            -- refuses it (no replay of frozen units yet).
+            let remedy := if unchecked.isSome then "name the object or archive that holds it on the command line"
+              else "a checked link of a frozen unit is not supported yet (docs/design/IMAGE-CHECK.md, section 9, PR 6): name its object or archive on the command line of a link outside the check's scope (-Wl,-z,lazy), or link with the host's gcc, and check the object itself with lean-cc --check-ast-record"
+            die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; {remedy}"
           | .error _ =>
             let what := match UnitRecord.decode r with
               | .ok d => d.path
