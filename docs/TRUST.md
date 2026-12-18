@@ -1310,11 +1310,17 @@ its boundary assumes of the other code in the process:
   of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
-  volatile read returns the object's bytes in the modelled memory: the
-  last value stored there by the units, or by the environment's
-  modelled writes (`EnvOp.write` to a shared object, during an external
-  call, or in the operations of a top-level call in, `exit` or
-  `abort`). Changes outside the modelled steps (C17 6.7.3p7: a
+  volatile read decodes the object's current bytes in the modelled
+  memory, each the last one written there, by the units or by the
+  environment's modelled byte writes (`EnvOp.write` to a shared object during an external
+  call, or in the operations of a top-level call in, `exit` or `abort`;
+  and, during an `asm` block, a write in the block's own `asmStep` or
+  `asmRet` to memory the block may write, which includes its memory
+  output operands, shared or not, `C.Mem.AsmOps`: the block's callbacks,
+  `exit` and `abort` carry input and output only); bytes an `asm`
+  block's start made indeterminate stay so until written (`C.asmKill`: bytes of a
+  write-only memory output that no memory input or read-write memory
+  output covers). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the

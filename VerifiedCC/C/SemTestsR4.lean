@@ -459,8 +459,11 @@ def putcharMustSpec : EnvSpec :=
       { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
-/-- A silent step of the environment during an external call keeps the
-call pending, whatever its contract (`Step.envIdle`, the only one). -/
+/-- A silent step of the environment during an external call at the
+head of the stack keeps the call pending, whatever its contract
+(`Step.envIdle`, the only one; with an `asm` block at the head, the
+silent steps are `Step.asmIdle`, and `Step.asmTrap` when
+`AsmContract.trap` permits it). -/
 theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk : List Frame} {m : Mem} {s' : State}
     (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a)
     (h : Step L2 E log (.wait (fr :: stk) m) none s') : s' = .wait (fr :: stk) m := by
@@ -468,7 +471,8 @@ theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk :
   cases h with
   | envIdle => rfl
 
-/-- Silent executions of the open semantics from a pending call stay there. -/
+/-- Silent executions of the open semantics from a pending external call
+at the head of the stack stay there. -/
 theorem pending_silent_star {E : EnvSpec} {fr : Frame} {stk : List Frame} {m : Mem}
     (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a) :
     ∀ {c tr c'}, Sem.Star (openLTS L2 E) c tr c' → tr = [] → c.1 = .wait (fr :: stk) m → c' = c := by
