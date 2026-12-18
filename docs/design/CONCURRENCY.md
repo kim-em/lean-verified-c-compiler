@@ -153,7 +153,7 @@ contracts (#149).
   (2.6), which is naturally aligned and of 1, 2, 4 or 8 bytes (the
   exact-width path). **These generic-helper contracts are for generated
   calls once 6.2's site checks land** (the frontend's `generated` flag,
-  kim-em/lean-c-frontend#228, is pinned by #526): until then `Intake` refuses every call to the four generic
+  kim-em/lean-c-frontend#228, is pinned on main by #526): until then `Intake` refuses every call to the four generic
   symbols (`__atomic_load`, `__atomic_store`, `__atomic_exchange`,
   `__atomic_compare_exchange`), so a runtime-order load of an aligned
   `_Atomic int` is refused today. The sized entry points of 1, 2, 4 and
@@ -2119,7 +2119,7 @@ stays excluded until `Event.exit` (6.2.4p4 gives each thread its own
 initialised object, which only source operations change). The rest of
 a thread's TLS area belongs to the library and is private to the
 environment **acting on that thread**, which may write it silently; no
-other thread's environment step may touch the library's part, except a thread-library contract's (2.2) access to the thread's descriptor at and above `fsBase` (the pinned glibc's `struct pthread`: a joiner waits on its thread-id futex), and a foreign POSIX call's on a thread no unit created (`pthread_getschedparam`, the foreign contract's; never unit-visible TLS, a tracked slot or the self-word), while a
+other thread's environment step may touch the library's part, except a thread-library contract's (2.2) access to the thread's descriptor at and above `fsBase` (the pinned glibc's `struct pthread`: a joiner waits on its thread-id futex), and a foreign POSIX call's on any thread whose ID foreign code holds (`pthread_getschedparam`, the foreign contract's; never unit-visible TLS, a tracked slot, the self-word, or a foreign join or detach of a thread a unit created, `docs/TRUST.md`), while a
 foreign component's own thread-local objects, which no unit declares,
 are foreign storage any thread's environment step may access (6.2.4p4);
 which bytes are which is the loaded image's static TLS layout (6.2's
@@ -2415,7 +2415,7 @@ each environment operation carries an origin (3.2), which the contract
 gives:
 - in a call made on the program's behalf (by a unit, or by the library
   for one, nested native calls included; a foreign component's call on
-  its own account has origin `env` throughout), an access **through the
+  its own account has origin `env`, except an access it makes later under authority a unit's call granted, `prog` below), an access **through the
   call's arguments** (`memcpy`'s copy, `free`'s
   deallocation, a `thrd_t` result written through its pointer argument),
   **or through a pointer the program gave an earlier call that the
@@ -4816,13 +4816,13 @@ The statements add to the trusted base `C.Conc.*`, `Tso.*`, the new
 constrains the `libatomic` contracts, not their call sites, and
 `LinkedFrom` runs `Link.link`, not the driver's checks. So the three
 statements take `HelperRefsOK sites units L`, over **evidence the driver
-passes in**, because the lowered units cannot tell a generated call from
-a handwritten one (1.2.13) and `Link.Linked` keeps no dynamic
+passes in**, because the lowered code cannot tell a generated call from
+a handwritten one (1.2.13; the AST's flag can) and `Link.Linked` keeps no dynamic
 relocations. `sites` is the list of call sites that lowering generated
 for builtins on types 1.2.13 accepts. Only the lowering can say
 which route produced a call, so the record comes from it: the pinned
 frontend flags each call its builtin lowering generated (`ExprNode.call`'s
-`generated`, kim-em/lean-c-frontend#228, pinned by #526), `sites` is the
+`generated`, kim-em/lean-c-frontend#228, pinned on main by #526), `sites` is the
 extract of the flagged calls from each unit's elaborated AST
 (`Program.helperSites`), and the premise is that the flag marks exactly
 the lowering's calls of the four helpers in the unit elaborated from that
@@ -4848,8 +4848,7 @@ under its environment contract. `HelperRefsOK` also carries 2.2's
 link-time `call_once` check: the flag of every direct `call_once` in the units resolves, in `L`, to that unit's own `ONCE_FLAG_INIT` definition (a weak-only link is the positive control, a strong override in another unit the negative), and the function argument, an identifier, resolves, in `L`, to a definition in one of
 `units` (a per-unit check cannot tell a verified definition from a
 foreign one). **The checked table reaches both
-machines**, since neither can recover it: lowering erases which route
-produced a call. The source machine takes `sites` as an input
+machines**, since neither can recover it: lowering erases the flag. The source machine takes `sites` as an input
 (`C.Conc.lts (srcOf T units) sites E`) and reads a call's `site` from it
 by the call's position in the elaborated unit. The target image takes
 `Tso.sitePCs L sites`, the map from a calling instruction's PC to its
@@ -4862,8 +4861,8 @@ the TLS template (it is the field `L.inlineAtomics` that
 `Open.image L` carries, filled by `LinkedFromSites`), through the `compile` check that the post-switch
 matcher uses (below), so 5.2's exception has its evidence before the
 switch too. The
-pre-lowering check that produces `sites` is trusted, with its
-specification in the statement file. Its definition is trusted text for
+trusted boundary is the flag's provenance (above) and 1.2.13's
+pre-lowering admission check, whose specification is in the statement file; `sites` is derived from the accepted AST, and its binding to the emitted relocations is checked. The admission check's definition is trusted text for
 Kim's review. Tests: deferred to PR C6.
 
 **The C17 corollary, with its scope.** Besides the three statements,
@@ -5419,7 +5418,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its one-thread lift (2.5); a concurrent contract for every library function the concurrency profile admits (thread-aware, each performing every concurrent-only operation the call needs, 2.3's `tlsPriv` included; adapting a sequential contract that reads no earlier event is an implementation choice, not 2.5's one-thread lift); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once C6's site checks land**, every generated call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms (landed, pinned by #526); a frontend change admitting the sized entry points' direct spelling (1.1), without which the sized contracts stay staged with no admitted call; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
+| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its one-thread lift (2.5); a concurrent contract for every library function the concurrency profile admits (thread-aware, each performing every concurrent-only operation the call needs, 2.3's `tlsPriv` included; adapting a sequential contract that reads no earlier event is an implementation choice, not 2.5's one-thread lift); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once C6's site checks land**, every generated call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms (landed, pinned on main by #526); a frontend change admitting the sized entry points' direct spelling (1.1), without which the sized contracts stay staged with no admitted call; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) | no | C4b, C4c; the frontend request of section 11 for R10 only if D13 is reopened and (b) chosen |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
@@ -5637,7 +5636,7 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > with `v` a `struct S`, contains no atomic node and no `libatomic`
 > call.
 >
-> 3. (Filed separately as kim-em/lean-c-frontend#228; landed as `ExprNode.call`'s `generated` flag, pinned by #526.) Could the
+> 3. (Filed separately as kim-em/lean-c-frontend#228; landed as `ExprNode.call`'s `generated` flag, pinned on main by #526.) Could the
 > elaborator report, with each unit, the call sites its
 > builtin lowering generated for the generic helpers (`__atomic_load`,
 > `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange`):
@@ -5843,6 +5842,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-142): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 178: part 2's new P3s (C6 gives each flagged AST occurrence its own `SiteId`, `Program.helperSites`' source coordinate for diagnostics only, with a duplicate-coordinate `#line` regression; the frontend pin is qualified as main's, applied; TRUST's `e_entry` example is a worker still live there, applied); the rest repeat earlier rounds'. Part 1 #2 and #3: C6 tests a constructor's pre-entry `atexit`, `at_quick_exit` and destructor-key `tss_create` through a unit as outside the `e_entry` premise, and a constructor's foreign `atexit` handler and null-destructor `pthread_key_create` as inside.
 - Round 177: part 1's new P3s (2.2's opaque-argument exception waives only the pointed-to storage check, the ordinary value checks stay; 6.2's representation hypothesis points to 2.2's pending-call case); part 2's #504-row noun; the rest repeat earlier rounds' (the stream closure is round 135, part 1 #5). Part 2's two `CFrontend/Elab` path P3s are declined: the branch's and origin/main's frontend pins have `LeanCFrontend/Elab/`.
 - Round 176: part 1's P3 2.1 #7 (C4c gives the narrowed key-reuse premise a negative control, a foreign deletion then a unit's reuse inside a pass, `envBad`, and a positive one, a foreign deletion with no reuse, admitted); part 2's pre-existing C17-PROFILE handoff item goes to #337; the rest repeat earlier rounds'. Also (coordinator): lvcc #483's frozen-AST path admits a surviving frontend-lowered `__atomic_*` call as an ordinary foreign call under `Contract.any`, sound with one thread; C4c and C6 revisit that reading on both the source and the frozen path, since TRUST plans each helper as one atomic step.
 - Round 175: part 1's P3s: the null-destructor exclusion names the last value stored for the key in the thread running the destructor (1.2.31, 6.2, C-SEMANTICS); 6.2's `thrd_create` example names the late `clone` failure beside the early one; 2.2's entry check covers function-pointer arguments (a null `func` for `thrd_create`, `atexit` or `at_quick_exit` is `wrong` at entry, 7.1.4p1; the pinned `atexit(NULL)` aborts), with an `atexit(NULL)` regression; the `thrd_join` `*res` store cites `nptl/thrd_join.c` and the self-join probe, not an address; D14's items 2 and 3 name `mtx_t` and `cnd_t` only; part 2's P3s 3 and 4 (`dlinfo`'s `RTLD_DI_TLS_DATA` output and `dl_iterate_phdr`'s `dlpi_tls_data`: 2.3's TLS-result refusal covers outputs and callback arguments); part 1b's P3 3 (the key-deletion premise narrowed to a unit's `tss_create` reusing the freed slot) is applied; the rest repeat earlier rounds'.
