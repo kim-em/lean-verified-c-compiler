@@ -16718,6 +16718,16 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  | some (.int _), some (.ptr _) => true\n  | _, _ => false\n\n/-- A conversion of a scalar", "  | _, some (.ptr _) => true\n  | _, _ => false\n\n/-- A conversion of a scalar")],
          test=(INTAKE_TESTS, "conv_ptr_int_edges")),
+    dict(id="m440b-tcin-inttoptr",
+         what="Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun",
+         file=SLICE,
+         hunks=[("startsTC dst x) || tcIn x\n  | .mk (.conv .intToPointer _ _ _) .. => true\n", "startsTC dst x) || tcIn x\n")],
+         test=(INTAKE_TESTS, "intToPtr_pun")),
+    dict(id="m440b-directbase-inttoptr",
+         what="Slice.directBase: a conversion from an integer is not a direct base, so an element access through it is refused",
+         file=SLICE,
+         hunks=[("  | .mk (.call ..) .. => true\n  | .mk (.conv .intToPointer _ _ _) .. => true\n", "  | .mk (.call ..) .. => true\n")],
+         test=(INTAKE_TESTS, "intToPtr_pun")),
 ]
 
 # The ABI relation and its domain (decision 50, PR B;

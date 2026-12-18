@@ -196,7 +196,9 @@ theorem voidptr_conversions : True := by
   trivial
 
 /-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),
-its dereference, and conversions between pointers and integers. -/
+its dereference, and the inline views below; with, as controls,
+conversions between `void *` and integer types, in the slice since #440
+PR 3b. -/
 theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void *f(void *p) { return p + 1; }") ["slice.expr"]
   run_tac expectEq (rejections "void *f(void *p) { return p - 1; }") ["slice.expr"]

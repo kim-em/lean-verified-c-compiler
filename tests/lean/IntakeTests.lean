@@ -1568,17 +1568,31 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
 #guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
 -- A member access through an inline integer-to-pointer conversion is
--- classified by the semantics as a possible representation access
--- (`C.ptrCast`), unlike one through a pointer loaded from a variable; a
--- one-byte such access conflicts only with an access to overlapping
--- bytes, which for distinct objects means union members, and those full
--- expressions stay refused by `slice.union-unseq` (#440 PR 3b).
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
+-- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
+-- pointer conversion is: the semantics classifies it as a possible
+-- representation access (`C.ptrCast`), unlike one through a pointer
+-- loaded from a variable, so a one-byte member store through it would
+-- conflict with an unsequenced store to the overlapping bytes of another
+-- union member reached through another structure pointer, where C17
+-- 6.5p2 does not make the expression undefined. The conditional form is
+-- refused too; an element access through the conversion is admitted
+-- (`C.elemRepr` classifies it as `*p`), and so is the same expression
+-- through the pointer variables (#440 PR 3b).
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; return (p->c = 1) + (q->i = 2); }" == some []
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.pun", "slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
-#guard ids? "struct T { int a; union U { int i; unsigned u; } v; } t; int f(void) { return ((struct T *)(unsigned long)&t)->v.i + (t.v.u = 1); }" == some ["slice.union-unseq"]
-#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
-#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some []
-
+#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+-- A one-byte member of a visible union against an overlapping store, and
+-- a disjoint byte-member control (the byte is a declared member, not a
+-- representation access, 6.2.5p20).
+#guard ids? "union U { unsigned char c; unsigned i; } g; int f(void) { return (g.c = 1) + (g.i = 2); }" == some ["slice.union-unseq"]
+#guard ids? "struct S { unsigned char c; unsigned i; } g; int f(void) { return (g.c = 1) + (g.i = 2); }" == some []
 /-- The two conversion predicates of #440 PR 3b at their edges: a
 pointer-to-integer conversion to `_Bool` is not one (`toBool` is), an
 integer-to-pointer conversion needs an integer operand, and each admits
@@ -1662,6 +1676,14 @@ theorem identity_cast_rejected :
       idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
       (["slice.conv"], []) := by
   decide +kernel
+
+/-- An integer-to-pointer conversion is a type-changing conversion for
+`slice.pun` (`tcIn`) and a direct base of an element access (`directBase`):
+`((struct s *)n)->a` is refused, `*(int *)n` is not (#440 PR 3b). -/
+theorem intToPtr_pun :
+    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), directBase (ex (.conv .intToPointer i0 false false) ipQ)) =
+      (true, true) := by
+  decide
 
 theorem common_rejected :
     (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),

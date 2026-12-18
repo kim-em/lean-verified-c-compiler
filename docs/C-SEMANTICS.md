@@ -2712,7 +2712,9 @@ Each tagged conversion node of the frontend has one meaning:
 * `cast` to the operand's own type, a pointer type or a structure or
   union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
-* `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
+* `pointerToInt`: the address, exposing the block of a pointer with
+  block (or ambiguous) provenance, memory unchanged for a bare address
+  (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
   block whose address is not yet revealed, see `Mem.PtrToInt` and
   `RedUB.ptrToIntRange` (`(int)&x`: `ptrToInt_high_placement_ub`);
@@ -12166,8 +12168,10 @@ pointer copied into an integer object and back, intact, reloads whole
 the baseline restriction 3 takes (C17 6.3.2.3p5 leaves the mapping
 implementation-defined).*
 
-**Lifted by #440 PR 3b.** `slice.conv` refused every conversion between
-a pointer and an integer type. Since #440 PR 3b the intake admits a
+**Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
+a pointer and an integer type the frontend tags `pointerToInt` and
+`intToPointer` (a null pointer constant, `nullToPointer`, 6.3.2.3p3, and
+a conversion to `_Bool`, `toBool`, 6.3.2.1p1, were already admitted). Since #440 PR 3b the intake admits a
 pointer-to-integer conversion from a pointer to an object type of the
 slice (`void *` included) to an integer type of the slice other than
 `_Bool` (a conversion to `_Bool` is `toBool`'s), and an
@@ -12175,29 +12179,45 @@ integer-to-pointer conversion from an integer type of the slice to such
 a pointer (`Slice.ptrToIntConv`, `Slice.intToPtrConv`; coordinator
 ruling on #440 PR 3b, ledger 119, which widened the lift to both
 directions: under PNVI-ae-udi an integer gives a pointer provenance only
-where a pointer-to-integer conversion, or a read of a pointer's bytes,
-exposed the object). Function pointers stay out both ways (the slice
+where a live, exposed object covers its address, and the program exposes
+an object by a pointer-to-integer conversion or a read of a pointer's
+bytes as integers, `Mem.ExposeFrags`; an object shared with the
+environment is exposed too, from startup, `InitMem.exposedShared`, or by
+the sharing, `Mem.Share`). Function pointers stay out both ways (the slice
 has no function pointer type, `slice.type`). The semantics is unchanged:
-a pointer-to-integer conversion gives the address and exposes the block,
+a pointer-to-integer conversion gives the address, exposing the block
+when the pointer has block (or ambiguous) provenance and leaving memory
+unchanged for a bare address (`(long)(int *)0`, `Mem.PtrToInt.addr`),
 and is undefined for a dead pointer or a result the type cannot
 represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6;
 an execution whose placement makes `(unsigned char)p` out of range is
 undefined, as C17 has it); an integer-to-pointer conversion takes the
-provenance TS 6010 gives the address, a live, exposed block, an
-ambiguity between two, or none (`Conv.intToPtr`, `Mem.IntToPtr`;
+provenance TS 6010 gives the address, a live, exposed object whose
+range, one past the end included, covers it, an ambiguity between two,
+or none (`Conv.intToPtr`, `Mem.IntToPtr`;
 6.3.2.3p5, restriction 3). The comparisons of such pointers are defined
 as for reconstructed ones since #440 PR 2, and their subtraction stays
 refused by `slice.expr`. A static initializer from an integer constant
-(`int *p = (int *)16;`, 6.6p9) is admitted too. An integer round trip
-reaches nothing a pointer held in a variable did not: a misaligned
-result is not undefined until an access through it (6.3.2.3p5 has no
-alignment condition, unlike p7's), and a member access through an
-inline integer-to-pointer conversion (`((struct S *)n)->a`) is
-classified by the semantics as a possible representation access
-(`C.ptrCast`), which matters only for a one-byte access against
-overlapping bytes of a distinct object, so of a union member, where
-`slice.union-unseq` still refuses the full expression
-(tests/lean/IntakeTests.lean, the #440 PR 3b guards). Tests:
+(`int *p = (int *)16;`, 6.6p9) is admitted too. The
+integer-to-pointer conversion itself checks no alignment (6.3.2.3p5 has
+no alignment condition, unlike p7's); a later operation checks its own:
+an access, and a conversion to a pointer type the result is misaligned
+for (`(unsigned *)(int *)n` with `n` 17 is undefined at the outer
+conversion, `Conv.ptrToPtr`, as 6.3.2.3p7 has it). A member access
+through an inline integer-to-pointer conversion (`((struct S *)n)->a`,
+also through an arm of a conditional, `(k ? p : (struct S *)n)->a`) is
+refused by `slice.pun`, as one through a type-changing pointer
+conversion is (`Slice.tcIn`): the semantics classifies it as a possible
+representation access (`C.ptrCast`), so a one-byte member access through
+it would conflict with an unsequenced store to overlapping bytes of a
+distinct object, such as a member of another structure of a union
+reached through another pointer (`(((struct A *)n)->c = 1) + (q->i =
+2)`, with `p` and `q` pointers to the union's two structure members and
+`n` the integer of `p`), which 6.5p2 does not make undefined. An element
+access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
+classified as one through a pointer held in a variable is
+(`C.elemRepr`), and admitted (tests/lean/IntakeTests.lean, the #440 PR
+3b guards). Tests:
 tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
 guards in tests/lean/IntakeTests.lean; `voidptr_outside` in
 tests/lean/VoidPtrTests.lean.

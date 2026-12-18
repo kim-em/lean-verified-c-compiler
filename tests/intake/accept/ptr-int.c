@@ -36,6 +36,19 @@ int main(void) {
   putchar('v');
   if ((unsigned long)fixed != 16) return 8;
   putchar('k');
+  /* A short holding -1 converts to the pointer whose address is all
+     ones (the implementation's mapping sign-extends, as GCC's does). */
+  short m = -1;
+  if ((unsigned long)(int *)m != ~0UL) return 9;
+  putchar('x');
+  /* A runtime zero converts to the null pointer, as the constant does
+     (6.3.2.3p3), and a reconstructed one-past pointer compares equal to
+     a + 4 (6.5.6p8, 6.5.9p6) without a dereference. */
+  unsigned long z = 0;
+  if ((int *)z != (int *)0) return 10;
+  int *e = (int *)((unsigned long)a + 4 * sizeof(int));
+  if (e != a + 4) return 11;
+  putchar('e');
   putchar('\n');
   return 0;
 }

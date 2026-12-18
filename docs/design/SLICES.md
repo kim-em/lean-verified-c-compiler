@@ -767,8 +767,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   it is in, where for a misaligned value the model is more defined
   (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
-  `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
   `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
@@ -977,7 +977,11 @@ type of the slice other than `_Bool`, and `Slice.intToPtrConv`, from an
 integer type of the slice to such a pointer, with `Typed.node'`'s
 matching rules (`pointerToInt`, `intToPointer`). The lowering already
 had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
-stay out both ways, as the slice has no function pointer type. The
+stay out both ways, as the slice has no function pointer type. A member
+access through an inline conversion from an integer
+(`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
+type-changing pointer conversion is (`Slice.tcIn`); an element access
+through one (`*(int *)n`) is admitted (`Slice.directBase`). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
 guards of tests/lean/IntakeTests.lean.

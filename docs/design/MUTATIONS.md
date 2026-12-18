@@ -5938,8 +5938,9 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 
 ## #440 PR 3b: conversions between pointers and integers
 
-The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`
-(docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
+The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
+and the `Slice.tcIn` and `Slice.directBase` arms for a conversion from an
+integer (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
 (`scripts/mutation_check.py -j 4`, without the artifact cache) and
 killed by the named test.
 
@@ -5947,6 +5948,8 @@ killed by the named test.
 |---|---|---|---|---|
 | `m440b-ptrtoint-bool` | Frontend/Slice | Slice.ptrToIntConv: a pointer-to-integer conversion to _Bool is admitted | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
 | `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-directbase-inttoptr` | Frontend/Slice | Slice.directBase: a conversion from an integer is not a direct base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 
 ## `void *` in the intake (milestone 4, decision 46)
 

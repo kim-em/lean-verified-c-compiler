@@ -461,9 +461,11 @@ def ptrToPtrConv (src dst : QualType) : Bool :=
 an object type of the slice (`void *` included; the slice has no
 function pointers) to an integer type of the slice other than `_Bool`
 (a conversion to `_Bool` compares with 0, `toBoolConv`). Its value is
-the address, exposing the pointer's block (TS 6010; `C.Conv.ptrToInt`),
-and a result the type cannot represent is undefined (6.3.2.3p6,
-`C.RedUB.ptrToIntRange`). Admitted since #440 PR 3b. -/
+the address; a pointer with block provenance (or ambiguous provenance)
+exposes that block (TS 6010; `C.Conv.ptrToInt`, `C.Mem.PtrToInt`), and a
+bare address, of empty provenance (`(long)(int *)0`), converts with
+memory unchanged. A result the type cannot represent is undefined
+(6.3.2.3p6, `C.RedUB.ptrToIntRange`). Admitted since #440 PR 3b. -/
 def ptrToIntConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.ptr _), some (.int k) => k != .bool
@@ -473,9 +475,11 @@ def ptrToIntConv (src dst : QualType) : Bool :=
 implementation-defined) from an integer type of the slice to a pointer
 to an object type of the slice (`void *` included; the slice has no
 function pointers). Its value has the provenance TS 6010's PNVI-ae-udi
-gives the integer's 64-bit pattern: a live, exposed block at that
-address, possibly ambiguous between two, or none (`C.Conv.intToPtr`,
-`Mem.IntToPtr`). Admitted since #440 PR 3b. -/
+gives the integer's 64-bit pattern: a live, exposed object whose range,
+one past the end included, covers that address, possibly ambiguous
+between two, or none (`C.Conv.intToPtr`, `C.Mem.IntToPtr`). The
+conversion checks no alignment; a later conversion or access checks its
+own. Admitted since #440 PR 3b. -/
 def intToPtrConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.int _), some (.ptr _) => true
@@ -1078,8 +1082,9 @@ termination_by structural _ _ e => e
 end
 
 /-- Whether the pointer `q` is a pointer value read from an object (an
-lvalue conversion: a variable, a member, an element, `*pp`) or returned
-by a call, possibly through a chain of pointer conversions and identity
+lvalue conversion: a variable, a member, an element, `*pp`), returned
+by a call or converted from an integer (`(int *)n`, since #440 PR 3b),
+possibly through a chain of pointer conversions and identity
 casts applied to it directly. `C.elemRepr` flags such a pointer whatever
 the conversions; `C.ptrCast` still judges its conversion chain. -/
 def directBase : Expr → Bool
@@ -1087,6 +1092,7 @@ def directBase : Expr → Bool
   | .mk (.conv .cast x _ _) .. => directBase x
   | .mk (.conv .lvalue _ _ _) .. => true
   | .mk (.call ..) .. => true
+  | .mk (.conv .intToPointer _ _ _) .. => true
   | _ => false
 termination_by structural q => q
 
@@ -1109,10 +1115,14 @@ termination_by structural q => q
 goes through a pointer conversion to an object pointer type that is not
 a round trip (`startsTC`): one that changes the type the classification
 of the access is judged against. A conversion to `void *` is only a hop
-of a chain, judged at the conversion ending it. -/
+of a chain, judged at the conversion ending it. A conversion from an
+integer (`(struct s *)n`, admitted since #440 PR 3b) is one too: like a
+type-changing pointer conversion, `C.ptrCast` flags a member access
+through it as a possible representation access. -/
 def tcIn : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) dst .. =>
     ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
+  | .mk (.conv .intToPointer _ _ _) .. => true
   | .mk (.conv .cast x _ _) .. => tcIn x
   | .mk (.comma _ r) .. => tcIn r
   | .mk (.assign _ r) .. => tcIn r
@@ -1128,9 +1138,11 @@ termination_by structural e => e
 /-- The recognised forms of an access through a type-changing conversion
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
 member of `*q`) through a chain of conversions applied directly to a
-pointer read from an object or returned by a call (`directBase`:
-`*(int *)p`, `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the
-semantics classifies as it does `*p`, whatever the conversion. -/
+pointer read from an object, returned by a call or converted from an
+integer (`directBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
+`*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
+does `*p`, whatever the conversion. A member access through such a
+chain is refused (`((struct s *)n)->a`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
   | _, .mk (.ptrAdd q _ _ _) .. => directBase q
@@ -1167,7 +1179,8 @@ inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
 offsets between or below conversions, conditionals, and a member access through any
-type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
+type-changing conversion (`((struct s *)v)->a`) or a conversion from an
+integer (`((struct s *)n)->a`, since #440 PR 3b). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
@@ -2112,8 +2125,8 @@ mutual
 /-- The typed static initialiser the frontend keeps beside the flattened
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
-slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). An array initialised from a string
+slice is rejected even when its value flattens to allowed bytes (`int a;
+int *p = (int *)&a;`, an identity cast, is the address of `a`). An array initialised from a string
 literal (`StaticInit.string`) is accepted here (for the object and its
 flattened data see `checkGlobal`); for a literal used as a pointer
 value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
