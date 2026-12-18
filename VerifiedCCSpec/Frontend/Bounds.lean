@@ -70,7 +70,7 @@ def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ _ _
   | .vmPtrCompoundAssign c a b _ =>
       checkExpr c ++ checkExpr a ++ checkExpr b
-  | .call fn args fty => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
+  | .call fn args fty _ => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
   | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 

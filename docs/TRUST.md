@@ -120,11 +120,35 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
-  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
-  headers: the frontend rewrites each bundled header whose text differs
-  from its own on every run (`Headers.materialiseIn`), but it does not
-  remove other files there, which its include search finds, at a compile
-  and at the linked-image check's replay alike;
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  in both preprocessor modes, the probe writes the directory: it
+  rewrites each bundled header whose text differs
+  (`Headers.materialiseIn`) and refuses the run if any other entry is
+  there, naming it (`strangers`; an extra `site-length.h` is an error,
+  not an include). The built-in preprocessor, the default, then answers a
+  lookup by the directory's own name from its bundled headers in memory,
+  and reads no header or resource in the directory from the disk under
+  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
+  `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
+  bytes it reads from the directory are the bundled ones, whatever the
+  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
+  displaces its own spelling, and the host's headers then stand in for
+  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
+  describes: a path that names one cache is outside the guard of another.
+  The external one searches the directory as a system directory and checks
+  it before the host compiler runs and, when the run returns a captured
+  result, again before that result is used (`Headers.validate`,
+  `ExternalCpp.run`; an I/O error of the run is `cpp.failed` at once).
+  What is trusted, for the external preprocessor only, is that nothing
+  changes the directory between those checks and the host compiler's
+  reads. `lean-cc` never selects the external preprocessor
+  (`frontendOptions` keeps the frontend's default, the built-in one), at
+  a compile and at the linked-image check's replay
+  (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
+  built-in guard apply;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -661,9 +685,11 @@ refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
 `for` loop's first or third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
-more forms the judgement admits and `Typed` does not (a compound
-assignment's conversion kinds, a byte swap's result type, `return e;`
-with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+more forms that `Typed` does not cover (a compound assignment's
+conversion kinds and a byte swap's result type, which the judgement
+admits, and, defensively, `return e;` with a `void` `e`, which the
+judgement refuses too, `StmtWT.retSome`, and the frontend does not give
+from source; docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
@@ -854,6 +880,140 @@ are written to be read.
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
+- **The memory invariant `C.MInv`** (`VerifiedCCSpec/C/MInv.lean`;
+  moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
+  is below `next`, live blocks have not died, and some placement is
+  consistent (`Mem.Consistent`). It is trusted only as a premise of
+  `C.CImplementsFrom` (the entry memory of an admitted call),
+  a uniform premise under which a return's snapshot always exists; the proofs that the semantics keeps it
+  (`Proof/CStep`) are untrusted. A stronger `MInv` would narrow the
+  configurations the function specifications cover, so changing it is
+  a trusted change.
+- **Function specifications** (milestone 14, #239;
+  `VerifiedCCSpec/C/CallSpec.lean`, with the memory invariant `C.MInv`
+  in `VerifiedCCSpec/C/MInv.lean` and the environment-progress
+  premise `Sem.InfExec.Progress` in `VerifiedCCSpec/Sem/Progress.lean`;
+  docs/design/IMAGE-CHECK.md, section 3). The C-level statements a user
+  proves about the units: `C.CallInTotal` (total correctness of one call
+  in from a waiting configuration: no undefined behaviour but the
+  environment's placement fallback, which it excuses, and no stuck
+  state inside the call, its return meets `post`, an `exit` or `abort`
+  meets `ends`, a trap meets `trap`, and, under the progress premise, no
+  divergence), `C.CImplementsFrom` (every admitted call in to a symbol,
+  from any waiting configuration every outcome of whose call
+  operations satisfies an invariant `Inv`, is `CallInTotal` and
+  re-establishes `Inv` where it yields with a callback admissible and at
+  its return, `KeepsInv`), `C.CImplements` (the same with the baseline
+  invariant `Mem.EnvClosed` only) and `C.StartupEstablishes`. No main
+  theorem uses them yet; the image-level statement that will
+  (`CImplements.toImage`) is #240. What a reader must check:
+  - the invocation is delimited on the trace by the nesting of `callIn`
+    and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
+  - the call is the symbol's: `SymAddr` asks that the symbol have one
+    definition, that it be a call-in target at the address
+    (`CallInTarget`) in every outcome of the call's operations (the
+    `callIn` steps judge the target after them, #487), and that it be
+    the only
+    definition eligible there
+    (in an arbitrary memory another function's callable block may be at
+    the address too); it is a premise of `CImplementsFrom`, not a
+    step's check (`CallInTarget` selects the candidates, and
+    `Step.callIn` starts one when its entry premises hold; its entry
+    checks and their precedence are `Step.callIn`'s and
+    `EnvViolation`'s);
+  - the specification sees memory as a contract's precondition does
+    (`Mem.envView`): the whole source memory but the definitions
+    external calls bound (`extDefs`), private blocks included,
+    until the shared projection of memory-aware contracts (#237)
+    replaces it for both (the response checks, `Contract.allowed`,
+    receive no `Mem` argument, though they may see a `retOut`'s
+    snapshot in the trace);
+  - the configurations are any waiting ones whose top frame is no
+    internal one (`CallerStack`), whose memory is well formed (`MInv`:
+    blocks below `next`, live blocks not dead, a consistent placement;
+    a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
+    the memory after the return frees its scopes and shares its
+    result's closure: with two live shared objects at one address
+    holding different defined integer bytes there (`intByte`) none
+    exists and `Step.retOut` cannot fire, though another return rule,
+    such as `Step.retNoreturnUB`, still can; every `MInv` memory has one,
+    `snapOK_snapOf`; it holds of every state reachable from startup in
+    a program whose units meet `UnitsAt`, `SInvAt.star`), and every outcome of whose call
+    operations (every memory `EnvOps` permits after them) satisfies
+    `Inv`, not only reachable ones. So a proof needs the memory facts
+    the function relies on, from the precondition (which sees the
+    memory before the call's operations), from `Inv` (of shared or
+    private blocks), or from both: with only `Mem.EnvClosed` and no
+    precondition, the state it reads may hold anything.
+    `KeepsInv` asks for `Inv` at each `Yields` event inside the
+    invocation (an external call, or an `asm` block with `asmMemory`;
+    permission, not actual access, decides: a memory operand alone does
+    not make one, an `asm` block permitted to access only its operands
+    is none; nested callbacks' included,
+    even where the contract forbids
+    callbacks) and at the invocation's own return (a nested callback's
+    return is its own specification's); the environment's operations
+    after a handoff may change memory, and a callback's `Inv` premise is
+    on the outcomes of its own operations. `CImplements` still needs
+    `Mem.EnvClosed`: a return converts its result (`ToAbiRet`, which
+    exposes the block a pointer result points to, if any), frees the
+    callee's scopes, then shares the live blocks the environment and the
+    result reach, transitively, that are still private
+    (`Step.retOut`'s `ExposeClosure`), which needs a placement for each
+    block it shares, and an arbitrary memory need not allow one; where
+    the environment reaches only shared blocks in the memory the closure
+    starts from, nothing is left to share for a result that is no
+    pointer. The semantics establishes it at startup and keeps it at
+    every waiting state reachable from startup where a callback is
+    admissible, so it costs a user nothing (proved in #496);
+    `CImplementsFrom` is for invariants of the user's (the contents of
+    a `static` the function reads, which the precondition may instead
+    describe);
+  - the call's response is permitted by the environment's contract
+    (`ContractOK`, the same check the `callIn` steps make); the
+    precondition and the scalar admission condition `CallAdmits` (for a
+    covered definition, every decoding of the arguments binds the
+    parameter list, so the entry is no `callInUB`) are hypotheses of
+    their own, which the contract need not enforce; their check by the
+    image (#241) is not part of this statement;
+  - `safe` is stated per step and excuses one undefined step only: the
+    environment's placement fallback (`EnvPlaceStep`, `Step.envPlaceUB`:
+    a response at a waiting state whose operations need a placement and
+    have no outcome), explicit restriction 1 (b), caused by the
+    environment and excused as `envWrong` is; `.wrong` has no step, so
+    nothing after it is excused. The units' own fallbacks
+    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
+    behaviour the function must rule out;
+  - the safety fields need no progress premise; `total` assumes it: an
+    infinite execution in which a pending operation of the environment
+    never ends (taking turns for ever, or calling back for ever with each
+    callback returning), or in which a callback waits for ever in a
+    deeper foreign operation taking infinitely many turns, is excused,
+    and a callback that computes for ever in the units, or an unbounded
+    nesting of foreign operations each calling back once, is the units'
+    divergence. The premise is
+    stated over any LTS, with the depth of a state and its turns, so the
+    target can state it the same way;
+  - there is no separate visibility configuration parameter (the
+    per-unit profile is part of `Linked`): the statements are
+    about a supplied `Linked` under `openLTS`, with no `Linked.WF`
+    premise; the plain link `srcOf` takes no configuration (it copies
+    the units' ASTs and the profiles their options select), and a plain
+    start is one whose `Linked` meets the plain-link conditions
+    (`Linked.WF`, with the attribute guards `noFunAttrs` and
+    `noObjAttrs`); a start through `openInitA` carries one of the
+    resolutions `Linked.Resolves` permits, and an application to such
+    starts needs the statements of the `Linked` each carries.
+
+  Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
+  return 7; }` is proved; a wrong specification, a `_Noreturn` return,
+  a trap, a process end, a return that cannot share, a stuck body, a
+  broken invariant and a
+  diverging loop are rejected; the invariant is taken after the call's
+  operations, and the precondition and the admission condition
+  assumed; a call that binds a parameter is admitted; another
+  function's block at the address is not the symbol's); mutants: docs/design/MUTATIONS.md,
+  *Milestone 14: function specifications*.
 
 ### What the target semantics assumes of the environment
 

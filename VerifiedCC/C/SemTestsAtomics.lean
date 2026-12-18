@@ -2190,7 +2190,7 @@ theorem mG_small : Small mG := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy
+def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy false
 
 theorem call_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m' bs, Step LG E log (.expr (.op callG intTy [.val (.ptr (.blk 2 0)) [], .val (.int 1) []]) c k actG stk mG)
@@ -2230,7 +2230,7 @@ theorem mLd_small : Small mLd := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy
+def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy false
 
 /-- **An `_Atomic long double` parameter on `x86_64_linux_ldbl64`,
 between units:** `int h(_Atomic long double x)` called as `h(0.0L)` is
@@ -2589,7 +2589,7 @@ def fdVA : FunctionDecl := { SemTestsVarargs.fdV with type := fVA, body := some 
 def unitAV : Program := { SemTestsVarargs.unitV with functions := #[fdVA] }
 def LAV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV] }
 def callAF (a : Ast.Expr) : ExprNode :=
-  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
+  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA false
 
 def mAN : Mem :=
   ((SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1.commit (.blk 1 0) true).update 1

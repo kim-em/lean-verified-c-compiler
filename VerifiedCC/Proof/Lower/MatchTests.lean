@@ -138,8 +138,8 @@ theorem f32_notDbl : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := b
     decide
 
 /-- The argument types of a call's match. -/
-theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty ty kf ks n code r n'}
-    (h : MRAt X G ρ m fl (.op (.call fn args fty) ty (kf :: ks)) n code r n') :
+theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty gen ty kf ks n code r n'}
+    (h : MRAt X G ρ m fl (.op (.call fn args fty gen) ty (kf :: ks)) n code r n') :
     ∃ pre dst callee sig vs, code = pre ++ [.instr (.call dst callee sig vs)] ∧ ArgsTy fl args.toList vs := by
   cases h with
   | callVoid _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
@@ -147,8 +147,8 @@ theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn
 
 /-- With the flag, no call of a `double` argument matches code passing a
 binary32 value: both call constructors ask for `ArgsTy true`. -/
-example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty ty kf ks n pre dst callee sig r n'}
-    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty) ty (kf :: ks)) n
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty gen ty kf ks n pre dst callee sig r n'}
+    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty gen) ty (kf :: ks)) n
       (pre ++ [.instr (.call dst callee sig [⟨.flt .f32, .temp ⟨0⟩⟩])]) r n') : False := by
   obtain ⟨pre', dst', callee', sig', vs, hc, hty⟩ := call_argsTy h
   have hl := congrArg List.getLast? hc
@@ -413,7 +413,7 @@ has no step, so the redex is undefined (`fcompStage_stuck`, by
 values only; a NaN's has no definition, so it is undefined by C17 4p2,
 this profile not claiming Annex F (`docs/design/FLOATS.md`). -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
     (hl : m.Load (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
@@ -461,7 +461,7 @@ undefined behaviour; of a C redex that is not undefined (`¬ Wrongs`, as
 the C semantics decides: `RedUB.placed` ranges over every placement of
 `m`'s blocks), the path is required to reach the store with C's step to
 `-1.0f`. -/
-example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.flt .f32) .f64 .add) (hv : l.ty.quals.volatile = false)
     (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) (hy : ValR G ρ (.f64 mtwo24p1) (some ⟨.flt .f64, er⟩)) {mL : C.Mem}
@@ -523,7 +523,7 @@ theorem itof_three : LCv (.int .b32 true) (.flt .f64) (.int 3) (.f64 three64) :=
 same path with an integer lvalue, through the `itof` to `double`
 (`3.0`), the `farith` (`5.5`) and the `ftoi` back (`5`, truncated, C17
 6.3.1.4p1): of a C redex that is not undefined, C's step to `5`. -/
-example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hv : l.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al)
     (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a) (hq : a.eval G ρ = some (.ptr p))
@@ -608,7 +608,7 @@ to `double` keep their operand, `cv64`): of a C redex that is not undefined, C's
 `z`, the stored value and the lowered result. -/
 theorem fcomp_nan_path {z : BitVec 64}
     (hz : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add 0 sNaN64 z)
-    (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.flt .f64) .f64 .add) (hv : l.ty.quals.volatile = false)
     (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) (hy : ValR G ρ (.f64 sNaN64) (some ⟨.flt .f64, er⟩)) {mL : C.Mem}
@@ -668,7 +668,7 @@ conflict at the load (`CompoundNoConflict`), the lowered store has a
 step, and the redex has none (`Red.fcompound` asks `¬ WriteClash`), so it
 is `RedWrong`. -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
-    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
     (hl : m.Load (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
@@ -706,7 +706,7 @@ theorem finc_zero : FIncStage ρ 0 a al .f64 true (.f64 0) (fincSets 0 a al .f64
 /-- `d++` with `d` at `+0.0`: the lowered store stores `1.0`, and it is
 C's step to the loaded `+0.0` (C17 6.5.2.4p2), or the redex is
 undefined. -/
-example (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt .f64, al)) (hk : C.arithFltOf L.target k = some .f64)
     (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₂ : C.Mem}
@@ -730,7 +730,7 @@ example (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
 through `enter_fincDec` and `MidHAt.step`, the `farith` adds `1.0`; of a
 C redex that is not undefined (empty footprint), C's step is to the
 stored `1.0` (C17 6.5.3.1p2), the lowered result in temporary 1. -/
-example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
@@ -767,7 +767,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
 read-only object designated by a non-`const` lvalue, C17 6.7.3p6), the
 load and the `farith` step, and `MidHAt.step`'s no-step branch makes C's
 redex go wrong (`Wrongs`). -/
-example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
@@ -798,7 +798,7 @@ load enters `MidHAt true` (`enter_fincDec`); `MidHAt.step` takes the
 `farith` subtracting `1.0f` (`-1.0f`, in temporary 1, which the store
 stores); and of a C redex that is not undefined, C's step is to the
 loaded `+0.0f` (C17 6.5.2.4p2), the lowered result in temporary 0. -/
-example (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f32, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f32)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)

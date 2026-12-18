@@ -112,7 +112,7 @@ theorem argList_abi {Y : Typed.Ctx} :
     exact abiTyR_of_slice hτe
   | _ :: _, [], _, h, _ => by simp [Typed.argList] at h
 
-theorem call_argList {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
+theorem call_argList {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcT Y (.mk (.call fn args fty gen) ty c l)) :
     Typed.argList Y args.toList fty.params = true := by
   rcases h with h | h | h
   · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
@@ -149,13 +149,13 @@ theorem callSearch : CallSearch := by
   · exact .inl hw.bad
   rotate_left
   · cases ho; simp at hcode
-  obtain ⟨fn, cargs, fty, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
+  obtain ⟨fn, cargs, fty, gen, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
     Own.callHead ho hcode.symm rfl
   simp only [Instr.call.injEq] at hi
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hi
   simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at hcode
   subst hcode
-  have hmid := isCtx_mid (.call fn cargs fty) ty [] ks
+  have hmid := isCtx_mid (.call fn cargs fty gen) ty [] ks
   obtain ⟨hn₀₁, -, hrf⟩ := MCalleeAt.bounds hcal
   have hn₁₂ := (MArgsAt.bounds hargs).1
   rcases MCalleeAt.catchUp hAt hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
@@ -163,10 +163,10 @@ theorem callSearch : CallSearch := by
   rotate_left
   · exact .inl ((((hwf.ctx hmid).ctx hK₁).pre hs).bad)
   rcases MArgsAt.catchUp hAt hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
-    (.call fn cargs fty) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
+    (.call fn cargs fty gen) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
   · exact .inl (((((hwa.ctx hK₁).pre ((hsf.ctx hmid).ctx hK₁)).pre hs)).bad)
   -- The caught-up call node.
-  let h' : C.RExpr := .op (.call fn cargs fty) ty (.val vp fpf :: ks')
+  let h' : C.RExpr := .op (.call fn cargs fty gen) ty (.val vp fpf :: ks')
   have hsall : RStar (srcL ps) a e m (K₁ h') m :=
     hs.trans (((hsf.ctx hmid).trans (by simpa using hsa)).ctx hK₁)
   have hmh : MR X.E (a'.ctx us) a'.temps m h' n₀ [.instr (.call dst f sig args)] r₀ n₀' := by
@@ -177,7 +177,7 @@ theorem callSearch : CallSearch := by
     · simpa using MRAt.callVal hcal' hargs' (.inl rfl) hsig hret hvo
   have hme := hmc _ _ _ _ hmh (AgreeBelow.refl _)
   have hgood := (MRAt.good hme).1
-  have hready : ReadyCall h' := ⟨fn, cargs, fty, ty, _, rfl, fun k hk => by
+  have hready : ReadyCall h' := ⟨fn, cargs, fty, gen, ty, _, rfl, fun k hk => by
     rcases List.mem_cons.1 hk with rfl | hk
     · rfl
     · exact valsOf_done hvals k hk⟩
@@ -186,16 +186,16 @@ theorem callSearch : CallSearch := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcT _ (.mk (.call fn cargs fty) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcT _ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
-  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
+  refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
     argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, ?_, hV, ?_⟩
-  · intro fn' cargs' fty' ty' kids' x e'' hp hd
-    obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, rfl, hd⟩
+  · intro fn' cargs' fty' gen' ty' kids' x e'' hp hd
+    obtain ⟨h1, -⟩ := hgood.2 _ _ x _ _ (hK₁ h' x) hp hready ⟨_, _, _, _, _, _, rfl, hd⟩
     simp only [h', C.RExpr.op.injEq, ExprNode.call.injEq] at h1
-    obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := h1
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩ := h1
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rcases hres with ⟨hret, rfl, -, -⟩ | ⟨t, hret, rfl, -, -⟩ <;> simp [DstTy, hret]
   · intro P' hP'
     rw [hA.prog] at hP'

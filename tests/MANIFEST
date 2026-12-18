@@ -232,7 +232,7 @@ note: The corpus mode verifies this record (bench/fetch.sh --verify-only --kind=
 [lean-c-frontend-corpus]
 kind: tool
 upstream: https://github.com/kim-em/lean-c-frontend
-revision: git 521a0a90e912e86dfec1cf7b816b022cd644eafc (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
+revision: git f8a2f9da59645a60adec0c9c91d6e47255290dbb (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
 licence: Apache-2.0
 licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("LeanCFrontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0; see the file LICENSE.") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE bcddeaaffef7c5cea08ebb5bc7ce46661fcd602e2b25ec94fd0c224f7f74857f). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
 redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/LeanCFrontend), and the difftest corpus mode records each selected file's path, sha256, class and exit statuses in its summary and never copies a file, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
@@ -247,12 +247,12 @@ file: d40d691b10ec62f6346168a4ea704fa1c1c1543402088759881942febaf143dc tests/lay
 file: 66df61f68603b3395d128d237221dafa2abd4e46485d2304c2eccfeac973bf96 tests/layout/aligned_typedef.c
 file: 2980cc18cd30092b8dc88c29643f23c62cef712e9eab42556a986f0f6a1f33e7 tests/layout/attributes.c
 file: 5ef46923988ccc7b6c5e501d8c82b838960aae8e0dafff7339b8d7d5fa1689d7 tests/layout/bitfield_units.c
-file: f328f76222588d47fa6df2925da3ca01b520b31b5da5ab5d0bcf87ad04daa01f tests/layout/bitfields.c
+file: 837d8e8fd01561cb9c52325ea6d00fcd8ecf172b14c12560f55856e4a05eb797 tests/layout/bitfields.c
 file: 930c16414a36ae7c637901e66185b2e01e6a048c4df13bfeb1f942d9172288a7 tests/layout/enums.c
 file: 297bea896ad4b3847469560a055e7fd591d729cd9d627627897bcf14ef89a4e6 tests/layout/enums_wide.c
 file: 6f39bbe914a4cb059dba4e2c0b71ba64584a3d3f6f5d774231e6b38b57943ebb tests/layout/gnu_extensions.c
 file: 7e84e4da20db9128e49ad2377c9514db89f7762fea48a61ea8c43cba3a06ceb9 tests/layout/int128.c
-file: 5ff58ff7ccf8755249ad3e740e32ff4b1a1e9e4f6ae34c6a384dc689f8eea057 tests/layout/unnamed_bitfields.c
+file: 44e664d4a2b8019f3f7bf2c2d0d9e5e34ff672985f3805bba51d7c6462c71848 tests/layout/unnamed_bitfields.c
 file: 4db893f39ac3178be441a1bf41298027ca8115fb33d20bde60f3cc2a06c86ed4 tests/parse/ok/pragma.c
 
 [expat]

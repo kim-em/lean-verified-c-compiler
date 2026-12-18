@@ -85,7 +85,7 @@ theorem grows_N : ∀ (n : ExprNode) (acc : List String × List String), Grows a
   | .cond a b c, acc | .atomicCompareExchange a b c _ _ _ _ _, acc | .vmPtrAdd a b c _, acc
   | .vmPtrDiff a b c, acc | .vmPtrCompoundAssign a b c _, acc => by
     simp only [bindersN]; exact ((grows_E a acc).trans0 (grows_E b _)).trans0 (grows_E c _)
-  | .call f ⟨args⟩ _, acc => by simp only [bindersN]; exact (grows_E f acc).trans0 (grows_Es args _)
+  | .call f ⟨args⟩ _ _, acc => by simp only [bindersN]; exact (grows_E f acc).trans0 (grows_Es args _)
   | .builtin _ ⟨args⟩ _ _, acc => by simp only [bindersN]; exact grows_Es args acc
   | .compoundLit _ ⟨steps⟩, acc => by simp only [bindersN]; exact grows_Is steps acc
   | .stmtExpr ls ⟨body⟩ v, acc => by

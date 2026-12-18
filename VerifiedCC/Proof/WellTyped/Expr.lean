@@ -1176,11 +1176,11 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType}
 theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
   obtain ⟨⟩ := f; rfl
 
-theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunType} {ty : QualType}
+theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {c : ValueCat} {loc : SrcPos}
-    (hw : ExprWT Γ (.mk (.call fn args fty) ty c loc)) (hs : SOk X (.mk (.call fn args fty) ty c loc))
+    (hw : ExprWT Γ (.mk (.call fn args fty gen) ty c loc)) (hs : SOk X (.mk (.call fn args fty gen) ty c loc))
     (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res X a) :
-    Res X (.mk (.call fn args fty) ty c loc) := by
+    Res X (.mk (.call fn args fty gen) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
@@ -1196,7 +1196,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
   have hfu : f ∈ C.usedSyms X.P := hs.refs f (by simp [C.exprRefs, C.nodeRefs])
   have hpass : Expr.passedArgs args = args := passedArgs_eq fun a h => (arg_plain (hargs' a h)).1
   cases hw with
-  | call hC hok hfn hwa =>
+  | call hC hok _ hfn hwa =>
     unfold CallOK at hok
     rw [hpass] at hok
     obtain ⟨-, -, hcat, -, hfnty, -, hTq, hTe, hac, hproto, hzip, -⟩ := hok
@@ -1585,7 +1585,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
     .of rfl (res_ptrCompoundAssign hS hw · (res_expr hS a) (res_expr hS b))
   | .incDec _ _ a _ _ _, _, _, _, hw => .of rfl (res_incDec hS hw · (res_expr hS a))
   | .ptrIncDec _ _ a _, _, _, _, hw => .of rfl (res_ptrIncDec hS hw · (res_expr hS a))
-  | .call _ ⟨args⟩ _, _, _, _, hw => .of rfl (res_call hS hw · (res_list hS args))
+  | .call _ ⟨args⟩ _ _, _, _, _, hw => .of rfl (res_call hS hw · (res_list hS args))
   | .builtin _ ⟨args⟩ _ _, _, _, _, hw =>
     ⟨fun hs => res_builtin hS hw hs (res_list hS args),
       fun hs hc => res_builtinD hS hw hs hc (res_list hS args) (res_inners hS args)⟩
