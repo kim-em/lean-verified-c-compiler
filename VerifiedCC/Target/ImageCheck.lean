@@ -288,7 +288,7 @@ inductive Problem where
   its address (`hiddenLocalUnwitnessed` otherwise). -/
   | hiddenLocalized (name : Label)
   /-- A name one of our units makes hidden is defined in an executable by
-  a local symbol only (the linker made it local: GNU ld 2.41, in a
+  a local symbol only (as when the linker makes it local: GNU ld 2.41, in a
   dynamically linked executable, under `--export-dynamic`, or in a
   position-independent executable for a symbol an `R_X86_64_PLT32`
   relocation refers to; lld always), and the
@@ -297,13 +297,16 @@ inductive Problem where
   definitions of dynamically linked files only), or the local symbol is
   not a local function or object of nonzero size whose section index is
   an ordinary one (not `SHN_UNDEF` or a reserved index such as `SHN_ABS`)
-  naming an allocated, non-thread-local section holding all of it, whose
+  naming an allocated section holding all of it, whose
   name no other local symbol (section
   and file symbols aside), no non-local symbol of `.symtab`, defined or
   not, and no entry of `.dynsym` has (`Elf.File.localCandidate`,
-  `Elf.File.rawSymbols`). A localised definition the reader keeps is
-  compared at the model's address, with its size and type
-  (`LinkCheck.symErrors`). -/
+  `Elf.File.rawSymbols`). (A thread-local local symbol is not among the
+  defined symbols this check reads, `Elf.File.definedSymbols`: a name
+  with no other definition is `hiddenUndefined`.) A localised definition
+  the reader keeps is compared at the model's address, with its size and
+  type (`LinkCheck.symErrors`), and must be hidden or default
+  (`visibility` otherwise). -/
   | hiddenLocalUnwitnessed (name : Label) (dynamic : Bool)
   /-- A name one of our units defines with the default visibility, and
   makes hidden nowhere, is defined in an executable by a local symbol
@@ -314,7 +317,8 @@ inductive Problem where
   (a foreign object's hidden reference to it, merged to the most
   constraining visibility, or a localisation rule naming it), or hidden,
   where the units checked are not the ones linked (`--c-unit` without
-  the original visibility options, as `-fvisibility=hidden`). In a
+  the original visibility options, as `-fvisibility=hidden`, or with
+  sources whose visibility attributes changed since the link). In a
   shared object, such a definition is not compared (round 12 of PR
   #469). -/
   | defaultLocalized (name : Label)
@@ -460,13 +464,13 @@ instance : ToString Problem where
     | .hiddenCallTarget n =>
       s!"our units make {n} hidden, a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (replace an explicit visibility(\"hidden\") with visibility(\"default\"); under -fvisibility=hidden, give a definition without an attribute visibility(\"default\"))"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the shared object defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local, as GNU ld and lld do), which the check does not support yet in a shared object (issue #245)"
+      s!"our units make {n} hidden, and the shared object defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local, as GNU ld and lld do), which the check does not support yet in a shared object (issue #245)"
     | .hiddenLocalUnwitnessed n false =>
-      s!"our units make {n} hidden, and the statically linked image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local, as lld does), which the check does not read in a statically linked image (issue #245): link with GNU ld, which keeps hidden definitions global in a static non-PIE link, or link dynamically"
+      s!"our units make {n} hidden, and the statically linked image defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local, as lld does), which the check does not read in a statically linked image (issue #245): link with GNU ld, which keeps hidden definitions global in a static non-PIE link, or link dynamically"
     | .hiddenLocalUnwitnessed n true =>
-      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local), which the check cannot show to be ours (issue #245): either another local symbol (not a section or file symbol), a non-local symbol of .symtab or a dynamic symbol has the name {n}, and renaming one of them lets the check read ours; or the local symbol is not a definition the check reads (a function or object of nonzero size, in an ordinary section index naming an allocated, non-thread-local section that holds it)"
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab, as when the linker makes a hidden definition local), which the check cannot show to be ours (issue #245): either another local symbol (not a section or file symbol), a non-local symbol of .symtab or a dynamic symbol has the name {n}; or the local symbol is not a definition the check reads (a function or object of nonzero size, in an ordinary section index naming an allocated section that holds it). If the units checked are the ones linked, the linker made our definition local, and renaming the other symbol of the name {n} lets the check read ours"
     | .defaultLocalized n =>
-      s!"our units define {n} with the default visibility, and the executable defines {n} by a local symbol only (STB_LOCAL in .symtab), a binding the default visibility does not give it (issue #245): with --c-unit, check with the visibility options the units were compiled with (-fvisibility=hidden, say); if they already match, the linker made the default definition local, as a foreign object's hidden reference to {n} or a localisation rule naming it does: drop the foreign hidden declaration or the rule, or make {n} hidden in our units too"
+      s!"our units define {n} with the default visibility, and the executable defines {n} by a local symbol only (STB_LOCAL in .symtab), a binding the default visibility does not give it (issue #245): the units checked may not be the ones linked; with --c-unit, compare the sources, their visibility attributes and the options (-fvisibility=hidden, say) with the ones the image was built from. If they match, the linker made the default definition local, as a foreign object's hidden reference to {n} or a localisation rule naming it does: drop the foreign hidden declaration or the rule, or make {n} hidden in our units too"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"

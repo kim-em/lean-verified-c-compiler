@@ -1709,7 +1709,7 @@ theorem shared_locals : True := by
            { name := "obj", value := 0x1030, size := 8, func := false, obj := true },
            { name := "meta", value := 0x10a0, size := 4, func := true, obj := false },
            { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
-  run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
+  run_tac (expectEq ((localsF localsSyms (shared := false)).rawSymbols).toOption
     (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
   run_tac (expectEq (((localsExe localsSyms false (dyn := locDyn)).rawSymbols).toOption,
       ((localsExe localsSyms true (dyn := locDyn)).rawSymbols).toOption)

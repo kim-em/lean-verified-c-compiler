@@ -282,7 +282,10 @@ with assembly is refused whatever it names, because the references of
 an `asm` template are not C references. A hidden function a PIC unit
 defines with a local alias is checked as any hidden definition: its
 unit's calls bind to the alias, so GNU ld keeps it `GLOBAL HIDDEN` in a
-PIE where GCC's `R_X86_64_PLT32` call makes it local; both are hidden,
+PIE where GCC's `R_X86_64_PLT32` call makes it local (unless another
+trigger localises it: another object's `R_X86_64_PLT32` call,
+`--export-dynamic` or an export selection or localisation rule naming
+it, when the check reads it as a localised definition); both are hidden,
 neither is in `.dynsym`, and the image's binding is the one the program
 and the flags require (round 10 of PR #469 refused it, as a difference
 from GCC's binding, until #245's second part).

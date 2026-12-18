@@ -389,7 +389,7 @@ for pl in -fpic -fPIC; do
   if "$cc" -fvcc-require-image-check $pl -fvisibility=hidden -pie "$src/picinner.c" -o "$out/pi" 2>"$out/pi.err" \
      && [ ! -s "$out/pi.err" ] && [ "$(runrc "$out/pi")" = 23 ] && LC_ALL=C readelf -sW "$out/pi" > "$out/pi.s"; then
     awk '$8 == "inner" { print $5, $6 }' "$out/pi.s" > "$out/pi.x"
-    has -x "GLOBAL HIDDEN" < "$out/pi.x" && pass "picinner.c $pl -pie: linked, checked, inner GLOBAL HIDDEN (23)" \
+    [ "$(cat "$out/pi.x")" = "GLOBAL HIDDEN" ] && pass "picinner.c $pl -pie: linked, checked, inner GLOBAL HIDDEN (23)" \
       || fail "picinner.c $pl -pie: inner $(tr '\n' ' ' < "$out/pi.x")"
   else fail "picinner.c $pl -pie: $(head -3 "$out/pi.err")"; fi
   if "$cc" -fvcc-require-image-check $pl -fvisibility=hidden -no-pie "$src/picinner.c" -o "$out/pi-np" 2>"$out/pi-np.err" \
@@ -484,7 +484,7 @@ if "$cc" -fvcc-require-image-check -fvisibility=hidden -pie "$src/api.c" "$src/l
      -o "$out/exe-pie" 2>"$out/pie.err" && [ ! -s "$out/pie.err" ] && [ "$(runrc "$out/exe-pie")" = 23 ] \
      && LC_ALL=C readelf -sW "$out/exe-pie" > "$out/pie.s"; then
   awk '$8 == "helper" { print $5, $6 }' "$out/pie.s" > "$out/pie.x"
-  has -x "LOCAL DEFAULT" < "$out/pie.x" \
+  [ "$(cat "$out/pie.x")" = "LOCAL DEFAULT" ] \
     && pass "checked link -pie: a hidden definition GNU ld made local (LOCAL DEFAULT) is checked, and runs (23)" \
     || fail "checked link -pie: helper $(tr '\n' ' ' < "$out/pie.x")"
 else fail "checked link -pie: $(head -3 "$out/pie.err")"; fi
@@ -579,10 +579,10 @@ else fail "refstatic: compile, link or readelf"; fi
 if "$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/x-api.o" && "$cc" -fvisibility=hidden -c "$src/lib.c" -o "$out/x-lib.o" \
    && gcc -pie -Wl,-z,now -Wl,-x "$out/x-api.o" "$out/x-lib.o" "$out/foreign.o" -o "$out/exe-x" \
    && LC_ALL=C readelf -sW "$out/exe-x" > "$out/x.s"; then
-  if [ "$(awk '$8 == "helper" { print $5 }' "$out/x.s")" != LOCAL ] || has -F '__vcc_text.' < "$out/x.s"; then
-    fail "-x: helper is not kept local, or a tagged anchor is left: $(grep -F -e helper -e __vcc_text. "$out/x.s" | head -3 | tr '\n' ' ')"
+  if [ "$(awk '$8 == "helper" { print $5 }' "$out/x.s")" != LOCAL ] || grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/x.s"; then
+    fail "-x: helper is not kept local, or a tagged anchor is left: $(grep -E -e helper -e '__vcc_(text|rodata|data|bss)\.' "$out/x.s" | head -3 | tr '\n' ' ')"
   elif "$cc" --check-image="$out/exe-x" > "$out/x.err" 2>&1; then fail "a link with -x must be refused"
-  else has "whether the link discarded" < "$out/x.err" \
+  else has "no symbol of the lean-cc units $src/lib.c is in the image, and no unit's local anchor is retained in it" < "$out/x.err" \
     && pass "a link with -x (helper kept local, the anchors stripped) is refused" || fail "-x: $(head -3 "$out/x.err")"; fi
 else fail "-x: compile, link or readelf"; fi
 # lld makes every hidden definition local (LOCAL HIDDEN): lean-cc's
@@ -623,10 +623,10 @@ else
     pass "api.c and lib.c with the foreign caller, lld PIE: checked from the records and from both C units, runs (23)"
   else fail "api.c and lib.c, lld PIE: $(head -3 "$out/lapi.chk" 2>/dev/null) $(head -3 "$out/lapi.chk2" 2>/dev/null) $(head -3 "$out/lapi.log" 2>/dev/null)"; fi
   if lldlink "$out/lx" -Wl,-x "$out/lapi.o" "$out/llib.o" "$out/foreign.o" && LC_ALL=C readelf -sW "$out/lx" > "$out/lx.s"; then
-    if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || has -F '__vcc_text.' < "$out/lx.s"; then
+    if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/lx.s"; then
       fail "lld -x: helper is not kept local, or a tagged anchor is left"
     elif "$cc" --check-image="$out/lx" > "$out/lx.err" 2>&1; then fail "an lld link with -x must be refused"
-    else has "whether the link discarded" < "$out/lx.err" \
+    else has "no symbol of the lean-cc units $src/lib.c is in the image, and no unit's local anchor is retained in it" < "$out/lx.err" \
       && pass "an lld link with -x (helper kept local, the anchors stripped) is refused" || fail "lld -x: $(head -3 "$out/lx.err")"; fi
   else fail "lld -x: link or readelf: $(head -3 "$out/lx.log" 2>/dev/null)"; fi
 fi

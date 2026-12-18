@@ -655,8 +655,10 @@ def aliasedAux : CompiledUnit :=
 /-- Our strong definitions have the visibility our units give them:
 default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
 A weak definition (`tally`) is not compared; a hidden symbol with no
-strong global definition in the image is refused (`hiddenUndefined`):
-one whose only entry is undefined, or weak. -/
+strong global definition in the image is refused (`hiddenUndefined`)
+when its only entry is undefined, or weak; one defined by a local
+symbol only is checked as a localised definition or refused, as the
+cases below say (#245). -/
 theorem visibility_checked : True := by
   run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
   run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]

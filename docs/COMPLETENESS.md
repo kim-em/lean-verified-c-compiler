@@ -440,15 +440,21 @@ refuses:
   file-scope `static` of it (tests/visibility's `fstatic.c` with
   `picinner.c`; workaround: rename one of them);
 - a local symbol of the name the rule does not admit (of zero size, not
-  a function or object, in a thread-local or unallocated section, or of
-  a reserved section index such as `SHN_ABS`);
+  a function or object, in an unallocated section, or of a reserved
+  section index such as `SHN_ABS`; a thread-local one is not read, and
+  the name is reported as having no definition, `hiddenUndefined`);
+- a localised candidate whose ELF visibility is protected or internal
+  (`visibility`): the linker keeps a hidden definition hidden (lld) or
+  makes it default (GNU ld) when it makes it local;
 - in a shared object, every localised hidden definition, for now
   (`hiddenLocalized`; the shared-object slice after PIC PR 5);
 - in an executable, a name our units define with the default
   visibility that the image defines by a local symbol the reader kept as
-  a candidate (`defaultLocalized`): with `--c-unit`, units checked
-  without the visibility options they were compiled with (check with
-  them, `-fvisibility=hidden` say), or a default definition the linker
+  a candidate (`defaultLocalized`): with `--c-unit`, units checked that
+  are not the ones linked (without the visibility options they were
+  compiled with, `-fvisibility=hidden` say, or with sources whose
+  visibility attributes changed since; check with the original
+  inputs), or a default definition the linker
   made local, as GNU ld does in a PIE to `api` when a foreign
   object declares it hidden and calls it (tests/visibility's `hider.c`;
   workaround: drop the foreign hidden declaration, or make the name

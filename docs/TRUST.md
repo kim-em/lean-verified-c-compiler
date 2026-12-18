@@ -2253,7 +2253,8 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`hiddenLocalUnwitnessed`: a static executable, whose locals the
   reader does not read, a second local or a dynamic symbol of the
   name, as a foreign file-scope `static` of it, or a local symbol the
-  candidate rule does not admit), and in a shared object
+  candidate rule does not admit, a thread-local one aside, which is not
+  read, `hiddenUndefined`), and in a shared object
   every one, for now (`hiddenLocalized`). A localised definition stands
   only for a hidden definition of ours: in an executable the model takes
   no foreign definition from one (`ImageCheck.modelWith`), so a reference
