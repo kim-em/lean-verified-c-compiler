@@ -149,6 +149,7 @@ theorem mapNode_triv {r : RefMap} (hr : r.Triv) (loc : SrcPos) : ∀ n : ExprNod
   | .atomicCompareExchange a b c w s f bu wb => by simp only [mapNode, mapExpr_triv hr a, mapExpr_triv hr b, mapExpr_triv hr c]
   | .atomicFence o => by simp only [mapNode]
   | .atomicSignalFence o => by simp only [mapNode]
+  | .labelAddr f l => by simp only [mapNode]
 
 theorem mapExprs_triv {r : RefMap} (hr : r.Triv) : ∀ es : Array Ast.Expr, mapExprs r es = es
   | ⟨es⟩ => by simp only [mapExprs, mapExprList_triv hr es]
@@ -195,6 +196,7 @@ theorem mapStmt_triv {r : RefMap} (hr : r.Triv) : ∀ s : Stmt, mapStmt r s = s
   | .vmStatic s t => by simp only [mapStmt]
   | .asm i outs ins => by simp only [mapStmt, mapExprs_triv hr outs, mapExprs_triv hr ins]
   | .pragma p => by simp only [mapStmt]
+  | .computedGoto e => by simp only [mapStmt, mapExpr_triv hr e]
 
 theorem mapStmts_triv {r : RefMap} (hr : r.Triv) : ∀ ss : Array Stmt, mapStmts r ss = ss
   | ⟨ss⟩ => by simp only [mapStmts, mapStmtList_triv hr ss]

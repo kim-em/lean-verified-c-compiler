@@ -2913,6 +2913,50 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
+# A label's address in a static initialiser (lean-c-frontend#283) is
+# refused twice at the object, line 10: for the function it records
+# (GlobalVar.labelOwner) and for the items of its flattened initialiser
+# (DataItem.labelAddr). From the loop's run.
+f="$root/tests/intake/reject/label-address-static.c"; e="$out/reject-label-address-static.c.err"
+if [ -f "$e" ] \
+   && grep -F -- "$f:10:" "$e" | has -F -- "takes the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]" \
+   && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
+  pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
+else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
+# A system header's unused function whose block-scope static, kept by
+# 'used', takes one of its labels' addresses: pruning keeps the function
+# with the object (Slice.prune, labelOwner), so the unit reaches the
+# intake's refusal rather than failing the frontend's checker; with no
+# attribute both are pruned and the unit is accepted (hg's computed goto
+# would be refused if it were kept).
+mkdir -p "$out/lav-sys"
+printf 'static inline void hf(void) { static void *t __attribute__((used)) = &&L; L: ; }\n' > "$out/lav-sys/lavu.h"
+printf 'static inline void hg(void) { static void *t = &&L; goto *t; L: ; }\n' > "$out/lav-sys/lavp.h"
+printf '#include <lavu.h>\nint main(void) { return 0; }\n' > "$out/lav-used.c"
+printf '#include <lavp.h>\nint main(void) { return 0; }\n' > "$out/lav-pruned.c"
+if C_INCLUDE_PATH="$out/lav-sys" "$cc" -fsyntax-only "$out/lav-used.c" 2>"$out/s1.err"; then
+  fail "intake: a kept header static taking a label's address (lav-used.c) must be refused"
+elif grep -F -- "$out/lav-sys/lavu.h:1:" "$out/s1.err" | has -F -- "[slice.label-address]" && ! grep -qi "bug in lean-cc" "$out/s1.err"; then
+  pass "intake: a kept header static taking a label's address keeps its function and is refused (slice.label-address)"
+else fail "intake: lav-used.c: $(head -3 "$out/s1.err")"; fi
+if C_INCLUDE_PATH="$out/lav-sys" "$cc" -fsyntax-only "$out/lav-pruned.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  pass "intake: an unused header function taking a label's address is pruned with its static"
+else fail "intake: lav-pruned.c: $(head -3 "$out/s1.err")"; fi
+# Precedence: a computed goto to a label's address is refused once, at the
+# statement (its operand is not checked); a label's address as a _Bool's
+# static initialiser is refused by the driver's _Bool initialiser check,
+# before the intake sees its owner.
+printf 'int f(void) { goto *&&L; L: return 0; }\n' > "$out/lav-goto.c"
+if "$cc" -fsyntax-only "$out/lav-goto.c" 2>"$out/s1.err"; then fail "intake: lav-goto.c must be refused"
+elif [ "$(grep -c -E '\[slice\.[a-z-]+\]' "$out/s1.err")" = 1 ] && grep -F -- "$out/lav-goto.c:1:" "$out/s1.err" | has -F -- "[slice.computed-goto]" \
+    && grep -qF "lean-cc: $out/lav-goto.c: outside the slice (1 reason above)" "$out/s1.err"; then
+  pass "intake: goto *&&L is refused once, at the statement (slice.computed-goto)"
+else fail "intake: lav-goto.c: $(head -3 "$out/s1.err")"; fi
+printf 'int f(void) {\n  static _Bool b = &&L;\nL:\n  return b;\n}\n' > "$out/lav-bool.c"
+if "$cc" -fsyntax-only "$out/lav-bool.c" 2>"$out/s1.err"; then fail "intake: lav-bool.c must be refused"
+elif grep -qF "lean-cc: $out/lav-bool.c:2:" "$out/s1.err" && grep -qF "could convert a pointer to _Bool" "$out/s1.err" && ! grep -qF "[slice." "$out/s1.err"; then
+  pass "intake: a label's address as a _Bool's static initialiser is refused by the driver's _Bool check first"
+else fail "intake: lav-bool.c: $(head -3 "$out/s1.err")"; fi
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
 # a floating one is told from an __int128 or complex one: the whole
 # located diagnostic, with the code at the end of the line.
@@ -4605,23 +4649,11 @@ EOF
     else fail "lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
   fi
   lake_link=(-Wl,-z,now)
-  # With the exact set (-fPIC and -fvisibility=hidden), Lake's eager link
-  # is a PIE whose hidden functions have local aliases, which the check
-  # refuses, conservatively (ImageCheck.hiddenAliased, #245).
-  local hc=none
+  # The exact set (-fPIC and -fvisibility=hidden): Lake's eager link is
+  # a PIE in which lld makes our hidden definitions local (LOCAL HIDDEN),
+  # which the check reads as localised definitions and compares at their
+  # addresses (Elf.File.rawSymbols, #245).
   write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
-  lake_run lake build > "$lk/b6.log" 2>&1; r=$?
-  if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link of the exact set: build exit $r: $(tail -3 "$lk/b6.log" | tr '\n' ' ')"
-  else
-    lake_bg "$cc" --check-image="$exe" > "$lk/chk-hid.log" 2>&1; hc=$?
-    if [ "$hc" = 1 ] && has -F "our units make vcc_lake_add hidden and define it with a local alias" < "$lk/chk-hid.log"
-    then pass "lake: --check-image refuses the exact set's eager PIE link (hidden functions with local aliases)"
-    else fail "lake: the exact set's eager link: check exit $hc, not 1 with the local-alias diagnostic: $(head -2 "$lk/chk-hid.log" | tr '\n' ' ')"; fi
-  fi
-  # The foreign-RELRO check (#244) on the set without -fvisibility=hidden.
-  local novis=() f
-  for f in "${interim[@]}"; do [ "$f" = -fvisibility=hidden ] || novis+=("$f"); done
-  write_lakefile "${novis[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b5.log" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link: build exit $r: $(tail -3 "$lk/b5.log" | tr '\n' ' ')"
   else
@@ -4650,10 +4682,15 @@ EOF
         if [ "$scan" = 0 ] && grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
       fi
     fi
-    if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
-       && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt"; then
-      pass "lake: Lake's link of the Lean executable with -z now passes --check-image ($nrel runtime objects in PT_GNU_RELRO) and runs"
-    else fail "lake: the eager Lake link: check exit $chk, objects in PT_GNU_RELRO $nrel, run exit $run_rc: $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
+    local hl pie=no
+    hl=$(awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/now.sym" 2>/dev/null | sort)
+    # The link is a PIE (ET_DYN), as Lake links Lean executables.
+    LC_ALL=C readelf -hW "$exe" > "$lk/now.hdr" 2>&1 && grep -qE 'Type:[[:space:]]+DYN' "$lk/now.hdr" && pie=yes
+    if [ "$chk" = 0 ] && [ "$pie" = yes ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
+       && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt" \
+       && [ "$hl" = "$(printf 'vcc_lake_add LOCAL HIDDEN\nvcc_lake_dot LOCAL HIDDEN')" ]; then
+      pass "lake: Lake's link of the Lean executable with the exact set and -z now passes --check-image (a PIE, our hidden definitions LOCAL HIDDEN, $nrel runtime objects in PT_GNU_RELRO) and runs"
+    else fail "lake: the eager Lake link: check exit $chk, PIE $pie, objects in PT_GNU_RELRO $nrel, run exit $run_rc, hidden $(printf '%s' "$hl" | tr '\n' ' '): $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
   fi
   lake_link=()
 }

@@ -25,7 +25,7 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Backend.X64 VerifiedCC.Target
 
-/-- The encoding of an initialiser item that holds no address. -/
+/-- The encoding of an initialiser item emitted without a relocation. -/
 def itemBytes : LeanCFrontend.Ast.DataItem → Option (List UInt8)
   | .zeros n => some (List.replicate n 0)
   | .int w v => some (VerifiedAsm.Item.leBytes w v).toList
@@ -33,9 +33,12 @@ def itemBytes : LeanCFrontend.Ast.DataItem → Option (List UInt8)
   | .float64 b => some (VerifiedAsm.Item.leBytes 8 b.toNat).toList
   | .float80 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
   | .float128 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
+  -- Emitted as eight zero bytes (`dataItem`; not reached when compiling an
+  -- intake-accepted unit, as the intake refuses a label's address).
+  | .labelAddr .. => some (List.replicate 8 0)
   | .addr _ _ => none
 
-/-- The model directive of a non-address item has the item's bytes,
+/-- The model directive of an item emitted without a relocation has the item's bytes,
 wherever it is placed. -/
 theorem dirBytes_dataItem (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
     (it : LeanCFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytes it = some bs) (a : Nat) :
@@ -51,6 +54,10 @@ theorem dirBytes_dataItem (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : M
     simp only [itemBytes, Option.some.injEq] at h; subst h
     refine ⟨_, by simp only [EItem.lower, dataItem]; exact List.mem_singleton_self _, ?_⟩
     simp [Link.Linked.dirBytes, dirSize]
+  | labelAddr =>
+    simp only [itemBytes, Option.some.injEq] at h; subst h
+    refine ⟨Link.blank 8, by simp [EItem.lower, dataItem], ?_⟩
+    simp [Link.Linked.dirBytes, Link.blank, ByteArray.size_empty]
   | addr => simp [itemBytes] at h
 
 end VerifiedCC.Proof.Emit
