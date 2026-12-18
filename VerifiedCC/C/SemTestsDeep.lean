@@ -1138,7 +1138,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
-  have hw : VerifiedCC.Proof.CStep.MInv mCh :=
+  have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
       all_goals first | (exfalso; revert hb; decide) | simp [mCh],
