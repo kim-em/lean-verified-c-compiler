@@ -204,9 +204,10 @@ compared: the checked set is the names our units define strongly and
 those they make hidden); in an executable, a hidden definition is never
 in `.dynsym` (no definition in our pieces is, `dynExport`; a shared
 object's exports are `sharedExportProblems`'), so no other image can
-resolve it by name; and a name our units make hidden has a
-strong global (`STB_GLOBAL`) definition in the image, so it binds within
-the static link, never to a shared library. What GNU ld 2.41 does with
+resolve it by name; and a name our units make hidden has a strong
+definition of ours in the image, a global (`STB_GLOBAL`) one or, in a
+dynamically linked executable, a localised one (below), so it binds
+within the static link, never to a shared library. What GNU ld 2.41 does with
 a hidden definition is a matter of its output binding in `.symtab`: it
 keeps it `GLOBAL HIDDEN` in a static non-PIE executable, and in a
 dynamically linked non-PIE one without `--export-dynamic` and without
@@ -223,13 +224,39 @@ rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
 version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
 linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
 under all three, measured with GNU ld 2.41);
-what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`. The check
-refuses a localised one by name for now (`hiddenLocalized`), since it
-reads our definitions from the image's global symbols, and checks an
-image whose hidden definitions stay global, PIE or not; accepting them
-(a local symbol of the name, which no static of ours has, since our
-internal symbols carry the unit tag, at the model's address inside our
-pieces) is #245's second part, with #244's `lld` support. A name our
+what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
+in a dynamically linked executable, a localised one: a local symbol the
+ELF reader keeps as a candidate (`Elf.File.localCandidate`: a function
+or object of nonzero size whose ordinary section index names an
+allocated, non-thread-local section holding it, whose name no other
+local symbol, section and file symbols aside, no non-local symbol of
+`.symtab`, defined or not, and no entry of `.dynsym` has;
+`Elf.File.rawSymbols`, the existing shared-object rule of PIC PR 4a and
+4b, extended to dynamically linked executables by #245's second
+part) and the model compares at our definition's address, with its size
+and type (`LinkCheck.symErrors`). No static of ours has the name, since
+our internal symbols carry the unit tag; a foreign file-scope `static`
+of it makes two locals of the name, and the link is refused
+(`hiddenLocalUnwitnessed`), as is a localised definition in a static
+executable, whose locals the reader does not read. A localised
+definition stands only for one of our hidden definitions, with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld; a protected or
+internal one is refused, `visibility`): in an
+executable, one standing for a name our units define with the default
+visibility is refused (`defaultLocalized`: the image binds the name
+locally, which the default visibility does not; the units checked may
+not be the ones linked, as `--c-unit` without the original
+`-fvisibility=hidden`, or the linker made a default definition local,
+as a foreign hidden reference does in a PIE), and the
+model takes no foreign definition from one, so that a
+reference of ours does not bind to a foreign `static` with a unique
+name. A shared object's localised hidden definitions are refused for
+now (`hiddenLocalized`; the shared-object slice after PIC PR 5). Under
+`-x`, which strips the input objects' local symbols but keeps the
+linker's localised definitions, our units' anchors (their tagged
+section-start labels, `Emit.startLabel`) are gone, and a localised
+definition is no witness that they were not stripped
+(`ImageCheck.localWitness`): the link is refused, as before. A name our
 units make hidden must also be one a unit of ours defines hidden
 (`hiddenByReference`): a hidden declaration's reference alone would make
 a default definition hidden, and whether a compiler keeps the reference
@@ -252,11 +279,16 @@ static function that is not inline or whose inline declaration may
 follow its definition, a file-scope static object) and every removed
 definition the roots reach through internal references. An emitted one
 with assembly is refused whatever it names, because the references of
-an `asm` template are not C references. In a
-position-independent image, every hidden function a PIC unit defines
-with a local alias is refused, called or not (`hiddenAliased`): where
-the unit calls it and GCC emits the call, it is through `R_X86_64_PLT32`, which makes
-GNU ld localise it.
+an `asm` template are not C references. A hidden function a PIC unit
+defines with a local alias is checked as any hidden definition: its
+unit's calls bind to the alias, so GNU ld keeps it `GLOBAL HIDDEN` in a
+PIE where GCC's `R_X86_64_PLT32` call makes it local (unless another
+trigger localises it: another object's `R_X86_64_PLT32` call,
+`--export-dynamic` or an export selection or localisation rule naming
+it, when the check reads it as a localised definition); both are hidden,
+neither is in `.dynsym`, and the image's binding is the one the program
+and the flags require (round 10 of PR #469 refused it, as a difference
+from GCC's binding, until #245's second part).
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
@@ -355,8 +387,11 @@ environment.
 ## The linked-image check (PLAN.md, *Testing*, item 6)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with flags and bytes, global and weak symbols, as an ELF reader
-gives them) with the model:
+sections with flags and bytes, global and weak symbols and, in a shared object or a dynamically linked
+executable, the local symbols that qualify as candidates,
+`Elf.File.localCandidate`, and the dynamic definitions and PLT entries
+the reader adds, as an ELF reader gives them, `Elf.File.rawSymbols`)
+with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data
   mapped in the code range (no non-executable section meets it; checked

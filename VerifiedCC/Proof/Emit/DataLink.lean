@@ -151,6 +151,9 @@ theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
   | int w v | float32 v | float64 v | float80 v | float128 v =>
     simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
     simp [itemSd, dataItem, Link.Linked.dirBytes, dirSize]
+  | labelAddr =>
+    simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
+    simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty]
 
 /-! ## Runs of directives in a piece -/
 

@@ -120,7 +120,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `92db4912` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -451,7 +451,7 @@ rule*), apart from the character read below:
   (6.3.2.1p2, 6.5.3.2p1, 6.7.5p2): blocking* a frontend change that
   keeps, for each local, whether the source takes its address or gives
   it an alignment specifier anywhere, every erased use included, the listed forms among them
-  (lean-c-frontend#285, merged 92db4912; lvcc repin pending). Some examples never reach the slice: the
+  (lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). Some examples never reach the slice: the
   driver refuses a variably modified bound (`int g(int x[(&c, 1)]);`,
   `_Alignas(int (*)[(&c, 1)])`, `profile.vla`) and the atomic builtins
   (`profile.atomics`), and the tests elaborate them with permissive
@@ -4505,6 +4505,17 @@ integers.
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
 
+GNU labels as values (lean-c-frontend#283: `ExprNode.labelAddr`, `&&L`;
+`Stmt.computedGoto`, `goto *e`; `DataItem.labelAddr` and
+`GlobalVar.labelOwner` in a static initialiser) have no rule: `kidsOf`
+does not unfold `labelAddr` and it is not in `NodeInSlice`, no rule steps
+`computedGoto`, and `initItemBytes` gives a label address no bytes. The
+intake refuses each where its walk reaches it in the definitions it
+checks (`slice.label-address`, `slice.computed-goto`;
+tests/intake/reject/label-address.c, computed-goto.c,
+label-address-static.c), until #565: `goto *&&L` gets only
+`slice.computed-goto`.
+
 ## Variable length arrays and `alloca` (`Vla.lean`, `Step.lean`, milestone 9)
 
 The semantics covers variably modified types as lean-c-frontend gives
@@ -7640,7 +7651,7 @@ lazily, when its address is first observed. Neither is a link-time
 symbol value.
 So the instances must not be pinned to link-time addresses: the bridge's
 pinned placements (`Main.pin`, `Main.pins`, *Restrictions*, 9) are for
-static objects, and when the compiler slice comes a thread-local
+static objects (`Linked.statics`), and when the compiler slice comes a thread-local
 symbol's block is left out of them (its symbol's value is an offset in
 the TLS segment, not an address), its address revealed lazily as any
 unrevealed block's, or taken from the thread pointer. A foreign object's
@@ -8973,14 +8984,20 @@ exposed and revealed exactly when the environment can reach it
 external shares the literal (`str_exported_shared`,
 `str_exported_witness`), and a literal that no exported pointer reaches
 stays private (`str_startup_witness`). `InitMem` fixes no particular
-address. The statements' initial states (`Main.ImageMem`) are unchanged.
-They count only the symbols' blocks (`m.next = syms.length`), which is
-exact for every unit the intake accepts, since such a unit has no
-retained literal objects (see `InSlice.strings` and `strs_nil_of_lower`). For a
-unit with retained literal objects see `Main.RefinesAt`, `Main.ImageStart`
-and `strs_nil_of_lower`. Placing literals in the image (at their units' labels
-`tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
-the intake, together with the compiler's emission of them.
+address. The statements' initial states (`Main.ImageMem`, ledger
+decision 49:d) count the blocks of the static objects
+(`Linked.statics`: the symbols, then the literals, each named
+`⟨some u, ".str.N"⟩` after its unit), and put each at its label's
+address in the link: for a literal the label its unit's object gives
+it, `tag..str.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
+(`Main.pins`, which the initial memory records, `Main.pin`). The
+intake does not accept a unit with retained literal objects yet (see
+`InSlice.strings` and `strs_nil_of_lower`): the compiler's emission of
+the literals at those labels belongs to the PR that lets them in.
+Nothing in the statements asks two literals to be at different
+addresses: the distinct storage below is the memory model's
+(`Mem.Consistent`), so letting identical read-only literals share
+storage (6.4.5p7) is a change to the semantics, not to the statements.
 
 **Evaluation** (`Red.stringLit`). A literal designates its array, an
 lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
@@ -11611,7 +11628,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
-| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285 (merged 92db4912); lvcc repin pending, a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
+| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases, any such use; examples: `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` operands, type names' array bounds (`sizeof`, `_Alignof`, `_Alignas`, `__builtin_types_compatible_p`), a prototype parameter's bound, `__builtin_expect`'s second argument, the atomic lock-free queries' pointer operand, a folded `__builtin_add_overflow_p`'s (`_sub_`, `_mul_`) third argument, a block-scope `_Static_assert`'s expression, a `case` label's constant expression, an overridden designated initialiser, `_Generic`'s controlling expression and unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: lean-c-frontend#285 (merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used), a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` and `frontend_regLike_erased2` pin today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses the partial copies (a count not a multiple of the checked pointee's size, or visible pointee types that differ once qualifiers are dropped) whose checked operand chain shows the pointer object's type or a pointer-typed pointer to it (`slice.ptr-bytes`), refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`), passes, in its type check, a same-type copy of a multiple of the size by its visible operand types even when the real destination is character storage (`void *v = b; int **d = v;` with `unsigned char b[16]`), and one into character data from a character or `void` pointer read from an object, or a character or `void *` (not `const void *`) pointer returned by a call (decision (b): no refusal by origin), each passing the copy-specific checks when the range check and the operand check pass too (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*) (a variable index into a member of a structure holding a pointer is refused when the operand visibly computes the member's address, `&s.bytes[i]`, not through a pointer loaded from an object, `q + i` with `q = s.bytes`); the exact rule is the operand check `Slice.checkMemcpyPtr` and the decision-72 type and range checks `Slice.memcpyChain`, `memcpyPtrOk` and `memcpyRangeOk`, with tests/lean/StructsTests.lean's `c17-143` guards |
@@ -11737,7 +11754,8 @@ justified*):
    private static storage be blocks (`EnvBytes`, `EnvStatic`), but the
    main theorems choose the source's initial state among those matching
    the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
-   the symbols', and every byte of a foreign object the loaded byte as
+   the static objects' (the symbols' and the string literals',
+   `Linked.statics`), and every byte of a foreign object the loaded byte as
    an integer. So with a foreign `static int x = 7; int *p = &x;`, a
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
@@ -11779,22 +11797,24 @@ justified*):
    from an allocation (an `EnvOp` that gives a block to bytes of the
    footprint that no block of the units holds, matched at the target by
    the object symbol's extent; FOLLOWUP-6).
-9. **The placement of unrevealed internal blocks** (restricting the
-   guarantee; PR 21's fourth review, deferred to issue #29). The
-   statements' startup memory: see `Main.ImageStart`, `Main.ImageMem`,
-   `InitMem`, `ExportReach` and `Mem.Placement`. The source may take an outcome of an unspecified
-   comparison (`&a + 1 == &b` of two `static int`s,
-   `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
-   integer) that the image cannot have, and reach undefined behaviour
-   there: `compile_safe` then does not apply to the image, and the
-   refinement may excuse later target behaviour by that source
-   execution. The fix pins the placement of every symbol's block to its
-   link address through recorded placement facts (`Main.pin`,
-   `Main.pins`, `tests/lean/ImageStartTests.lean`,
-   `pinned_image_placement`), which the statements do not use yet:
-   starting the chain of lemmas from the pinned memory (`Bridge.Start`,
-   `Proof.Lower.correct`, `Linearise.correct` take a memory with no
-   recorded facts) is the follow-up's work. *Less defined than the loaded image: not yet kept out* (issue #29, decision 72's placement pinning; *Not yet kept out*).
+9. **The placement of unrevealed internal blocks** (no longer a
+   restriction: PR 21's fourth review, issue #29, ledger decision 49:d).
+   An unspecified comparison (`&a + 1 == &b` of two `static int`s,
+   `Mem.PtrEq.unknownMay`) or a revealed address (a conversion to an
+   integer) could once take an outcome the image cannot have. The
+   statements' initial memory now records the image's placement of
+   every static object's block whose label the link places (`Main.pin`,
+   `Main.pins`, in `Main.ImageStart`), so every placement of it is the
+   image's (`tests/lean/ImageStartTests.lean`, `pinned_image_placement`,
+   `image_start_pinned`), and whether the static initialisers are
+   defined (`C.StartupOK`) is decided under that placement: the alignment
+   that converting an address constant asks (C17 6.3.2.3p7) is that of
+   the image's address (`image_start_startup_pinned`), and the
+   initialiser's other operations are still checked (6.6p9, p11,
+   6.5.6p8; *The startup state*).
+   Pinning records placement only: which blocks start revealed is still
+   `C.InitMem`'s. The chain of lemmas starts from that memory
+   (`Proof.Progress.InitMemUpTo`, `Bridge.StartMem`, `Main.startMem_pin`).
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
    environment's memory operations and observable I/O, as normal
@@ -12535,11 +12555,6 @@ profile refusal):
   may be uninitialised. Its case of a plain multi-byte integer read (not
   volatile, atomic, of a bit-field or of an enumerated type) is
   `c17-147` (#574).
-* *The placement of unrevealed internal blocks* (restriction 9, issue
-  #29; baseline: the loaded image's placement, a claim distinct from
-  C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
-  the loaded image cannot have. Keeping it out means refusing pointer
-  comparisons, or internal-linkage objects.
 * *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
   baseline: the environment's contract and the theorems' boundaries,
   PLAN.md *Refinement*, rather than adding undefined behaviour to

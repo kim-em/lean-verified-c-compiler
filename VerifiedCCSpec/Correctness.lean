@@ -63,10 +63,14 @@ allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
 semantics of the source units exists that matches the loaded image
-(`ImageStart`: `C.openInit`, a startup memory `m₀`, `C.InitMem`, with the
+(`ImageStart`: a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
-startup if a static initialiser is undefined, `C.StartupOK`; and `m₀`
-has no block but the symbols', revealed at their link addresses, and the
+startup if a static initialiser is undefined, `C.StartupOK` of the
+pinned memory; `m₀` has no block but the static objects'
+(`C.Linked.statics`: the symbols, then the units' string literals),
+each one whose label the link places placed at that address (`pins`,
+which the initial state's memory records, `pin`), the revealed ones
+(`C.InitMem`) revealed there, and the
 foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`,
 whose events are the machine's, `Abi.X64Event`: the address, registers
 and memory at each transfer of control between our code and the
@@ -239,24 +243,38 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
   VerifiedAsm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
 
-/-- The label of the symbol `s` of the source units in the link: its name
-for external linkage, `Open.localLabel` of its unit's tag for internal
-linkage (the labels emission gives them). -/
+/-- The label of the static object `s` of the source units in the link
+(`C.Linked.statics`): its name for a symbol of external linkage,
+`Open.localLabel` of its unit's tag for a symbol of internal linkage or
+an anonymous object of the unit, a string literal (the labels emission
+gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
+whose emission is later work). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
   | some u => units[u]?.map fun x => Open.localLabel x.1.unitTag s.name
 
 /-- **A startup memory of the source that matches the loaded image**
-`s₀` of `L` (PR 21's second review): beyond `C.InitMem`,
-* its blocks are the symbols' (`next`): no block of the environment's
-  own static storage (`C.EnvStatic`), so a block the image does not have
-  (one filling the address space, say) is not assumed;
-* a revealed block of a symbol is at the address the link gives the
-  symbol's label (`imageLabel`, `Open.addrNat`);
+`s₀` of `L` (PR 21's second review; ledger decision 49:d): beyond
+`C.InitMem`,
+* its blocks are the static objects' (`next`, `C.Linked.statics`: the
+  symbols, then the units' anonymous static objects, the string
+  literals): no block of the environment's own static storage
+  (`C.EnvStatic`), so a block the image does not have (one filling the
+  address space, say) is not assumed;
+* a revealed block of a static object is at the address the link gives
+  its label (`imageLabel`, `Open.addrNat`): a symbol's, or for an
+  anonymous object of unit `u` the label `u`'s object gives it (a
+  string literal `.str.N` of the unit tagged `tag` is `tag..str.N`);
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is the loaded byte at its address, as an integer
   (`C.EnvBytes` allows it).
+
+The placement of the blocks that are not revealed is fixed by the initial
+state's memory, `pin` (`ImageStart`). Nothing here asks two static objects
+to be at different addresses: whether two blocks may share storage is the
+memory model's (`C.Mem.Consistent`), so the read-only storage that C17
+lets identical string literals share (6.4.5p7) needs no change here.
 
 So a pointer that a foreign component stores in its data at startup (a
 relocated `int *p = &x;`, `x` its private static object) is an integer
@@ -265,45 +283,52 @@ no block: dereferencing such a pointer in our units is undefined in the
 source, and outside the slice-1 guarantee (docs/TRUST.md;
 docs/C-SEMANTICS.md, known restrictions). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
-  m.next = (srcOf T units).syms.length ∧
-  (∀ b s blk a, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+  m.next = (srcOf T units).statics.length ∧
+  (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
   (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
 
-/-- **The image's placement of the symbols' blocks** (groundwork for PR
-21's fourth review; not used by the statements yet, docs/TRUST.md,
-*Known restrictions*): for each symbol of the source units whose label
-the link places, the recorded placement fact that its block starts at
-the label's address (a `C.PlaceCon` comparing the block's start with
-that address, equal). A placement of the memory (`C.Mem.Consistent`)
-respects every recorded comparison, so with these it puts every block
-at its address in the image, revealed or not: the unspecified
-comparisons of unrevealed addresses (`C.Mem.PtrEq.unknownMay`) and the
-addresses revealed later (`C.Mem.Reveal`) are the image's. Nothing is
-revealed or exposed. -/
+/-- **The image's placement of the static objects' blocks** (PR 21's
+fourth review, issue #29; ledger decision 49:d): for each static object
+of the source units (`C.Linked.statics`) whose label the link places,
+the recorded placement fact that its block starts at the label's address
+(a `C.PlaceCon` comparing the block's start with that address, equal).
+A placement of the memory (`C.Mem.Consistent`) respects every recorded
+comparison, so with these it puts every such block at its address in
+the image, revealed or not: the unspecified comparisons of unrevealed
+addresses (`C.Mem.PtrEq.unknownMay`) and the addresses revealed later
+(`C.Mem.Reveal`) are the image's. Nothing is revealed or exposed. -/
 def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
-  (srcOf T units).syms.zipIdx.filterMap fun (s, b) => do
+  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do
     let a ← Open.addrNat L (← imageLabel units s)
     pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
-(`pins`; groundwork, not used by the statements yet). -/
+(`pins`, for the blocks whose labels have addresses in the link): the
+memory of the statements' initial states (`ImageStart`). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
-/-- **The initial states of the source for the loaded image**: those of
-`C.openInit` (the linked units, the empty trace, the environment in
+/-- **The initial states of the source for the loaded image**: as
+`C.openInit`'s (the linked units, the empty trace, the environment in
 control with a startup memory, or undefined behaviour from startup if a
-static initialiser is undefined, `C.StartupOK`) whose startup memory
-matches the image (`ImageMem`). The statements choose their initial
+static initialiser is undefined, `C.StartupOK`), for a startup memory
+that matches the image (`ImageMem`), and with the image's placement of
+the static objects' blocks recorded in the initial state's memory
+(`pin`); whether the static initialisers are defined is decided under
+that placement (`C.StartupOK` of the pinned memory: the alignment that
+converting an address constant asks, C17 6.3.2.3p7, is that of the
+image's address; the initialiser's other operations are checked as
+well, 6.6p9, 6.5.6p8). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
 def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
     (c : C.State × List C.Event) : Prop :=
   (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
-    ((C.StartupOK (srcOf T units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf T units) m ∧ c.1 = .wrong))
+    ((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wait [] (pin T units L m)) ∨
+      (¬ C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wrong))
 
 /-- **The boundary's ABI context** for the units `units` read at `T`,
 linked into `L` with the stack `st`: the link's symbol addresses

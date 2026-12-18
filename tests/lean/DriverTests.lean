@@ -1154,6 +1154,13 @@ theorem folded_rems_vla : True := by
   run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0;\n long a[1 + (7 % 3)]; p += i % 2; return 0; }") (some [2])
   trivial
 
+/-- The remainder in a computed goto's operand (lean-c-frontend#283),
+evaluated at run time, is kept and found (`stmtRems`), so the intake's
+`slice.computed-goto` is not preempted by a claim that it was folded. -/
+theorem folded_rems_computed_goto : True := by
+  run_tac expectEq (foldedRemLines "void f(int n) { goto *(\"ab\" + n % 2); }") (some [])
+  trivial
+
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
 one of a system header's macro expanded into user code (GCC flags those
 tokens as in a system header, `# 2 "m.c" 3`), one in a system header

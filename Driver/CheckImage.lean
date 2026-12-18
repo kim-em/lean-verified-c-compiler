@@ -389,8 +389,18 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
     | fuel + 1 => cur == hi || match ends[cur]? with
       | some h => h ≤ hi && tiles fuel h hi
       | none => false
+  -- A unit's call frame information (`.eh_frame`, which GNU `as` builds
+  -- from the CFI directives the backend emits, and the linker's
+  -- `.eh_frame_hdr`) is not one of its pieces: the image check reads it
+  -- as opaque foreign bytes (docs/TRUST.md, *Call frame information*),
+  -- here too, in an output section neither writable nor executable.
+  let unwind (r : UnitRecord.MapRow) : Bool :=
+    (r.name == ".eh_frame" || r.name == ".eh_frame_hdr") &&
+      match outSec r with
+      | some s => (s.name == ".eh_frame" || s.name == ".eh_frame_hdr") && !s.write && !s.exec
+      | none => false
   let cover := rows.toList.filterMap fun r =>
-    if r.size > 0 && recorded r.owner && (outSec r).isSome && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
+    if r.size > 0 && recorded r.owner && (outSec r).isSome && !unwind r && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
       some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
     else none
   let crtCode (a : Nat) := rows.any fun r =>

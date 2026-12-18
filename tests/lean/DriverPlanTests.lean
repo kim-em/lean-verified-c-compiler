@@ -414,15 +414,18 @@ private def leancFlags : List String :=
   (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
-#guard (refusal ["f.c", "-fasynchronous-unwind-tables"]).isSome
--- The two kinds of unwind tables are separate requests, as in gcc.
-#guard (refusal ["f.c", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
-#guard (refusal ["f.c", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
+-- The verified backend always emits CFI (asynchronous unwind tables):
+-- either kind of table, and unwinding through its frames, is honoured, and
+-- asking for none is accepted (the tables are emitted all the same).
+#guard honoured ["f.c", "-fasynchronous-unwind-tables"]
+#guard honoured ["f.c", "-funwind-tables", "-fno-asynchronous-unwind-tables"]
+#guard honoured ["f.c", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]
 #guard honoured ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"]
+#guard honoured ["f.c", "-fexceptions"]
+-- The two kinds of unwind tables are separate requests, as in gcc.
 #guard (cg ["-funwind-tables", "-fno-asynchronous-unwind-tables", "x.c"]).map (fun c => (c.unwindTables, c.asyncUnwindTables)) == some (some true, some false)
 -- The verified backend's frames are addressed from %rsp: no frame pointer.
 #guard (refusal ["f.c", "-fno-omit-frame-pointer"]).map (·.startsWith "lean-cc: '-fno-omit-frame-pointer'") == some true
-#guard (refusal ["f.c", "-fexceptions"]).isSome
 #guard (refusal ["f.c", "-fno-plt"]).isSome
 -- Other inputs are not compiled by it.
 #guard honoured ["x.s", "lib.o", "-fvisibility=hidden", "-g"]

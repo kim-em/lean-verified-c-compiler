@@ -353,20 +353,32 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, .inr ⟨h, rfl⟩⟩
 
 /-- As `openInit_of_initMem`, for a startup memory matching the image
-(`ImageStart`). -/
+(`ImageStart`), whose initial state records the image's placement
+(`pin`). -/
 theorem imageStart_of_initMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
     {m₀ : C.Mem} (hwf : (srcOf .x86_64_linux units).WF) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) (hi : ImageMem .x86_64_linux units L s₀ m₀) :
-    (C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wait [] m₀, [])) ∨
-      (¬ C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
-  by_cases h : C.StartupOK (srcOf .x86_64_linux units) m₀
+    (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧
+        ImageStart .x86_64_linux units L s₀ (.wait [] (pin .x86_64_linux units L m₀), [])) ∨
+      (¬ C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
+  by_cases h : C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀)
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, hi, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, hi, .inr ⟨h, rfl⟩⟩
 
-/-- An initial state matching the image is an initial state. -/
-theorem ImageStart.openInit {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
-    {c : C.State × List C.Event} (h : ImageStart .x86_64_linux units L s₀ c) : C.openInit (srcOf .x86_64_linux units) c :=
-  let ⟨hwf, hl, m, hm, _, hc⟩ := h
-  ⟨hwf, hl, m, hm, hc⟩
+/-- **The initial states as the per-pass lemmas take them**: undefined
+behaviour from startup, or the environment in control of a startup
+memory up to recorded placement facts (`Proof.Progress.InitMemUpTo`,
+which the pinned memory of `ImageStart` is once its placement facts are
+known to be consistent), with the empty trace. -/
+def StartState (S : C.Linked) (c : C.State × List C.Event) : Prop :=
+  c = (.wrong, []) ∨ ∃ m, Proof.Progress.InitMemUpTo S m ∧ c = (.wait [] m, [])
+
+/-- The pinned startup memory is one up to recorded placement facts when
+some placement respects them. -/
+theorem initMemUpTo_pin {units : List (Opts × Ast.Program)} {L : Link.Linked} {m₀ : C.Mem}
+    (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) {pl : C.BlockId → Nat}
+    (hpl : C.Mem.Consistent (pin .x86_64_linux units L m₀) pl) :
+    Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) :=
+  ⟨(Proof.Progress.InitMemUpTo.of_initMem hm₀).1, pl, hpl⟩
 
 /-- Each section of each object is placed at a multiple of its alignment
 (`LinkedFrom`'s second half of one base per section). -/
@@ -420,7 +432,9 @@ structure Chain where
   (`int a[2]; int *p = a + 3;`) has no flat counterpart (`ByteRel` relates
   a pointer within its block, one past the end included), and makes the
   program undefined from startup (`refinesBy_of_ub`). The premises are
-  `RefinesStatement`'s (`LinkedFrom`): one base per section of each
+  `RefinesStatement`'s (`LinkedFrom`): the relation is of the memory with
+  the image's placement recorded (`pin`), the statements' initial memory;
+  one base per section of each
   object, each a multiple of its section's alignment, so that no section
   (the `.data` of an unreferenced `static int x = 1;`, say) is left out of
   the link and each is placed aligned. -/
@@ -431,7 +445,8 @@ structure Chain where
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
     (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
-      (C.StartupOK (srcOf .x86_64_linux units) m₀ → InitRel (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
+      (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
+        InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
@@ -460,12 +475,20 @@ started in `(.wait [] m₀, [])`. -/
 theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
     (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) →
-    (srcOf .x86_64_linux units).WF → C.InitMem (srcOf .x86_64_linux units) m₀ → C.StartupOK (srcOf .x86_64_linux units) m₀ →
+    (srcOf .x86_64_linux units).WF → Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcOf .x86_64_linux units) E) (.wait [] m₀, []) :=
   Proof.Lower.chain_form Proof.Lower.correct
 
-/-- **Theorem 2 from the chain.** -/
-theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
+/-- **Theorem 2 from the chain**, with the chosen initial state's shape
+(`StartState`), which `Chain.noStuck` reads. -/
+theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compileObj units bases foreign envRet L prof → (srcOf .x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
+    (∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x) →
+    ∃ c₀, ImageStart .x86_64_linux units L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
+      RefinesBy (abiRel .x86_64_linux units L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
+        (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
@@ -477,6 +500,10 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
   have hlen := (emit_of_pipeline hp).2
   rcases imageStart_of_initMem hwf hm₀ himg with ⟨hok, hinit⟩ | ⟨-, hinit⟩
   · have hrel := hrel' hok
+    obtain ⟨ta, hta⟩ := hrel
+    have hup := initMemUpTo_pin hm₀ (Bridge.MemInv.consistent hta.mem)
+    have hrel : InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀) :=
+      ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
     have hsel : ∀ g ∈ lcs.map middle, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
@@ -494,12 +521,12 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
     have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq)
-    have hfresh : Bridge.FreshAllocs' (lcs.map middle) E m₀ := by
+    have hfresh : Bridge.FreshAllocs' (lcs.map middle) E (pin .x86_64_linux units L m₀) := by
       rw [map_middle]
-      exact Proof.Ssa.freshAllocs hlok hlnd (Linearise.freshAllocs hp.2.2.2.2.1 E m₀)
-    have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd m₀
+      exact Proof.Ssa.freshAllocs hlok hlnd (Linearise.freshAllocs hp.2.2.2.2.1 E _)
+    have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa
-    refine ⟨_, hinit, ?_⟩
+    refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
     have hctx : abiRel .x86_64_linux units L st = Abi.EvMatch ⟨Open.addrNat L, []⟩ := by
       have hv : Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] := by
         simp [Open.volRangesOf, hI.noVol]
@@ -510,29 +537,38 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         hfresh).trans <| hssa.trans <|
-      (Linearise.correct lcs E hp.2.2.2.2.1 m₀).trans
-        (lower_correct_proved units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
-  · exact ⟨_, hinit, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
+      (Linearise.correct lcs E hp.2.2.2.2.1 _).trans
+        (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
+  · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
+
+/-- **Theorem 2 from the chain.** -/
+theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
+  intro prof E units bases foreign envRet L st s₀ hL hwf hld hA
+  obtain ⟨c₀, hc₀, -, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
+  exact ⟨c₀, hc₀, hr⟩
 
 /-! ## Source progress -/
 
 /-- `C.progress` (lane A), as the composition uses it: no initial state
-of linked units that pass the intake check has a stuck source
-behaviour. -/
+of linked units that pass the intake check (`StartState`, a premise
+broader than the statements' choice: it includes the pinned states
+`Chain.refines'` gives) has a stuck source behaviour. -/
 def ProgressStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) c₀,
-    (∀ u ∈ units, Intake u.2) → C.openInit (srcOf .x86_64_linux units) c₀ →
+    (∀ u ∈ units, Intake u.2) → StartState (srcOf .x86_64_linux units) c₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ (.stuck tr)
 
 /-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`
 on m3-laneA-progress c18724c), for the open semantics with the trace
 (m3-slice c38c71f): from a startup memory, with the empty trace. Lane A's
 theorem is proved for the semantics before the trace was added, at
-`.wait [] m₀`; restated as here when it is ported. -/
+`.wait [] m₀`; restated as here when it is ported. The startup memory is
+one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
+statements' pinned initial memory is. -/
 def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (m₀ : C.Mem),
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
-    C.InitMem (srcOf .x86_64_linux units) m₀ → ∀ tr,
+    Proof.Progress.InitMemUpTo (srcOf .x86_64_linux units) m₀ → ∀ tr,
     ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) (.wait [] m₀, []) (.stuck tr)
 
 /-- The undefined state of the open semantics has no step. -/
@@ -544,24 +580,22 @@ theorem wrong_no_step {S : C.Linked} {E : C.EnvSpec} {log : List C.Event} {l : O
 state is a startup memory with the empty trace, where progress applies,
 or undefined behaviour, which is not stuck. -/
 theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
-  intro E units c₀ hin ⟨_, hlog, m₀, hm₀, hc⟩ tr hb
-  obtain ⟨c, l⟩ := c₀
-  cases hlog
-  rcases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩
-  · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2) hm₀ tr hb
+  intro E units c₀ hin hc tr hb
+  rcases hc with rfl | ⟨m₀, hm₀, rfl⟩
   · cases hb with
     | stuck hst hstk =>
       cases hst with
       | refl => exact hstk.2.1 trivial
       | step hs _ => exact wrong_no_step hs.1
+  · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2) hm₀ tr hb
 
 /-- **Theorem 2' from the chain and source progress.** -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hin
-  obtain ⟨c₀, hc₀, hr⟩ := c.refines prof E units bases foreign envRet L st s₀ hL hwf hld hA
+  obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
-  exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hc₀.openInit tr (h ▸ hbs)⟩
+  exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hst tr (h ▸ hbs)⟩
 
 /-- A refinement through `EM` into a safe source permits only source
 behaviours, `envBad` extensions and faults after a source prefix, through

@@ -7,18 +7,34 @@ import VerifiedCC.Proof.Lower.StmtAt
 /-!
 # Tests of the statement simulation at the flag
 
-Regressions for the assembly's first PR, the statement step lemmas with
+Regressions for the assembly's PRs, the statement step lemmas, the
+calls, the returns, the environment and the code's first statement with
 the floats slice (`fl = true`):
 
 - the statement simulation at `true` (`stmtAt_reach`) is about the
   expression match at `true` (`exprMatchAt true`), the relations at
   `true` (`MSAt`, `InvAt true`, `ReachAt true`) and the setting at `true`
-  (`SettingAt true`). Its only hypotheses are the code's first statement
-  (`ExprCodeOKH true`), the calls' readiness (`ExprCallH true`) and the
-  step of a ready call (`CallHAt true`); the same theorem is the
-  statement simulation at `false` (`exprMatch`, `MS`, `Inv`, `Reach`);
-- the facts of the expression match at `true` (`exprFactsAt`) take only
-  the same two facts: their start and step are the flag's;
+  (`SettingAt true`), which supplies the global facts: besides the
+  state's match, its invariant and the target's step, it takes no
+  separate premise (no `CodeOK` hypothesis); the same theorem is the
+  statement simulation at
+  `false` (`exprMatch`, `MS`, `Inv`, `Reach`). So are the steps of every
+  matched state (`msAt_reach`): at an expression, a return or the
+  environment;
+- the facts of the expression match at `true` (`exprFactsAt`) take no
+  hypothesis: their start, step, code (`exprMatch_codeOK`) and calls
+  (`exprMatch_call`) are the flag's;
+- the step of a ready call (`call_reach`) holds at `true` from the
+  setting, and the returns' (`ret_step`) and the environment's
+  (`wait_step`) from the setting, for the expression match at `true`
+  (`exprMatchAt true`, with its resumptions `exprMatch_resumesInt`,
+  `exprMatch_resumesExt`);
+- a call's floating argument and result at `true`: a `double` argument
+  becomes the same ABI value in C and in the target (`toAbiList_c`,
+  `toAbiList_lc` at `true`); a prototype `double (double)` passes
+  `funTypeOk` at `true` only, lowers at `true` only, and its result is
+  related at `true` (`retTyR_of_sig`); `EntryId` holds at a parameter
+  received and declared as `double`;
 - an initialiser's step at `true` (`initStore_init`) takes a floating
   subobject: a `double`'s type lowers at `true` only (`styOf?`), its
   subobject is one an initialiser matches (`initTy`), and it is not a
@@ -28,37 +44,96 @@ the floats slice (`fl = true`):
   at `true` (`AbiTyRAt true`, which relates a `double` at `true` only)
   and its signature from `sigOf?` at `true`;
 - the zero initialisations hold at `true` with no hypothesis but the
-  setting (`zeroH`).
+  setting (`zeroH`);
+- at the bit level: a mixed `int`, binary32 `-0.0` and binary64 NaN
+  argument list becomes one ordered ABI list in C and in the target,
+  the memory unchanged, and no other on either side (`toAbiList_c`,
+  `toAbiList_lc`); a binary32
+  `-0.0` result and a `float` function's missing result (`missingFlt`,
+  any 32 bits of class SSE, C17 6.9.1p12) are encoded alike in C and in the
+  target (`toAbiRetAt_c`), and bits of class INTEGER are neither; a
+  pending `float` call's SSE response resumes its caller with its bits
+  in the destination (`Lc.Step.extRet`), an INTEGER one of the same
+  width fits no shape (`RetShape`), so it is neither a step nor a
+  violation whatever the operations, and an SSE one with bad operations
+  is a violation (`Lc.Step.envBad`);
+  a mixed callback's arguments fit (`ArgsFit`) and read alike in C and
+  in the target (`ofAbiListAt_c`), and a callback made during a pending
+  call (`Lc.Step.callIn`) ends its history with the `callIn` event
+  (`recordEv`); a mixed `float`, `int`, `double`
+  prototype and a compatible one lower to one signature
+  (`Common.sigOf?_compatIn`), and `extSigOK_of_extCallOK` is
+  instantiated at it.
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
-open VerifiedCC VerifiedCC.Sem
+open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
-example (hcode : ExprCodeOKH true) (hcall : ExprCallH true)
-    (hready : ∀ {ps us} [Profiles ps], SettingAt true ps us → ∀ {E}, CallHAt true (exprMatchAt true us) ps us E)
-    {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hcall hready hS hms hinv h
+  stmtAt_reach hS hms hinv h
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
-example (hcode : ExprCodeOKH false) (hcall : ExprCallH false)
-    (hready : ∀ {ps us} [Profiles ps], SettingAt false ps us → ∀ {E}, CallHAt false (exprMatchAt false us) ps us E)
-    {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
+example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : Inv ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hcall hready hS hms hinv h
+  stmtAt_reach hS hms hinv h
 
-example (hcode : ExprCodeOKH true) (hcall : ExprCallH true) :
+example :
     ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
-  ⟨exprFactsAt hcode hcall, fun _ _ => rfl⟩
+  ⟨exprFactsAt true, fun _ _ => rfl⟩
+
+/-- **The steps of every matched state at `true`**: from the setting,
+the match, the invariant and the target's step, with no separate `CodeOK`
+premise. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i t s₁ l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true ps s₁) (h : Lc.Step us E log t l t') :
+    ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
+  msAt_reach hS hms hinv h
+
+/-- The steps of every matched state at `false` too. -/
+example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
+    (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (h : Lc.Step us E log t l t') :
+    Reach (exprMatch us) ps us E i (s₁, log) l t' :=
+  msAt_reach hS hms hinv h
+
+/-! ### Calls, returns and the environment at `true` -/
+
+/-- The step of a ready call at `true`, from the setting alone. -/
+example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : CallHAt true EM ps us E := by
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h
+  exact call_reach hS hms hinv hR h
+
+/-- The calls' readiness at `true`, from the setting alone. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
+      (.expr e c k a stk m))
+    (hinv : InvAt true ps (.expr e c k a stk m)) :
+    CallReadyAt true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+      HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log)
+        (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
+  exprMatch_call hS hms hinv
+
+/-- A return's step at `true`, from the setting. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K a' stk' m' l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
+    (hinv : InvAt true ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
+    MatchedAt (exprMatchAt true us) ps us true E log (.ret v k a stk m) l t' :=
+  ret_step hS.units hS.rets (exprMatch_resumesInt us) hms hinv h
+
+/-- The environment's step at `true`, from the setting. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true ps (.wait stk m))
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true E log (.wait stk m) l t' :=
+  wait_step hS.units hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : ZeroHAt true ps us E :=
@@ -120,5 +195,277 @@ example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
     ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
   refine ⟨⟨by decide, ?_, by decide⟩, fun h => absurd h.1 (by decide)⟩
   intro q h; cases h
+
+/-! ### A call's floating argument and result -/
+
+/-- The prototype `double (double)`. -/
+def dblFn : FunType := .mk dblQ [dblQ] false true
+
+/-- An unqualified `float`. -/
+def fltQ : QualType := .mk (.float .float) {} none
+
+/-- **A `float` and a `double` argument become the same ABI values in C
+and in the target** at `true`, both ways, in order. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v w : C.Val} {as : List C.AbiVal} :
+    (C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as →
+      Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as) ∧
+    (Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as →
+      C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as) := by
+  have hf : AbiTyRAt true Target.x86_64_linux fltQ.ty (.flt .f32) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [fltQ.ty, dblQ.ty] [.flt .f32, .flt .f64] := .cons hf (.cons hd .nil)
+  exact ⟨fun h => toAbiList_c (vs := [v, w]) hab h, fun h => toAbiList_lc (vs := [v, w]) hab h⟩
+
+/-- A `float` is not compatible with a `double` (C17 6.2.7p1), so
+prototypes that differ in them are not compatible (6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty dblQ.ty = false := by
+  simp [C.tyCompatIn, fltQ, dblQ, QualType.ty]; decide
+
+/-- **Compatible prototyped function types have one signature at
+`true`** (`Common.sigOf?_compatIn`): here `double (double)` with
+itself, across units. -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = ⟨[.flt .f64], some (.flt .f64)⟩ := by
+  have hc : C.funCompatIn R E dblFn dblFn = true := by
+    simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs (by decide)⟩
+
+/-- Prototypes that differ in a parameter's or in the result's floating
+kind are not compatible (C17 6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    C.funCompatIn R E dblFn (.mk dblQ [fltQ] false true) = false ∧
+      C.funCompatIn R E dblFn (.mk fltQ [dblQ] false true) = false := by
+  constructor <;> simp [C.funCompatIn, dblFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn] <;> decide
+
+/-- **A `double` argument becomes the same ABI value in C and in the
+target** at `true`, both ways. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} {as : List C.AbiVal} :
+    (C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as → Cfg.ToAbiList m [(.flt .f64, v)] m' as) ∧
+      (Cfg.ToAbiList m [(.flt .f64, v)] m' as → C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as) := by
+  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
+  exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
+
+/-- **`double (double)` passes `Typed.funTypeOk` at `true` only**, and
+`sigOf?` lowers it at `true` only, to a binary64 parameter and result. -/
+example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
+    sigOf? Target.x86_64_linux dblFn true = some ⟨[.flt .f64], some (.flt .f64)⟩ ∧
+    sigOf? Target.x86_64_linux dblFn false = none := by decide
+
+/-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
+`double` result to the signature's binary64. -/
+example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
+  retTyR_of_sig (sig := ⟨[.flt .f64], some (.flt .f64)⟩) (by decide) (by decide)
+
+/-- And not at `false`: `styOf?` has no floating type there. -/
+example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
+  rintro (⟨h, -⟩ | ⟨t, ht, h, -⟩)
+  · cases h
+  · cases ht; exact absurd h (by decide)
+
+/-- **`EntryId` at a parameter received and declared as `double`**:
+`C.entryVal` is the identity there. -/
+example (p : Param) (hi : p.incoming = dblQ) (hv : p.var.type = dblQ) (x : C.Val) :
+    EntryId Target.x86_64_linux p x := by
+  unfold EntryId; rw [hi, hv]; cases x <;> rfl
+
+/-! ### Mixed argument lists, returns and responses at the bit level -/
+
+/-- The bits of binary32 `-0.0` and of a binary64 quiet NaN with a
+payload. -/
+def negZero32 : BitVec 32 := 0x80000000
+def nanPay64 : BitVec 64 := 0x7ff8000000000123
+
+/-- `int`, `float`, `double`: the C argument list, its lowered types and
+the ABI values both sides give it. -/
+def mixC : List (CType × C.Val) := [(.int .int, .int (-7)), (fltQ.ty, .f32 negZero32), (dblQ.ty, .f64 nanPay64)]
+def mixLc : List (Sty × C.Val) := [(.int .b32 true, .int (-7)), (.flt .f32, .f32 negZero32), (.flt .f64, .f64 nanPay64)]
+def mixAbi : List C.AbiVal := [.mk 32 (BitVec.ofInt 32 (-7)), .sse 32 negZero32, .sse 64 nanPay64]
+
+theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) := by
+  refine .cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ (.cons ⟨by decide, ?_, by decide⟩ .nil)) <;>
+    intro q h <;> cases h
+
+/-- **A mixed `int`, binary32 `-0.0`, binary64 NaN argument list** becomes
+the same ordered ABI list in C and in the target at `true`, the floating
+values' exact bits (a NaN keeps its payload, a zero its sign) of class
+SSE and the integer INTEGER, with the memory unchanged on both sides;
+neither side gives another, and the bridges (`toAbiList_c`,
+`toAbiList_lc`) carry each over. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
+    C.ToAbiList Target.x86_64_linux tb te m mixC m mixAbi ∧ Cfg.ToAbiList m mixLc m mixAbi ∧
+      (∀ {m' as}, C.ToAbiList Target.x86_64_linux tb te m mixC m' as → m' = m ∧ as = mixAbi ∧
+        Cfg.ToAbiList m mixLc m' as) ∧
+      (∀ {m' as}, Cfg.ToAbiList m mixLc m' as → m' = m ∧ as = mixAbi ∧
+        C.ToAbiList Target.x86_64_linux tb te m mixC m' as) := by
+  have hc : C.ToAbiList Target.x86_64_linux tb te m mixC m mixAbi :=
+    .cons (.int (n := 4) (by decide)) (.cons (.f32 (by decide)) (.cons (.f64 (by decide)) .nil))
+  refine ⟨hc, .cons .int (.cons .f32 (.cons .f64 .nil)), fun {m' as} h => ?_, fun {m' as} h => ?_⟩
+  rotate_left
+  · have hl := toAbiList_lc (tb := tb) (te := te) (vs := mixLc.map (·.2)) mix_abiTy h
+    refine ⟨?_, ?_, hl⟩ <;>
+    · rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
+      cases h1; cases h2; cases h3; rfl
+  have hl := toAbiList_c (vs := mixC.map (·.2)) mix_abiTy h
+  refine ⟨?_, ?_, hl⟩ <;>
+  · rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
+    cases h1 with | int hn => ?_
+    cases h2
+    cases h3
+    simp only [C.scalarSize] at hn
+    first | rfl | (cases hn; rfl)
+
+/-- The integer is INTEGER: a binary32 SSE value of the same width in its
+place is no ABI value of an `int`, so C relates no such list. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} :
+    ¬ C.ToAbiList Target.x86_64_linux tb te m mixC m' [.sse 32 (BitVec.ofInt 32 (-7)), .sse 32 negZero32, .sse 64 nanPay64] := by
+  intro h
+  rcases h with _ | ⟨h1, -⟩
+  cases h1
+
+/-- **A binary32 `-0.0` result's ABI encoding**: as SSE with its sign,
+in C and in the target at `true` (`toAbiRetAt_c`). This checks the
+encoding relation (`ToAbiRet`), not a `retOut` transition. -/
+example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
+    C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) ∧
+      Cfg.ToAbiRet m (some (.flt .f32)) (.f32 negZero32) m (some (.sse 32 negZero32)) := by
+  have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) := .val (.f32 rfl)
+  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc⟩
+
+/-- **The ABI encoding of a `float` function's missing result** (the
+`.void` its closing brace returns, a result the caller must not use,
+C17 6.9.1p12): any 32 bits of class SSE (`missingFlt`), in C and in the
+target, for every payload `a`; bits of class INTEGER are no such
+result. This checks the encoding relation (`ToAbiRet`), not the
+fallthrough transition. -/
+example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} (a : BitVec 32) :
+    C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) ∧
+      Cfg.ToAbiRet m (some (.flt .f32)) .void m (some (.sse 32 a)) ∧
+      ¬ Cfg.ToAbiRet m (some (.flt .f32)) .void m (some (.mk 32 a)) ∧
+      ¬ C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.mk 32 a)) := by
+  have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) :=
+    .missingFlt (k := .float) (f := .f32) rfl
+  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc,
+    fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | val h => cases h
+    | missing h => cases h
+  · cases h with
+    | val h => cases h
+    | missing _ hw => cases hw
+
+/-- **A pending `float` call's result**: an SSE value of 32 bits fits
+and resumes the caller with its bits in the call's destination temporary
+`x` (`Lc.Step.extRet`). The history of the call is not empty here. -/
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
+    {x : ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ : C.Mem} {ops} (b : BitVec 32)
+    (hops : m.EnvOps E.imageArea ops m₁) :
+    Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) (some x) k a :: stk) m)
+        (some (.extRet (some (.sse 32 b)) ops)) (.stmt .skip k { a with temps := a.temps.set x (.f32 b) } stk m₁) ∧
+      Lc.RetShape (.pending f args [ev] (some (.flt .f32)) (some x) k a :: stk) (some (.sse 32 b)) :=
+  ⟨.extRet hops (.val .f32), by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]⟩
+
+/-- **An INTEGER response of the same width to a pending `float` call**
+does not fit (`RetShape`), whatever the environment's operations, so it
+is neither an environment violation nor any step; an SSE response with
+bad operations (`EnvBadOps`) is a violation (`Lc.Step.envBad`). -/
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
+    {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m : C.Mem} {ops} (b : BitVec 32) :
+    ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) ∧
+      ¬ Lc.EnvViolation us E log (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m (.extRet (some (.mk 32 b)) ops) ∧
+      (∀ s', ¬ Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m)
+        (some (.extRet (some (.mk 32 b)) ops)) s') ∧
+      (m.EnvBadOps E.imageArea ops → Lc.Step us E log (.wait (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) m)
+        (some (.extRet (some (.sse 32 b)) ops)) .envWrong) := by
+  have hno : ¬ Lc.RetShape (.pending f args [ev] (some (.flt .f32)) dst k a :: stk) (some (.mk 32 b)) := by
+    simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf, C.AbiVal.shape]
+  refine ⟨hno, fun h => hno h.1, fun s' h => ?_, fun hbad => .envBad ⟨by simp [Lc.RetShape, Cfg.RetFits, Cfg.shapeOf,
+    C.AbiVal.shape], .inl hbad⟩⟩
+  cases h with
+  | extRet _ hr => cases hr with | val hr => cases hr
+  | envBad hv => exact hno hv.1
+
+/-- **A callback with mixed INTEGER and SSE arguments**: an `int`, a
+binary32 `-0.0` and a binary64 NaN fit `(int, float, double)`
+(`ArgsFit`), and read as those values, bits unchanged, in C and in the
+target (`ofAbiListAt_c`), the target reading no others (the NaN keeps
+its payload); with the binary32 value as INTEGER they do not fit. The
+transition-level shape rule of a call in (`CallInShape` in
+`EnvViolation`) is not exercised here. -/
+example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} :
+    Cfg.ArgsFit (mixLc.map (·.1)) mixAbi ∧
+      ¬ Cfg.ArgsFit (mixLc.map (·.1)) [.mk 32 (BitVec.ofInt 32 (-7)), .mk 32 negZero32, .sse 64 nanPay64] ∧
+      Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m (mixLc.map (·.2)) ∧
+      C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) ∧
+      (∀ {m' vs}, Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m' vs → m' = m ∧ vs = mixLc.map (·.2)) := by
+  have hc : C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) :=
+    .cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
+  refine ⟨by decide, by decide, ofAbiListAt_c mix_abiTy hc, hc, fun {m' vs} h => ?_⟩
+  rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
+  cases h1; cases h2; cases h3
+  exact ⟨rfl, by decide⟩
+
+/-- **The callback, during a pending call**: a function of the units at
+`fa` with parameters `(int, float, double)` is called in with the mixed
+arguments (`Lc.Step.callIn`), and the new pending frame's history ends
+with that `callIn` event (`recordEv`). -/
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {args : List C.AbiVal} {ev : C.Event}
+    {rt : Option Sty} {dst : Option ATemp} {k : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m m₁ m₃ : C.Mem}
+    {fa u : Nat} {fn : Lc.Func} {ops} {σ' bs}
+    (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps E.imageArea ops m₁)
+    (hp : fn.params.map (·.2) = mixLc.map (·.1))
+    (hb : BindParams fn.slots (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
+    Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops))
+      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' }
+        (.pending f args [ev, .callIn fa mixAbi ops] rt dst k a :: stk) m₃) := by
+  have hl : Cfg.OfAbiList m₁ (fn.params.map (·.2)) mixAbi m₁ (mixLc.map (·.2)) := by
+    rw [hp]
+    exact ofAbiListAt_c (tb := #[]) (te := #[]) mix_abiTy
+      (.cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil)))
+  exact .callIn trivial ht hops hl hb
+
+/-- `double h(float, int, double)`, and the same type with its `int`
+parameter `const` (a parameter's top-level qualifiers are ignored when
+the compatibility and the composite type of function types are
+determined, C17 6.7.6.3p15). -/
+def mixFn : FunType := .mk dblQ [fltQ, .mk (.int .int) {} none, dblQ] false true
+def mixFnC : FunType := .mk dblQ [fltQ, .mk (.int .int) { const := true } none, dblQ] false true
+
+/-- **Cross-unit signature agreement with mixed `float`, `int`, `double`
+parameters**: the two declarations are compatible, and both lower at
+`true` to one signature (`Common.sigOf?_compatIn`); with `double` in
+place of the prototyped `float` parameter they are not compatible
+(6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    C.funCompatIn R E mixFn mixFnC = true ∧
+      sigOf? Target.x86_64_linux mixFn true = some ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ ∧
+      sigOf? Target.x86_64_linux mixFnC true = some ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ ∧
+      (∀ {s s' : Sig}, sigOf? Target.x86_64_linux mixFn true = some s → sigOf? Target.x86_64_linux mixFnC true = some s' →
+        s = s') ∧
+      C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
+  have hc : C.funCompatIn R E mixFn mixFnC = true := by
+    simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  refine ⟨hc, by decide, by decide, fun hs hs' => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs hs', ?_⟩
+  simp [C.funCompatIn, mixFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]; decide
+
+/-- **The external declaration check** (`Common.extSigOK_of_extCallOK`)
+instantiated at the mixed signature: this checks the theorem's statement
+at `double (float, int, double)` and `true`, with C's check of the call
+(`C.ExtCallOK`) and the lowered declarations' provenance (`hd`) as
+premises. `ClosedAtTests` checks a concrete lowered unit's declarations
+of an external `g` against its call's signature. -/
+example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CType} {vs : List C.Val} {h' : Nat}
+    {t : FunType} {knr : Bool} (h : C.ExtCallOK L E m u "h" mixFn argTys vs h' t knr)
+    (decls : List (List Lc.FuncDecl))
+    (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
+      ∃ x ∈ L.funDecls ⟨none, "h"⟩, x.2.type.prototyped = true ∧ sigOf? Target.x86_64_linux x.2.type true = some d.sig) :
+    Lc.ExtSigOK decls "h" ⟨[.flt .f32, .int .b32 true, .flt .f64], some (.flt .f64)⟩ :=
+  Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h rfl (by decide) decls hd
 
 end VerifiedCC.Proof.Lower.StmtAtTests

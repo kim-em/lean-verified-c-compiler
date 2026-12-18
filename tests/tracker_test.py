@@ -53,7 +53,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("lcg", "names"), ("states", "driver"), ("cells", "d72-ptr-bytes"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -514,7 +514,14 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
        ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "
-        "outside the slice", "flexible-init")]
+        "outside the slice", "flexible-init"),
+       # Since lean-c-frontend 92db4912 (#283): labels as values, which the
+       # intake refuses until lvcc's semantics has them (#565).
+       ("slice.label-address", "the address of a label ('&&label', a GNU extension) is outside the slice",
+        "computed-goto"),
+       ("slice.label-address", "the initialiser of the global 't' takes the address of a label ('&&label', a GNU "
+        "extension), outside the slice", "computed-goto"),
+       ("slice.computed-goto", "a computed goto ('goto *', a GNU extension) is outside the slice", "computed-goto")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
       + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
@@ -522,16 +529,17 @@ check("unblockers: the frontend's named unblockers link their lean-c-frontend is
       ubs["computed-goto"]["frontend_issues"] == [229] and ubs["flexible-init"]["frontend_issues"] == [214]
       and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["frontend_issues"] == [231]
       and ubs["math-builtins"]["issues"] == [536] and ubs["flexible-init"]["issues"] == [537]
+      and ubs["computed-goto"]["issues"] == [565]
       and all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>'
               in gen.ub_links("https://github.com/x/y", ubs[u_])
               for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
                              ("return-void-expr", 231)))
-      # Only the two with lvcc work since lean-c-frontend f8a2f9da link an
-      # lvcc issue too.
+      # Only the three with lvcc work (since lean-c-frontend f8a2f9da and
+      # 92db4912) link an lvcc issue too.
       and all("https://github.com/x/y/issues" not in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_ in ("computed-goto", "return-void-expr"))
+              for u_ in ("return-void-expr",))
       and all(f'href="https://github.com/x/y/issues/{n_}">#{n_}</a>' in gen.ub_links("https://github.com/x/y", ubs[u_])
-              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536)))
+              for u_, n_ in (("flexible-init", 537), ("math-builtins", 536), ("computed-goto", 565)))
       and "note" not in ubs["return-void-expr"]
       and "ledger decision" not in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
       and ubs["frontend"]["title"] == "Other lean-c-frontend rejections")
@@ -4939,6 +4947,40 @@ check("classify: a string literal's label is strings; another symbol the slice d
 check("classify: an identity pointer cast is void-ptr",
       gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
                    "is outside the slice", rules) == "void-ptr")
+# A conversion between pointer types with a float or double pointee
+# counts under floats, not also the pointer fallback's void-ptr (the
+# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
+# takes pointer conversions of slice types, 'void *' included), and an
+# initialiser of a subobject of a type refused for its own reason under
+# that type's unblocker, not also the catch-all's aggregates (linux-lib's
+# lib/sort.c:296). Each single-feature type gets its own unblocker alone;
+# a type naming two features keeps both (volatile double); a pointer
+# conversion with no typed cause is still the pointer fallback's void-ptr
+# (linux-lib's identity cast), and a structure subobject still aggregates.
+PCONV_ = ("a conversion between different pointer types from '{}' to '{}' is outside the slice (only between "
+          "pointer types of the slice, 'void *' included)")
+SUBINIT_ = "an initialiser of a subobject of type '{}' is outside the slice"
+check("classify_all: a float or double pointee conversion is floats only; a typed subobject initialiser is its type's",
+      ca_("slice.conv", PCONV_.format("pointer to double", "pointer to void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["floats", "volatile"]
+      and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
+      and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
+      and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
+              "the slice") == ["void-ptr"]
+      and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
+      and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
+      and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("unsigned __int128")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("long double _Complex")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["floats", "volatile"]
+      and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
+      and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
+      and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked

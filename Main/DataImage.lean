@@ -9,7 +9,7 @@ import Main.Start
 
 `DataImagePiece` (`Main/Start.lean`): for a startup memory `m₀` of the
 units' source (`C.InitMem`) of the shape `StartShape`, whose static
-initialisers are defined (`C.StartupOK`), the loaded flat memory holds,
+initialisers' flattened relocations resolve to blocks, within them or one past their ends (`C.InitAddrsOK`), the loaded flat memory holds,
 at each symbol's address, its object's startup bytes
 (`Bridge.DataImage`), under the startup placement (`Bridge.startTa`).
 
@@ -171,7 +171,7 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
   | float64 b =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
     exact ⟨_, rfl, int_item_rel ta m 8 b.toNat⟩
-  | float80 _ | float128 _ => simp [C.initItemBytes] at hcb
+  | float80 _ | float128 _ | labelAddr _ _ => simp [C.initItemBytes] at hcb
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
     split at hcb
@@ -638,7 +638,7 @@ theorem dataImagePiece : DataImagePiece := by
         | some ini =>
           rw [hgi] at hm
           simp only [Option.map_some, Option.getD_some] at hm
-          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok.1 s hsm (u, g) hdm ini hgi sy off hm
+          obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
           obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf (Proof.Lower.strs_nil_of_lower hlow) hused hres

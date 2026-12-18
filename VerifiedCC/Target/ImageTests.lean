@@ -465,6 +465,13 @@ def buxGlobal : CompiledUnit :=
 theorem discards_unwitnessed : True := by
   run_tac expectEq (match discardsSay true [symAt "bux" 0x401000] [ImageUnits.aux, buxGlobal] with
     | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
+  -- `buxGlobal`'s anchor made local (a hidden definition the linker
+  -- localised, which `-x` keeps while it strips the input objects'
+  -- locals; here hidden, a function of its size): still no witness
+  -- (#245).
+  run_tac expectEq (match discardsSay true [{ symLocal "bux" 0x401000 with type := 2, size := 1, other := 2 }]
+      [ImageUnits.aux, { buxGlobal with hidden := ["bux"] }] with
+    | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
   trivial
 
 /-- Without a symbol table no unit is discarded (the reader refuses the
@@ -648,8 +655,10 @@ def aliasedAux : CompiledUnit :=
 /-- Our strong definitions have the visibility our units give them:
 default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
 A weak definition (`tally`) is not compared; a hidden symbol with no
-strong global definition in the image is refused (`hiddenUndefined`):
-one whose only entry is undefined, or weak. -/
+strong global definition in the image is refused (`hiddenUndefined`)
+when its only entry is undefined, or weak; one defined by a local
+symbol only is checked as a localised definition or refused, as the
+cases below say (#245). -/
 theorem visibility_checked : True := by
   run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
   run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]
@@ -673,11 +682,57 @@ theorem visibility_checked : True := by
   run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with other := 2 } else s)
       [{ ImageUnits.aux with hidden := ["tally"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "tally"])
   -- A hidden definition the linker made local, as lld (LOCAL HIDDEN) and
-  -- GNU ld in a PIE (LOCAL DEFAULT) do: refused, as such, for now.
+  -- GNU ld in a PIE (LOCAL DEFAULT) do: in an executable, accepted when
+  -- the reader keeps it as a localised definition (`localised`, compared
+  -- at its address by `LinkCheck.symErrors`), refused when it does not
+  -- (`hiddenLocalUnwitnessed`: a static image, a second local or a
+  -- dynamic symbol of the name); in a shared object, refused for now
+  -- (`hiddenLocalized`).
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 2 } :: (auxVis 0).drop 1)
-      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [])
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
-      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalUnwitnessed "aux" true])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false {} false)
+      [.hiddenLocalUnwitnessed "aux" false])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) true (Std.HashSet.ofList ["aux"]))
+      [.hiddenLocalized "aux"])
+  -- A localised candidate standing for a hidden definition with another
+  -- ELF visibility, protected or internal (as lld gives one a foreign
+  -- protected declaration merged into, round 3 of PR #677): refused.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 3 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"]))
+      [.visibility "aux" 2 3])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 1 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"]))
+      [.visibility "aux" 2 1])
+  -- Made hidden only by another unit's reference, and local: refused as
+  -- such, localised or not.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [.hiddenByReference "aux"])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 0)) false {}) [.hiddenByReference "aux"])
+  -- In a shared object the local-only refusal comes first, whatever made
+  -- the name hidden.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 0)) true (Std.HashSet.ofList ["aux"])) [.hiddenLocalized "aux"])
+  -- A default definition of ours the linker made local, kept by the
+  -- reader as a localised definition (round 1 of PR #677: as when GNU ld
+  -- localises a hidden main under --export-dynamic and the record says
+  -- default): refused in an executable; in a shared object it is not
+  -- compared (round 12 of PR #469); not localised, it is symErrors'.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [.defaultLocalized "aux"])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux] (auxPlaced (auxVis 0)) true (Std.HashSet.ofList ["aux"])) [])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux] (auxPlaced (auxVis 0)) false {}) [])
   -- Hidden only by another unit's reference (round 8): `aux` defined
   -- default by `aux`, made hidden by a unit that only refers to it, and
   -- linked hidden, is refused; so is a hidden reference to a definition
@@ -739,13 +794,11 @@ theorem visibility_checked : True := by
   run_tac (expectEq (libraryNames.contains "fopen", mathNames.contains "cerf",
     LeanCFrontend.Ast.libcBuiltinNames.contains "index", reservedName "fopen", reservedName "cerf",
     reservedName "index", reservedName "_exit") (true, true, true, false, false, false, false))
-  -- A hidden function with a local alias (a PIC compile, round 10 of PR
-  -- #469): refused in a position-independent image, not otherwise; one
-  -- with no alias is not refused.
-  run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) true) [.hiddenAliased "aux"])
+  -- A hidden function with a local alias (a PIC compile): checked as any
+  -- other hidden definition, in a position-independent image or not.
   run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) false) [])
-  run_tac (expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2)) true) [])
-  run_tac (expectEq (aliasedNames aliasedAux, aliasedNames ImageUnits.aux) (["aux"], []))
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 2 } :: (auxVis 0).drop 1)
+      [aliasedAux] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [])
   trivial
 
 /-! ### Our pieces' alignment (PR 21's first review) -/
@@ -800,7 +853,7 @@ def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
 
 /-- The problem is about visibility (`visProblems`'). -/
 def Problem.isVis : Problem → Bool
-  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenAliased _ | .hiddenLocalized _ => true
+  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenLocalized _ | .hiddenLocalUnwitnessed _ _ | .defaultLocalized _ => true
   | _ => false
 
 /-- **`model` checks our symbols' visibility** (`visProblems`, #245): it
@@ -844,6 +897,56 @@ def orderSymbols : Option (List Label) :=
 
 theorem model_link_order : True := by
   run_tac expectEq orderSymbols (some ["aux", "tally", "fstart"])
+  trivial
+
+/-! ### A foreign localised definition binds no reference of ours (#245) -/
+
+/-- A file where `roMain`'s `main` is at `0x401000`, the environment's
+return label at `0x401010`, and `y` a foreign `.data` symbol at
+`0x403000` of binding `bind`: a file-scope `static` of a foreign object
+when local (`STB_LOCAL`), a foreign definition when global. -/
+def yFile (bind : Nat) : Elf.File :=
+  let interp : Elf.Segment :=
+    { index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 }
+  { relocFile 1 with
+    sections := placeSecs
+    segments := [interp]
+    relocs := []
+    symbols := [{ symAt "main" 0x401000 with size := 8 }, symAt envRetL 0x401010,
+      { symAt "y" 0x403000 with bind, type := 1, size := 4 }] }
+
+/-- `yFile`'s loader view, as the reader gives it (`Elf.File.rawSymbols`:
+a dynamically linked file, so a local `y` of a name no other symbol has
+is kept as a localised definition). -/
+def yRaw (bind : Nat) : RawImage :=
+  { alignRaw with symbols := ((yFile bind).rawSymbols).toOption.getD [] }
+
+/-- Whether `model` links `roMain` against `yFile bind`, and with which
+problems when it does not. -/
+def yModel (bind : Nat) : Except (List Problem) Unit :=
+  match model (yFile bind) (yRaw bind) [ImageUnits.roMain] [] envRetL with
+  | .ok _ => .ok ()
+  | .error ps => .error ps
+
+def yLinks (bind : Nat) : Bool := (yModel bind).toOption.isSome
+
+/-- The local case's refusal is the reference's: `y` has no definition. -/
+def yUndefined : Bool :=
+  match yModel 0 with
+  | .error ps => ps.any fun p => match p with
+    | .link (.undefinedRef _ "y") => true
+    | _ => false
+  | .ok _ => false
+
+/-- **A reference of ours never binds to a foreign localised definition**:
+`roMain` reads the declared `y`; with the image's only `y` a foreign
+local symbol (a file-scope `static` with a unique name, which the reader
+keeps as a localised definition in a dynamically linked file), the model
+has no definition for `y` and does not link; with a global foreign `y`
+it links. -/
+theorem foreign_localised_unbound : True := by
+  run_tac expectEq ((yRaw 0).symbols.any (·.name == "y")) true
+  run_tac expectEq (yLinks 0, yLinks 1, yUndefined) (false, true, true)
   trivial
 
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/

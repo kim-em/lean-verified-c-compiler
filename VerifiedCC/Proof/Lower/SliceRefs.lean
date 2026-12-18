@@ -151,6 +151,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
     all_goals exact RC.skip (list_rc args)
   | .vaArg _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .labelAddr .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .sizeofType .., _, _, _, _ | .alignofType .., _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
@@ -250,7 +251,7 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .continue => RC.nil _
   | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
   | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
-  | _, .asm .. | _, .pragma _ => by unfold checkStmt; exact RC.reject _
+  | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss) (C.stmtListRefs ss)
   | _, [] => RC.nil _

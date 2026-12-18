@@ -127,7 +127,7 @@ C source, one trusts:
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
-  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,
   in both preprocessor modes, the probe writes the directory: it
   rewrites each bundled header whose text differs
   (`Headers.materialiseIn`) and refuses the run if any other entry is
@@ -1428,21 +1428,23 @@ assumes of the other code in the process:
   is a call out and its address is no return address.
 - **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
   PR 21's second review): the statements choose the source's startup
-  memory among those matching the loaded image (the symbols' blocks only,
-  revealed at their labels' link addresses, a foreign object's bytes the
-  loaded bytes as integers), and the safe-program corollary asks safety
+  memory among those matching the loaded image (the static objects'
+  blocks only, `C.Linked.statics`: the symbols', then the string
+  literals', each placed at its label's link address, revealed or not,
+  by the placement facts the initial memory records, `Main.pin`, ledger
+  decision 49:d; a foreign object's bytes the loaded bytes as integers),
+  and the safe-program corollary asks safety
   of these only. Excluded from the guarantee: **a pointer that a foreign
   component stores in its data at startup** (a relocated `int *p = &x;`
   of a foreign `static int x`) is an integer there, with no provenance,
   and the foreign private storage it points to has no block, so a
   dereference of it in our units is undefined in the source and the
   guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
-  Also excluded, until a follow-up (PR 21's fourth review, issue #29): **the
-  placement of unrevealed blocks** (internal statics) is not fixed to
-  the image's, so the source may choose an outcome of `&a + 1 == &b`, or
-  an address, that the image cannot have, and reach undefined behaviour
-  there (docs/C-SEMANTICS.md, *Restrictions*, 9; `Main.pin` is the
-  groundwork). Foreign
+  The placement of unrevealed blocks (internal statics) is the image's
+  (PR 21's fourth review, issue #29): the source cannot choose an outcome
+  of `&a + 1 == &b`, or an address, that the image cannot have, and
+  whether its static initialisers are defined (`C.StartupOK`) is decided
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
   pointers in foreign data are outside the slice-1 guarantee. A
   foreign function that hands out a pointer to its own storage must
   announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
@@ -2136,9 +2138,15 @@ checks run as specified.
 The statements' link premise
 places each of our sections at a multiple of its alignment
 (`LinkedFrom`, integration round 3); it is decidable and checked on a
-produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`),
-given that the bases the driver reads are where the image places the
-sections, which the code, data and symbol checks compare. Foreign code is opaque: the
+produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
+from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
+objects `compileObj` gives, the components the check places are theirs
+(`place_component`, with the empty volatile-access table every compiled
+object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
+one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
+where the image places the sections is what the code, data and symbol
+checks compare. Foreign code is opaque: the
 model never executes it, and intercepts every call to it at its labels
 (`Boundary`), so its bytes are trusted to follow the SysV contract of
 `docs/TARGET-SEMANTICS.md`. The model enforces the opacity: a foreign
@@ -2207,7 +2215,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   for a name a unit makes hidden, `CompiledUnit.hidden`, read from the
   symbol list of the verified compilation's assembly, or the replay's,
   `CUnit.unitOfObj`, not from an object file; `STV_DEFAULT` otherwise), and every name a
-  unit makes hidden to have a strong (`STB_GLOBAL`) definition. It does
+  unit makes hidden to have a strong definition in the image: a
+  `STB_GLOBAL` one, or, in a dynamically linked executable, a localised
+  one (below). It does
   not compare our weak definitions (none in the slice), or the foreign
   symbols our units refer to with the default visibility (an ordinary
   import), and a default definition of ours missing from the image is
@@ -2226,9 +2236,41 @@ written, `Driver.VisAttr`, below). What is trusted:
   `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
   executable (a static non-PIE link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
-  tail call's branch; measured with the executables of tests/visibility) is refused for now
-  (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
-  definitions stay global is checked.
+  tail call's branch; measured with the executables of tests/visibility)
+  is checked, in a dynamically linked executable (a PIE or not), as a
+  localised definition: the ELF reader keeps a local symbol the
+  candidate rule below admits (`Elf.File.rawSymbols`, the rule PIC PR
+  4a and 4b gave shared objects, extended to dynamically linked
+  executables), and
+  the model compares it at our definition's address, with its size and
+  type (`LinkCheck.symErrors`), so a local symbol elsewhere is refused.
+  (The candidate rule: a local function or object of nonzero size whose
+  ordinary section index names an allocated, non-thread-local section
+  holding it, whose name no
+  other local symbol, section and file symbols aside, no non-local symbol
+  of `.symtab`, defined or not, and no entry of `.dynsym` has,
+  `Elf.File.localCandidate`.) A localised definition must stand for a
+  hidden one, and have the visibility `STV_HIDDEN` (lld) or
+  `STV_DEFAULT` (GNU ld): a protected or internal one is refused
+  (`visibility`). In an executable, one the reader keeps for a name our units
+  define with the default visibility is refused (`defaultLocalized`: the
+  image binds the name locally, which the default visibility does not;
+  the units checked may not be the ones linked, as with `--c-unit`
+  without the original `-fvisibility=hidden`, or the linker made a
+  default definition local, as a foreign object's hidden reference to
+  it does in a PIE). Any other local-only hidden definition is refused
+  (`hiddenLocalUnwitnessed`: a static executable, whose locals the
+  reader does not read, a second local or a dynamic symbol of the
+  name, as a foreign file-scope `static` of it, or a local symbol the
+  candidate rule does not admit, a thread-local one aside, which is not
+  read, `hiddenUndefined`), and in a shared object
+  every one, for now (`hiddenLocalized`). A localised definition stands
+  only for a hidden definition of ours: in an executable the model takes
+  no foreign definition from one (`ImageCheck.modelWith`), so a reference
+  of ours never binds to a foreign file-scope `static` that happens to
+  have a unique name (tests/visibility's refstatic.c with sfoo.c, linked
+  with the unresolved reference ignored, is refused). A hidden definition
+  that stays global is checked, PIE or not.
 * **References a compiler may drop or add (refused by the image check
   and the intake, conservatively).** A
   hidden declaration's undefined symbol makes the linked definition
@@ -2256,10 +2298,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   symbol GCC emits default for a call it makes itself, and whose hidden
   definition GNU ld makes local in a PIE when such a call refers to it
   (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
-  image); in a position-independent image, every hidden function a PIC
-  unit defines with a local alias, called or not (where the unit calls
-  it and GCC emits the call, it is through `R_X86_64_PLT32` and GNU ld then localises
-  it: `hiddenAliased`, conservative); and an unused system-header
+  image); and an unused system-header
   definition GCC at `-O0` may emit (the driver's root set, a
   conservative approximation of GCC's: a static function that is not
   inline, or whose inline declaration may follow its definition, a
@@ -2949,7 +2988,10 @@ recorded here.
     are refused, so the link selects its CRT objects as that lookup does;
   - each nonempty input section a file with records gives to an
     allocated output section is exactly pieces of the checked image's
-    units in the model (found by address), one after another: the link places no other bytes of such a file
+    units in the model (found by address), one after another, but for
+    call frame information (`.eh_frame`, `.eh_frame_hdr`) in a read-only,
+    non-executable output section, which is opaque foreign bytes as in
+    *Call frame information*: the link places no other bytes of such a file
     in the image (a partial link with a foreign object, a common
     symbol alone, are refused), though the file may hold more in
     sections the image does not load (debug information, say);
@@ -3137,7 +3179,8 @@ executable `lean-cc` produces from C is checked, or the build fails.
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
 anchor as the witness that the image's local anchors were not all
-stripped, `-x`; a link that strips only some local symbols is not
+stripped, `-x`, a local symbol of the unit's own definitions not
+counting, since `-x` keeps the linker's localised ones; a link that strips only some local symbols is not
 excluded by it, docs/DRIVER.md), it is named on standard
 output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
 docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
@@ -3311,6 +3354,127 @@ and its call reaches the compiled `main` of the checked model, so a
 `-Wl,--wrap=main` cannot make it call a foreign wrapper. glibc's startup
 (a link with the C library) is not checked this way.
 
+
+### Call frame information (issue #247, ledger 63:a)
+
+The verified backend writes CFI directives (`.cfi_startproc`,
+`.cfi_def_cfa_offset`, `.cfi_offset`, `.cfi_restore`,
+`.cfi_remember_state`, `.cfi_restore_state`, `.cfi_endproc`; absolute
+forms only) into each function's `.text` items
+(`Backend/X64/Emit.lean`, *Call frame information*, `funcItems`), and
+GNU `as` builds the unit's `.eh_frame` from them: one FDE for each
+function with CFI, referring to a CIE it may share with the others, with
+relocations against `.text`. These unwind tables are
+**emitted but not verified**:
+
+- **What the proofs say.** Nothing about the rows. The object model
+  passes over CFI directives (`itemsModel`, *Object.Models* above), so
+  every statement about the compiled code is the same with or without
+  them. `Emit.total` covers them only as far as the asm library's checker
+  goes, and a little further (`CheckOk`'s `CfiOk` and `cfiNested`,
+  `Proof/Emit/TotalOk.lean`): the operands are in range, every procedure
+  is closed, no `.cfi_restore_state` lacks its `.cfi_remember_state`,
+  and (stricter than the checker, which does not ask it) each
+  procedure's remembered states are all restored before its
+  `.cfi_endproc`. The CFA and register-recovery rules the rows state
+  are unverified. That the rows describe the frames (the CFA is the
+  frame base, at offset 8 at the entry and `size` after the prologue's
+  last `sub rsp`; each saved register is at its save slot from its store
+  until its reload in an epilogue; the body's rows hold again after each
+  epilogue's `ret`) is not proved; tests/run.sh's `unwind` area checks it
+  against gcc's backtrace on one program at each optimisation level, at
+  call sites (the rows an unwinder reads in a caller's frame), one of
+  them after an epilogue in address order: that each step of the walk
+  reaches the caller's function (the FDE region each recovered return
+  address lies in), so the CFA rules at those calls; it does not compare
+  the exact return addresses, nor check the recovered values of the
+  saved registers, nor the rows between a prologue's or an epilogue's
+  instructions.
+- **What trusts them.** Only unwinders, at run time, in a link that
+  lets them find the FDEs (the linker's `.eh_frame_hdr` and its
+  `PT_GNU_EH_FRAME`, which `ld` makes when asked with `--eh-frame-hdr`:
+  GCC's driver, and so lean-cc's link through it, asks for every link
+  but a plain `-static` one (including the freestanding links to which
+  lean-cc adds `-static`); a direct `ld` call must ask itself for
+  header-based discovery; without the
+  header and without frame registration libgcc finds no FDE, though a
+  debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
+  and other backtraces (a debugger's, a profiler's), C++ exceptions and
+  `pthread_exit`'s forced unwind passing through compiled frames to the
+  foreign frames below them, and `-fexceptions` code generally. None of
+  these is a behaviour of the C or target model. A C++ exception thrown
+  through compiled frames leaves them without their epilogues, a
+  control transfer outside the modelled calls and returns (*Not
+  modelled* above, as `longjmp`), so a program that does it is outside
+  the theorem; the tables only make it go where gcc's would. The C and
+  target execution rules do not consult the rows, but a program that
+  unwinds can observe them (the `unwind` area's prints different output
+  without them).
+- **In the loaded image.** The contents of `.eh_frame` (and of the
+  linker's `.eh_frame_hdr`) are not modelled. The linked-image check
+  reads these sections as it reads any allocated section of foreign
+  bytes: their address ranges are opaque foreign pieces
+  (`ImageCheck.foreignPieces`), placed, mapped and laid out by the same
+  rules (a read-only one counts in the `.rodata` hull), whoever
+  contributed them, our own objects included (whose `.eh_frame` the
+  assembler wrote with input relocations against `.text`, which the link
+  applies, and may retain), in non-PIE, PIE and Lake links alike. Those
+  relocations are 32-bit PC-relative (`R_X86_64_PC32`, whose value
+  `S + A - P` must lie in `[-2^31, 2^31)`), so a link that places a
+  function more than about 2 GiB from the `.eh_frame` field that refers
+  to it (a custom linker script) fails in `ld` with a relocation
+  overflow, as it does for gcc's objects. It does not
+  interpret the FDEs, and no compiled code reads them; their consumers
+  are unwinders (and tools that inspect the ELF).
+- **Not every function gets CFI.** A function whose frame's CFA offset
+  would be `2 ^ 31` or more (the asm library checker's `badCfiOffset`
+  limit), or whose code might be `2 ^ 31` bytes or more (15 bytes per
+  directive; a bound of this backend's own, so that the FDE's signed
+  32-bit address range covers the function), gets none, so an unwinder
+  is no longer guaranteed to pass its frame (libgcc's stops there, as the
+  `unwind` area's control without CFI shows; a debugger may still
+  analyse the prologue). This is an approved narrowing (decisions ledger 97); the `unwind` area covers a frame on each side of the
+  frame bound, and `cfiFitsN`'s guards in `VerifiedCC/Proof/Emit/Tests.lean`
+  both exact cutoffs.
+- **Separate links.** An object lean-cc compiled from source before CFI
+  was emitted, whose unit record has this lean-cc's format, records the
+  hash of its assembly then. When a checked link or `--check-image`
+  replays its unit with the inputs it records, and the replay's assembly
+  hashes differently (the unit's assembly differs when it has a function
+  that now gets CFI), record-based verification fails as stale: a checked link
+  publishes no image, a standalone `--check-image` fails, and the
+  message asks for the object to be rebuilt. For a unit with no such
+  function (data only, or only functions past the limits) the CFI change
+  itself leaves the printed assembly unchanged; replay's other
+  requirements still apply (a unit whose output depends on something
+  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  whose record has an older format never reaches that comparison: it
+  is refused by its format, CFI or not. A frozen unit's object
+  (`--compile-frozen`) is not replayed from source
+  (`UnitRecord.frozenRefusal`): the checked link replays it from the
+  AST record given with `-fvcc-frozen-record=` (`--check-image`, with
+  `--ast-record=`). An AST record is refused unless it names this
+  lean-cc's version (`AstRecord.checkParsed`); one that passes is
+  replayed, and the replay must print the assembly whose SHA-256 the
+  record names (`object.asmSha256`, `AstRecord.checkFrozen`); the object
+  is then accepted only if the replay gives exactly the note it carries
+  (its tag, assembly hash, PIE level, namespace, logical root and path;
+  `Driver/Main.lean`; docs/DRIVER.md, *Frozen units*). A frozen object
+  and its AST record from before CFI that still get that far fail at the
+  record's own assembly digest when the unit has a function within the
+  limits: its replay now prints CFI, and the check fails with the
+  record's message that its unit compiles to other assembly than the
+  record names. A new record given with the old object passes its own
+  assembly-digest check, and when its replay's assembly hashes
+  differently from the old note's it binds no note, so the link is
+  refused all the same. Either way the unit must be compiled frozen
+  again, its object and its AST record together. A unit with no such
+  function prints the same assembly and gives the same note.
+- **Always on**, for every function within the bounds above. The driver
+  accepts `-funwind-tables`, `-fasynchronous-unwind-tables` and
+  `-fexceptions` (carried out), and `-fno-unwind-tables` with
+  `-fno-asynchronous-unwind-tables`, under which the tables are emitted
+  all the same (docs/DRIVER.md).
 
 ## 5. The finite stack (PLAN.md, *Finite stack*)
 
