@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCCSpec.Frontend.Scoped
+import VerifiedCC.Proof.Progress.Pres
 
 /-!
 # The statement of `Lower.correct`
@@ -18,10 +19,12 @@ The premises (see `CorrectStatement`) are those `Chain.refines` uses,
 through `Main.lower_correct_proved` (`Main/Compose.lean`): the units lower (`lower`
 decides the intake, `sourceCheck`), each unit is `Typed` and `Scoped`
 (the intake checks both, and the pipeline again after lowering), the units link
-(`Linked.WF`), `m₀` is a startup memory of the C sources, and their
-static initialisers are defined in it (`C.StartupOK`; otherwise the C
-program is undefined from startup, `C.openInit`, which permits every
-behaviour). Both semantics carry the trace so far, which the contracts
+(`Linked.WF`), and `m₀` is a startup memory of the C sources up to
+recorded placement facts (`Proof.Progress.InitMemUpTo`: the statements'
+initial memory records the image's placement, `Main.pin`). Whether the
+static initialisers are defined (`C.StartupOK`) is not needed: the
+composition asks it only to choose between this and undefined behaviour
+from startup. Both semantics carry the trace so far, which the contracts
 see; the initial states are the environment in control of the startup
 memory, with the empty trace. `chain_form` is the statement in the shape
 of lane G's field (units with their options, `srcOf .x86_64_linux units = srcL
@@ -40,7 +43,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 def CorrectStatement : Prop :=
   ∀ (ps : List Program) [Profiles ps] (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
     ps.mapM lower = .ok lcs → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
-    (srcL ps).WF → C.InitMem (srcL ps) m₀ → C.StartupOK (srcL ps) m₀ →
+    (srcL ps).WF → Proof.Progress.InitMemUpTo (srcL ps) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, [])
 
 theorem mapM_map' {α β γ ε : Type} (f : α → β) (g : β → Except ε γ) :
@@ -60,9 +63,9 @@ theorem chain_form (h : CorrectStatement) :
     ∀ (units : List (Opts × Program)) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
       units.mapM (fun u => lower u.2) = .ok lcs →
       (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) → (srcL (units.map (·.2))).WF →
-      C.InitMem (srcL (units.map (·.2))) m₀ → C.StartupOK (srcL (units.map (·.2))) m₀ →
+      Proof.Progress.InitMemUpTo (srcL (units.map (·.2))) m₀ →
       Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL (units.map (·.2))) E) (.wait [] m₀, []) :=
-  fun units lcs E m₀ hl ht hwf hm hok => h _ lcs E m₀ (by rw [mapM_map']; exact hl)
-    (fun p hp => by obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hp; exact ht u hu) hwf hm hok
+  fun units lcs E m₀ hl ht hwf hm => h _ lcs E m₀ (by rw [mapM_map']; exact hl)
+    (fun p hp => by obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hp; exact ht u hu) hwf hm
 
 end VerifiedCC.Proof.Lower

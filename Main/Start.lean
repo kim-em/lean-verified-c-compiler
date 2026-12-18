@@ -80,12 +80,15 @@ def StartBlocksPiece : Prop :=
     StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ →
     Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) m₀
 
-/-- **Piece 3**: if its static initialisers are defined, the loaded flat
-memory holds its bytes (`Bridge.DataImage`). -/
+/-- **Piece 3**: if each flattened relocation of its static initialisers
+resolves to a block, within it or one past its end (`C.InitAddrsOK`,
+which reads only the blocks, so holds of the pinned memory exactly when
+of `m₀`), the loaded flat memory holds its
+bytes (`Bridge.DataImage`). -/
 def DataImagePiece : Prop :=
   ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,
     StartPremises units lcs objs bases foreign envRet L st s₀ → C.InitMem (srcOf .x86_64_linux units) m₀ →
-    StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ → C.StartupOK (srcOf .x86_64_linux units) m₀ →
+    StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ → C.InitAddrsOK (srcOf .x86_64_linux units) m₀ →
     Bridge.DataImage (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
 
 /-- The loader maps the stack (`X64.Loaded.stack`), which is the layout's. -/
@@ -141,12 +144,63 @@ theorem symAddr_label {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
   obtain ⟨n, hn, ha⟩ := Option.bind_eq_some_iff.mp h
   exact ⟨n, symName_symLabel hp hn, ha⟩
 
+/-- The labels of the units' static objects are those of their symbols:
+the units lower, so they have no string literals
+(`Proof.Lower.strs_nil_of_lower`). -/
+theorem statics_eq {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) : (srcOf .x86_64_linux units).statics = (srcOf .x86_64_linux units).syms := by
+  have h : (srcOf .x86_64_linux units).strs = [] :=
+    Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1)
+  simp [C.Linked.statics, h]
+
+/-- **The image's placement agrees with the layout**: the startup memory
+with the image's placement of its blocks recorded (`pin`) is a
+`Bridge.StartMem` too, since each recorded fact puts a symbol's block at
+its address in the layout, the address of its label in the link
+(`symAddr_label`). -/
+theorem startMem_pin {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack}
+    (hWF : (X64.Emit.layout L objs st).WF (lcs.map middle)) {m₀ : C.Mem}
+    (hm : Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) m₀) :
+    Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) where
+  next := hm.next
+  clock := hm.clock
+  blocks := hm.blocks
+  noOther := hm.noOther
+  constraints c hc := by
+    rcases List.mem_append.1 hc with hc | hc
+    · unfold pins at hc
+      obtain ⟨⟨s, b⟩, hsb, hc⟩ := List.mem_filterMap.1 hc
+      obtain ⟨l, hl, hc⟩ := Option.bind_eq_some_iff.1 hc
+      obtain ⟨a, ha, hc⟩ := Option.bind_eq_some_iff.1 hc
+      cases hc
+      have hsb' : (srcOf .x86_64_linux units).syms[b]? = some s := by
+        rw [← statics_eq hp]; exact List.mem_zipIdx_iff_getElem?.1 hsb
+      have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+      have hat : Bridge.symAt (lcs.map middle) b = some s := by
+        unfold Bridge.symAt
+        rw [syms_middle, Linearise.syms_linearise, Proof.Lower.lower_syms (T := .x86_64_linux) (pf := (srcOf .x86_64_linux units).profile) hlw]
+        exact hsb'
+      obtain ⟨blk, -, hS⟩ := hm.blocks b s hat
+      have hmem : s ∈ IR.Cfg.syms (lcs.map middle) := by
+        obtain ⟨hb', e⟩ := List.getElem?_eq_some_iff.1 hat; exact e ▸ List.getElem_mem hb'
+      obtain ⟨a', ha'⟩ := Option.isSome_iff_exists.1 (hWF.symAddr s blk.size hS.size hmem)
+      obtain ⟨l', hl', ha''⟩ := symAddr_label hp ha'
+      rw [hl] at hl'; cases hl'
+      rw [ha] at ha''; cases ha''
+      refine ⟨b, a, rfl, by rw [Bridge.startTa_eq hat]; exact ha', ?_⟩
+      unfold Open.addrNat at ha
+      obtain ⟨x, -, rfl⟩ := Option.map_eq_some_iff.1 ha
+      exact x.toBitVec.isLt
+    · exact hm.constraints c hc
+
 /-- **The startup memory of the shape `StartShape` matches the image**
 (`ImageMem`, the statements' `ImageStart`). -/
 theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
     (hsh : StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀) :
     ImageMem .x86_64_linux units L s₀ m₀ := by
+  rw [ImageMem, statics_eq hp]
   refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
   intro b s blk hs hb ho hob i hi
   obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
@@ -162,8 +216,8 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
       (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
       ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
-        (C.StartupOK (srcOf .x86_64_linux units) m₀ →
-          InitRel (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)) := by
+        (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
+          InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀)) := by
   intro units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨m₀, hm₀, hsh⟩ := h1 units lcs objs bases foreign envRet L st s₀ hP
@@ -173,8 +227,8 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
   have hI := iface_lower units lcs objs hp hwf
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
-  exact Bridge.init hWF (h2 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh)
-    (h3 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok) (stack_of_loaded hld)
+  exact Bridge.init hWF (startMem_pin hp hWF (h2 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh))
+    (h3 units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok.1) (stack_of_loaded hld)
 
 /-- **The chain from the three pieces.** -/
 def Chain.ofPieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) : Chain where

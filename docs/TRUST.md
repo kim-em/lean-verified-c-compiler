@@ -1427,21 +1427,23 @@ assumes of the other code in the process:
   is a call out and its address is no return address.
 - **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
   PR 21's second review): the statements choose the source's startup
-  memory among those matching the loaded image (the symbols' blocks only,
-  revealed at their labels' link addresses, a foreign object's bytes the
-  loaded bytes as integers), and the safe-program corollary asks safety
+  memory among those matching the loaded image (the static objects'
+  blocks only, `C.Linked.statics`: the symbols', then the string
+  literals', each placed at its label's link address, revealed or not,
+  by the placement facts the initial memory records, `Main.pin`, ledger
+  decision 49:d; a foreign object's bytes the loaded bytes as integers),
+  and the safe-program corollary asks safety
   of these only. Excluded from the guarantee: **a pointer that a foreign
   component stores in its data at startup** (a relocated `int *p = &x;`
   of a foreign `static int x`) is an integer there, with no provenance,
   and the foreign private storage it points to has no block, so a
   dereference of it in our units is undefined in the source and the
   guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
-  Also excluded, until a follow-up (PR 21's fourth review, issue #29): **the
-  placement of unrevealed blocks** (internal statics) is not fixed to
-  the image's, so the source may choose an outcome of `&a + 1 == &b`, or
-  an address, that the image cannot have, and reach undefined behaviour
-  there (docs/C-SEMANTICS.md, *Restrictions*, 9; `Main.pin` is the
-  groundwork). Foreign
+  The placement of unrevealed blocks (internal statics) is the image's
+  (PR 21's fourth review, issue #29): the source cannot choose an outcome
+  of `&a + 1 == &b`, or an address, that the image cannot have, and
+  whether its static initialisers are defined (`C.StartupOK`) is decided
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
   pointers in foreign data are outside the slice-1 guarantee. A
   foreign function that hands out a pointer to its own storage must
   announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
