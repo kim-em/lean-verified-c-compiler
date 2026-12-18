@@ -167,7 +167,7 @@ def memOf : C.State → Option C.Mem
 /-- The invariants of the C states the relation relates, with the
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
-structure InvAt (fl : Bool) (ps : List Program) (s : C.State) : Prop where
+structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
   sinv : Progress.SInvAt fl (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
@@ -179,7 +179,7 @@ structure InvAt (fl : Bool) (ps : List Program) (s : C.State) : Prop where
 abbrev Inv := InvAt false
 
 section
-variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
+variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 
 /-- **The match of states**, of the functions lowered at the flag `fl`
 (`ActRAt`, `StRAt`, `StkRAt`). -/
@@ -216,7 +216,7 @@ def Matched (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Eve
 
 end
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 abbrev MS.stmt := @MSAt.stmt EM ps us false
 abbrev MS.expr := @MSAt.expr EM ps us false
