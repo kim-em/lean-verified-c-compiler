@@ -18,9 +18,9 @@ No other verified C compiler is run, read or shown (decision 47).
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
-| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `wc.input` is the word count's standard input |
+| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
-| `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills and reaps the whole group (the leader, then the rest for up to 5 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
+| `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
@@ -369,6 +369,47 @@ builds are in a temporary directory that `collect.py` removes, and the
 Pages artefact is the generated site (the HTML, its stylesheets, the
 banner image and the licence texts of *Look*) and `results.json`.
 
+### Real programs
+
+Small third-party programs and libraries under permissive licences,
+recognisable code that lean-cc's current slice can be measured on. Each
+record is pinned to a git commit or a release tag, fetched by checksum,
+never vendored, and has its licence and evidence in `tests/MANIFEST`. The
+rows with a driver of ours (`scripts/tracker/packages/crypto/`,
+`scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
+libraries' headers, nothing copied) are linked and run. Each driver
+checks the library against the published test vectors of its algorithm
+(or, for ROT-13, an expectation computed independently), exits 1 on a
+mismatch, and prints its results with `putchar` alone, so
+that the driver is inside lean-cc's intake and does not hide the
+library's own result. The drivers assume ASCII character constants and
+the repository's x86-64 target (docs/PROFILE.md):
+
+| Rows | Record | Licence | Driver checks |
+|---|---|---|---|
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
+| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
+
+The other rows are compiled only: a backlog of real code that lean-cc
+does not take yet, each shown on the index with what blocks it. They are
+the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+(the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
+(SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
+`[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
+and `[branchless-utf8]` (header-only, each through a one-line unit of ours
+that includes the header) and `[sha-2]`. When an unblocker lands, re-survey
+the backlog: give each row that now compiles a driver (with its
+algorithm's test vectors), so that it is linked and run too. The
+candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
+(prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
+whose files in the survey that lean-cc took were functions without a
+program.
+
+These records are fetched only by the tracker workflow and local collect
+runs, as the packages' are.
+
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, when it reaches that row
 and before compiling the row with any compiler, to write sources or
@@ -487,52 +528,79 @@ blocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too (#335); `generate.py` counts that one under `varargs-defs` when a `slice.abi` variadic-definition message for the same function is at the same location, so a variadic definition is not counted under `varargs-calls`.
+A diagnostic whose quoted type names more than one restricted feature
+(`pointer to volatile __int128`, `aligned(16) float`, `array of array of
+an enumerated type`) counts under each of their unblockers: a rule marked
+`also` adds its unblocker beside the first match, so neither is the
+program's only blocker. These rules (field `type`) read only the types
+the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
+`slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
+text they also quote. A refusal that names its own cause (an alignment, a
+size, provenance, a volatile string destination; field `alone`) counts
+under its first match only. `long double _Complex` is
+`unsupported` alone, like `long double`; `complex` is `float _Complex`
+and `double _Complex`.
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
 
-The *only-blocker demos* among the classics give the unblockers expected
-to land soon such a program: small programs of our own, each written to
-be refused for one unblocker alone (its `witness` in `programs.toml`,
-an unblocker id other than `unclassified`;
-its leading comment names it too), so
-that its landing can turn a row green whatever order the others land in
-(whether it then compiles is to be seen, as above). A `printf` call with
-a string literal is both `varargs-calls` and `strings`, so each demo
-avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
-`printf` formats as brace-initialised `char` arrays, not string literals;
-`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
-variadic; `roman.c` (`string-init`) uses a string literal only to
-initialise an array; `listsort.c` (`void-ptr`) converts to and from
-`void *` only at `malloc` and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
-`putchar`; `vfilter.c` (`abi-domain`) defines a function with a
-`va_list` parameter, whose pointer value it only discards, with no
-`<stdarg.h>` macro and no variadic definition (so not `varargs-defs`),
-and prints with `putchar`. A demo is *on target* when lean-cc `-O1` (the level the
-index's verdicts are for) compiles it, whatever its diagnostics, or
-refuses it for its witness alone with none of its diagnostics dropped
-(`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
-witness, refused with diagnostics capped, or neither refused nor compiled
-(an error, a failed link, inputs not found, or no lean-cc `-O1` result
-collected). A demo row that is malformed (its witness an unknown unblocker id or `unclassified`,
-its `results` or their `lean-cc` entry present but not an object, or a
-lean-cc `-O1` record present but not an object with one of the
-collector's verdicts) is neither: `generate.py` reports a data error and exits 1,
-writing no page. Only the demos in the results file are checked (a
-collection with `--only` leaves the others out). The index names
-every demo there off target, with what is observed, and `generate.py
---check-witnesses` exits 3 for one as for a flagged unblocker (one
-summary line for each of the two, with its count, when there are any).
-`tests/tracker_test.py`, which does not run lean-cc,
-checks the demos' rows, that they run to their expected outputs, and that
-their own spelling keeps to these conventions: a textual check of the
-demo's code without its headers (what a header declares or a macro from
-one expands to is not seen: `open` is variadic, and a `char *` argument
-of `fwrite` is converted to its `const void *` parameter), so the guard
-against variadic calls covers the `printf` and `scanf` families only.
-When lean-cc refuses a demo, the off-target check above is what checks
-that its witness is the only blocker observed.
+The *only-blocker demos* among the classics give every unblocker without
+a `no_demo` (all but `unclassified`, below) at least one such program: small programs of our own (Apache-2.0), each written to be
+refused for one unblocker alone (its `witness` in `programs.toml`, an
+unblocker id other than `unclassified`; its leading comment names it
+too), so that a change that removes its refusal can turn a row green whatever
+order the others land in (whether it then compiles is to be seen, as
+above; `common` is a deliberate refusal, so its demo stays refused). Each is an
+ordinary program that does one thing with the one construct its
+unblocker covers, and avoids the others' constructs: a `printf` call
+with a string literal is both `varargs-calls` and `strings`, so most
+demos print with `putchar` or `fputs`. A demo that needs a compiler
+option for its construct (`-fvisibility=protected` for `pic`,
+`-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
+`hardening-debug`, `-fcommon` for `common`, `-std=c17` for
+`return-void-expr`) sets it in its row's `defs`. `trace.c`
+(`varargs-defs`) is a library unit, compiled with `-c` and neither linked
+nor run: a variadic definition that reads its arguments needs a
+`va_list` object, which lean-cc refuses for another reason, so it
+defines a variadic function that ignores them. The test's strict syntax check
+(`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
+GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
+`fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
+`floorprobe.c` pass it but still rely on GCC builtins. `packet.c`
+(`flexible-init`) is refused by lean-c-frontend, its first refusing
+stage; the structure type with a flexible array member that it needs
+would be refused by the intake under `aggregates` too, hidden behind the
+frontend's refusal (as above). An unblocker with no possible demo says
+why in its `no_demo` (in `unblockers.toml`): only `unclassified`.
+
+A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
+are for) compiles it, whatever its diagnostics, or refuses it for its
+witness alone with none of its diagnostics dropped (`MAX_DIAGS`). It is
+*off target* otherwise: refused for anything but its witness, refused
+with diagnostics capped, or neither refused nor compiled (an error, a
+failed link, inputs not found, or no lean-cc `-O1` result collected). A
+demo row that is malformed (its witness an unknown unblocker id or
+`unclassified` or one marked `no_demo`, its `results` or their `lean-cc`
+entry present but not an object, or a lean-cc `-O1` record present but not an object with one of
+the collector's verdicts) is neither: `generate.py` reports a data error
+and exits 1, writing no page. Only the demos in the results file are
+checked (a collection with `--only` leaves the others out). The index
+names every demo there off target, with what is observed, and
+`generate.py --check-witnesses` exits 3 for one as for a flagged
+unblocker (one summary line for each of the two, with its count, when
+there are any).
+
+`tests/tracker_test.py` checks that every unblocker has a demo or a
+`no_demo`, the demos' rows, and that each demo builds with gcc and that
+each linked one runs to its expected output (`NAME.expected`, or a reference computed in the
+test). It then runs `collect.py` over all the demos with a built lean-cc
+(`VCC_TRACKER_LEAN_CC`, or `.lake/build/bin/lean-cc`; the test fails if
+there is none) and checks that each is refused at `-O1` for its witness
+alone, that every unblocker without a `no_demo` is the only blocker of
+some program, and that `generate.py --check-witnesses` exits 0 on that
+collection. So an unblocker left with no only-blocker program fails the
+tests, not just the page's annotation.
 
 ## Deployment and security
 

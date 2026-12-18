@@ -6679,6 +6679,51 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## Issue #245: symbol visibility
+
+The source admits the `default` and `hidden` visibilities
+(`SymbolAttrs.visOnly`, `Slice.checkAttrs`), and the linked-image check
+compares the visibility our units give each of our symbols with the
+image's (`visProblems`, from `st_other`) for the checked set: the names
+our units define strongly, and those they make hidden (in a shared
+object, a default definition the image has only as a local symbol has
+no global entry and is not compared).
+`C.Linked.WF.visDef` is a proposition and `CLinkCheck.visDefB` its
+decision, proved sound against it (`visDefB_sound`, in
+`CLinkCheck.wfCore_sound`). The two sides behave differently under
+mutation: weakening `visDefB` while `WF.visDef` stays fixed makes the
+checker accept a link the proposition does not admit, which breaks the
+soundness proof, so the build rejects it; weakening `WF.visDef` (the
+specification) can leave the proof valid, since a stricter check stays
+sound, so that side has a test of the proposition itself
+(`SemTestsLinkAttrs.hidden_use_not_wf`, mutant `vis-wf-def`), beside the
+checker's `visibility_links` tests.
+`vis-img-defined` is killed at the helper: `modelWith` passes
+`visProblems` only the defined symbols (`Elf.File.definedSymbols`), so
+on that path it is equivalent.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vis-visonly-protected` | C/Program | SymbolAttrs.visOnly: protected visibility is admitted too, so C.Linked.WF (and wfCore) accept it | DriverTests `visibility_links` | not measured |
+| `vis-wf-def` | C/Program | C.Linked.WF.visDef: a used hidden declaration needs no definition (the field's conclusion is True) | C/SemTestsLinkAttrs `hidden_use_not_wf` | not measured |
+| `vis-slice-protected` | Slice | Slice.checkAttrs: protected visibility is in the slice | IntakeTests `visibility_attrs` | not measured |
+| `vis-elf-bits` | Elf | Symbol.vis: a symbol's visibility is the low bit of st_other, not the low two | ImageTests `visibility_checked` (ElfTests, which imports ImageTests, `elf_sym_vis` too) | not measured |
+| `vis-elf-offset` | Elf | parseSymbols: st_other (and so the visibility) is read from st_info | ElfTests `elf_sym_vis` | not measured |
+| `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
+| `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
+| `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
+| `vis-img-calltarget` | ImageCheck | visProblems: a library or reserved name (memset) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-dunder` | ImageCheck | reservedName: a name with a leading __ (C17 7.1.3p1: __udivti3) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-upper` | ImageCheck | reservedName: a name of _ and an uppercase letter (C17 7.1.3p1: _GLOBAL_OFFSET_TABLE_) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-widen` | ImageCheck | reservedName: a name of _ and a lowercase letter (_lean_main, #243) is refused too | ImageTests `visibility_checked` | not measured |
+| `vis-name-library` | ImageCheck | libraryName: a C17 library function (fopen) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-aliased` | ImageCheck | visProblems: a hidden function a PIC unit calls through its local alias passes in a position-independent image | ImageTests `visibility_checked` | not measured |
+| `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
+| `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
+
 ## Issue #244: units the link discarded
 
 A `--gc-sections` link can discard a recorded unit whole
