@@ -258,12 +258,11 @@ one, and the link resolves no reference of it. -/
 def ourMentionsOf (L : Link.Linked) : List Label :=
   (L.pieces.filter (!·.foreign)).flatMap Link.Piece.mentions
 
-/-- The addresses of the labels our pieces refer to: the labels of the
-symbol references of their directives (`Directive.symMods`), the
-targets of their relocations. -/
+/-- The addresses of the labels our pieces refer to (`ourMentionsOf`:
+instruction operands, branch targets and data words, plain labels and
+modified symbols alike), the targets of their relocations. -/
 def ourRefsOf (L : Link.Linked) : List Nat :=
-  (L.pieces.filter (!·.foreign)).flatMap fun p => p.dirs.flatMap fun d =>
-    d.directive.symMods.filterMap fun (_, l) => addrNat L l
+  (ourMentionsOf L).filterMap (addrNat L)
 
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; our code is our `.text` pieces, the foreign code
