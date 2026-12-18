@@ -375,7 +375,7 @@ theorem ρI_eval :
 theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 ∨ b = 2) : (irM ch).isLiveObject b := by
   rcases hb with rfl | rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
 
-/-- **`ptrCmp` and `ptrDiff` on two distinct ambiguities with the same
+/-- **`ptrCmp` and `ptrDiff` (`InstrStep.ptrRel`, `InstrStep.ptrDiff`) on two distinct ambiguities with the same
 candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
 witnessed steps with `<` 0, `<=` 1 and the difference 0, each of whose
 memories links the two identifiers, so a later choice through either is read through the

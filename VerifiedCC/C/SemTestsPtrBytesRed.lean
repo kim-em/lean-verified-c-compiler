@@ -96,8 +96,10 @@ def decR (p : Ptr) (n : Int) : RExpr :=
 
 /-- The boundary memory with the identifier counter at 2: after two loads
 of `p` at the boundary when each issues an ambiguity (`boundary_two_loads`
-gives the byte premises; with intact fragments, `pFrags`, the loads keep
-the stored ambiguity and the counter instead). -/
+gives the byte premises; with the intact fragments of a stored ambiguity,
+`ambFrags`, a load keeps that ambiguity and the counter instead,
+`whole_amb_control`, and with `pFrags`, the fragments of `&x`, it gives
+`&x`). -/
 abbrev M2 (c : Nat → AByte) : Mem := qm true 2 c
 
 theorem x_live (m : Mem) (h : m.blocks 0 = some (xBlk true)) : m.isLiveObject 0 := ⟨_, h, rfl, rfl⟩

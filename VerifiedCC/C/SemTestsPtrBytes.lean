@@ -72,8 +72,10 @@ need the byte lemmas of the address encoding, out of this file's scope).
   `boundary_rel` on the operand values with empty footprints, and
   `boundary_rel_reads`, a positive witness with one supplied read of
   `p`'s slot per operand (#440). Two ambiguities that share exactly
-  one candidate are both in it, in either order, and both record it
-  (`sameObj_shared_amb`). With either raw operand of the same two
+  one candidate, the upper of one and the lower of the other, live, with
+  distinct representatives and no recorded choice, are both in it, in
+  either order, and both record it (`sameObj_shared_amb`; a pair sharing
+  it in the same position, or in one class, has no rule). With either raw operand of the same two
   candidates already committed, no rule applies
   (`sameObj_amb_committed_none`), and one past the other candidate (an
   operand normalised by its choice) is in no common block with an
@@ -877,7 +879,8 @@ theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
 
 /-- **A reconstructing decode keeps earlier links and choices**: a decode
 by `Mem.Decode.ptrInts` that gives an ambiguity changes no class and no
-recorded choice (it moves the counter, `ptrInts_amb_fresh`, and may
+recorded choice of the memory supplied to the decoder (including any
+commitment the access made before decoding) (it moves the counter, `ptrInts_amb_fresh`, and may
 reveal the address of a live fragment's block, `Mem.RevealFrags`), so a
 reload after a link and a commit leaves both in place. -/
 theorem ptrInts_keeps_choices {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}

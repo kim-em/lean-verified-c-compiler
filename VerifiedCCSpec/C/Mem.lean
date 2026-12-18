@@ -552,13 +552,14 @@ of the other, with distinct representatives and neither with a recorded
 choice, are both in `b`, and both record it (`ambUpLow`, `ambLowUp`;
 with one representative the two commits would record opposite choices
 for one class, so no rule applies). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
-`Red.ptrDiff`), so an ambiguity with a recorded choice is a block pointer
-there (as by `InstrStep`'s `ptrCmp` and `ptrDiff`). In an execution
+`Red.ptrDiff`, `Red.vmPtrDiff`), so an ambiguity with a recorded choice is
+a block pointer there (as by `InstrStep.ptrRel`, for the `.ptrCmp`
+instruction, and `InstrStep.ptrDiff`). In an execution
 reached from the initial memory, the identifiers it meets are ones a
 decode or conversion issued (below `ambNext`). The premises that neither
 has a choice keep a link or a commit from contradicting a choice already
 made; they do not make an identifier not yet issued safe to link: the
-rules, `Red.ptrRel` and `InstrStep.ptrCmp` included, accept such inputs
+rules, `Red.ptrRel` and `InstrStep.ptrRel` included, accept such inputs
 when a fixture supplies them, and a later reconstruction can then inherit
 the link, when the identifier it issues is already in the linked class;
 no reachable execution has them. The

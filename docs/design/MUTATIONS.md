@@ -6182,7 +6182,7 @@ normalised to its other candidate, VerifiedCC/C/SemTestsPtrBytes.lean
 `alias_other_choice`). That file also checks the steps that consume the
 rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases,
 unsequenced operands, the environment's returns and frees;
-VerifiedCC/IR/Lc/SemTests.lean `lc_amb_link`, `lc_amb_crossed` and
+VerifiedCC/IR/Lc/SemTests.lean `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel` and
 `lc_amb_alias` the IR forms. `Mem.choiceOf` reads a choice
 through the representative `Mem.ambRep`, and `Mem.commit` records it
 there (`link_picks_alike`); VerifiedCC/C/MemRep.lean proves that `link`
