@@ -23,7 +23,9 @@ only.
 * `iface_double`, `iface_fourteen`, `iface_nine_doubles`, `iface_float`,
   `iface_variadic`: the interface's foreign functions are the declared,
   used, undefined ones whatever their parameter classes, count or
-  variadic `...` (no signature is a boundary fact).
+  variadic `...` (no signature is a boundary fact);
+* `abiFmt_ldouble_ldbl64`: a `long double` has no ABI format even where
+  it is binary64.
 -/
 
 namespace VerifiedCC.Target.OpenFloatTests
@@ -107,5 +109,12 @@ theorem iface_float : (ifaceOf (extUnits (.mk fltTy [fltTy] false true)) ["t0"])
 function of the interface too. -/
 theorem iface_variadic : (ifaceOf (extUnits (.mk dblTy [dblTy] true true)) ["t0"]).extNames = ["ext"] := by
   decide +kernel
+
+/-- A `long double` has no ABI format even where it has the format of a
+`double` (a distinct type, outside the slice). -/
+theorem abiFmt_ldouble_ldbl64 :
+    C.fltFmt Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
+      C.abiFmt Target.x86_64_linux_ldbl64 .longDouble = none := by
+  decide
 
 end VerifiedCC.Target.OpenFloatTests
