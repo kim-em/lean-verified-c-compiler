@@ -7816,7 +7816,12 @@ keeps a file-scope `asm` in `Program.fileAsms`
 variables and file-scope `asm`. This section is the semantics
 of that future feature (semantics first). No proof covers it yet: the
 invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice.
+units they hold of are in the slice. For the same reason the
+correctness statements' documentation (`VerifiedCCSpec/Correctness.lean`,
+*What the traces cover* and `SafeAt`) names only external calls where
+this document names a pending external call or `asm` block: compiled
+units have no `asm` frame, so that wording is accurate, and it is to be
+extended when the intake accepts `asm`.
 
 **Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
 `Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each

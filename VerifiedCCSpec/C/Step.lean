@@ -2338,7 +2338,7 @@ inductive Step : State → Option Event → State → Prop
   non-volatile lvalue that touches an object defined `volatile`
   (`"+r"(*(int *)&v)` for `volatile int v`). The semantics reads it
   before the block (`AsmArgs.outRW`), so the program accesses the object
-  through a non-volatile lvalue (C17 6.7.3p7). For a write-only one, see
+  through a non-volatile lvalue (C17 6.7.3p6). For a write-only one, see
   `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
