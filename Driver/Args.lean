@@ -131,7 +131,7 @@ structure Options where
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
   /-- `-shared`: the final link makes a shared object (milestone 6, PIC PR
-  6b; `Driver.sharedLink`, `Driver.sharedRefusal`), of PIC units only,
+  6b; `Driver.hostLink` with `Driver.sharedLinkArgs`, `Driver.sharedRefusal`), of PIC units only,
   checked as a library (docs/design/CODE-MODELS.md, section 10). -/
   shared : Bool := false
   /-- `-fvcc-ast-record=FILE`: with `-c` of one C file, write the unit's AST

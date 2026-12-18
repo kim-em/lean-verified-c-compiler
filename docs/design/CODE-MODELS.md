@@ -946,11 +946,15 @@ names another, and that PR may refine, merge or replace them.
   environment's own). Our units contribute no initialiser of their own.
   A positive fixture, added in PR 6b with the checked `-shared` link
   (`tests/run.sh`, the driver area's shared-object block), tests that
-  boundary. A foreign constructor, in a
-  separate dependency (a first-slice library holds no foreign object
-  but the CRT's, D1), calls a checked export during the same `dlopen`,
-  after relocation and before `dlopen` returns. The export updates a
-  `static` object, and a call after `dlopen` returns sees the update.
+  boundary in one direction. The object `dlopen` opens is gcc's, with a
+  foreign constructor (a first-slice library holds no foreign object
+  but the CRT's, D1); the checked library is its dependency, loaded by
+  the same `dlopen`. The constructor calls a checked export, after the
+  checked library's relocation and before `dlopen` returns: the export
+  reaches its `static` object through a pointer the loader relocates
+  (`R_X86_64_RELATIVE`), and a call after `dlopen` returns sees the
+  update. A dependency's constructor calling a checked root before the
+  root's own initialisers is not tested.
 * **Initialiser and finaliser targets.** GNU ld's `-init` and `-fini`
   can name one of our functions, which need not be in `.dynsym` (a
   version script can make it local), so the export check does not cover
@@ -1997,7 +2001,7 @@ Each PR is reported before it starts.
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
 
-   Status: split in two (#243). **6a, the compile side, is implemented**:
+   Status: split in three (#243, #660). **6a, the compile side, is implemented**:
    `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight
    code-model flags one family, the last winning, as in gcc), their
    macros (`Frontend.pieMacros`), `CUnit.codeModelOf` selecting `pic`, the
@@ -2018,22 +2022,37 @@ Each PR is reported before it starts.
    refused (until 6b), and the `--allow-multiple-definition` override
    refused by the image check.
    **6b**, the checked `-shared` link (#660; docs/DRIVER.md, *Shared
-   objects*). The driver's `-shared` adds `-z now`, `--emit-relocs`,
-   `-z relro` and `-Bsymbolic-functions`, takes only `pic` units,
-   refuses every foreign object but GCC's `crti.o`, `crtbeginS.o`,
-   `crtendS.o` and `crtn.o`, by real path against `gcc
-   -print-file-name` (`link.shared.foreign`), and checks the image as a
-   shared object, with `_fini` as the environment's return label and no
-   start symbol. `VerifiedCC/Target/LibLink.lean` relates the check's
-   link to PR 5's `.lib` profile: a link that succeeds under either
-   profile succeeds under `.lib`, with the same pieces. Tests
-   (`tests/run.sh`, the driver area): `-fpic` and `-fPIC` libraries in
-   one invocation and from a `-fPIC -c` object, the D1 two-unit test
-   (the library's call of its own `g` binds to it though the
-   executable defines another), the initialiser fixture above, and the
-   refusals (a `-fPIE` unit or object, a foreign object, `-z lazy`,
-   `-z norelro`, `-Bsymbolic`, `-nostdlib`, `-static`, `-pie`, a link
-   with no lean-cc unit, the linker's own `-shared`).
+   objects*), is implemented. The driver's `-shared` adds `-z now`,
+   `--emit-relocs`, `-z relro` and `-Bsymbolic-functions`, takes only
+   `pic` units, and checks the image as a shared object, with `_fini` as
+   the environment's return label and no start symbol. From the link map
+   (`link.shared.foreign`), as D1 above asks: every foreign object is
+   one of GCC's `crti.o`, `crtbeginS.o`, `crtendS.o` and `crtn.o`, by
+   real path against the host gcc's own, found with no option of the
+   invocation and the search variables cleared, with `-B`, `--sysroot`,
+   `-nostartfiles`, `-nostdlib`, a linker script of the link's own and
+   the variables refused; each file with records is exactly its units'
+   pieces; and the initialiser and finaliser targets are in the CRT's
+   code (`CheckImage.sharedProvenanceProblems`).
+   `VerifiedCC/Target/LibLink.lean` relates the check's link to PR 5's
+   `.lib` profile: a link that succeeds under either profile succeeds
+   under `.lib`, with the same pieces. Tests (`tests/run.sh`, the driver
+   area), each library at a fresh path with the check seen in the time
+   report: `-fpic` and `-fPIC` libraries in one invocation, from
+   `-fPIC -c` objects, from an archive member and from a partial link of
+   lean-cc units; the D1 two-unit test (the library's `f` calls `g` of
+   its other unit, which binds within the library though the executable
+   defines another `g`, with a control linked without
+   `-Bsymbolic-functions` that binds it to the executable's); the
+   initialiser fixture above; and the refusals (a `-fPIE`, `-fno-pie`
+   or non-PIC unit or object, a foreign object, partial links with
+   gcc's code and with a common symbol, an archive of which the link
+   takes no member, units of declarations alone, `-B`, `--sysroot`,
+   `GCC_EXEC_PREFIX`, `-nostartfiles`, a linker script, `-z lazy`,
+   `-z norelro`, `-Bsymbolic`, `-nostdlib`, `-static`, `-pie`,
+   `-no-pie`, the linker's `-pie`, `-r`, a link with no lean-cc unit,
+   the linker's own `-shared`, and `-init` naming a checked function,
+   which the image check refuses).
    **6c**, the consumer relaxations below: a checked link against a
    checked library.
    

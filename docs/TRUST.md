@@ -2512,7 +2512,7 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PRs 4a, 4b and 5)
+### Shared objects (milestone 6, PIC PRs 4a, 4b, 5 and 6b)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
@@ -2523,9 +2523,11 @@ refused). The statements cover a shared object as the profile `lib`
 (`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
 *Executables and shared objects*), for the start only: the caller-owned
 stack buffers that change the transitions after the start are #645's.
-The driver does not link one with `-shared` before PR 6. What the check
-establishes of one, and the facts the statement trusts, are recorded
-here.
+The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
+objects*), and checks it with this profile and with the checks on its
+link below; `--check-image` checks one linked elsewhere. What the
+checks establish of one, and the facts the statement trusts, are
+recorded here.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   PIE's bias relocations but for an `R_X86_64_64` naming the file's own
@@ -2645,9 +2647,10 @@ here.
     allocated section with file contents and meets none of our pieces.
     Not checked here: that they are GCC's CRT code, the
     authenticated objects the driver links. The driver's `-shared` link
-    checks that, with the link map (`link.shared.foreign`, PIC PR 6b,
-    below); the standalone check of a library linked elsewhere trusts
-    the foreign code those tags name as the environment's.
+    checks that each target is in a CRT object's code, with the link
+    map (`link.shared.foreign`, PIC PR 6b, below); the standalone check
+    of a library linked elsewhere trusts the foreign code those tags
+    name as the environment's.
 - **Trusted, beyond the PIE case:**
   - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
     (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
@@ -2715,8 +2718,10 @@ here.
   section 10), trusted facts about the real load and its environment,
   not hypotheses of the theorems:
   - the return addresses: each call in returns to its own return
-    address, in the environment's code outside the image or in the
-    authenticated CRT code inside it (`Open.ForeignRet`), in place of an
+    address, in the environment's code outside the image or in foreign
+    code inside it (the authenticated CRT code alone in a library the
+    driver's `-shared` linked; any foreign code the standalone check
+    accepted in one linked elsewhere) (`Open.ForeignRet`), in place of an
     executable's return label; the environment enters our units only by
     such a call, never by a tail jump that keeps a return address of
     ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
@@ -2758,19 +2763,38 @@ here.
     mapped and executable at each use (docs/design/CODE-MODELS.md,
     section 10).
 - **Checked by the driver's `-shared` link** (PIC PR 6b; docs/DRIVER.md,
-  *Shared objects*), not by the standalone check: every object the
-  link map shows contributing an input section is a recorded lean-cc
-  unit or one of GCC's `crti.o`, `crtbeginS.o`, `crtendS.o` and
-  `crtn.o`, the paths `gcc -print-file-name` gives, compared by real
-  path (`link.shared.foreign`); this also authenticates the initialiser
-  and finaliser targets as those objects' code. Trusted: that the
-  map lists every contributing object (as for an executable's link,
-  *Checking separate links*), and that the files at those paths are the
-  host GCC's CRT objects. Every unit is compiled as PIC, and the link
-  has `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
+  *Shared objects*), not by the standalone check, from the link map
+  (`link.shared.foreign`, `Driver/Main.lean`,
+  `CheckImage.sharedProvenanceProblems`):
+  - every file the map shows giving an input section is a file with
+    lean-cc unit records or one of GCC's `crti.o`, `crtbeginS.o`,
+    `crtendS.o` and `crtn.o`, compared by real path with the files the
+    host gcc names with no option of the invocation and with
+    `GCC_EXEC_PREFIX`, `COMPILER_PATH` and `LIBRARY_PATH` cleared
+    (`Build.sharedCrtObjects`); `-B`, `--sysroot`, `-nostartfiles`,
+    `-nostdlib`, a linker script of the link's own, and those variables
+    set, are refused, so the link selects its CRT objects as that
+    lookup does;
+  - each nonempty input section a file with records gives to an
+    allocated output section is exactly its units' pieces in the model,
+    one after another: such a file holds no other code or data (a
+    partial link with a foreign object, a common symbol alone);
+  - the targets of `DT_INIT`, `DT_FINI` and the entries of
+    `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lie in a CRT object's input
+    sections in executable output sections;
+  - the image is a shared object.
+  Trusted: that GNU ld's map lists every input section the link placed,
+  with its file, address and size (as for an executable's link,
+  *Checking separate links* in docs/DRIVER.md); that the files the host
+  gcc names are its genuine CRT objects; and that bytes the link adds
+  of its own (the PLT, GOT, dynamic tables, and the data statements of
+  a linker script the link loads, such as the C library's `libc.so`)
+  are reached by nothing the check accepts but the loader's and the
+  CRT's own uses. Every unit is compiled as PIC, and the link has
+  `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
   binding the library's calls of its own functions. These need no
-  trust either: the shared-object check itself requires eager binding,
-  the import slots in the `PT_GNU_RELRO` range, and no
+  trust: the shared-object check itself requires eager binding, the
+  import slots in the `PT_GNU_RELRO` range, and no
   `R_X86_64_JUMP_SLOT` for a name the library defines (D1, above).
 - **Not proved**: `tests/link-image.sh` loads
   checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
@@ -2952,7 +2976,10 @@ gcc links by default or as the user's `-pie` or `-no-pie` asks
 -Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
 check reads the kind from the image's ELF type, either checked; the environment's
 return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
-loader* and *Position-independent executables* above).
+loader* and *Position-independent executables* above). Under `-shared`
+the link with the host C library makes a shared object, with
+`-shared -Wl,-z,relro -Wl,-Bsymbolic-functions` added, checked as one
+(*Shared objects* above; docs/DRIVER.md, *Shared objects*).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private (owner-only) directory
@@ -3015,8 +3042,9 @@ the output holds the image that passed or is left as it was (a separately reques
 the user's to avoid; docs/DRIVER.md, *Inputs*); a link to `/dev/null`
 is as docs/DRIVER.md, *Staging*, says (PR 21's fifth review).
 
-The deviation is limited to the links the user explicitly asks to be
-outside the check's scope (`Driver.uncheckedReason`): a **static
+The deviation is limited to the executable links the user explicitly asks to be
+outside the check's scope (`Driver.uncheckedReason`; under `-shared`
+each is refused instead): a **static
 glibc** (`-static`: IRELATIVE relocations, which the
 reader refuses; its own `PT_TLS`, which it sets up itself, is not why) and **lazy binding** (the user's `-z lazy`, as
 `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the

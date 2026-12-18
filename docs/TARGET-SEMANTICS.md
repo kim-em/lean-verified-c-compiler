@@ -836,7 +836,8 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 **The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
 an x86-64 executable of the kinds `Target/Elf.lean` lists: an
 `ET_EXEC`, static or dynamically linked with eager binding, or a PIE
-read at its link addresses (no shared object or indirect functions;
+read at its link addresses, or a shared object under the checker's
+shared-object profile (*Shared objects* in docs/TRUST.md; no indirect functions;
 thread-local storage only another object's, *Foreign thread-local
 storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
@@ -1461,7 +1462,7 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   (`Bounds`); `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
-  weak references or shared objects of ours, and no PLT or RELRO as
+  weak references, and no PLT or RELRO as
   section kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable: a PLT entry is a foreign call

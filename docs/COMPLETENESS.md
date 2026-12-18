@@ -210,9 +210,12 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   `ImageCheck.sharedLoadProblems`, whose diagnostic asks for
   `-z relro -z now`; docs/design/CODE-MODELS.md, section 10);
 * the reading of the linker map of the driver's own checked links
-  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467), which for a
-  `-shared` link also refuses every foreign object but GCC's CRT
-  objects (`link.shared.foreign`, PIC PR 6b): a recorded
+  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`, `UnitRecord.mapRows`;
+  #467), which for a `-shared` link also refuses every foreign object
+  but GCC's CRT objects, a file with records that holds more than its
+  units' pieces, and an initialiser or finaliser outside the CRT's code
+  (`link.shared.foreign`, PIC PR 6b; docs/DRIVER.md, *Shared objects*,
+  whose refusals of options are recorded restrictions too): a recorded
   restriction, refused rather than read, is any map shape the reader does
   not fully understand. A link whose linker script discards, moves or
   renames an input `.note.vcc.unit` section (of any file, a foreign note

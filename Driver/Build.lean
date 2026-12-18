@@ -1678,6 +1678,13 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
     let ld := (ldArgs o.items).filterMap (·.name?)
     if isPartialLink o then some (rejectMsg "-shared" "a partial link (-r) is an object, not a shared object")
     else if isFreestanding o then some (rejectMsg "-shared" "a freestanding link (-nostdlib) has none of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only foreign objects a checked shared object may hold")
+    else if hasDriverFlag items "-nostartfiles" then some (rejectMsg "-nostartfiles" "a checked shared object's CRT objects are the ones gcc links by default (crti.o, crtbeginS.o, crtendS.o, crtn.o), compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some w := o.tools.flatten.find? (fun w => w.startsWith "-B" || w.startsWith "--sysroot") then
+      some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
+    else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => ["-dT", "--default-script", "-default-script"].contains n) then
+      some (rejectMsg "-T" "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
+    else if ld.any (fun n => ["-pie", "--pie", "-pic-executable", "--pic-executable", "-no-pie", "--no-pie"].contains n) then
+      some (rejectMsg "-shared" "the linker's -pie, --pic-executable and -no-pie select an executable's kind, which a shared object is not")
     else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a shared object is linked against the shared C library")
     else if effectiveLazy items then some (rejectMsg "-z lazy" "a checked shared object binds eagerly (-z now): its import slots must be filled before the RELRO protection the check relies on")
     else if (zKeywords items).contains "norelro" then some (rejectMsg "-z norelro" "a checked shared object's import slots must lie in its PT_GNU_RELRO range")
@@ -1758,16 +1765,31 @@ def hostOutput (args : Array String) : IO String := do
     die s!"lean-cc: the host gcc failed to answer '{" ".intercalate args.toList}' (exit status {out.exitCode})"
   return out.stdout
 
+/-- The search variables of GCC 11 that change both the CRT objects a link
+selects and the answer of `-print-file-name` (docs/design/CODE-MODELS.md,
+section 10, D1): a `-shared` link with any of them set is refused, and the
+reference lookup clears them. -/
+def crtSearchVars : List String := ["GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH"]
+
 /-- GCC's CRT objects of a shared object (`gcc -shared`'s startfiles and
 endfiles on GNU/Linux: `crti.o`, `crtbeginS.o`, `crtendS.o`, `crtn.o`),
-as the host gcc of the invocation finds them (`-print-file-name`), each
-by its real path; a name gcc does not find is left out. A checked shared
-object's foreign objects are these alone (`link.shared.foreign`,
-`Driver/Main.lean`; milestone 6, PIC PR 6b). -/
-def sharedCrtObjects (o : Options) : IO (List String) := do
+the reference a checked shared object's foreign objects are compared with
+(`link.shared.foreign`, `Driver/Main.lean`; milestone 6, PIC PR 6b): each
+as the host gcc finds it with no option of the invocation and with
+`crtSearchVars` cleared (`-print-file-name`), by its real path. gcc uses
+`-B` both to choose the `crti.o` it links and to answer the query, so a
+query with the user's options would compare a replacement with itself
+(D1); `sharedRefusal` refuses those options. A name gcc does not find is
+left out. -/
+def sharedCrtObjects : IO (List String) := do
   let mut out := []
   for n in ["crti.o", "crtbeginS.o", "crtendS.o", "crtn.o"] do
-    let p := (← hostOutput (hostQueryArgs o ++ #[s!"-print-file-name={n}"])).trimAscii.toString
+    let env : Array (String × Option String) := (crtSearchVars.map fun v => (v, none)).toArray
+    let r ← IO.Process.output { cmd := "gcc", args := #["-m64", "-print-file-name=" ++ n], env }
+    if r.exitCode != 0 then
+      IO.eprint r.stderr
+      die s!"lean-cc: the host gcc failed to answer '-print-file-name={n}' (exit status {r.exitCode})"
+    let p := r.stdout.trimAscii.toString
     if p.startsWith "/" then
       try out := out ++ [(← IO.FS.realPath p).toString] catch _ => pure ()
   return out

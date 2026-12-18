@@ -9529,13 +9529,18 @@ units with them have their semantics through symbol resolution
 (*Linkage attributes and inline definitions*), whose result has none.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
-(`Slice.checkGlobal`). The link is an executable, PIE or not, and its
-units may be compiled under any code model (`nonPic`, `pie`, or `pic`
-for `-fpic` and `-fPIC` objects); a definition in the executable binds
-every reference from the executable:
-no other component can interpose it. TODO (code-model slices): shared
-libraries, where a default-visibility definition can be interposed, so a
-call to it is not known to be internal.
+(`Slice.checkGlobal`). The link is an executable, PIE or not, or a
+shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
+10), and its units may be compiled under any code model (`nonPic`,
+`pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object's are
+all `pic`); a definition in the executable binds every reference from
+the executable: no other component can interpose it. In a shared object
+the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
+function the library defines binds to that definition whatever another
+object defines (D1), so the source's one binding of each external
+identifier (6.2.2, 6.9p5) holds for its calls; an address reference
+of a function with external linkage (`&f`) is refused in a PIC compile
+(D1; function pointers are outside the intake today).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 

@@ -39,9 +39,11 @@ message:
   `-funsigned-char`, `-fcommon`, …);
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
+* it asks the linker for what the driver does itself (the linker's
+  spellings of `-shared`: the driver's checked `-shared` links shared
+  objects);
 * it asks for a guarantee that a later milestone provides (the
-  linker's own spellings of `-shared`, which the driver's checked
-  `-shared` replaces; the hardening options: milestone
+  hardening options: milestone
   11, except `-fstack-clash-protection`, accepted before then under the
   dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
@@ -173,7 +175,7 @@ def whyAbi : String := "it changes the ABI or the representation of types (the t
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
 def whyPic : String := "a shared object is linked by the driver's -shared (milestone 6, PIC PR 6b: the driver adds its own linker flags and checks the library; docs/design/CODE-MODELS.md section 10), not by a linker word that the driver would not see"
 def whyStaticPie : String := "lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
-def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, milestone 6's planned GNU ld -Bsymbolic-functions link (docs/design/CODE-MODELS.md section 10, PR 6b)"
+def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, the driver's -shared, which links with GNU ld's -Bsymbolic-functions (docs/design/CODE-MODELS.md section 10, PR 6b)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
 def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
 def whyTls : String := "TLS arrives in milestone 9"

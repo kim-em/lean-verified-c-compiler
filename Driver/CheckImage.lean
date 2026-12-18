@@ -300,6 +300,78 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
 
+/-- The targets of a shared object's initialisers and finalisers, as
+`ImageCheck.initFiniProblems` reads them: `DT_INIT`, `DT_FINI`, and each
+entry of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (the addend of the one
+`R_X86_64_RELATIVE` at it), each with its name. An entry without exactly
+one such relocation has no target here; that check refuses it. -/
+def initFiniTargets (f : VerifiedCC.Target.Elf.File) : List (String × Nat) :=
+  let rels : Std.HashMap Nat (List Int) :=
+    f.biasRelocs.foldr (fun x m => m.insert x.1 (x.2 :: m.getD x.1 [])) {}
+  let single (t : Nat) (nm : String) := match f.tag t with
+    | some a => [(nm, a)]
+    | none => []
+  let table (t tsz : Nat) (nm : String) := match f.tag t, f.tag tsz with
+    | some a, some n => (List.range (n / 8)).filterMap fun k =>
+        match rels.getD (a + 8 * k) [] with
+        | [v] => if v < 0 then none else some (s!"{nm} entry {k}", v.toNat)
+        | _ => none
+    | _, _ => []
+  single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"
+
+/-- **What a checked shared object is made of** (`link.shared.foreign`,
+milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md, section 10, D1), of
+the image `f` the check passed, its model `L` with our units, and the
+rows of its link map (`UnitRecord.mapRows`), where `recorded` holds of
+the files with unit records and `crt` of GCC's authenticated CRT objects
+(every other file the driver has refused already). The problems:
+* the image is not a shared object (`ET_DYN` without `PT_INTERP`): a
+  forwarded option made an executable;
+* a file with records gave a nonempty input section that the link
+  placed in an allocated output section and that our pieces do not tile
+  exactly, piece after piece from its first byte to its last: the file
+  holds more than its recorded units (a partial link with a foreign
+  object, a common symbol), or a partial link of our units with padding
+  between them;
+* an initialiser's or finaliser's target (`initFiniTargets`) is not in a
+  nonempty input section of a CRT object placed in an executable output
+  section. -/
+def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked)
+    (rows : Array UnitRecord.MapRow) (recorded crt : String → Bool) : List String :=
+  if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
+  let outSec (r : UnitRecord.MapRow) := r.out.bind fun o => f.sections.find? fun s => s.name == o && s.alloc
+  let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
+  let rec tiles (fuel cur hi : Nat) : Bool := match fuel with
+    | 0 => false
+    | fuel + 1 => cur == hi || match ours.find? (·.1 == cur) with
+      | some (_, h) => h ≤ hi && tiles fuel h hi
+      | none => false
+  let cover := rows.toList.filterMap fun r =>
+    if r.size > 0 && recorded r.owner && (outSec r).isSome && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
+      some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
+    else none
+  let crtCode (a : Nat) := rows.any fun r =>
+    r.size > 0 && crt r.owner && r.addr ≤ a && a < r.addr + r.size &&
+      match outSec r with
+      | some s => s.exec
+      | none => false
+  let targets := (initFiniTargets f).filterMap fun (nm, a) =>
+    if crtCode a then none
+    else some s!"link.shared.foreign: the target {VerifiedCC.Target.Elf.hex a} of {nm} is not in the code of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only initialiser and finaliser code a checked shared object may have"
+  cover ++ targets
+
+/-- `sharedProvenanceProblems` of the linked file `path` with our
+`units`, or why the image cannot be read. -/
+def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (rows : Array UnitRecord.MapRow) (recorded crt : String → Bool) : IO (List String) := do
+  let b ← IO.FS.readBinFile path
+  match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => return [s!"the image cannot be read: {e}"]
+  | .ok (f, R) =>
+    match model f R units foreign sharedEnvRet with
+    | .error _ => return ["the image has no model of our units"]
+    | .ok (_, L) => return sharedProvenanceProblems f L rows recorded crt
+
 /-- **The units the link discarded** (`--gc-sections`;
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
 with the problems found; `copies`, how many identical records of each

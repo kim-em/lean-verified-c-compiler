@@ -1040,17 +1040,28 @@ structure NoteRow where
   out : Option String
   deriving Repr, BEq
 
-/-- The rows of GNU ld's map for the input sections named `sectionName`
-(`NoteRow`), each of them, so that one file included twice (directly and
-as a thin archive's member) gives two. A row's input section name is the
-text from column 1 to its address at column 16, or the line before it
-alone when the name is long; an output section's name, in the memory
-map, is the text from column 0 to its address at column 16, or its line
-alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
-linker script) is read whole, and a long name keeps its trailing spaces
-(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
-(`mapRowOwner`) is an error, as in `mapOwners`. -/
-def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+/-- One input section's row in GNU ld's map (`mapRows`): its name, the
+file that gave it (`mapRowOwner`), the output section the map places it
+in (`none` when the map lists it among the discarded input sections),
+and its address and size as the map prints them. -/
+structure MapRow where
+  name : String
+  owner : String
+  out : Option String
+  addr : Nat
+  size : Nat
+  deriving Repr, BEq
+
+/-- The value of the hexadecimal digits `cs` (no `0x`), lower case as ld
+prints them. -/
+def hexValue (cs : List Char) : Nat :=
+  cs.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10)) 0
+
+/-- The rows of GNU ld's map for every input section with an owner
+(`MapRow`), read as `mapNoteRows` reads those of `sectionName`; a row's
+address is the one at column 16, its size the number after it. A row
+that cannot be read with confidence (`mapRowOwner`) is an error. -/
+def mapRows (text : String) : Except String (Array MapRow) := do
   let ls := (text.splitOn "\n").toArray
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 (l : String) : Bool :=
@@ -1060,7 +1071,7 @@ def mapNoteRows (text : String) : Except String (Array NoteRow) := do
   let mut discarded := false
   let mut started := false
   let mut current := ""
-  let mut out : Array NoteRow := #[]
+  let mut out : Array MapRow := #[]
   for i in [0:ls.size] do
     let l := ls[i]!
     if l == "Discarded input sections" then discarded := true; started := true; continue
@@ -1081,9 +1092,24 @@ def mapNoteRows (text : String) : Except String (Array NoteRow) := do
       -- A long input name is its line but for the map's one-space indent,
       -- trailing spaces included (#467's eleventh review).
       let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
-      if name == sectionName then
-        out := out.push { owner, out := if discarded then none else some current }
+      let cs := l.toList
+      let addr := hexValue ((cs.drop 18).take 16)
+      let size := hexValue (((cs.drop 34).dropWhile (· == ' ')).drop 2 |>.takeWhile hex)
+      out := out.push { name, owner, out := if discarded then none else some current, addr, size }
   return out
+
+/-- The rows of GNU ld's map for the input sections named `sectionName`
+(`NoteRow`), each of them, so that one file included twice (directly and
+as a thin archive's member) gives two. A row's input section name is the
+text from column 1 to its address at column 16, or the line before it
+alone when the name is long; an output section's name, in the memory
+map, is the text from column 0 to its address at column 16, or its line
+alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
+linker script) is read whole, and a long name keeps its trailing spaces
+(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
+(`mapRowOwner`) is an error, as in `mapOwners`. -/
+def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+  return ((← mapRows text).filter (·.name == sectionName)).map fun r => { owner := r.owner, out := r.out }
 
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`
