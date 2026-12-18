@@ -6047,3 +6047,41 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Milestone 14: function specifications
+
+The C-level function specifications (#239; `C/CallSpec.lean`, and the
+environment-progress premise in `Sem/Progress.lean`): the invocation's
+extent (`invDepth`, `InCall`), the fields of `CallInTotal`, `KeepsInv`,
+the premises of `CImplementsFrom` (`CallerStack`, `SymAddr`,
+`CallAdmits`, the invariant after the call's operations), the turns and
+progress of `total`. Each is killed by a test of
+`VerifiedCC/C/SemTestsCallSpec.lean`: the proof of `CImplements` for
+`int h() { return 7; }` (`h_seven`, and its step inversions), or a
+rejection (a wrong result, a `_Noreturn` return, a trap, a process end,
+a diverging loop). `Yields`, `Mem.EnvClosed` and `StartupEstablishes`
+are mutated with the proofs that the semantics keeps the baseline
+invariant (PR 2a′), which are their tests. All 16 were run together
+(`scripts/mutation_check.py -j 4`, without the artifact cache);
+`cs-callerstack-internal` first broke the step inversions before
+`h_seven` and is named after the one that needs the stack (`stepOut`);
+each was then killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
+| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so the safety fields say nothing | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's retOut is the call's return too | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |
+| `cs-trap-drop` | C/CallSpec | CallInTotal.trap: a trap need not meet trap | C/SemTestsCallSpec `t_trap_rejected` | not measured |
+| `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `h_sym_addr` | not measured |
+| `cs-admits-none` | C/CallSpec | CallAdmits: no call is admitted, so CImplements says nothing | C/SemTestsCallSpec `h_admits` | not measured |
+| `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
+| `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_not_eight` | not measured |

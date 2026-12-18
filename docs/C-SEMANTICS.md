@@ -84,6 +84,7 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
+| `CallSpec.lean` | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
@@ -95,6 +96,7 @@ summarised here, not re-argued.
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
+| `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -9855,6 +9857,73 @@ whole-program behaviours are quantified over the arguments.
 `exit` and returning from `main` (through `exit`) are the termination
 events; `abort`, `atexit` handlers and stdio flushing are specified by the
 contracts of the library functions involved (PLAN.md, *Behaviours*).
+
+## Function specifications (`CallSpec.lean`, milestone 14)
+
+The statements a user proves about the units, without an image
+(PLAN.md, milestone 14; docs/design/IMAGE-CHECK.md, section 3, which
+fixes their shapes for the image-level statement of #240). They are
+about the open semantics `openLTS` in an environment `E`.
+
+* **The invocation.** A call in pushes no frame: the callee runs on
+  the waiting stack, and its `retOut` returns to it. So a call's extent
+  is read off the trace: `invDepth` counts the open invocations (each
+  `callIn` opens one, each `retOut` closes the innermost), and
+  `InCall t` says that no `retOut` in `t` closes the entry. Callbacks
+  during the call, into the same function too, are inside it.
+* **A specification** (`CallSpec`) is a precondition on the entry
+  (`CallEntry`: the trace before the call, the ABI arguments, the
+  `callIn`'s operations and the memory before them), a postcondition on
+  the result, the memory after the matching `retOut` and the
+  invocation's trace, and what a process end (`ends`) and a trap
+  (`trap`) during the call must satisfy. Memory is seen as the contracts
+  see it (`Mem.envView`).
+* **`CallInTotal`**, from a waiting configuration: no execution of the
+  call reaches undefined behaviour (the entry's `callInUB` included) or
+  a stuck state, its return meets `post`, an `exit` or `abort` meets
+  `ends`, a trap meets `trap`, all with no progress premise; and no
+  infinite execution that stays inside the call has environment progress
+  (`total`). A contract violation by the environment (`envWrong`) is
+  excused: that state has no step and is neither undefined nor stuck.
+* **Environment progress** (`Sem.InfExec.Progress`): no depth that the
+  execution never drops below has infinitely many environment turns at
+  exactly that depth. An environment that idles for ever
+  (`envIdle`, `asmIdle`), makes operations for ever (`envStep`) or calls
+  back for ever fails it, and its divergence is excused; a callback that
+  never returns leaves its pending operation no further turn, so its
+  divergence is the units'. The depth of a state is the length of its
+  stack (`State.depth`), its turns the waiting states (`State.IsWait`).
+* **`CImplementsFrom L E Inv sym spec`**: every call in to `sym`'s
+  address (`SymAddr`) from a waiting configuration with no internal
+  frame on top (`CallerStack`), whose memory after the call's
+  operations satisfies `Inv`, admitted by the contract (`ContractOK`,
+  as the `callIn` steps check it), satisfying `pre` and the scalar
+  admission condition `CallAdmits` (every decoding of the arguments
+  binds the parameter list), is `CallInTotal`, and keeps `Inv`
+  (`KeepsInv`): at each point inside the call where control passes to
+  the environment with a callback admissible (`Yields`: an external
+  call, or an `asm` block with `"memory"`, the only kind under which
+  `asmRespOK` admits a call in), and after the matching `retOut`. The
+  configurations are any such, not only reachable ones.
+* **`CImplements`** is `CImplementsFrom` with the baseline invariant
+  `Mem.EnvClosed`: every block the environment can reach
+  (`Mem.Reachable` with no roots) is shared. Without it a return could
+  have no step: `retOut` shares what the result reaches
+  (`ExposeClosure`), and sharing a block needs a placement for it. The
+  semantics keeps it: at startup, and at every reachable waiting state
+  where a callback is admissible, since such a state's memory is made by
+  an `ExposeClosure` (an external call, a return to the environment, an
+  `asm` block with `"memory"`) or by the environment's operations, which
+  keep it (proved in the follow-up PR 2a′). An `asm` block without
+  `"memory"` shares nothing, so it waits in a memory that need not
+  satisfy it, and no callback is admissible there.
+* **`StartupEstablishes L Inv`**: every startup memory whose static
+  initialisers are defined satisfies `Inv`.
+
+`SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
+(`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
+`_Noreturn` `h` (`hN_unsafe`, by `safe`) and `int g() { while (1); }`
+(`g_diverges`, by `total`).
 
 ## The program's arguments (`Args.lean`, `CStep.boot`)
 
