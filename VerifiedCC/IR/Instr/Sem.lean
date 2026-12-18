@@ -137,10 +137,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
-  /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions and
-  picks): the destination a valid, writable argument (`Mem.ZeroDst`), the
-  source a valid one (`Mem.ZeroArg`), into or just past a live object,
-  each judged after `Mem.norm`; no byte is accessed, and an ambiguous
+  /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
+  checks and picks (the IR has no footprints: a C copy whose operands'
+  accesses conflict is undefined, which the lowering proof handles,
+  `Proof/Lower/ExprMemcpy.lean`): the destination a valid, writable
+  argument (`Mem.ZeroDst`), the source a valid one (`Mem.ZeroArg`),
+  into or just past a live object, each judged after `Mem.norm`; no
+  byte is accessed, and an ambiguous
   pointer still unresolved after `Mem.norm` and valid under only one
   candidate records that pick (`Mem.ZeroPick`), the destination's first,
   then the source's, normalised in the memory after it. -/

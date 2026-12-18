@@ -814,16 +814,20 @@ read-only one to the upper, after which `p - 1` has no step
 an already committed pointer is taken as the block it normalises to and
 is not picked again (`memcpy_zero_committed`), and a recorded pick
 outlives the picked block: after it dies the pointer is dangling, not the
-surviving candidate (`memcpy_zero_commit_then_free`), with both candidates
+surviving candidate (`memcpy_zero_commit_then_free` for the upper pick,
+`memcpy_zero_lo_then_free` for the lower, where an unpicked destination
+whose upper block died is just past the live lower one), with both candidates
 read-only the copy has no step (`memcpy_zero_amb_none_writable`), and in
 `memcpy(p, p, 0)` the destination's pick comes first and the source,
 normalised after it, is then the picked block
 (`memcpy_zero_same_amb`; IR `InstrStep.copyZero` takes the same picks in
 the same order, `lc_copyZero_pick`, and a read-only source candidate is
-kept, `lc_copyZero_src_keeps`). A volatile candidate is picked the same
+kept, `lc_copyZero_src_keeps`, as is one with two,
+`lc_copyZero_src_readonly`). A volatile candidate is picked the same
 way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
 `d` with the operands settled (`memcpy_zero_result`; on a step that
-records a pick, `memcpy_zero_pick_result`). The source must be valid too
+records a pick, `memcpy_zero_pick_result`), and conflicting operands
+are undefined there too (`memcpy_zero_pick_conflict_ub`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written

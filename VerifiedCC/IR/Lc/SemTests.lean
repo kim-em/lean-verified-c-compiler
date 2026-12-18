@@ -559,6 +559,46 @@ theorem lc_copyZero_src_keeps :
     | lo _ h => exact absurd d2 h
     | hi h _ => exact absurd d1 h
 
+/-- `irZ` with block 1 read-only too: only block 2 is writable. -/
+abbrev irZ2 : Mem :=
+  { irZ with blocks := (fun b => if b = 1 then some { blkAt 0x110 with kind := .object false } else irZ.blocks b) }
+
+/-- **`copyZero` takes a source whose candidates are both read-only**,
+in every step: `*q := *p` for 0 bytes with the destination `q`
+`.amb 1 2 2` (valid only at the start of the writable block 2, so its
+upper choice is recorded) and the source `p` `.amb 0 1 0` between the
+read-only blocks 0 and 1, valid under both and left unpicked
+(`memcpy_zero_src_keeps_amb`). -/
+theorem lc_copyZero_src_readonly :
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →
+        m' = irZ2.commit (.amb 1 2 2) true := by
+  have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have hn : (irZ2.commit (.amb 1 2 2) true).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have bad : ¬ Mem.ZeroDst irZ2 (.amb 1 2 2) 1 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have s0 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .hi bad ok)
+    (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.2.2.1] at hd; rw [ρI_eval.1] at hs; cases hd; cases hs
+    rw [h4] at hZd
+    cases hZd with
+    | both h₁ => exact absurd h₁ bad
+    | lo h₁ => exact absurd h₁ bad
+    | hi =>
+      rw [hn] at hZs
+      cases hZs with
+      | both => rfl
+      | lo _ h => exact absurd s1 h
+      | hi h _ => exact absurd s0 h
+
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
 structure (`Red.member`). -/
