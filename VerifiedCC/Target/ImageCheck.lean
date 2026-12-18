@@ -1283,27 +1283,24 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- from anywhere below its end. An object our units do not mention
     -- may (issue #244: the Lean runtime's C++ typeinfo and vtables in
     -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
-    -- objects may: no block that a pointer of ours can have writable
-    -- provenance for covers it. Our code names no such object, so
-    -- whatever route a pointer into the range takes (foreign memory,
-    -- whose initializer bytes `Main.ImageMem` makes integers with no
-    -- pointer fragments, docs/C-SEMANTICS.md, *Restrictions*, 7; the
-    -- environment: a foreign function's result, a call-in's argument,
-    -- `Open.Step.callIn`, or bytes it writes to storage our code reads,
-    -- 8 (d); or our own code rebuilding it from bytes), a typed load
-    -- recovers provenance for it (`Mem.IntToPtr`) only from an exposed
-    -- block, and none there is writable. With no declaration a unit
-    -- keeps (an unused one contributes no symbol, `C.unitSyms`), the
-    -- object has no block: its nonempty modeled extent is in the
-    -- footprint (`Open.footprint`); and whatever its size, and for an
-    -- object the model has no symbol for, `Open.Ops.alloc` refuses an
-    -- announcement of a kept range's byte, so no announcement the target
-    -- accepts creates a block there (a fact about the matched target
-    -- operations; the source's own `Mem.EnvOps.alloc` is not constrained
-    -- by it). A kept `const` declaration gives it a read-only block
-    -- (`C.InitBlock.objEnv`); a kept non-`const` one makes its extent
-    -- writable, and a resolved writable extent meeting the range drops
-    -- it (`Linked.relroKept`), which the check refuses (`relroDropped`).
+    -- objects may. What must not happen is a write our code may make,
+    -- by the source semantics, to a protected byte: one needs a pointer
+    -- with provenance for a writable block whose in-bounds bytes include
+    -- it, however the pointer was obtained. No such block exists. Our
+    -- objects are in our pieces, which the range may not meet (above);
+    -- automatic storage is on the stack, apart from the image. A block of
+    -- a declaration a unit keeps (`C.unitSyms`; under any name the
+    -- object has, an alias's too) that covers a protected byte is
+    -- read-only if the declaration is `const` (`C.InitBlock.objEnv`); if
+    -- not, its resolved writable
+    -- extent meets the range, and, when the link otherwise succeeds (a
+    -- writable extent in `.rodata` is refused first, `readOnlyObject`),
+    -- the link drops the range (`Linked.relroKept`), which the check
+    -- refuses (`relroDropped`). An object no unit keeps a declaration of
+    -- has no block of its own, and an environment allocation of a kept
+    -- range's byte is refused at the target (`Open.Ops.alloc`; a fact
+    -- about matched target operations, the source's own
+    -- `Mem.EnvOps.alloc` not being constrained by it).
     -- docs/TRUST.md, *The dynamic loader*.
     if meetsOurs lo hi || code ||
         objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi) then some (.relro lo hi)

@@ -2170,12 +2170,17 @@ def farLUsed (base : Nat) : Link.Linked :=
 
 /-- An object of modeled size 0 our units mention (a definition whose
 symbol records no size, as an assembly one without `.size`) has an
-unknown extent: refused when it starts in `PT_GNU_RELRO`, at its start
-too, at its last byte, or below it, but not above it (#169's first
-review). -/
+unknown extent: refused when it starts below the end `hi` of the
+nonempty protected range (the header's span page-rounded, here
+`[0x405000, 0x406000)` for a header at `0x405100`), at the range's
+start, its last byte, or below it, in `ET_EXEC` and `ET_DYN` alike, but
+not at `hi` or above (#169's first review). -/
 theorem relro_unknown_extent : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405000)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405fff)) [.relro 0x405000 0x406000]
+  -- Below the range in a PIE and in a shared object (`ET_DYN`) too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
@@ -2223,9 +2228,9 @@ def farLMentioned (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
     pieces := (farL n base).pieces.map fun p =>
       if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p }
 
-/-- `farL n base` with our `.data` holding the word `w` of `sz` bytes,
-its sole mention of `far` (a label plus an addend, a 4-byte word; #550's
-fourth review). -/
+/-- `farL n base` with our `.data` holding the word `w` of `sz` bytes in
+place of its own; the callers pass a `w` naming `far`, its sole mention
+(a label plus an addend, a 4-byte word; #550's fourth review). -/
 def farLWord (n base sz : Nat) (w : ConstExpr) : Link.Linked :=
   { farL n base with
     pieces := (farL n base).pieces.map fun p =>
@@ -2237,6 +2242,19 @@ def farLRoWord (n base : Nat) : Link.Linked :=
   { farL n base with
     pieces := (farL n base).pieces.map fun p =>
       if p.kind == .rodata && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n base` with a word `w` after our code's `ret`, in `.text`,
+its sole mention of `far` (#550's sixth review). -/
+def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 4 w, 4⟩] } else p }
+
+/-- `farLMentioned n` with `far` a weak definition (the image's winner,
+`STB_WEAK`; #550's sixth review). -/
+def farLWeak (n : Nat) : Link.Linked :=
+  { farLMentioned n with
+    symbols := (farLMentioned n).symbols.map fun d => if d.name == "far" then { d with weak := true } else d }
 
 /-- `farL n` with `helper`, which our code calls, recorded with size 0
 (an assembly function without `.size`): functions are not objects
@@ -2271,8 +2289,10 @@ PIE's `__dso_handle` too, #169's twenty-fourth review) when its extent
 meets the range, not merely its start (one straddling the range's start
 is refused, one ending at it or starting at its end is not), as is one
 of size 0 our units mention, whose extent is unknown
-(`relro_unknown_extent`). A resolved writable extent of a unit's
-non-`const` declaration that meets the range drops it from the model,
+(`relro_unknown_extent`). When the link otherwise succeeds (a writable
+extent in `.rodata` is refused first, `readOnlyObject`), a resolved
+writable extent of a unit's non-`const` declaration that meets the range
+drops it from the model,
 which the check refuses (the model's drop: `LinkTests`, D5; the
 check's `Problem.relroDropped`: `ImageTests.model_relro_only`). -/
 theorem relro_foreign_objects : True := by
@@ -2299,6 +2319,11 @@ theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 0 0x404f00)) [.relro 0x405000 0x406000]
   -- Mentioned only by a word in our `.rodata`.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLRoWord 8 0x405100)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a PC-relative word in our `.text` (`.long far - .`)
+  -- or in our `.data` (`.long far + 4 - .`), or as a weak definition.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLTextWord 8 0x405100 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.add (.label "far") (.int64 4)) .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWeak 8)) [.relro 0x405000 0x406000]
   -- A function of size 0 our code calls is no object.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
   -- By its extent, not its start: one straddling the range's start is

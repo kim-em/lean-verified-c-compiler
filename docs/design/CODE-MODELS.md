@@ -487,10 +487,13 @@ order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
 (not the reader, so not `--loader-only`) refused an object of size 0
 starting in `PT_GNU_RELRO` (a PIE's `__dso_handle` that the units did not
 mention and the reader modeled as 8 bytes, its raw `st_size` 0, was
-exempt; one whose modeled size stayed 0 was not, nor a non-PIE's;
+exempt, and, just before #550, by `f.isPie`, any `ET_DYN` file's; one
+whose modeled size stayed 0 was not, nor an `ET_EXEC` file's;
 since #244's foreign-RELRO PR the object predicate of `Problem.relro`
 refuses only objects our units mention, in either kind, while a range a
-writable extent meets is still dropped and refused, `relroDropped`;
+writable extent meets is still dropped and refused when the link
+otherwise succeeds, `relroDropped` (a writable extent in `.rodata` is
+refused first, `readOnlyObject`);
 docs/TRUST.md, *The dynamic loader*)
 (#169's twenty-fourth review).
 
@@ -699,7 +702,9 @@ refused even when our units only read it (`dynamicProblems`, settled on
 this PR, with a `__dso_handle` exception). Since #244's foreign-RELRO
 PR the object predicate of `Problem.relro` refuses only an object our
 units mention there, with the size-0 cases, and a range a writable
-extent meets is still dropped and refused (`relroDropped`); its full
+extent meets is still dropped and refused when the link otherwise
+succeeds (`relroDropped`; a writable extent in `.rodata` is refused
+first, `readOnlyObject`); its full
 rule is in docs/TRUST.md, *The dynamic loader*. The link drops
 rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
@@ -1519,7 +1524,8 @@ exception or keeps the old interception rule alive.
   our pieces, no code, and, as PR 2 had it, no extent of an object
   symbol of `L.symbols`: an unmentioned size-0 symbol by its address in
   the range, a mentioned one, of unknown extent, whenever it starts
-  below the range's end, and a PIE's unmentioned 8-byte `__dso_handle`
+  below the range's end, and a PIE's (just before #550, any `ET_DYN`
+  file's, by `f.isPie`) unmentioned 8-byte `__dso_handle`
   exempt; since #244's foreign-RELRO PR only objects our units mention,
   `dynamicProblemsWith`'s current predicate, docs/TRUST.md, *The
   dynamic loader*; and every page is mapped); the header is optional:

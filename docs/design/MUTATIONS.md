@@ -6462,8 +6462,8 @@ the range's end), and no longer one our units do not mention
 `__dso_handle` exemption is subsumed). Two mutants change the mention
 filter: one widens the exemption to every object, one removes the
 filter. The mention filter's removal is close to the rule before this
-PR but not the same: that rule also exempted a PIE's unmentioned 8-byte
-`__dso_handle`, and refused an unmentioned object of size 0 only when
+PR but not the same: that rule also exempted an unmentioned 8-byte
+`__dso_handle` in an `ET_DYN` file (`f.isPie`), and refused an unmentioned object of size 0 only when
 it started in the range. Three more move a boundary by one (#550's
 fourth review): the last protected byte for each kind of extent, and
 the size-0 cutoff (a mentioned one-byte object taken as of unknown

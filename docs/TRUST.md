@@ -1834,36 +1834,35 @@ executables*) passes the linked-image check when the reader
     `dynamicProblems` refuses the range when it starts below the
     range's end, wherever it starts) (an object our units do not
     mention may lie there, as a foreign unit's local objects may (a
-    `static const char *const tab[]` of relocated pointers, say, which
-    gcc places in `.data.rel.ro.local`), *What the open target semantics assumes of
-    the environment*: foreign `.data.rel.ro`, the Lean runtime's C++
-    typeinfo and vtables, a PIE's `__dso_handle`; no initial source
-    block there is writable, and no announcement the target accepts
-    creates one: no block that a pointer of ours can have writable
-    provenance for covers it. Our code names no such object, so
-    whatever route a pointer into the range takes (foreign memory, whose
-    initializer bytes `Main.ImageMem` makes integers with no pointer
-    fragments, docs/C-SEMANTICS.md, *Restrictions*, 7; the environment:
-    a foreign function's result, a call-in's argument,
-    `Open.Step.callIn`, or bytes it writes to storage our code reads,
-    8 (d); or our own code rebuilding it from bytes), a typed load
-    recovers provenance for it (`Mem.IntToPtr`) only from an exposed
-    block, and none there is writable. If no unit keeps a declaration
-    of it (an unused declaration contributes no symbol, `C.unitSyms`),
-    it has no block: its nonempty modeled extent is in the footprint
-    (`Open.footprint`), so announcing it is a contract violation
-    (docs/C-SEMANTICS.md, *Restrictions*, 8 (d)); whatever its size,
-    and for an object the model has no symbol for, `Open.Ops.alloc`
-    refuses an announcement of a kept range's byte (8 (a)), so no
-    announcement the target accepts creates a block there (a fact about
-    the matched target operations: the source's own `Mem.EnvOps.alloc`
-    is not constrained by it), and `Image.perms` refuses our write
-    there. A unit may keep a declaration of it without naming it in
-    code (`(void)&tab;` leaves no instruction or word). If a unit keeps a `const` declaration of it, its block is
-    read-only (`C.InitBlock.objEnv`, C17 6.7.3p6); if a non-`const`
-    one, its extent is writable (`Component.writable`), and a resolved
-    writable extent meeting the range drops it (`Linked.relroKept`),
-    which the check refuses (`Problem.relroDropped`). This replaces #169's `__dso_handle`
+    `static` table of pointers to string literals, say, which gcc emits
+    in the input section `.data.rel.ro.local`), *What the open target
+    semantics assumes of the environment*: foreign `.data.rel.ro`, the
+    Lean runtime's C++ typeinfo and vtables, a PIE's `__dso_handle`.
+    What must not happen is a write our code may make, by the source
+    semantics, to a protected byte: one needs a pointer with provenance
+    for a writable block whose in-bounds bytes include it, however the
+    pointer was obtained (from foreign memory, from the environment, or
+    rebuilt by our code). No such block exists. Our objects are in our
+    pieces, which the range may not meet (above); automatic storage is
+    on the stack, apart from the image. A block of a declaration a unit
+    keeps (`C.unitSyms`: an unused declaration contributes none; a unit
+    may keep one without naming the object in code, `(void)&tab;`; and
+    under any name the object has, an alias's too) that covers a
+    protected byte is read-only if the declaration is `const`
+    (`C.InitBlock.objEnv`, C17 6.7.3p6); if not, its resolved writable
+    extent (`Component.writable`) meets the range, and, when the link
+    otherwise succeeds (a writable extent in `.rodata` is refused first,
+    `LinkError.readOnlyObject`), the link drops the range
+    (`Linked.relroKept`), which the check refuses
+    (`Problem.relroDropped`). An object no unit keeps a declaration of
+    has no block of its own (its nonempty modeled extent is in the
+    footprint, `Open.footprint`, so announcing it is a contract
+    violation, docs/C-SEMANTICS.md, *Restrictions*, 8 (d)), and an
+    environment allocation of a kept range's byte is refused at the
+    target (`Open.Ops.alloc`, 8 (a); a fact about the matched target
+    operations, the source's own `Mem.EnvOps.alloc` not being
+    constrained by it); `Image.perms` refuses our write there in any
+    case. This replaces #169's `__dso_handle`
     exemption, which it subsumes; issue #244) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
