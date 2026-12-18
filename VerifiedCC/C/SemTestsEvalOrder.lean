@@ -527,25 +527,9 @@ undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
-      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) (by simp)) rfl rfl
+    (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
-
-/-- A `LoadV` whose result memory is `m'` is a `Load` to `m'`, or a pick:
-a character `Load` of an indeterminate byte. -/
-theorem loadV_load {m m' m'' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
-    (h : m.LoadV c al p b off m' x) (he : m' = m'') :
-    m.Load c al p b off m'' x ∨ ∃ s m₀ blk, c = .int 1 s ∧ m.Load c al p b off m₀ .undef ∧
-      m.blocks b = some blk ∧ blk.contents off = .undef := by
-  subst he
-  cases h with
-  | other _ h => exact .inl h
-  | char h =>
-    cases h with
-    | load h _ => exact .inl h
-    | regLike h _ _ => exact .inl h
-    | undef h _ _ => exact .inl h
-    | pick h hb _ hu => exact .inr ⟨_, _, _, rfl, h, hb, hu⟩
 
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
 unexposed block 1, with its bytes volatile, and both blocks placed. -/
@@ -599,87 +583,32 @@ theorem early_read_vol_expose_not_ub :
     have hl : compoundLhs cNq = some _ := ‹_›
     simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
     cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
-    rcases loadV_load (‹Mem.LoadV _ _ _ _ _ _ _ _› : Mem.LoadV _ _ _ _ _ _ _ _) rfl with hl' | ⟨_, _, _, _, hl', hb', hu'⟩
-    · cases hl' with
-      | mk hres hb hd =>
-        cases hres
-        cases hb
-        cases hd with
-        | int hx _ => exact vfrag_expose_changes _ hx rfl
-        | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
-    · cases hl' with
-      | mk hres _ _ =>
-        cases hres
-        simp only [vfragMem, Mem.update, if_neg (show (0 : Nat) ≠ 1 by decide), ↓reduceIte, Option.some.injEq] at hb'; subst hb'
-        simp [vfragBlk, SemTestsR3.fragBlk, SemTests.blk0] at hu'
-
-/-- A `LoadV` is a `Load` of its result, not of a pickable indeterminate
-character byte, or a pick of one. -/
-theorem loadV_cases' {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {x : Val}
-    (h : m.LoadV c al p b off m' x) :
-    (m.Load c al p b off m' x ∧ ∀ s blk, c = .int 1 s → x = .undef → m.blocks b = some blk →
-        blk.contents off = .undef → blk.regLike = true) ∨
-    ∃ s m₀ blk y, c = .int 1 s ∧ m.Load c al p b off m₀ .undef ∧ m.blocks b = some blk ∧
-      blk.contents off = .undef ∧ m' = m₀.update b (Mem.setBytes blk off [.int y]) := by
-  cases h with
-  | other hc h => exact .inl ⟨h, fun s _ e => absurd e (hc s)⟩
-  | char h =>
-    cases h with
-    | load h hv => exact .inl ⟨h, fun _ _ _ e => absurd e hv⟩
-    | regLike h hb hr => exact .inl ⟨h, fun _ _ _ _ hb' _ => by rw [hb] at hb'; cases hb'; exact hr⟩
-    | undef h hb hu => exact .inl ⟨h, fun _ _ _ _ hb' hu' => by rw [hb] at hb'; cases hb'; exact absurd hu' hu⟩
-    | pick h hb _ hu => exact .inr ⟨_, _, _, _, rfl, h, hb, hu, rfl⟩
+    cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
+    | mk hres hb hd =>
+      cases hres
+      cases hb
+      cases hd with
+      | int hx _ => exact vfrag_expose_changes _ hx rfl
+      | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
 
 /-- A never-written volatile byte, not `register`-like, placed. -/
 def vcBlk : Block := { SemTests.blk0 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
 def vcMem : Mem := SemTests.mem1 vcBlk
 
-/-- Every character `Load` of `vcMem` reads `.undef` at block 0, offset 0. -/
-theorem vcLoad_inv {s : Bool} {al b off : Nat} {m' : Mem} {v : Val}
-    (h : vcMem.Load (.int 1 s) al (.blk 0 0) b off m' v) : b = 0 ∧ off = 0 ∧ v = .undef := by
-  cases h with
-  | mk hr hb hd =>
-    cases hr
-    simp only [vcMem, SemTests.mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-    have hg : Mem.getBytes vcBlk 0 (Chunk.int 1 s).size = [.undef] := by
-      simp [Mem.getBytes, vcBlk, SemTests.blk0, Chunk.size]
-    cases hd with
-    | int _ hi => rw [hg] at hi; simp [Mem.intBytes, Mem.intByte] at hi
-    | indet _ _ he _ => exact ⟨rfl, rfl, rfl⟩
-
-/-- **No early volatility judgement where the early read would pick**
-(`RedUB.earlyVolObj`, as `Red.compoundRead`, both `Mem.LoadV` leaving the
-memory as it is): `*(char *)q += (g.i = 2, 1)` with `q` pointing to the
-never-written volatile `vcBlk`. Its character read picks a byte, which
-changes the memory, so the read is made only when the compound steps,
-after the right operand's events: no undefined behaviour before them
-(the access is still undefined then, C17 6.7.3p6, `RedUB.volObj`). -/
-theorem early_read_vol_pick_not_ub :
-    VolTouch X (compoundLhs cNq) vcBlk 0 1 ∧
-    ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) vcMem := by
-  refine ⟨show VolHit _ _ _ from ⟨by decide, (0, 1), List.mem_singleton_self _, by decide, by decide, by decide⟩, ?_⟩
-  intro h
-  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq]; done)
-  case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
-    simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
-    cases ha
-    have h0 := SemTestsAsm.revealMore_keep hrm (b := 0) (blk := vcBlk) rfl rfl
-    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) h0
-      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)⟩
-  case earlyVolObj =>
-    have hl : compoundLhs cNq = some _ := ‹_›
-    simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
-    cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
-    rcases loadV_cases' (‹Mem.LoadV _ _ _ _ _ _ _ _› : Mem.LoadV _ _ _ _ _ _ _ _) with
-      ⟨hl', hreg⟩ | ⟨_, m₀, blk, y, hc, hl', hb', -, hm⟩
-    · obtain ⟨rfl, rfl, rfl⟩ := vcLoad_inv hl'
-      have := hreg _ vcBlk rfl rfl rfl rfl
-      simp [vcBlk, SemTests.blk0] at this
-    · cases hc
-      obtain ⟨rfl, rfl, -⟩ := vcLoad_inv hl'
-      simp only [vcMem, SemTests.mem1, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
-      have := congrArg (fun m : Mem => (m.blocks 0).map (·.contents 0)) hm
-      simp [Mem.update, Mem.setBytes, vcMem, SemTests.mem1, vcBlk, SemTests.blk0] at this
+/-- **The early volatility judgement where the early read would pick**
+(`RedUB.earlyVolObj`, whose load is `Mem.Load`, committing no pick):
+`*(char *)q += (g.i = 2, 1)` with `q` pointing to the never-written
+volatile `vcBlk`. `Red.compoundRead` does not read the byte early (its
+read would pick), but the order with the early read is one C17 allows
+(6.5.16.2p3), and in it the access is undefined (6.7.3p6) whatever byte
+it reads, so the redex is undefined before the right operand's events. -/
+theorem early_read_vol_pick_ub :
+    RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) vcMem :=
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := vcBlk) rfl rfl rfl
+    (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl
+    (show VolHit _ _ _ from ⟨by decide, (0, 1), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- `*(int **)q += _`, through a pointer, on an `int *` object. -/
 def cNp : ExprNode :=
@@ -718,8 +647,7 @@ theorem early_read_vol_indet_ptr_not_ub :
     have hl : compoundLhs cNp = some _ := ‹_›
     simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
     cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
-    cases (‹Mem.LoadV _ _ _ _ _ _ _ _› : Mem.LoadV _ _ _ _ _ _ _ _) with | other _ hlo =>
-    cases hlo with
+    cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
     | mk hres _ _ =>
       cases hres
       simp only [vuMem, SemTests.mem1, ↓reduceIte, Option.some.injEq] at *
@@ -760,8 +688,8 @@ theorem early_read_vol_after_arm_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src (rv (.intConst 1) intTy)]) volU :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.ofLoad (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
-      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) (by simp)) rfl rfl
+    (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;

@@ -98,8 +98,11 @@ structure Block where
   `regLikeIn` takes it: named, not a parameter, declared with no
   alignment and no initialiser, never addressed nor assigned to. A
   character read of an indeterminate byte of such an object yields an indeterminate value, as
-  any read does (`LoadChar.regLike`), where any other object's yields an
-  unspecified byte (`LoadChar.pick`). The default, `false`, is the more
+  any read does (`LoadChar.regLike`), whichever member's lvalue names the
+  byte (C-SEMANTICS.md `c17-146`), where a byte stored as `.undef` in a
+  block with `regLike = false` yields an unspecified byte
+  (`LoadChar.pick`); a byte holding anything else (a dead pointer's
+  fragment) is read as `Load` reads it. The default, `false`, is the more
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
   indeterminate-read fix). -/
   regLike : Bool := false
@@ -761,8 +764,9 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 indeterminate (`.undef`: never written, or since made so by a copy of
 an indeterminate byte, by `va_end`, by an `asm` clobber or by reaching
 the object's declaration again, `Step.initIndet`, C17 6.8p3, 6.7.9p10)
-of an object
-outside 6.3.2.1p2's case (not `Block.regLike`) reads as an unspecified
+of a block with `regLike = false` (the two premises: the byte stored is
+`.undef`, and the block is not `register`-like, which covers 6.3.2.1p2's
+case and, for a member's lvalue, more, C-SEMANTICS.md `c17-146`) reads as an unspecified
 byte, chosen here and written back, so that the byte stays fixed and
 later reads of it with the same signedness agree (C17 3.19.3,
 6.2.6.1p4, p5: a read through a character lvalue is exempt from the
@@ -772,9 +776,13 @@ with `SCHAR_MIN` equal to -128 and no trap encoding, of `signed char`
 too, 6.2.6.2p2, which would allow a trap encoding elsewhere; so the
 value is unspecified; the access's own checks,
 `Load`'s, still apply). Chosen
-once and then kept: σ_gcc's outcome, the stable one. The stability is a
-choice within what DR 260 and DR 451 allow, not a requirement they make:
-DR 260's committee response says that for an indeterminate value "all
+once and then kept: σ_gcc's outcome, the stable one. That the bits stay
+fixed is within what DR 260's response allows, not a requirement it
+makes; that the value read is determinate, so that an operation on it
+gives the result of its chosen bits, is this model's choice under C17
+3.19.3 and 6.2.6.1p4, p5 (an unspecified value is a valid value), and
+DR 451's proposed response is the source of the alternative it does not
+install, indeterminacy that propagates. DR 260's committee response says that for an indeterminate value "all
 bit-patterns are valid representations and the actual bit-pattern may
 change without direct action of the program", and DR 451's proposed
 committee response (for types
@@ -782,8 +790,8 @@ with no trap representation) that "an uninitialized value under the
 conditions described can appear to change its value" and that "any
 operation performed on indeterminate values will have an indeterminate
 value as a result". An execution in which the value never changes, and
-an operation on it gives the result of its chosen bits, is this
-model's reading of what those responses allow; the executions in which it changes are PR 4's unstable
+an operation on it gives the result of its chosen bits, is so this
+model's choice; the executions in which it changes are PR 4's unstable
 alternative, behind its guard (docs/design/CHOICE-ORACLE.md, sections 3
 and 9; docs/SOURCES.md). A `register`-like
 object's byte reads as an indeterminate value (`regLike`), which may be

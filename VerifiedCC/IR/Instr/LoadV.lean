@@ -7,9 +7,11 @@ import VerifiedCCSpec.C.Mem
 /-!
 # Character reads (`Mem.LoadV`, `Mem.LoadChar`)
 
-A scalar read of the C semantics, and of a flagged `load` of the
-intermediate languages (`IR.LoadAt`), is `Mem.LoadV`: `Mem.Load`, except
-that a character read of an indeterminate (`.undef`) byte of an object that is not
+The ordinary scalar lvalue conversion of the C semantics, and a flagged
+`load` of the intermediate languages (`IR.LoadAt`), read with
+`Mem.LoadV` (other scalar reads, such as an `asm` block's read-write
+operand, `AsmArgs.outRW`, keep `Mem.Load`): `Mem.Load`, except
+that a character read of an indeterminate (currently `.undef`) byte of an object that is not
 `register`-like picks the byte and writes it back (`Mem.LoadChar.pick`;
 docs/design/CHOICE-ORACLE.md, section 9). Every such read is either a
 `Load` that is not a pick, or a pick (`loadV_cases`).

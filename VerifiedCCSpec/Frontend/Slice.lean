@@ -2738,8 +2738,13 @@ union is zeroed first (`C.Step.initS`), the choice this semantics makes
 for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
 bytes beyond its member stored), which a character-typed lvalue or a
 union's other members can read. An object never initialised would leave
-them indeterminate in this semantics, and reading them undefined, where
-C has unspecified values (an explicit restriction of the step). Member
+them indeterminate in this semantics: a character read of such a byte
+picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
+`register`-like object, whose character member read loads `.undef`
+(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
+other member, a `_Bool`) gives an indeterminate value whose use is
+undefined, where C has unspecified values (an explicit restriction of
+the step). Member
 stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
 the padding stays defined. -/
 def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=

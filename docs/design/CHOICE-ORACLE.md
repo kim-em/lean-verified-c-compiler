@@ -156,7 +156,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any assignment of addresses to the block origins no premise pins; whether an assignment is consistent with a run's actual blocks (their sizes and lifetimes, `Mem.Consistent`) is checked by the guards against the witness memory, not by `Sound` | all of them; revealed blocks at their load addresses (`ImageMem`) |
 | `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, which 7.12.7.2p2 and 6.5.3.3p3 do not give for a NaN (5.2.4.2.2p3 tells NaNs from floating-point numbers; the exact operations are the dialect's, FLOATS.md) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is outside the `nan` field (ruling 24): the dialect's existing relation supplies its runtime outcomes (both signs for `0.0 / 0.0`), and S_std makes the operation undefined (6.5p5; 6.5.5p5 for a zero divisor). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
-| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them); character reads that pick them can rebuild a list's bytes, so the ended state depends on them there, a refinement (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*) |
+| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them); character reads that pick them can rebuild a list's bytes, so that later operations can accept the bytes as a list though `Mem.vaLive` stays false: the ended state depends on them there, a refinement (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 Core C does not define such operations (5.2.4.2.2p3 says only that a
@@ -861,8 +861,11 @@ it should meet:
   C17 does not specify the builtin), and the spurious distinct-member
   conflict UB, which exceeds C17;
 * indeterminate `unsigned char` arithmetic being undefined, which
-  exceeds C17 too (outside the 6.3.2.1p2 case, the indeterminate-read
-  fix's C1 removes it for a never-written byte).
+  exceeds C17 too (the indeterminate-read fix's C1 removes it for a
+  character read of a byte stored as `.undef` in a block whose `regLike`
+  is false; it stays for a `register`-like block's byte, through any
+  member's lvalue, `c17-146`, and for a byte holding a dead pointer's
+  fragment, C2).
 
 The C99-only departure (`c17-127`: in C99 units, the uses that need a
 determinate value of an uninitialised `unsigned char` object in the

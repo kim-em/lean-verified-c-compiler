@@ -555,7 +555,7 @@ def cObj0' : Mem := cObj0.update 0 { cBlk0 with exposed := true }
 picked byte** (`Red.intPtrAdd`, whose read is `Mem.LoadV`): picked as 0,
 `a + 0` is at 17, which an `unsigned char` holds, and `c` becomes 17
 (GNU's `c = (unsigned char)(c + a)`; other picks may put the pointer out
-of its object, 6.5.6p8). -/
+of its object, 6.5.6p8, `intPtrAdd_char_picked_ub`). -/
 theorem intPtrAdd_char_pick :
     ∃ m', Red ctxA (.op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []])
       cObj (.val (.int 17) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
@@ -575,6 +575,61 @@ theorem intPtrAdd_char_pick :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+
+/-- `cObj` once `c`'s byte is picked as 2. -/
+def cBlk2 : Block := Mem.setBytes cBlk 0 [.int 2]
+def cObj2 : Mem := cObj.update 0 cBlk2
+
+def cpaR : RExpr := .op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []]
+
+/-- With `c` picked as 2, `a + 2` is at offset 3 of a two-byte object,
+beyond even one past its end (6.5.6p8): no step. -/
+theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
+  have hg : Mem.getBytes cBlk2 0 (Chunk.int 1 false).size = [.int 2] := by
+    simp [Mem.getBytes, cBlk2, Mem.setBytes, Chunk.size]
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | intPtrAdd _ hacc _ hl hpa =>
+    have : accessOf ctxA.L.target cVar.ty = some (.int 1 false, 1) := rfl
+    rw [this] at hacc; cases hacc
+    have hx : ∀ {b off m₁ v}, cObj2.Load (.int 1 false) 1 (.blk 0 0) b off m₁ v → m₁ = cObj2 ∧ v = .int 2 := by
+      intro b off m₁ v hl
+      cases hl with
+      | mk hr hb hd =>
+        cases hr
+        simp only [cObj2, Mem.update, cObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        cases hd with
+        | int he hi =>
+          rw [hg] at he hi
+          cases he with
+          | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi; subst hi; exact ⟨rfl, by decide⟩
+        | indet _ _ he hi =>
+          rw [hg] at he hi
+          cases he with
+          | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi
+    cases hl with
+    | other hc _ => exact absurd rfl (hc false)
+    | char hc =>
+      cases hc with
+      | pick hl _ _ _ => cases (hx hl).2
+      | load hl _ =>
+        obtain ⟨rfl, hv⟩ := hx hl
+        cases hv
+        cases hpa with
+        | blk hb _ _ _ _ hle =>
+          simp only [cObj2, Mem.update, cObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+          simp [cBlk2, Mem.setBytes, cBlk, blk0] at hle
+
+/-- **...so the GNU `c += a` is undefined on the original memory**
+(`RedUB.picked`): the execution that picks 2 has no step. -/
+theorem intPtrAdd_char_picked_ub : RedUB ctxA cpaR cObj :=
+  .picked (x := 2) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+    (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+    cpaR_no_step_at2
 
 /-- `long i = 1; i += g(i = 1);` with `g` returning an `int *` to offset
 8 of the object: the argument's write of `i` was settled by the call

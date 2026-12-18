@@ -137,8 +137,8 @@ def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
   | t => scalarAlign T t
 
 /-- The memory chunk an object of this type is accessed with. A bit-field
-width type (`IntKind.bits`, which GNU `__typeof__` of a bit-field
-expression gives an object) has none: its values are not those of the
+width type (`IntKind.bits`, which GNU `__typeof__((0, s.b))` of a
+bit-field `s.b` gives an object; `__typeof__(s.b)` itself is refused) has none: its values are not those of the
 chunk of its storage size (a 3-bit `unsigned` holds 0 to 7, C17 6.2.6.1p3,
 6.7.2.1p10), and a character read of that chunk would make the
 indeterminate-read rule's pick of any byte (`Mem.LoadChar.pick`) a value

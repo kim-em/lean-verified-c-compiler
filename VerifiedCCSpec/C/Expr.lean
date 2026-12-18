@@ -2166,8 +2166,10 @@ format has no rule). -/
   `T` known from its saved bounds with the constant lengths of the
   recorded type (`VaShape`); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
-  `va_start` or `va_copy`, or ended by `va_end` and not rebuilt by
-  character picks of its bytes, is indeterminate, and
+  `va_start` or `va_copy`, or ended by `va_end` while the bytes it
+  needs remain indeterminate, is indeterminate (character picks of the
+  bytes are one way to make the representation usable again; a
+  `__builtin_memcpy` restoring bytes saved before `va_end` is another), and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
   `reg_save_area` has no provenance (null, as in a `static va_list` never
@@ -3505,16 +3507,22 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `volatile` (`VolTouch`) is undefined in the order with the early read
   (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
   for `volatile int v, w`. Only where `Red.compoundRead` can make the
-  read early: the load (`Mem.LoadV`, as `Red.compoundRead`'s) leaves the
-  memory as it is (a read into an integer of a pointer's bytes, which
-  exposes the pointer's object, and a character read that picks a byte,
-  are made only when the compound steps) and its bytes can be held
+  read early: the load leaves the memory as it is (a read into an
+  integer of a pointer's bytes, which exposes the pointer's object, is
+  made only when the compound steps) and its bytes can be held
   (`heldBytes`: an indeterminate pointer's bytes, which a load reads
   without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
-  read too is made only when the compound steps). -/
+  read too is made only when the compound steps). The load is `Mem.Load`,
+  which commits no pick: a character read of an indeterminate byte
+  (`Mem.LoadChar.pick`), which `Red.compoundRead` makes only when the
+  compound steps, is judged here too, as the access is undefined
+  whatever byte it would read, and the order with the early read is
+  one C17 allows (6.5.16.2p3), so `*(unsigned char *)&v += w` for a
+  never-written `volatile unsigned char v` is undefined before `w`'s
+  read. -/
   | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
-      r.earlyOk false = true → m.LoadV c al p b off m x → m.blocks b = some blk →
+      r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
       (heldBytes c (Mem.getBytes blk off c.size)).isSome →
       VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the

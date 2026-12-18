@@ -6352,15 +6352,15 @@ and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
-The read rules' move to `Mem.LoadV` moves the hunk text of 20 earlier
-mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `m4vc1-early-volobj-calls`, `m4vc1-early-volobj-expose`, whose rules C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
+mutations (`eo-compoundread-call` and `eo-compoundread-noexpose`, whose rule C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
 `cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
 `sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
 `cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
 `cm-load-clash-repr`, `cm-load-clash-member`,
 `cm-fcompound-read-member`, `cm-volrmw-compound-read-flagged`, and
 `m4vc1-alloc-locals`, which follows `AllocLocals`' new `regLike`
-argument). The first four were rerun on the branch and killed (their
+argument). The first two were rerun on the branch and killed (their
 rows' tests unchanged). The other 16 mutate rules otherwise unchanged;
 they follow the move and were not rerun.
 
@@ -6373,6 +6373,8 @@ they follow the move and were not rerun.
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
 | `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-readtarget-intptradd` | C/Expr | readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged | C/SemTestsSmallGaps `intPtrAdd_char_picked_ub` | not measured |
+| `ix-pick-writable` | C/Mem | LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not | C/SemTestsIndet `const_pick` | not measured |
 | `ix-picked-before` | C/Expr | RedUB.picked: the redex is judged in the memory before the pick | C/SemTestsIndet `caR_picked_ub` | not measured |
 | `ix-reglikein-addr` | C/AddrTaken | regLikeIn: a local whose address is taken is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-decay` | C/AddrTaken | ExprNode.addrTaken: an array's decay takes no address | C/SemTestsIndet `frontend_regLike` | not measured |
@@ -6387,7 +6389,7 @@ they follow the move and were not rerun.
 | `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
 | `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
 | `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
-| `ix-earlyvolobj-load` | C/Expr | RedUB.earlyVolObj: the early read is a Load, so it is judged where Red.compoundRead would not read early | C/SemTestsEvalOrder `early_read_vol_pick_not_ub` | not measured |
+| `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
 | `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
 | `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |

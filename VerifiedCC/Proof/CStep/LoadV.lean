@@ -8,7 +8,9 @@ import VerifiedCC.IR.Instr.LoadV
 /-!
 # Character reads (`Mem.LoadV`, `Mem.LoadChar`)
 
-A scalar read of the C semantics is `Mem.LoadV`: `Mem.Load`, except
+The ordinary scalar lvalue conversion of the C semantics, and a flagged
+IR `load`, read with `Mem.LoadV` (other scalar reads, such as
+`AsmArgs.outRW`, keep `Mem.Load`): `Mem.Load`, except
 that a character read of an indeterminate (currently `.undef`) byte of an object that is not
 `register`-like picks the byte and writes it back (`Mem.LoadChar.pick`;
 docs/design/CHOICE-ORACLE.md, section 9). Every such read keeps the
