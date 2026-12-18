@@ -302,11 +302,14 @@ def emitC (hostPieLevel : Options → IO Nat)
     | .error e => return ← fail e
   let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
-  | .ok o =>
+  | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review).
-    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
-                    | none => IO.print o.asm.print)
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay.
+    (match out with | some f => if f == "-" then IO.print s else IO.FS.writeFile f s
+                    | none => IO.print s)
     return 0
   | .error e => fail e
 
@@ -431,6 +434,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     if units.isEmpty && !loaderOnly then
       return ← fail "lean-cc: --check-image needs a --unit or --c-unit, or an image with lean-cc's unit records (without a unit nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
+    -- Given units (`--unit`, `--c-unit`) with no code or data (such as
+    -- declarations alone, or units left empty after `Slice.prune`)
+    -- leave nothing to compare either, as the image's records do above
+    -- (#447).
+    if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
+      return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)

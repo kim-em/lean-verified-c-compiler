@@ -64,7 +64,8 @@ if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
   # no blank or newline), so that a malformed list cannot run less than
   # it names.
-  [[ "$only" =~ ^[a-z-]+(,[a-z-]+)*$ ]] || { echo "run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'" >&2; exit 2; }
+  only_re='^[a-z-]+(,[a-z-]+)*$'
+  [[ "$only" =~ $only_re ]] || { echo "run.sh: --only takes AREA[,AREA...], comma-separated area names: '$only'" >&2; exit 2; }
   IFS=, read -r -a only_areas <<< "$only"
   for a in "${only_areas[@]}"; do
     known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
@@ -1463,6 +1464,63 @@ printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > 
   && pass "--check-image --c-unit -DVAL=2 checks a unit compiled with -DVAL=2" || fail "--check-image -DVAL=2: $(head -3 "$out/stage.err")"
 "$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
   && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
+#     Given units compare nothing unless one has code or data (#447):
+#     declarations alone are refused, one or several; beside a unit
+#     with code or data they may come and the check runs.
+printf 'int unused(int);\nextern int unused_decl;\n' > "$out/stage/decl.c"; printf 'int other(void);\n' > "$out/stage/decl2.c"
+for ds in "decl.c" "decl.c decl2.c"; do
+  args=(); for d in $ds; do args+=(--c-unit="$out/stage/$d"); done
+  "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err"; drc=$?
+  [ "$drc" = 1 ] && grep -q "the given units (--unit, --c-unit) have no code or data" "$out/stage.err" \
+    && pass "--check-image --c-unit of declarations alone ($ds) is refused (nothing would be compared)" \
+    || fail "--check-image --c-unit declarations alone ($ds): rc=$drc $(head -3 "$out/stage.err")"
+done
+"$cc" --check-image="$out/stage/val" --loader-only --c-unit="$out/stage/decl.c" 2>"$out/stage.err"; drc=$?
+[ "$drc" = 1 ] && grep -q "loader-only takes no" "$out/stage.err" && pass "--check-image --loader-only with a declaration-only --c-unit is refused as a --loader-only conflict" \
+  || fail "--check-image --loader-only declarations: rc=$drc $(head -3 "$out/stage.err")"
+for order in "val.c decl.c" "decl.c val.c"; do
+  args=(); for d in $order; do args+=(--c-unit="$out/stage/$d"); done
+  "$cc" --check-image="$out/stage/val" "${args[@]}" -DVAL=2 2>"$out/stage.err" \
+    && pass "--check-image --c-unit of declarations beside a unit with code checks ($order)" \
+    || fail "--check-image declarations beside code ($order): $(head -3 "$out/stage.err")"
+  "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err"; drc=$?
+  [ "$drc" = 0 ] && fail "--check-image beside declarations must still compare the unit with code ($order, without -DVAL=2)" \
+    || { [ "$drc" = 1 ] && grep -Eq '^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.code [0-9]+$' "$out/stage.err" && pass "--check-image beside declarations still compares the unit with code ($order; without its -DVAL=2 it is rejected)" \
+      || fail "--check-image beside declarations, code mismatch ($order): $(head -3 "$out/stage.err")"; }
+done
+#     A unit with only data (.data, .bss or .rodata) has bytes to compare:
+#     NAME, its definition, its main's declaration, a changed definition,
+#     the ERE of the line its image check must then fail with, and what
+#     that failure shows the check compared (for .bss, whose zeros have
+#     no other value, a larger object whose extent does not fit the
+#     image's section).
+while IFS='|' read -r -u 3 dn ddef dext dbad dpat dwhat; do
+  dd="$out/stage/dat-$dn"; mkdir -p "$dd"
+  printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v[0]; }\n' "$dext" > "$dd/main.c"
+  if ! { "$cc" -c "$dd/d.c" -o "$dd/d.o" && "${fcc[@]}" "$dd/main.c" -o "$dd/main.o" \
+      && ld -static --emit-relocs "$out/start.o" "$dd/main.o" "$dd/d.o" -o "$dd/app"; } 2>"$dd/setup.err"; then
+    fail "--check-image $dn only: setup: $(head -3 "$dd/setup.err")"; continue; fi
+  for order in "d.c decl.c" "decl.c d.c"; do
+    args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
+    "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err" \
+      && pass "--check-image of a unit with $dn only beside declarations checks ($order)" \
+      || fail "--check-image $dn only ($order): $(head -3 "$dd/err")"
+  done
+  #   The same path, so the same tag: only the definition differs.
+  printf '%s\n' "$dbad" > "$dd/d.c"
+  for order in "d.c decl.c" "decl.c d.c"; do
+    args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
+    "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err"; drc=$?
+    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's $dwhat beside declarations ($order, a changed definition)" \
+      || { [ "$drc" = 1 ] && grep -Eq "$dpat" "$dd/err" \
+        && pass "--check-image compares a $dn-only unit's $dwhat beside declarations ($order; a changed definition is rejected)" \
+        || fail "--check-image $dn mismatch ($order): rc=$drc $(head -3 "$dd/err")"; }
+  done
+done 3<<'DATA'
+.data|int v[1] = {7};|extern int v[];|int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$|data
+.bss|int v[1];|extern int v[];|int v[4096];|^  unit .*/dat-\.bss/d\.c: the piece placed by __vcc_bss\..* is not inside the section its symbol names$|extent with its section
+.rodata|const int v[1] = {7};|extern const int v[];|const int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$|data
+DATA
 #     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
 #     separately with -pthread, linked by the driver from its object (as
 #     build systems link), is checked with -pthread, and not without it.
@@ -1739,7 +1797,7 @@ chmod 0700 "$r12/ro"
 # output has the group and mode a link by gcc there gives it: under umask
 # 027, in a set-group-ID directory of another of the user's groups (else
 # the user's own group, which is noted).
-g2=$(id -G | tr ' ' '\n' | grep -v -x "$(id -g)" | head -1)
+gid=$(id -g); g2=$(id -G | tr ' ' '\n' | grep -v -x -e "$gid" | head -1)
 mkdir -p "$r12/sg"; [ -n "$g2" ] && chgrp "$g2" "$r12/sg"; chmod 2755 "$r12/sg"
 [ -n "$g2" ] || echo "NOTE delivery: the user has one group, so the set-group-ID directory has the user's own group"
 ( umask 027; gcc "$fx/a.c" "$fx/b.c" -o "$r12/sg/gcc-app" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/sg/app" ) 2>"$r11/err" \
@@ -2083,8 +2141,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "38 39 40 41 " ] && pass "#84: a wrapper, a command named by an expansion, sh -c and env with options are reported as unsupported" \
-  || fail "#84: the lint reports unsupported at lines '$got', not '38 39 40 41 '"
+[ "$got" = "37 38 39 40 58 59 60 70 " ] && pass "#84, #104: a wrapper, a command named by an expansion, sh -c and env with options, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '37 38 39 40 58 59 60 70 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -2102,6 +2160,9 @@ if plt=$(mktemp -d); then
   lint_cannot --repo "$plt/nogit"
   lint_cannot --repo "$plt/empty"
   lint_cannot "$plt/open.sh"
+  # #104: no synthetic last line closes a here-document.
+  printf "cat <<''\n" > "$plt/openhd.sh"
+  lint_cannot "$plt/openhd.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
@@ -2119,6 +2180,46 @@ if plt=$(mktemp -d); then
   got=$(cd "$plt/work" && CDPATH="$plt/cd" "$root/scripts/pipefail-lint.sh" --repo r 2>&1); r=$?
   [ "$r" -eq 0 ] && [ -z "$got" ] && pass "#84: --repo DIR scans DIR, not a namesake on CDPATH" \
     || fail "#84: --repo r under CDPATH exits $r, printing '$got'"
+  # #104: --repo - is the directory ./-, not $OLDPWD (cd's -).
+  mkdir -p "$plt/work/-"; printf 'true\n' > "$plt/work/-/clean.sh"
+  git -C "$plt/work/-" init -q && git -C "$plt/work/-" add -A
+  got=$(cd "$plt/cd/r" && cd "$plt/work" && "$root/scripts/pipefail-lint.sh" --repo - 2>&1); r=$?
+  [ "$r" -eq 0 ] && [ -z "$got" ] && pass "#104: --repo - scans ./-, not \$OLDPWD" \
+    || fail "#104: --repo - exits $r, printing '$got'"
+  # The subset (#206, the coordinator's scope ruling): a construct outside
+  # the allowlist, which the repository's scripts do not use, is refused
+  # (exit 2) with a request to rewrite it.
+  # outside_cannot FILE CONSTRUCT: the first diagnostic names CONSTRUCT
+  # (Codex round 45 on PR #206).
+  outside_cannot() {
+    local f=$1 want="pipefail-lint: $1:1: cannot scan: $2 is outside the subset the lint follows; rewrite it" msg r
+    msg=$(cd "$plt" && "$root/scripts/pipefail-lint.sh" "$f" < /dev/null 2>&1 > /dev/null); r=$?
+    [ "$r" -eq 2 ] && [ "${msg%%$'\n'*}" = "$want" ] && pass "#104: the lint refuses $f as outside the subset ($2)" \
+      || fail "#104: the lint exits $r on $f, not 2 with '$want': $msg"
+  }
+  printf 'select x in a; do :; done\n' > "$plt/select.sh"
+  printf 'coproc cat\n' > "$plt/coproc.sh"
+  printf 'function f { :; }\n' > "$plt/fnkw.sh"
+  printf 'producer |& grep -q pat\n' > "$plt/pipeamp.sh"
+  printf 'case x in x) : ;& y) : ;; esac\n' > "$plt/fallthru.sh"
+  printf 'case x in x) : ;;& y) : ;; esac\n' > "$plt/testnext.sh"
+  printf 'cat <<-END\n\tEND\n' > "$plt/tabhd.sh"
+  printf 'echo ok > >(cat)\n' > "$plt/outsub.sh"
+  printf 'grep -q pat 4<input\n' > "$plt/fd4.sh"
+  printf 'grep -q pat 3>output\n' > "$plt/fd3out.sh"
+  printf 'time -p true\n' > "$plt/time.sh"
+  outside_cannot select.sh select; outside_cannot coproc.sh 'the coproc keyword'
+  outside_cannot fnkw.sh 'the function keyword'; outside_cannot pipeamp.sh '|&'
+  outside_cannot fallthru.sh ';&'; outside_cannot testnext.sh ';;&'
+  outside_cannot tabhd.sh 'a <<- here-document'; outside_cannot outsub.sh '>(...)'
+  outside_cannot fd4.sh 'a 4< redirection'; outside_cannot fd3out.sh 'a 3> redirection'
+  outside_cannot time.sh time
+  printf 'cat <<A "$(cat <<B\nb\nB\n)"\na\nA\n' > "$plt/nesthd.sh"
+  outside_cannot nesthd.sh 'a here-document in a substitution while an outer one is pending'
+  printf '{ cat <<A; } | cat < <(cat <<B\nb\nB\n)\na\nA\n' > "$plt/nesthd2.sh"
+  outside_cannot nesthd2.sh 'a here-document in a substitution while an outer one is pending'
+  printf 'case x in x) : ;; esac|& tee log\n' > "$plt/esacamp.sh"
+  outside_cannot esacamp.sh '|&'
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
@@ -2503,6 +2604,86 @@ else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: 
   || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+# Issue #110: -S writes the text the driver's emission returns (`emitText`),
+# which --emit-c-unit prints too: the -S assembly is --emit-c-unit's text
+# followed by the unit's record note, and nothing else.
+if "$cc" -S "$s1/accept/control.c" -o "$out/emitS.s" && "$cc" --emit-c-unit="$s1/accept/control.c" -o "$out/emitU.s"; then
+  n=$(wc -c < "$out/emitU.s")
+  # The standalone text carries no record of its own (Codex round 50 on
+  # PR #206), so the one note is the one -S appends.
+  if [ "$n" -gt 0 ] && ! grep -qF .note.vcc.unit "$out/emitU.s" && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" \
+     && tail -c +$((n + 1)) "$out/emitS.s" > "$out/emitS.note" \
+     && python3 -I -c '
+import re, sys
+# The whole suffix: one ELF note, section .note.vcc.unit, name "VCC",
+# type 1, and exactly descsz bytes of description, then the alignment,
+# and nothing else (Codex round 2 on PR #206).
+# newline="": a carriage return is no line break here, as for as (Codex
+# round 49 on PR #206).
+ls = open(sys.argv[1], newline="").read().split("\n")
+head = ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"]
+assert ls[:4] == head, ls[:4]
+# Decimal numbers as the printer writes them, no leading zero (which as
+# reads as octal; Codex round 48 on PR #206).
+m = re.fullmatch(r"\t\.long (0|[1-9][0-9]*)", ls[4]); assert m, ls[4]
+assert ls[5:7] == ["\t.long 1", "\t.byte 86, 67, 67, 0"], ls[5:7]
+assert ls[-2:] == ["\t.balign 4", ""], ls[-2:]
+body = ls[7:-2]
+dec = r"(0|[1-9][0-9]*)"
+assert body and all(re.fullmatch(r"\t\.byte " + dec + "(, " + dec + ")*", l) for l in body), body
+assert sum(l.count(",") + 1 for l in body) == int(m.group(1))
+# The description is the unit record of the fixture (Codex rounds 9 and
+# 10 on PR #206): NUL-terminated fields (Record.encode), the version
+# first, then the source path, and the count of the trailing cpp words.
+desc = bytes(int(b) for l in body for b in l.split(" ", 1)[1].split(", "))
+desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
+fs = desc.split(b"\0")
+assert fs[-1] == b"", desc[-16:]
+fs = fs[:-1]
+# (vcc-unit-3: the PIE level is field 8, the count field 11; Codex round
+# 25 on PR #206.)
+assert fs[0] == b"vcc-unit-3", fs[:1]
+import os
+assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
+assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
+# The fields UnitRecord.decode requires (Codex round 45 on PR #206): the
+# path, canonical path, directory and tag nonempty, -w empty or "w", and
+# the PIE level 0, 1 or 2.
+assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
+assert fs[7] in (b"", b"w"), fs[7]
+assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
+# No preprocessor arguments, so the count is exactly "0"; the tag is the
+# one the anchors of the text carry (Codex round 46 on PR #206).
+assert fs[11] == b"0" and len(fs) == 12, fs[11:]
+# The whole tag: the label of the static fib of the fixture is TAG.fib
+# (Codex round 47 on PR #206).
+assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
+assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
+# Field 5 is the FNV-1a 64 hash of the text before the note, the
+# standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
+h = 0xcbf29ce484222325
+for b in open(sys.argv[2], "rb").read():
+    h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
+' "$out/emitS.note" "$out/emitU.s" "$s1/accept/control.c" 2>"$out/emitS.why"; then
+    pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
+  elif grep -qF .note.vcc.unit "$out/emitU.s"; then
+    fail "--emit-c-unit: the standalone text carries a unit record note"
+  elif [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" && [ -s "$out/emitS.why" ]; then
+    # The text agrees, the note does not (Codex round 47 on PR #206).
+    fail "-S: the note after --emit-c-unit's text is not the unit's record: $(tail -1 "$out/emitS.why")"
+  else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
+else fail "-S / --emit-c-unit of control.c"; fi
+# Without -o, --emit-c-unit prints the same text, and only it, on
+# standard output (Codex round 13 on PR #206).
+if "$cc" --emit-c-unit="$s1/accept/control.c" > "$out/emitO.s" 2>"$out/emitO.err" && [ -s "$out/emitO.s" ] \
+   && cmp -s "$out/emitO.s" "$out/emitU.s"; then pass "--emit-c-unit without -o prints the text it writes with -o"
+else fail "--emit-c-unit without -o: $(cmp "$out/emitO.s" "$out/emitU.s" 2>&1 | head -1)"; fi
+# And with -o -, the same (Codex round 48 on PR #206).
+if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emitO.err" && [ -s "$out/emitD.s" ] \
+   && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
+else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
@@ -2670,7 +2851,7 @@ done
 # The blocks themselves: every `if area NAME; then` names a listed area
 # and is closed by its own `fi # NAME` before the next block opens, and
 # every listed area has a block, or is one of the guarded harness loop.
-blocks=$(python3 -I - "$root/tests/run.sh" <<'PY'
+IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
 open_, bad, seen = None, [], set()
 for n, l in enumerate(open(sys.argv[1]), 1):
@@ -2690,7 +2871,7 @@ if loop: seen.update(loop[1].split())
 else: bad.append("no guarded harness loop")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
 PY
-)
+blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"

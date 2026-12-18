@@ -913,6 +913,19 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
 
+#### The signed left shift (#451)
+
+Added with GCC's two's-complement signed `<<` (docs/C-SEMANTICS.md,
+c17-137), after the compiler's proofs came to use `intArith`. Each is
+killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-shl-signed-checked` | C/Value | intArith: a signed left shift whose product is not representable is undefined (checkS, not GCC's two's complement) | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_signed_gcc` | not measured |
+
 ### PR 10 review 1, C semantics
 
 The fixes of the first review of the C semantics (PR 10, "Codex review of
