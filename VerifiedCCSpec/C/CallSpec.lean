@@ -91,12 +91,13 @@ nothing).
 There is no separate visibility configuration parameter: the per-unit
 profile is part of `Linked` (`srcOf` copies the units' ASTs and the
 profiles their options select, and takes no configuration). The
-statements are about a supplied `Linked` under `openLTS`, and take no
-`Linked.WF` premise. A `Linked` from the plain link `srcOf` starts
-only under the plain-link conditions plain `openInit` checks
-(`Linked.WF`, its symbol-attribute guards `noFunAttrs` and
-`noObjAttrs` included); for units with attributes, the `Linked` the
-statements are about is the resolved one (`Linked.Resolves`).
+statements are about one supplied `Linked` under `openLTS`, and take
+no `Linked.WF` premise. A plain start (`openInit` over `srcOf`) is one
+whose `Linked` meets the plain-link conditions (`Linked.WF`, with its
+symbol-attribute guards `noFunAttrs` and `noObjAttrs`); a start through
+`openInitA` carries one of the resolutions `Linked.Resolves` permits,
+and an application to such starts needs the statements of the
+`Linked` each carries.
 -/
 
 namespace VerifiedCC.C
