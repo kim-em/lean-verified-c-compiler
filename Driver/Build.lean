@@ -1659,8 +1659,9 @@ def uncheckedFinalLink (o : Options) : Bool :=
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
 
-/-- The linker options a `-shared` link takes (by name without its
-leading dashes, so with one dash or two), beside those it refuses with
+/-- The linker options a `-shared` link takes (by the name the operand
+parser recognised, `Driver/ToolArgs.lean`, compared without its leading
+dashes), beside those it refuses with
 their own reason (`sharedRefusal`): a checked shared object's link is
 GCC's default one with these alone (D1). An option outside the list
 (`--remap-inputs`, `--defsym`, `--allow-multiple-definition`, …) can
@@ -1682,10 +1683,10 @@ def sharedZKeywords : List String :=
 
 /-- GNU ld's options that give the link a script of the user's (beside
 `-T` and `--script`, `UnitRecord.linkScripts`): a default script, an MRI
-script, a section-ordering script, each with one dash or two (D1). A
+script (`-c`, `--mri-script`), a section-ordering script (D1). A
 `-shared` link refuses them. -/
 def sharedScriptOptions : List String :=
-  ["-dT", "--dT", "-default-script", "--default-script", "-c", "-mri-script", "--mri-script",
+  ["-dT", "--dT", "-default-script", "--default-script", "-c", "--mri-script",
    "-section-ordering-file", "--section-ordering-file"]
 
 /-- GNU ld's options that change which functions the library's

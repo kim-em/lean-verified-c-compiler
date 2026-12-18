@@ -898,7 +898,7 @@ the link map (`link.shared.foreign`):
   `DT_INIT_ARRAY` and `DT_FINI_ARRAY` is in a CRT object's input
   sections in executable output sections;
 * no output section's name, nor any section name of a file with
-  records, has a space or a control character (GNU ld prints names raw
+  records, has an ASCII space, a C0 control character or DEL (GNU ld prints names raw
   in the map, which is read by lines and columns: a line break in one
   can add a line of its own), and
   each kept nonempty row of a file with records is in an output section
@@ -915,7 +915,8 @@ output of the name is left as it was, though an auxiliary output the
 user names, such as `--time-report=`, may still be written, as *Staging* says, at its own path,
 which should differ from the output's: *Staging*, *The threat model*):
 * what changes which CRT objects or linker gcc uses: `-nostdlib`,
-  `-nostartfiles`, `-B`, `--sysroot`, and `GCC_EXEC_PREFIX`,
+  `-nostartfiles`, `-B`, `--sysroot`, a `-fuse-ld=` other than `bfd`
+  (the checks read GNU ld's map), and `GCC_EXEC_PREFIX`,
   `COMPILER_PATH` or `LIBRARY_PATH` set (the first and last change
   which CRT objects gcc links, the second which programs it runs);
 * a linker script of the user's: `-T`, and the linker's `-T`,
