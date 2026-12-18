@@ -206,7 +206,7 @@ theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comp
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-  have hn := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),

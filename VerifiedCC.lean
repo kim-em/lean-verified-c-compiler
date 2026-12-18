@@ -66,6 +66,7 @@ import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify

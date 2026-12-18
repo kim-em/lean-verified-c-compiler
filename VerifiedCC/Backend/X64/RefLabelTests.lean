@@ -29,10 +29,10 @@ open LeanCFrontend VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Compile
 /-- `int x = 1;` with internal linkage. -/
 def xInternal : Ast.GlobalVar :=
   { name := "x", symbol := "x", type := intTy, linkage := .internal, status := .definition, threadLocal := false,
-    align := 4, init := some (Ast.GlobalInit.mk default #[.int 4 1] none), loc := pos0 }
+    align := 4, init := some (Ast.GlobalInit.mk default #[.int 4 1] none 0), loc := pos0 }
 
 /-- `int *p = &x;`. -/
-def pX : Ast.GlobalVar := { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "x" 0] none) }
+def pX : Ast.GlobalVar := { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "x" 0] none 0) }
 
 /-- g1 (a declaration of `int x` with external linkage), g2 (`static int x = 1;`), p (`int *p = &x;`). -/
 def splitProg : Ast.Program :=

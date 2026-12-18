@@ -119,13 +119,13 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
     simp only [Typed.nodeLocals, List.mem_append] at hx
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw <;> exact hx.elim (fun h => h.elim (iha (.inl ‹_›) x) (ihb (.inl ‹_›) x)) (ihd (.inl ‹_›) x)
-  | .call f ⟨args⟩ _, _, _, _, hw, x, hx => by
+  | .call f ⟨args⟩ _ _, _, _, _, hw, x, hx => by
     have ihf := locals_expr hvm f
     have iha := locals_list hvm args
     simp only [Typed.nodeLocals, Typed.exprArrLocals, List.mem_append] at hx
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw with
-    | call _ hok hf ha => exact hx.elim (ihf (.inl hf) x) (iha (fun a h => .inr (args_wt hvm.inl hok ha a h)) x)
+    | call _ hok _ hf ha => exact hx.elim (ihf (.inl hf) x) (iha (fun a h => .inr (args_wt hvm.inl hok ha a h)) x)
   | .builtin _ ⟨args⟩ _ _, _, _, _, hw, x, hx => by
     have iha := locals_list hvm args
     simp only [Typed.nodeLocals, Typed.exprArrLocals] at hx
