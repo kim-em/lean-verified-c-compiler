@@ -388,7 +388,7 @@ instance : ToString Problem where
     | .hiddenByReference n =>
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
-      s!"our units make {n} hidden, a name of the C library (C17 Annex B, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (replace an explicit visibility(\"hidden\") with visibility(\"default\"); under -fvisibility=hidden, give a definition without an attribute visibility(\"default\"))"
     | .hiddenAliased n =>
       s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to; where a unit calls it, GCC calls it through an R_X86_64_PLT32 relocation instead, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility could differ from GCC's; the check refuses every such function in a position-independent image, called or not, conservatively (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
@@ -658,8 +658,9 @@ def libraryNames : List String :=
    "wcsncat_s", "wcstok_s", "wcsnlen_s", "wcrtomb_s", "mbsrtowcs_s", "wcsrtombs_s",
    -- Names of `_` and a lowercase letter that GCC, glibc or its startup
    -- files can bind for a C program (`reservedName` allows the others):
-   -- POSIX's `_exit`, glibc's `_setjmp` and `_longjmp` (`<setjmp.h>`'s
-   -- macros may call them), `-pg`'s `_mcount` and `mcount` (lean-cc
+   -- POSIX's `_exit`, glibc's `_setjmp` (the target of `<setjmp.h>`'s
+   -- `setjmp` macro) and `_longjmp` (a glibc entry point `<setjmp.h>`
+   -- declares), `-pg`'s `_mcount` and `mcount` (lean-cc
    -- refuses -pg; listed conservatively), the startup's `_start`, `_init`
    -- and `_fini`, the linker's `_end`, `_edata` and `_etext`, and glibc's
    -- `_tolower` and `_toupper`

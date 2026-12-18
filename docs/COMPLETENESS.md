@@ -224,10 +224,10 @@ have the hidden undefined symbol where lean-cc's has none, so the linked
 definition's visibility could differ: the unit is refused,
 conservatively, also when the unit's kept code refers to the symbol too
 (a kept use can be one emission discards, `(void)&x`, `pruned-d.c`).
-Workaround: declare the header's function `static inline`, or include a
-header without the definition. Removing the declaration's attribute is
-not enough when the definition is one GCC emits, because its reference
-is then refused by the next entry.
+Workaround: include a header without the definition, or remove its
+reference to the symbol. If the definition is `static inline` and no
+definition GCC emits reaches it, removing the declaration's attribute
+also works. Otherwise the reference is refused by the next entry.
 
 **Refused: an external reference in an unused system-header definition
 GCC emits** (#245, `Driver.prunedEmittedRef`, round 11 of PR #469).
@@ -246,10 +246,18 @@ this unit or another unit, while lean-cc's image keeps it
 write (`printf_unlocked` lowered to `puts_unlocked`). Refused
 conservatively. A `static inline` definition that no such definition
 reaches is still pruned and accepted, because GCC does not emit it
-unused. The driver refuses `-fkeep-inline-functions` and
-`-fkeep-static-functions`, which would make GCC emit it. glibc's headers and
-Lean's `lean.h` have no such definitions. Workaround: declare the
-header's function `static inline`, or include a header without it.
+unused. The driver refuses `-fkeep-inline-functions`, which would make
+GCC emit it. `-fkeep-static-functions` keeps only the static functions
+that are not inline, which the check counts as emitted at every
+optimisation level, so it is accepted. glibc's headers and
+Lean's `lean.h` have no such definitions. Such a definition with
+assembly (an `asm` statement, whose template can call a symbol or make
+it weak, `.weak`) is refused whatever it names (round 13), because the
+slice checks the assembly of kept bodies only. Workaround: include a
+header without the definition, or remove the path from the emitted
+definition to the reference, or the reference itself. A function that
+is not inline and that nothing emitted refers to can instead be declared
+`static inline`.
 
 **Refused: hidden visibility on a library or reserved name** (#245,
 `ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
@@ -285,8 +293,10 @@ in a position-independent executable GNU ld makes a hidden definition
 local when such a call refers to it.
 
 So lean-cc refuses:
-- at intake, an explicit hidden attribute on such a name, a
-  declaration's too (`Driver.hiddenCallTarget`);
+- at intake, an explicit hidden attribute on such a name with external
+  linkage, a declaration's too (`Driver.hiddenCallTarget`; GCC ignores
+  the attribute of an internal one, and C17 7.1.3p1 reserves the
+  library's names for external linkage);
 - at the compile, a symbol of the compiled unit hidden under such a
   name, `-fvisibility=hidden`'s definitions included
   (`CUnit.hiddenLibrarySymbol`);

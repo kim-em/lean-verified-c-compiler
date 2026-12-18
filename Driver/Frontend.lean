@@ -798,8 +798,9 @@ that is not inline, a static object, and every removed definition
 these reach through internal references (a `static inline` helper one
 calls, a function whose address one holds: round 12 of PR #469). GCC
 does not emit an unused `static inline` function no such root reaches
-(the driver refuses `-fkeep-inline-functions` and
-`-fkeep-static-functions`, which would make it). GCC's code for it can refer to the
+(the driver refuses `-fkeep-inline-functions`, which would make it;
+`-fkeep-static-functions` keeps only the roots, counted at every
+optimisation level). GCC's code for it can refer to the
 name (a call through `R_X86_64_PLT32`, which in a position-independent
 executable makes GNU ld localise a hidden definition of it, in this
 unit or another), and under a pragma that optimises it, to a name of
@@ -807,7 +808,7 @@ GCC's choosing (`printf_unlocked` lowered to `puts_unlocked`); lean-cc's
 unit has neither reference, so whether the linked definition is hidden
 could depend on code it does not emit. Refused conservatively, whatever
 the name's visibility (a restriction). -/
-def prunedEmittedRef (p q : Ast.Program) : Option String :=
+def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
   let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
   let keptGlobals : Std.HashSet String :=
     q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
@@ -834,7 +835,17 @@ def prunedEmittedRef (p q : Ast.Program) : Option String :=
   -- function whose address a root object holds).
   let emitted := VerifiedCC.Frontend.Slice.reachable nodes roots ++ roots
   let refs := nodes.filter (emitted.contains ·.1) |>.flatMap (·.2)
-  refs.find? fun n => !internal.contains n
+  -- An emitted body with assembly (`asm` statements' templates, a
+  -- shared name's body included): its references are not C references
+  -- (`stmtRefs` reads an `asm`'s operands only), so it is refused
+  -- whatever it names (round 13 of PR #469: `__asm__("call h")`).
+  let asmOf (f : Ast.FunctionDecl) : List String :=
+    (match f.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []) ++
+      (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap fun g =>
+        match g.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []
+  match (removedFuns.filter fun f => emitted.contains f.symbol && (asmOf f).any (· != "")).head? with
+  | some f => some (.inr f.name)
+  | none => (refs.find? fun n => !internal.contains n).map .inl
 
 /-- **A hidden visibility on a library or reserved name**
 (`ImageCheck.libraryName`: the C17 library's functions, `memset`,
@@ -1028,11 +1039,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   if let some n := hiddenCallTarget p then
-    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: it is a name of the C library (C17 Annex B, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute"
+    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))"
   if let some n := prunedHiddenRef p q then
-    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: declare the header's function static inline, or include a header without the definition (removing the declaration's attribute is not enough while the header's definition, which GCC emits, refers to {n}: that is refused too)"
-  if let some n := prunedEmittedRef p q then
-    return .error s!"lean-cc: {path}: an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: declare the header's function static inline, or include a header without it"
+    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)"
+  if let some (.inr fn) := prunedEmittedRef p q then
+    return .error s!"lean-cc: {path}: an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: include a header without the definition, or remove the path from an emitted definition to it"
+  if let some (.inl n) := prunedEmittedRef p q then
+    return .error s!"lean-cc: {path}: an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline)"
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static

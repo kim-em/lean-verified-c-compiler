@@ -228,8 +228,9 @@ may it be a name GCC may call on its own (`hiddenCallTarget`,
 or `memcpy`, or a name C17 7.1.3p1 reserves for every use): GCC lowers a loop
 to such a call, whose undefined symbol it emits default, and in a PIE
 the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
-The intake refuses the same names' explicit hidden attribute
-(`Driver.hiddenCallTarget`), the compile a unit's symbol hidden under one
+The intake refuses the same names' explicit hidden attribute on a symbol
+with external linkage (`Driver.hiddenCallTarget`; GCC ignores an
+internal one's), the compile a unit's symbol hidden under one
 (`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
 system-header definition holds, which the intake prunes and GCC at
 `-O0` may emit (`Driver.prunedHiddenRef`), or any external reference

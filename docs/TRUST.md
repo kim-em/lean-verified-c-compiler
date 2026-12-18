@@ -1821,8 +1821,11 @@ written, `Driver.VisAttr`, below). What is trusted:
   internal references, a `static inline` helper one calls included)
   that refers to an external name, which lean-cc prunes and whose call
   GCC may make through `R_X86_64_PLT32` (`Driver.prunedEmittedRef`; the
-  driver refuses `-fkeep-inline-functions` and `-fkeep-static-functions`,
-  under which GCC emits every static function).
+  driver refuses `-fkeep-inline-functions`, under which GCC emits the
+  unused inline functions too; `-fkeep-static-functions` keeps only the
+  roots, which the check counts at every optimisation level; and an
+  emitted pruned body with assembly is refused whatever it names, since
+  `stmtRefs` reads an `asm`'s operands only).
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
