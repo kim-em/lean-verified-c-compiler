@@ -63,6 +63,8 @@ This file reduces it to per-step obligations, and proves the reduction.
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem
 
 /-! ## Big steps and refinement -/
@@ -777,7 +779,7 @@ theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.t
 
 /-- The loaded machine's stack has the invariant's shape. -/
 theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (h : Open.LinkLoaded L st F s₀) : MemShape (Open.image L st F) s₀.data.dmem :=
+    (h : Open.LinkLoaded L st F s₀ prof) : MemShape (Open.image L st F) s₀.data.dmem :=
   ⟨h.link.loaded.guard, h.link.loaded.stack, h.link.loaded.last⟩
 
 /-- The top of the stack of `Emit.layout` is the image's. -/
@@ -862,7 +864,7 @@ foreign components into `L`, loaded with interface `F`; then the open
 process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
 the loaded machine's memory and the layout's top of the stack. -/
 def EmitCorrectStatement : Prop :=
-  ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
+  ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
     (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
@@ -870,8 +872,8 @@ def EmitCorrectStatement : Prop :=
     os.length = ms.length → bases.length = objs.length →
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
@@ -880,7 +882,7 @@ obligations for every link of emitted units. The obligations may assume
 `WriteWZext` (`Proof/Emit/SeqInstr.lean`: `setW` zero-extends), which
 `writeWZext` proves (lane D's 6a8cbd8). -/
 theorem correct_of_sims (hw : WriteWZext)
-    (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
+    (h : WriteWZext → ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
       (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
@@ -888,11 +890,11 @@ theorem correct_of_sims (hw : WriteWZext)
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
-  obtain ⟨pl, hs⟩ := h hw os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

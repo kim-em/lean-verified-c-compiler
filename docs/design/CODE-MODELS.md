@@ -853,7 +853,9 @@ names another, and that PR may refine, merge or replace them.
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
   in the file). An ordinary shared object has neither: since PIC PR 4a
   the driver takes `_fini` for one (`CheckImage.sharedEnvRet`), unless
-  `--env-ret` names a label or the image defines `__vcc_env_ret`. Dropping the lookup is not
+  `--env-ret` names a label or the image defines `__vcc_env_ret`; that
+  is the checker's executable-style link, while the statement's `.lib`
+  link takes a fresh label (`Link.link_lib_envRet`). Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
   piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
   the resolved `envRet` in the code range. A model-only foreign `.text`
@@ -875,7 +877,7 @@ names another, and that PR may refine, merge or replace them.
   The static link premise drops the return label: `LinkedFrom` goes
   through `Link.link`, and Theorem 1's `ForeignFor.envRetLabel`
   (`VerifiedCCSpec/Correctness.lean`) asks for it in a linked foreign
-  `.text` piece, which a library link does not have. For the library
+  `.text` piece, which a library has no distinguished one of. For the library
   profile neither `Link.link` nor `ForeignFor` asks for a return label,
   and the rest of their premises apply unchanged. Theorem 1's
   totality, which is decided at static link time with no loaded image
@@ -931,14 +933,18 @@ names another, and that PR may refine, merge or replace them.
   by the sharing contract, whether or not the function is exported.
 * **Initialisers.** `ld.so` runs the foreign initialisers, `DT_INIT`
   first (`crti.o`'s `_init`) and then `DT_INIT_ARRAY` (`crtbeginS.o`'s
-  `frame_dummy`), before `dlopen` returns. These are environment code,
+  `frame_dummy`), before the `dlopen` that loads it returns. These are environment code,
   as the startup code is for an executable. A foreign constructor may
   call one of our exports. The library's initial state is therefore the
-  state after relocation, before any initialiser runs, and every call
-  an initialiser makes is an ordinary environment call in `Open.lts`
-  from that state. Our units contribute no initialiser of their own.
-  A positive fixture, planned with D4's statement (PR 5; not yet in
-  tests/link-image.sh), will test that boundary. A foreign constructor, in a
+  state after relocation and `PT_GNU_RELRO` protection, before `ld.so`
+  dispatches any initialiser of this load (a newly loaded dependency's
+  included; a constructor already running that called `dlopen` is the
+  environment's), and each call an initialiser makes into our units is
+  an ordinary call in of `Open.lts` from that state, under the usual
+  call-in conditions (its other calls, `malloc` say, are the
+  environment's own). Our units contribute no initialiser of their own.
+  A positive fixture, planned for PR 6b with the checked `-shared`
+  link (not yet in tests/link-image.sh), will test that boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object
   but the CRT's, D1), calls a checked export during the same `dlopen`,
   after relocation and before `dlopen` returns. The export updates a
@@ -1035,8 +1041,8 @@ names another, and that PR may refine, merge or replace them.
   run before the modelled start, against relocations not yet complete.
   The guarantee therefore assumes that the environment makes no call
   into our units until `ld.so` has relocated the library and applied its
-  `PT_GNU_RELRO` protection: a premise for D4's future statement (PR 5),
-  which docs/TRUST.md, *Shared objects*, *Relocations, protection and
+  `PT_GNU_RELRO` protection: a premise of D4's statement (PR 5), which
+  docs/TRUST.md, *Shared objects*, *Relocations, protection and
   initialisers*, records with the preservation of the checked state
   during relocation (which an IFUNC resolver could break without calling
   us). The initialiser rule above covers only the phase after that. Early environment code must also leave the checked
@@ -1536,6 +1542,22 @@ exception or keeps the old interception rule alive.
   before any code. The draft says that the library's own calls to
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
+
+  PR 5 (#646) implements the start-only part. The statements quantify
+  over a link profile (`Link.Profile`: `exe` or `lib`). For `lib`,
+  `Link.link` asks for no return label, `ForeignFor.envRetLabel` asks
+  for none, the link takes a fresh return label that resolves nowhere
+  (`Link.freshLabel`, `Link.link_lib_envRet`), so the load's boundary
+  asks nothing of the one given, and the image exports no function
+  (`Link.Linked.toImageAs`), so the milestone-2 call-in protocol does
+  not apply. The statements take the same placement parameter (`bases`)
+  for both, while each file kind keeps its own bias rule (a shared
+  object's bias a multiple of the page, a PIE's of `loadAlign`,
+  `Elf.File.biasAlign`). The stack, the entries, `ImageStart` and the
+  footprint are as for an executable. The proofs prove both profiles, and for `exe` the
+  statements are unchanged. The start's trusted premises are in
+  docs/TRUST.md, *Shared objects*. The simulation work after the start
+  is #645.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
@@ -1931,7 +1953,8 @@ Each PR is reported before it starts.
    of other foreign objects (`link.shared.foreign`), which also
    authenticates the initialiser and finaliser targets as GCC's CRT
    code, needs the link map and goes with the driver (PR 6).
-5. The library statement (D4), through Kim's review.
+5. The library statement (D4), through Kim's review: start-only, PR 5
+   (#646, above); the work after the start is #645.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
    undefined. A driver fixture tells the two PIC levels apart, and both

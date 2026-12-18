@@ -756,13 +756,15 @@ def volsFit (L : Link.Linked) (F : Iface) : Bool :=
         | none => true
 
 /-- **The loader assumption of a linked program run as an open process**
-with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
+with interface `F`, of profile `prof` (`Link.Profile`: an executable by
+default, or a shared object): the linked program's (`Link.LinkLoaded`: well formed,
 `X64.Loaded` of its image, its initial data), the boundary's, the fit of
 the foreign objects (`objsFit`), the placement of the foreign
 definitions of the units' declarations (`declsFit`), and the extents of
 the volatile objects (`volsFit`). -/
-structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
-  link : Link.LinkLoaded L st s₀
+structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState)
+    (prof : Link.Profile := .exe) : Prop where
+  link : Link.LinkLoaded L st s₀ prof
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
   declsFit : Open.declsFit L F = true
