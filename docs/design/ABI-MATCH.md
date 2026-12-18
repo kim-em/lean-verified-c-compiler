@@ -104,7 +104,8 @@ bytes. PR C2c obtains the mapping hypothesis for the compiled code's
 accesses from the image's permissions, which grant only mapped bytes,
 and from the step's preservation of the mapping. `AccsMatch.vol` requires
 `some` (§4), with `width` bytes; `skip` requires only that the access
-touches no static volatile range, which its address and width decide,
+touches no range of `Ctx.volRanges` (populated with the static volatile
+objects, §7), which its address and width decide,
 so the width is kept apart from the bytes. Recording the bytes
 in the instruction semantics itself (Kraken) would make them always
 determined; that change is deferred and filed nowhere for now (Kraken's

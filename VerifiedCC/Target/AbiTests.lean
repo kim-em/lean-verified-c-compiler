@@ -963,8 +963,9 @@ theorem abiTy_unread_narrow :
 theorem abiTy_unread_unsupported : abiTy (.unread false 24) = none ∧ abiTy (.unread true 128) = none :=
   ⟨rfl, rfl⟩
 
-/-- A spilled narrow `unread` argument is placed by its value bytes: with only the
-padding `[0x100C, 0x1010)` of the seventh slot mapped, an `unread`
+/-- A spilled narrow `unread` argument is placed by its value bytes: with
+only the highest four bytes `[0x100C, 0x1010)` of the seventh slot
+mapped, which are padding for each of these types, an `unread`
 `char`, `short` or `int` there matches ... -/
 def pad : DataMem := fill (fun _ => 0) ∅ 0x100C 4
 
@@ -1667,8 +1668,9 @@ theorem accsMatch_forbidden_straddle_none : AccsMatch X false [.write 0x2fff 2 n
 theorem touches_short_payload : Touches X.volRanges (.write 0x2fff 2 (some [0])) :=
   ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
-/-- A volatile read's bytes must be determined (a read after a write in
-an instruction that faults has none). -/
+/-- A volatile read's bytes must be determined (a read of a byte that an
+earlier write of an instruction that then faults wrote has none; a read
+of bytes no earlier write touched stays determined, `lift_fault_other`). -/
 theorem not_accsMatch_vol_read_none : ¬ AccsMatch X false [.read 0x3000 4 none] [.vol false 0x3000 (.mk 32 1)] := by
   intro h
   cases h with
@@ -1907,8 +1909,9 @@ theorem not_accsMatch_xchg_unread :
     | vol _ hu => cases hu
   | xchg _ _ hu => cases hu
 
-/-- An `xchg` whose write touches the volatile range is not a volatile
-read (outside `volRanges` its write could be skipped). -/
+/-- An `xchg` whose write touches the volatile range does not match a
+block of just a volatile read (outside `volRanges` its write could be
+skipped; with both events it matches, `accsMatch_xchg_vol`). -/
 theorem not_accsMatch_xchg_read :
     ¬ AccsMatch X true [.read 0x3000 4 (some [1, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
       [.vol false 0x3000 (.mk 32 1)] := by

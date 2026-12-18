@@ -984,7 +984,8 @@ its boundary assumes of the other code in the process:
   padding, is mapped and inside the free stack), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
-  touches a static volatile range, ending its block. The statements use
+  touches a range of `Ctx.volRanges` (the static volatile objects),
+  ending its block. The statements use
   the relation from PR C2c on.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,

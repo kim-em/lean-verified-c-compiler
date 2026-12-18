@@ -37,12 +37,14 @@ relation is used by no statement:
   performs, in order, each of the same kind, address and bytes (an
   `xchg`'s read and write of one span may be one volatile write); an
   access that performs none touches no range of `Ctx.volRanges` (the
-  ranges `Open.volRangesOf` selects: each object of static storage
-  duration the units define, or declare and use, whose type is volatile
+  ranges `Open.volRangesOf` selects: each global the units define, or
+  declare and use, whose type is volatile
   or an array, of any depth, of volatile elements (`C.hasVolatile`),
   whole, at the address the link resolves its label to (one with no
   address gives no range); a structure's or union's volatile member is
-  not looked at, and the slice has none), or ends its block with `C.Event.forbidden`, which no
+  not looked at, and the slice has none; the selection does not look at
+  storage duration, and since the slice refuses `_Thread_local` these
+  are objects of static storage duration), or ends its block with `C.Event.forbidden`, which no
   C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
   matched part of a trace, every access whose span overlaps a range of
   `volRanges` performs a source volatile access, at the access's
