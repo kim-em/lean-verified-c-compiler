@@ -601,7 +601,8 @@ done
 for o in "-O0 O0" "-O O1" "-O1 O1" "-O3 O3" "-Os Os" "-Og Og" "-O2,-O0 O0" "-O0,-O2 O2"; do
   set -- $o; fs=${1//,/ }
   frozen a fa pkg fl.o -fPIE $fs > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.optLevel)" = $2 ] \
-    && pass "settings: $fs recorded as $2" || fail "settings: $fs: $(tail -1 fl.log)"
+    && "$cc" --check-ast-record=fl.o.vcc.json fl.o >> fl.log 2>&1 \
+    && pass "settings: $fs recorded as $2, and the object's note names it (the record checks)" || fail "settings: $fs: $(tail -1 fl.log)"
 done
 for p in -fno-PIE -fno-pic -fno-PIC; do
   frozen a fa pkg fl.o -fPIE $p > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.pie)" = 0 ] \
@@ -771,8 +772,8 @@ gate 'del r["config"]["codegen"]["dataSections"]; r["config"]["codegen"]["pie"]=
 # The optimisation level is no informational setting: the unit is
 # recompiled at it, so a missing or unknown one is refused before the
 # compile, by its own diagnostic.
-gate 'del r["config"]["codegen"]["optLevel"]' g25.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel"
-gate 'r["config"]["codegen"]["optLevel"]="O4"' g26.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4"
+gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g25.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel (and another assembly digest)"
+gate 'r["config"]["codegen"]["optLevel"]="O4"; r["object"]["asmSha256"]="0"*64' g26.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4 (and another assembly digest)"
 # ... and each informational one, alone, by the settings' own diagnostic.
 gs="code-generation settings are not all present"
 gate 'del r["config"]["codegen"]["dataSections"]' g27.json "$gs" "a frozen record with no dataSections"
@@ -838,7 +839,7 @@ LC_ALL=C objcopy --remove-section .note.vcc.unit a.o n0.o && notecase n0.o n0.js
 cat note.bin note.bin > note2.bin && LC_ALL=C objcopy --update-section .note.vcc.unit=note2.bin a.o n2.o \
   && notecase n2.o n2.json "carries 2 lean-cc unit records" "an object with two copies of its note" \
   || fail "check: cannot make an object with two notes"
-for f in 1:tag 2:hash 4:namespace 5:root 6:path; do
+for f in 1:tag 2:hash 4:level 5:namespace 6:root 7:path; do
   i=${f%%:*}; name=${f#*:}
   py 'import sys,struct
 b=open("note.bin","rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4

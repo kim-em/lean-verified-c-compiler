@@ -306,13 +306,13 @@ def plainManifest : Pinned.Manifest :=
   { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
     source := "src" }
 def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
-    (events : Array Pinned.Event := #[]) : Except String Frozen.Output :=
+    (events : Array Pinned.Event := #[]) (optLevel : OptLevel := .O0) : Except String Frozen.Output :=
   match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
   | .ok e =>
     -- The manifest of the same dialect the program was elaborated in.
     let m := { plainManifest with target, dialect := (Dialect.parse? dialect).getD default }
     Frozen.compile { program := e.program, manifest := m, package := "p",
-                     record := { manifest := m.digest, main := "src/m.c", events } } { pie }
+                     record := { manifest := m.digest, main := "src/m.c", events } } { pie, optLevel }
   | .error _ => .error "not elaborated"
 -- The PIE levels the library takes, and the code model it returns.
 #guard ((compileSrc "c17" "int f(int x) { return x; }\n" (pie := 0)).toOption.map (·.opts.codeModel)) == some .nonPic
@@ -321,6 +321,14 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 3) with
   | .error e => (e.splitOn "PIE level is not 0, 1 or 2").length == 2
   | .ok _ => false
+-- The optimisation level: the unit is compiled at it (`p[i]`'s indexed
+-- `lea` at `-O1`, other assembly than at `-O0`), and the returned
+-- theorem options, the settings and the note all name it.
+#guard match compileSrc "c17" "long at(long *p, long i) { return p[i]; }\n" (optLevel := .O1),
+             compileSrc "c17" "long at(long *p, long i) { return p[i]; }\n" with
+  | .ok o1, .ok o0 => o1.opts.optLevel == .O1 && o1.settings.optLevel == .O1 && o1.note.level == .O1 &&
+      o0.opts.optLevel == .O0 && o0.note.level == .O0 && o1.asm != o0.asm
+  | _, _ => false
 -- The output names the compile's inputs and settings, and the AST's
 -- digest is that of its canonical encoding.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" (pie := 1) with

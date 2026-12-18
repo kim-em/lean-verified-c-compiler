@@ -204,11 +204,12 @@ of theorem inputs a caller supplies directly, with no version, is
 `intakeInputs` and its other members, `config.unitTag`'s `namespace`,
 `root` and `path`, and `source`. A frozen record carries `frozen`
 (`noteFormat`, `manifest`, `main`) instead of `source`. The other members
-mean the same in both producers, and both are version 2 (version 1
+mean the same in both producers, and both write version 3 (version 1
 reserved `"frozen-ast"` and the tag's `namespace` and `root`; version 2
-adds the profile's edition, `config.profile.std`), and a checker of
-either producer refuses a `producer.input` or an intake kind it does not
-know. A later version (#424) moves both producers together.
+added the profile's edition, `config.profile.std`; version 3, #424, puts
+the optimisation level in the proof identity, the level both producers
+compile at and the check replays), and a checker of either producer
+refuses a `producer.input` or an intake kind it does not know.
 
 ## Checking a record
 
