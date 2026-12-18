@@ -209,8 +209,9 @@ def noZeroExit : EnvSpec :=
 undefined, as the explicit call is. -/
 theorem main_ret_pre_ub :
     CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
-  .mainRetUB (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)) (by simp [noZeroExit])
+  .mainRetUB (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit])
 
 /-- ... and it does not terminate normally through that `exit`. -/
 theorem main_ret_pre_checked (s' : CState) :
@@ -765,8 +766,9 @@ def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 theorem main_ret_pre_blind :
     ∃ s', CStep L2 unboundSpec (.run (.ret (.int 0) .stop actA [] boundMem) log)
       (some (.extCall "exit" [.mk 32 0])) s' :=
-  ⟨_, .mainRet (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb))
+  ⟨_, .mainRet (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
     (by simp [unboundSpec, Mem.envView])⟩
 
 end VerifiedCC.C.SemTestsR4

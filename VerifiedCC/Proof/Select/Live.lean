@@ -671,12 +671,12 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .retInternal ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm hd',
             .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | retOut hn hv hr hm =>
+  | retOut hn hv hr hm hsn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm,
-        .wait hk⟩
+      exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm
+        (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
   | retInternalMissing hr hm hd =>
     cases hS with
     | run hA hk =>
@@ -688,11 +688,11 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .retInternalMissing hr hm hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | retOutMissing hn hr hm =>
+  | retOutMissing hn hr hm hsn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm, .wait hk⟩
+      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved]; exact hsn), .wait hk⟩
   | @retWrong a v stk m h1 h2 =>
     cases hS with
     | run hA hk =>
