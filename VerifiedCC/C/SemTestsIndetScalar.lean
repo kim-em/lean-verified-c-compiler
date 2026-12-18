@@ -9,32 +9,35 @@ import VerifiedCC.C.SemTestsMemcpy
 
 Definitions-only tests that pin a case less defined than C17
 (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*,
-`c17-147`; issue #574). The program is #574's:
+`c17-147`; issue #574). The program, a reduction of #574's that the
+driver also accepts:
 
 ```c
 unsigned f(void) {
-    unsigned x, saved;
+    unsigned x;
     unsigned char *p = (unsigned char *)&x;
     p[1] = 0;
     p[2] = 0;
     p[3] = 0;
-    p[0] += (saved = x, 0);
-    return saved;
+    unsigned saved = x;
+    return saved + 1u;   /* or: return saved; */
 }
 int main(void) { return (int)f(); }
 ```
 
 On this target `unsigned int` has no padding and no trap
 representation, so C17 gives the read of `x` an unspecified value
-(6.2.6.1p5, 3.19.3) and `return saved` is defined. Here the read of `x`
-(chunk `.int 4 false`), with byte 0 still `.undef`, gives a `mixed`
-value; copying it into `saved` is defined, but the later use, `return
-saved` into `main` (`Step.retIndetUB`), goes `wrong`, and so does any
-arithmetic on it (`Red.arith` needs integers). (On main the compound
-assignment's character read of `p[0]`, a never-written byte, also gives
-`undef`, and `+` on it has no step: a separate loss, the *Using an
-indeterminate value* entry of *Not yet kept out*, which #267's C1
-lifts. These tests do not depend on it: they pin the scalar read alone.)
+(6.2.6.1p5, 3.19.2, 3.19.3), and both `saved + 1u` and `return saved`
+are defined. Here the read of `x` (chunk `.int 4 false`), with byte 0
+still `.undef`, gives a `mixed` value; copying it into `saved` is
+defined, but `saved + 1u` has no step (`Red.arith` needs integers;
+`Step.exprUB`), and `return saved` into `main` goes `wrong`
+(`Step.retIndetUB`). #574's own program, `p[0] += (saved = x, 0);
+return saved;`, goes `wrong` earlier, at the compound assignment: its
+character read of the never-written `p[0]` gives `undef` too, a separate
+loss (docs/C-SEMANTICS.md, *Using an indeterminate value* of *Not yet
+kept out*, which #267's C1 lifts). These tests pin the scalar read
+alone.
 
 Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
 `saved`.
@@ -52,8 +55,9 @@ Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
   an integer it has one (`add_saved_control`).
 
 These pin today's behaviour. When #574 is lifted (#267's C3 widened to
-scalars, or a dedicated follow-up), `x_read_mixed`, `return_saved_wrong`
-and `add_saved_no_step` fail and are replaced by tests of the defined
+scalars, or a dedicated follow-up), `x_read_mixed` fails. The consumer
+tests take `xVal` as given, so they may still pass: they are then
+reassessed against the chosen fix and replaced by tests of the defined
 uses.
 -/
 
@@ -73,10 +77,10 @@ def obj4 (bytes : Nat → AByte) : Block :=
 /-- `x` after `p[1] = 0; p[2] = 0; p[3] = 0;`: byte 0 never written. -/
 def xBlk : Block := obj4 fun j => if j = 0 then .undef else .int 0
 
-/-- `saved` before `saved = x` (zero bytes, a fixture simplification:
-the program leaves it uninitialised, but the trace writes it before any
-read). -/
-def savedBlk : Block := obj4 fun _ => .int 0
+/-- `saved` before `saved = x` (sentinel bytes `0xaa`, a fixture
+simplification: the program leaves it uninitialised, but the trace
+writes it before any read; the sentinel shows each byte of the copy). -/
+def savedBlk : Block := obj4 fun _ => .int 0xaa
 
 /-- The memory before `saved = x`. -/
 def isMem : Mem :=
@@ -149,7 +153,7 @@ chunk `.int 4 false`) gives `mixed [undef, 0, 0, 0]`, with the read of
 value (6.2.6.1p5: `unsigned int` has no trap representation here). -/
 theorem x_read_mixed :
     Red ctxA loadX isMem (.val xVal [xTouch]) isMem ∧
-      ∀ r m', Red ctxA loadX isMem r m' → r = .val xVal [xTouch] := by
+      ∀ r m', Red ctxA loadX isMem r m' → r = .val xVal [xTouch] ∧ m' = isMem := by
   have hl : Mem.Load isMem (.int 4 false) 4 (.blk 0 0) 0 0 isMem xVal :=
     .mk (blk := xBlk) (.blk rfl rfl rfl (by decide) aligned_x) rfl
       (by rw [xBytes_eq]; exact decode_x_ok _)
@@ -164,8 +168,8 @@ theorem x_read_mixed :
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     cases hb
     change Mem.Decode isMem (.int 4 false) xBytes _ _ at hd
-    obtain ⟨-, rfl⟩ := decode_x _ _ _ hd
-    rfl
+    obtain ⟨rfl, rfl⟩ := decode_x _ _ _ hd
+    exact ⟨rfl, rfl⟩
   | _ => first | contradiction | simp_all
 
 /-- The touch of the store of `saved = x`. -/
@@ -176,8 +180,9 @@ which writes `x`'s bytes into `saved` unchanged (6.5.16.1p2; a copy needs
 no determinate value). -/
 theorem saved_copy (a : Ast.Expr) :
     ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val xVal [xTouch]]) isMem r m' ∧
+      r = .val xVal [xTouch, savedTouch] ∧
       (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 4) = some [.undef, .int 0, .int 0, .int 0] := by
-  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) aligned_saved) rfl rfl rfl) ?_, ?_⟩
+  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) aligned_saved) rfl rfl rfl) ?_, rfl, ?_⟩
   · rintro (_ | _ | i) (_ | _ | j) f g hne hi hj ⟨u, hu, v, hv, -⟩ <;> simp_all
   · simp [WriteClash, xTouch]
   · simp [isMem, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, savedBlk, obj4]
@@ -189,14 +194,14 @@ is the return's only step, where C17 returns the unspecified value. -/
 theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
     Step L E log (.ret xVal k a (.internal e c k' a' :: stk) m) none .wrong ∧
-      ∀ ev s', Step L E log (.ret xVal k a (.internal e c k' a' :: stk) m) ev s' → s' = .wrong := by
+      ∀ ev s', Step L E log (.ret xVal k a (.internal e c k' a' :: stk) m) ev s' → ev = none ∧ s' = .wrong := by
   have hnp : ¬ Passable m xVal := by simp [Passable, Val.Indet, xVal]
   refine ⟨.retIndetUB hnp, fun ev s' h => ?_⟩
   cases h with
   | retInternal hp _ => exact absurd hp hnp
-  | retIndetUB _ => rfl
+  | retIndetUB _ => exact ⟨rfl, rfl⟩
   | retOut hne _ _ _ => exact absurd rfl (hne _ _ _ _ _)
-  | _ => first | rfl | contradiction | simp_all
+  | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **The control**: returning a determinate value into `main` (0, one of
 the values C17 allows here) has the return step, so the refusal in
