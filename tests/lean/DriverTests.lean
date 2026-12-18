@@ -536,18 +536,38 @@ theorem init_lengths_linear : True := by
 name (`stagedLinkProblem`), with `maps` a directory: a map named by a
 directory or with `%`, the linker's dependency file and
 `--force-exe-suffix` are refused; a map named by a file, or written to
-standard output, is not. -/
+standard output, is not, nor one a later map supersedes. -/
 def stagedProblems : List (Option Bool) :=
   [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
    ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
    ["-Wl,--force-exe-suffix", "a.c"],
-   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
+   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"],
+   -- Superseded by a later map, which ld writes alone (#385, a5).
+   ["-Wl,-Map=maps", "-Wl,-Map=last.map", "a.c"], ["-Wl,-Map,%.map", "-Wl,-Map=last.map", "a.c"]].map fun args =>
     match ok args with
     | some o => some (stagedLinkProblem o (· == "maps")).isSome
     | none => none
 
 theorem staged_link_derived : True := by
-  run_tac expectEq stagedProblems [some true, some true, some true, some true, some true, some false, some false, some false]
+  run_tac expectEq stagedProblems [some true, some true, some true, some true, some true, some false, some false, some false,
+    some false, some false]
+  trivial
+
+/-- `checkStagedLink` looks up only the user's effective map, never a
+superseded one or the driver's private map (#442's first and sixth
+reviews: a lookup can wait on an unavailable automount). -/
+theorem staged_link_lookup : True := by
+  run_tac do
+    let some o := ok ["-Wl,-Map=old/m.map", "-Wl,-Map=new.map", "a.c", "-Wl,-Map=/p/link.map"]
+      | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) ["new.map"]
+    -- The private map alone: nothing is looked up.
+    let some o := ok ["a.c", "-Wl,-Map=/p/link.map"] | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) []
   trivial
 
 /-- A scratch directory (`freshTempDir`: the user's, mode 0700, in
@@ -2525,6 +2545,15 @@ theorem unit_record_readers : True := by
     (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
   run_tac (expectEq (CUnit.replayCppScript "/usr/bin/it's gcc")
     "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nexec '/usr/bin/it'\\''s gcc' \"$@\"\n")
+  -- The candidates the Lean runtime's launcher (libuv) tries: an unset
+  -- PATH is libuv's /usr/bin:/bin, an empty entry the current directory
+  -- (#442's third and fifth reviews).
+  run_tac (expectEq (CUnit.hostCCCandidates none "gcc") ["/usr/bin/gcc", "/bin/gcc"])
+  run_tac (expectEq (CUnit.hostCCCandidates (some ":t/b:/x") "gcc") ["./gcc", "t/b/gcc", "/x/gcc"])
+  run_tac (expectEq (CUnit.absPathEntries ":t:/x:~/bin" "/s/caller") "/s/caller:/s/caller/t:/x:~/bin")
+  -- With the caller's PATH made absolute (#442's fourth review).
+  run_tac (expectEq (CUnit.replayCppScript "/g" (some "/w/tools bin:/usr/bin"))
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nPATH='/w/tools bin:/usr/bin'\nexport PATH\nexec '/g' \"$@\"\n")
   -- PR 61's second review. An extended section count is bounded by the
   -- file, and the name table's index by the count, before any header is
   -- read.
@@ -2698,7 +2727,9 @@ theorem vol_designators_pruned : True := by
   trivial
 
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
-61): a staged link by its staged file; one in place by its output's
+61): a staged link by its staged file, unless the linker was asked a
+query (a link staged for publication reserves the file before ld runs, so
+it exists either way; #385, a4); one in place by its output's
 stamp, except at `/dev/null`, whose stamp does not change, where it is
 written unless the linker was asked a query (Codex round 1 on PR #128:
 `-pie -Wl,--version -o /dev/null`), or another option after which ld
@@ -2707,6 +2738,8 @@ writes nothing (`linkerNoOutput`; round 2: `--print-sysroot`,
 theorem link_produced : True := by
   run_tac expectEq (linkProduced true false false true none none) true
   run_tac expectEq (linkProduced true false false false none none) false
+  -- A staged query: the reserved file exists, but ld wrote nothing (#385, a4).
+  run_tac expectEq (linkProduced true false true true none none) false
   run_tac expectEq (linkProduced false true false true (some "s") none) true
   run_tac expectEq (linkProduced false true true true (some "s") none) false
   run_tac expectEq (linkProduced false false false true (some "s") (some "s")) false
