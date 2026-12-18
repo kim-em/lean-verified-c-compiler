@@ -302,7 +302,8 @@ docs/design/ABI-MATCH.md, Q2): no argument is in a vector register yet
 (emission refuses floating signatures), so `0`. `rax` is caller-saved,
 holds no ordinary argument value in this slice (its low byte, this
 count, is the only part of it with an argument-passing role, and only
-for a call that may reach a variadic function, psABI §§3.2.3, 3.5.7), and
+for a call that may reach a variadic function or is made without a
+prototype, psABI §§3.2.3, 3.5.7; `0` is right for both), and
 holds no virtual register (`allocatable`). -/
 def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .rax)))
 

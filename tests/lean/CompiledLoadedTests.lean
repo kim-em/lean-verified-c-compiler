@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
+import VerifiedCC.Target.AbiClassify
 import Driver.CLinkCheck
 
 /-!
@@ -655,17 +656,20 @@ theorem al_before : (R3.rax.toBitVec.setWidth 8).toNat = 0xab := by decide
 
 /-- **`%al` at `g`'s entry**: from `R3` (`%al = 0xab`, upper bits set),
 `xor eax, eax` and the push of `call g` reach `g` with the low 8 bits
-of `rax` `0`, which satisfies `Abi.AlOk` for `g`'s empty argument list,
-and all of `rax` `0`. -/
+of `rax` `0` and all of `rax` `0`, and `Abi.AlOk` holds there for `g`'s
+empty argument list (`alOk_of_al_zero`). -/
 theorem cc_al_at_g {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
     ∃ s', Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) ∧
       Open.Step TI (.run s' ctl0 []) none (.run ⟨pushed s'.data raG, Int64.ofNat 0x401030⟩ ctl0 []) ∧
-      (pushed s'.data raG).regs.rax = 0 ∧ ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 := by
+      (pushed s'.data raG).regs.rax = 0 ∧ ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 ∧
+      Abi.AlOk [] (pushed s'.data raG) := by
   obtain ⟨s', hs', h⟩ := st_xor hs
   have hP : (pushed s'.data raG).regs = R4 := by
     show s'.data.regs.set64 .rsp (s'.data.regs.get64 .rsp - 8) = R4
     rw [hs'.1]; decide
-  exact ⟨s', h, st_call hs', by rw [hP]; rfl, by rw [hP]; rfl⟩
+  have hal : ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 := by rw [hP]; rfl
+  exact ⟨s', h, st_call hs', by rw [hP]; rfl, hal,
+    AbiClassify.alOk_of_al_zero (fun _ h => nomatch h) (by decide) hal⟩
 
 theorem hnil (b : Nat) (m : DataMem) : Open.EnvMem TI b m [] [] m [] :=
   ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩

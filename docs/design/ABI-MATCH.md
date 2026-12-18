@@ -942,7 +942,8 @@ These sizes are lines in the file, not lines to change.
     `Target/AbiClassify.lean` (`classify_ints`, `argsAt_of_regs`,
     `alOk_of_al_zero`) with `CallState.al_pushed` for `%al` in the pushed
     state; any of `ClassifyAgree`'s lemmas still needed move here. The
-    return cases take `RetAt` from `retAt_of_rax`: a foreign result at
+    return cases take `RetAt` for a present INTEGER result from
+    `retAt_of_rax` (`RetAt none` is `True`, immediate): a foreign result at
     `extRet` in `SimEnv` (`emitSim_extRet`), ours at `retOut` in `SimRet`.
   - `SimRet` (490), `SimCallIn` (541), `SimEnv` (235), `SimEntry` (866) and
     `SimTerm` (612): labels and `retState`/`argState`. The callIn rule no
