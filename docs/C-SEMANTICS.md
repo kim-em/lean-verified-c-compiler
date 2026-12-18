@@ -7503,8 +7503,12 @@ Each external function is specified by a `Contract`:
 
 **Edition-indexed library clauses** (decision 70(b)). The library
 clauses, `pre`, `allowed` and `diverge`, take the edition (`C.Std`) of
-the unit the call is made from, `(L.profile u).std`, and the rules
-select the clause the environment supplies for that edition. A supplied
+the unit the call is made from, `(L.profile u).std`. The rules that
+consult `pre` and `allowed` (`CallStep.external`, `ContractOK`,
+`CStep.mainRet`) select the clause the environment supplies for that
+edition; `diverge` is consulted by no rule (`Step.envIdle` is
+unconditional, as above) and states the edition-indexed obligation not
+to diverge. A supplied
 contract can so state each edition's clause 7 where they differ
 (ISO/IEC 9899:1999 with its corrigenda, cited from N1256, for `.c99`;
 N1570 with C17's corrections, N2176, for `.c17`), and a C99 unit and a
@@ -10309,18 +10313,18 @@ contracts'). Two readings apply where C99's words are weaker:
   (C11 6.7.9p23). In C99 the order of their side effects is unspecified
   (6.7.8p23), and an initialiser is one full expression (6.8p4) with no
   sequence point between its list's expressions. So
-  `int a[2] = { i++, i++ };` is undefined in C99 (6.5p2) and defined in
-  C11. The semantics is more defined than C99 here: it forbids treating
+  with `int i = 0;`, `int a[2] = { i++, i++ };` is undefined in C99
+  (6.5p2) and defined in C11. The semantics is more defined than C99 here: it forbids treating
   such an initialiser in a C99 unit as undefined.
 
 | Field | C11/17 | C99 (N1256) | A C99 unit |
 |---|---|---|---|
 | `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | 6.5p2, p3; 5.1.2.3p2 and Annex C; 6.5.2.2p10 (a sequence point before the call) | C11's, by the reading above |
-| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2 | the same freedom; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2; 6.5p2 (the prior value read only to determine the value stored) | the same freedom, but for a read of the stored object that determines where it is stored (`int a[1] = {0}; a[a[0]] = 1;`): undefined in C99 (6.5p2), defined in C11, whose store is sequenced after the value computations of both operands (6.5.16p3); the semantics defines it, keeping C11's; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
-| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`), by the reading above |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`) and for a call beside the update (`v++ + f()`, `(v += 1) + f()`: C11 6.5.2.4p2 and 6.5.16.2p3 make the update a single evaluation with respect to the call, which C99 lacks; N1256 5.1.2.3p15's example defers postfix work beside a call; see `order.store`), by the reading above |
 | `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | C11's freedom; the stored value, which the semantics takes, matches C99's words |
-| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 | the same, but for a call in the right operand (`s.b += f()`), by the reading above |
+| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 (the left operand evaluated once, with no rule relative to a call) | the same, but for a call in the right operand (`s.b += f()`) and for a call beside the update (`(s.b += 1) + f()`: C11 6.5.16.2p3's single evaluation with respect to an indeterminately sequenced call, which C99 lacks), by the reading above |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5p6; 6.8p4 | 6.7.8p23 and footnote 132, through 6.5.2.5p7; 6.8p4 | as `order.init` |
 | `order.paramWrites` | 6.9.1p10, p11 | 6.9.1p10, p11 | the same |
@@ -10336,7 +10340,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
 | `order.vlaBounds` | 6.7.6p3 (the end of a full declarator is a sequence point), 6.8p4, 6.5.2.2p10 | 6.7.5p3, 6.8p3, p4, 6.5.2.2p10 | the same; a call in a bound by the reading above |
 | `placement` | 6.2.4p2, 6.5.9p6 | 6.2.4p2, 6.5.9p6 | the same |
-| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8 (`FLT_EVAL_METHOD` 0: every operation and constant at its type's range and precision) and 6.6p5 (translation-time evaluation at least as precise as execution), without C11's footnote applying `FLT_EVAL_METHOD` at translation time | the same: the semantics and the frontend take method 0 at translation time too, in both editions; the C99 wording differs only by the missing footnote |
+| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1, p4; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1, p4; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8 (`FLT_EVAL_METHOD` 0: every operation and constant at its type's range and precision) and 6.6p5 (translation-time evaluation at least as precise as execution), without C11's footnote applying `FLT_EVAL_METHOD` at translation time | the same: both editions let NaNs be unsigned (5.2.4.2.2p4, a sign then unspecified when retrieved and ignored when set), and the semantics' IEEE representation gives every NaN a sign, its choice; the semantics and the frontend take method 0 at translation time too, in both editions; the C99 wording differs only by the missing footnote |
 | `vaEnd` | 7.16.1.3p2 | 7.15.1.3p2 | the same |
 | profile `aliasing` | 6.5p7 | 6.5p7 | the same |
 | profile `restrict` | 6.7.3.1 | 6.7.3.1 | the same |

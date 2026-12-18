@@ -22,16 +22,20 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
   call's signature (`call_sig`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
-  (`bindParams_c`); an external call has the same precondition (the
-  contracts see `Mem.envView`, without the `extDefs` only C's memory
-  records), ABI values (`toAbiList_c`) and sharing. So `Lc`'s
-  undefined call is C's (`C.Step.callUB`);
+  (`bindParams_c`); an external call has the same ABI values
+  (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library
+  clause, which C checks at the calling unit's edition (the contracts
+  see `Mem.envView`, without the `extDefs` only C's memory records). So
+  `Lc`'s undefined call is C's (`C.Step.callUB`);
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
   (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
-  with the same event; the pending call is related (`FrameRAt.pending`,
-  `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
+  with the same event, when C's precondition holds; the pending call is
+  related (`FrameRAt.pending`, `retTyR_of_sig`). When it fails, C has
+  no call step and goes silently `wrong` (`C.Step.callUB`), the bad
+  prefix that every continuation of `Lc` refines. An undefined call of
+  `Lc` is C's (`lc_of_c`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
 `call_reach` and the target's progress (`rel_progress`).

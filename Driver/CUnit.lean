@@ -135,8 +135,10 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .error e => return .error e
   -- The profile of the options (`Codegen.profile`): the edition of
   -- their `-std=`, and choices that have one value each, which every
-  -- accepted flag selects, so the standalone check needs no record of
-  -- the flags but the dialect.
+  -- accepted flag selects, so the standalone check derives the semantic
+  -- profile from the dialect alone. The unit it reconstructs still
+  -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
+  -- PIE level (`pieMacros`), which it must be given as at the compile.
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.cProfile
       o.pieLevel p).map (p, ·)
 

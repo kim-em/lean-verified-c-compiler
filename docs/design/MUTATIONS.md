@@ -6068,4 +6068,8 @@ inject unchanged.
 | `ed-mainret-unit0` | C/Closed | CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c17_calls_exit` | not measured |
 | `ed-envviol-extret-c17` | C/Step | EnvViolation: a return is judged a violation at C17 whatever the call's edition | C/SemTestsEdition `response_c99_caller_envBad_step` | not measured |
 | `ed-envviol-envstep-c17` | C/Step | EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad_step` | not measured |
+| `ed-mainret-c17` | C/Closed | CStep.mainRet: the implicit exit is judged at C17 whatever main's unit's edition | C/SemTestsEdition `main_return_c99_no_exit` | not measured |
+| `ed-mainret-ub-c99` | C/Closed | CStep.mainRetUB: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_no_ub` | not measured |
+| `ed-envviol-extret-c99` | C/Step | EnvViolation: a return is judged a violation at C99 whatever the call's edition | C/SemTestsEdition `response_c17_caller_no_violation` | not measured |
+| `ed-envviol-envstep-c99` | C/Step | EnvViolation: the environment's operations are judged a violation at C99 whatever the call's edition | C/SemTestsEdition `envStep_c17_caller_no_violation` | not measured |
 | `ed-base-c99` | C/Profile | Profile.base: the default profile is C99's | C/SemTestsEdition `base_is_c17` | not measured |

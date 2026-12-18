@@ -3282,6 +3282,15 @@ private def ppArgs (args : List String) : Option (Array (Array String)) :=
 #guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
 #guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
 #guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
+-- The same in a compile's own host preprocessing (`planBuild`: a
+-- dependency file, `-save-temps`), with and without a dialect.
+private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
+#guard (buildHostArgs ["-c", "-MD", "x.c"]).map (fun h => !h.isEmpty && h.any (·.contains "-std=gnu17")) == some true
+#guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (fun h => !h.isEmpty && h.any (·.contains "-std=gnu17")) == some true
+#guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h => !h.isEmpty && h.all (!·.contains "-std=gnu17")) == some true
 -- The profile a compile helper uses is the dialect's, whatever the
 -- options' codegen profile (`Options.cProfile`).
 #guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99

@@ -19,15 +19,19 @@ contract whose clauses tell the editions apart (`editionSpec`):
   call was made from, which the pending frame keeps (`ContractOK`):
   `response_c99_caller_checked`, `response_c17_caller_free`, and the
   step it makes, `response_c99_caller_envBad` and
-  `response_c99_caller_envBad_step`;
+  `response_c99_caller_envBad_step`, and no violation from the C17 unit,
+  `response_c17_caller_no_violation`;
 * the call of `exit` that returning from `main` is, at `main`'s unit's
   edition (`CStep.mainRet`, `CStep.mainRetUB`): `main_return_c99_ub`,
-  `main_return_c17_calls_exit`;
+  `main_return_c17_calls_exit`, and neither the other:
+  `main_return_c99_no_exit`, `main_return_c17_no_ub`;
 * the environment's operations during a call, at the call's edition
   (`Step.envStep`): `envStep_c17_caller_steps`,
-  `envStep_c99_caller_envBad`, `envStep_c99_caller_envBad_step`;
+  `envStep_c99_caller_envBad`, `envStep_c99_caller_envBad_step`,
+  `envStep_c17_caller_no_violation`;
 * `main` in a later unit (`Lrev`, `Lrev17`): `main_return_unit1_c99_ub`,
-  `main_return_unit1_c17_calls_exit`;
+  `main_return_unit1_c17_calls_exit`, `main_return_unit1_c99_no_exit`,
+  `main_return_unit1_c17_no_ub`;
 * the edition `Profile.ofStd` sets, and `Profile.base`'s:
   `ofStd_std`, `base_is_c17`.
 -/
@@ -100,6 +104,17 @@ theorem response_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m
       .envWrong :=
   .envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl (response_c99_caller_checked log e c k []))⟩⟩
 
+/-- The same response from the C17 unit's call is no violation. -/
+theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+    ¬ EnvViolation Lmix editionSpec log [.pending "f" [] [] intTy e c k actB] m (.extRet (some (.mk 32 1)) []) := by
+  rintro ⟨-, hb | ⟨m₁, hops, hno | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩⟩⟩
+  · cases hb
+  · exact hno "f" [] [] intTy e c k actB [] rfl
+  · exact hc (response_c17_caller_free log e c k []).1
+  · cases hops
+    cases heq
+    exact hno ⟨_, _, .val (.int (k := .int) (n := 4) (by decide) rfl rfl)⟩
+
 /-- The return of `main`'s step to the environment, in either link. -/
 theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :
     Step { target := T, profile, units := [unitA, unitB] } E log (.ret (.int 0) .stop actA [] Mem.empty)
@@ -114,12 +129,31 @@ theorem main_return_c99_ub :
   .mainRetUB (main_ret_step log Lmix.profile editionSpec)
     (by simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd])
 
+/-- Nor does it call `exit`: the C99 clause forbids the call. -/
+theorem main_return_c99_no_exit (s' : CState) :
+    ¬ CStep Lmix editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0])) s' := by
+  intro h
+  cases h with
+  | step hs => cases hs
+  | mainRet _ hpre => simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd] at hpre
+
 /-- In the C17 unit, the same return calls `exit`. -/
 theorem main_return_c17_calls_exit :
     CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
+
+/-- And it has no silent step there, to undefined behaviour or other. -/
+theorem main_return_c17_no_ub (s' : CState) :
+    ¬ CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none s' := by
+  intro h
+  cases h with
+  | step hs =>
+    cases hs <;> rename_i h _ _
+    · exact h ⟨_, _, .val (.int rfl)⟩
+    · exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) h
+  | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
 /-- The environment's operations during the call (`Step.envStep`), with
 the same operations: allowed from the C17 unit's call, where the history
@@ -144,13 +178,23 @@ theorem envStep_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m 
     Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actA] m) (some (.envStep [])) .envWrong :=
   .envBad (.inr ⟨m, .nil, .inr (by simp [ContractOK, editionSpec, Lmix, actA, Act.start, Profile.ofStd])⟩)
 
+/-- The same operations from the C17 unit's call are no violation. -/
+theorem envStep_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+    ¬ EnvViolation Lmix editionSpec log [.pending "f" [] [] intTy e c k actB] m (.envStep []) := by
+  rintro (hb | ⟨m₁, -, hno | hc⟩)
+  · cases hb
+  · exact hno "f" [] [] intTy e c k actB [] rfl
+  · exact hc (by simp [ContractOK, editionSpec, Lmix, actB, Act.start, Profile.base, Profile.ofStd])
+
 /-- `SemTests.L2`'s units in the other order, so that `main` is in unit
 1, C99, and unit 0 is C17: the implicit `exit` reads `main`'s unit, not
 unit 0. -/
 def Lrev : Linked :=
   { target := T, profile := fun u => if u = 1 then Profile.ofStd .c99 else Profile.base, units := [unitB, unitA] }
 
-/-- `main`'s activation in `Lrev`. -/
+/-- An activation of `main` in unit 1 of `Lrev`: synthetic, as
+`SemTests.actA` is (its body is `addBody`, not the linked `mainBody`);
+at its return only the unit, the function and the result matter. -/
 def actMain1 : Act := Act.start 1 (fd "main" .external .external none) addBody
 
 theorem main_return_unit1_c99_ub :
@@ -158,6 +202,13 @@ theorem main_return_unit1_c99_ub :
   .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
+
+theorem main_return_unit1_c99_no_exit (s' : CState) :
+    ¬ CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0])) s' := by
+  intro h
+  cases h with
+  | step hs => cases hs
+  | mainRet _ hpre => simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd] at hpre
 
 /-- The same units with `main`'s unit 1 C17 and unit 0 C99: the implicit
 `exit` is called, as `main`'s unit's edition, not unit 0's, allows. -/
@@ -170,5 +221,15 @@ theorem main_return_unit1_c17_calls_exit :
   .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
+
+theorem main_return_unit1_c17_no_ub (s' : CState) :
+    ¬ CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) none s' := by
+  intro h
+  cases h with
+  | step hs =>
+    cases hs <;> rename_i h _ _
+    · exact h ⟨_, _, .val (.int rfl)⟩
+    · exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) h
+  | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition
