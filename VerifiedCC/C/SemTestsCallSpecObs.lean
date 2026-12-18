@@ -10,7 +10,8 @@ import VerifiedCC.Proof.CStep.Snap
 
 `C.CallInTotal`'s `post` receives the entry (the trace before the call,
 the arguments, the operations of the `callIn` and the memory before
-them), the memory after the return and the invocation's trace.
+them), the returned value, the memory after the return and the
+invocation's trace.
 `flag_observed` checks all of these but the arguments: `h`
 (`return 7;`) meets a specification of the trace before the call, the
 call's operations (a write of 1 to block 1's byte), the byte before

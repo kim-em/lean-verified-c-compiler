@@ -366,8 +366,10 @@ def cbAsm : AsmContract where
 
 def cbE : EnvSpec := { asm := fun _ => cbAsm }
 
-/-- The continuations of `p`'s activation: its top level, after the
-block, and the rest of the block after its `asm` and after its return. -/
+/-- The continuations of `p`'s activation: `K0` closes the function
+body's block and ends the activation; `KA`, after the `asm` statement,
+still has `return 7;` in that block; `KR`, after `return 7;` has
+started, has no statement left in it. -/
 def K0 : Cont := .endBlock [] .stop
 def KA : Cont := .seq [.ret (some (ex (.intConst 7)))] (.endBlock [] K0)
 def KR : Cont := .seq [] (.endBlock [] K0)
