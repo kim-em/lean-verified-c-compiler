@@ -4108,45 +4108,83 @@ if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLC
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 # The nightly long job runs in ci.yml's container, set up by the same step
 # (issue #573, docs/TOOLCHAIN.md): the two jobs' images, run defaults and
-# setup steps must not drift apart. Each is read as the lines of its block
-# (the image line, the defaults block, the named step up to the next step).
+# setup steps must not drift apart, and the setup must be each job's first
+# step (the later steps run as its user). The two files are read by their
+# indentation, as the workflows here are written: a job is a two-space key
+# under jobs:, up to the next such key; its container: and defaults: are
+# four-space keys; its steps are six-space "- " items of its four-space
+# steps:. A block runs to the next line, not blank and not a comment, that
+# is indented no deeper than its key, so a comment inside it (at any
+# indentation) neither ends it nor is left out of the comparison.
 cat > "$out/same-setup.py" <<'PY'
-import sys
-def block(lines, i):
-    ind = len(lines[i]) - len(lines[i].lstrip())
+import re, sys
+SETUP = "- name: Install the toolchain and tools, and the user ci"
+def is_code(l):
+    return l.strip() and not l.lstrip().startswith("#")
+def indent(l):
+    return len(l) - len(l.lstrip())
+def block(lines, i, end):
     j = i + 1
-    while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > ind):
+    while j < end and not (is_code(lines[j]) and indent(lines[j]) <= indent(lines[i])):
         j += 1
-    while not lines[j - 1].strip():
+    while not is_code(lines[j - 1]):
         j -= 1
     return lines[i:j]
 def parts(path, job):
     lines = open(path).read().split("\n")
-    s = lines.index("  %s:" % job)
-    e = next((k for k in range(s + 1, len(lines)) if lines[k].startswith("  ") and not lines[k].startswith("   ") and lines[k].strip()), len(lines))
+    s = [k for k, l in enumerate(lines) if l == "  %s:" % job]
+    if len(s) != 1:
+        return {"job %s" % job: None}
+    s = s[0]
+    e = next((k for k in range(s + 1, len(lines)) if re.match(r"^  [^\s#]", lines[k]) or re.match(r"^[^\s#]", lines[k])), len(lines))
     got = {}
-    for k in range(s, e):
-        t = lines[k].strip()
-        if t == "container:" or t == "defaults:" or t == "- name: Install the toolchain and tools, and the user ci":
-            got[t] = block(lines, k)
+    for key in ("container", "defaults"):
+        at = [k for k in range(s + 1, e) if lines[k] == "    %s:" % key]
+        got[key] = block(lines, at[0], e) if len(at) == 1 else None
+    st = [k for k in range(s + 1, e) if lines[k] == "    steps:"]
+    items = [k for k in range(st[0] + 1, e) if lines[k].startswith("      - ") and not lines[k].startswith("       ")] if len(st) == 1 else []
+    setup = [k for k in items if lines[k] == "      " + SETUP]
+    got["setup step"] = block(lines, setup[0], e) if len(setup) == 1 else None
+    got["setup step first"] = bool(items) and len(setup) == 1 and items[0] == setup[0]
     return got
 a, b = parts(sys.argv[1], sys.argv[2]), parts(sys.argv[3], sys.argv[4])
-keys = ["container:", "defaults:", "- name: Install the toolchain and tools, and the user ci"]
-bad = [k for k in keys if k not in a or k not in b or a[k] != b[k]]
+bad = [k for k in sorted(set(a) | set(b)) if a.get(k) is None or a.get(k) is False or a.get(k) != b.get(k)]
 print(", ".join(bad))
 sys.exit(1 if bad else 0)
 PY
 wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$root/.github/workflows/nightly.yml" long 2>&1) || wf_rc=$?
-if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job has ci.yml's container, run defaults and setup step"
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job has ci.yml's container, run defaults and setup step, first"
 else fail "workflows: the nightly long job and ci.yml differ (exit $wf_rc): $wf_out"; fi
-# The check sees a change in each part: another compiler in the setup
-# step, another digest, and another run shell.
-for edit in 's/ gcc-11 libc6-dev / gcc libc6-dev /' 's/@sha256:b/@sha256:c/' 's/shell: bash \/usr\/local\/bin\/as-ci/shell: bash/'; do
-  sed "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
-  wf_rc=0; python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$out/nightly-edited.yml" long > /dev/null 2>&1 || wf_rc=$?
-  if [ "$wf_rc" -eq 1 ] && ! cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"
-  then pass "workflows: a nightly long job edited by '$edit' is told apart from ci.yml's"
-  else fail "workflows: a nightly long job edited by '$edit': exit $wf_rc"; fi
+# The check sees a change in each part (another compiler in the setup
+# step, another digest, another run shell, the setup moved after the
+# checkout), also past the same comment added to both files at the step's
+# indentation; and it is not misled by a comment before each job or at a
+# job key's indentation (added to both), nor by job keys in a here-document
+# of a later step's script (in nightly.yml only; a line of a run: | script
+# is indented deeper than its step's keys, as YAML requires).
+wf_mut() { # both-edit nightly-edit: sed scripts, the first applied to both files
+  sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
+  sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
+  cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
+  python3 -I "$out/same-setup.py" "$out/ci-edited.yml" build-and-test "$out/nightly-edited.yml" long
+}
+stepc='/^        shell: bash --noprofile --norc -eo pipefail {0}$/a\      # a comment at the step'"'"'s indentation'
+for m in "setup step||s/ gcc-11 libc6-dev / gcc libc6-dev /" \
+         "container||s/@sha256:b/@sha256:c/" \
+         "defaults||s/shell: bash \\/usr\\/local\\/bin\\/as-ci/shell: bash/" \
+         "setup step first||/^      - name: Install the toolchain and tools, and the user ci$/i\\      - uses: actions/checkout@v4" \
+         "setup step|$stepc|s/ gcc-11 libc6-dev / gcc libc6-dev /" \
+         "|/^  [a-z-]*:$/i\\  # a comment before a job|" \
+         "|/^    defaults:$/i\\    # a comment at a job key's indentation|" \
+         "|$stepc|" \
+         "||/^          bench\\/fetch.sh$/a\\          : <<'EX'\\n          container:\\n            image: other\\n          defaults:\\n          EX"; do
+  want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
+  wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
+  if [ -n "$want" ]; then
+    if [ "$wf_rc" -eq 1 ] && [ "$wf_out" = "$want" ]; then pass "workflows: the edit '$both' '$edit' is told apart from ci.yml's job ($want)"
+    else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the edit '$both' '$edit' the jobs still match"
+  else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 

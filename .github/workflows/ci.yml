@@ -65,11 +65,14 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
-          # GCC 11 under the plain names every test and lean-cc itself use
-          # (/usr/local/bin comes first on PATH); the image has no other gcc.
-          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          # GCC 11 under the plain names every test and lean-cc itself use;
+          # the image has no other gcc. gcc, its tools and cpp go in /usr/bin,
+          # which has none of them, so that a search of the default PATH
+          # (/usr/bin:/bin, with PATH unset) finds GCC 11 too (tests/run.sh,
+          # separate link, PATH unset). /usr/bin/cc is clang (the image's
+          # alternatives), so cc goes in /usr/local/bin, first on PATH.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib cpp; do ln -s "/usr/bin/$t-11" "/usr/bin/$t"; done
           ln -s /usr/bin/gcc-11 /usr/local/bin/cc
-          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           # A supplementary group, so that the delivery tests can check that

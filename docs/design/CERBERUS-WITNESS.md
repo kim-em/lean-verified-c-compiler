@@ -449,8 +449,9 @@ whose switch holds a fake `cerberus` of the pinned version, and a fake
 with a malformed WitnessCheck.lean that would not parse, imported by the
 scratch root, with `--lean-check` and by default (setup error, exit 2,
 `lake` never invoked); a JSON line
-nested 10^6 deep, under an 8 MB stack limit (runner error: from Python
-3.14 how deep json can go grows with the stack); an EXPECTED file that is not UTF-8
+nested 10^6 deep, with the stack limit at most 8 MB (runner error; from
+Python 3.14 how deep json can go grows with the stack, and 100000 levels
+parse under a 16 MB limit on 3.14.4); an EXPECTED file that is not UTF-8
 (setup error, exit 2); a probe with a sibling `local.h` that it includes
 as `#include "local.h"`, with spaces, as `%:include` and `??=include`,
 split by a backslash-newline, through a macro, and as `#include_next`
