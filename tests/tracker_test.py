@@ -571,34 +571,40 @@ try:
                     return True
 
         def group_kill_(pg):
-            """Kill and reap PG's members that are this process's children.
-            The running one group_live_ found keeps PG allocated until it
-            is reaped, so the signal reaches PG and no other group."""
+            """Kill and reap PG's members that are this process's children;
+            whether none is left within 30 s. The running one group_live_
+            found keeps PG allocated until it is reaped, so the signal
+            reaches PG and no other group."""
             if group_live_(pg):
                 os.killpg(pg, signal.SIGKILL)
-            while True:
-                try:
-                    os.waitpid(-pg, 0)
-                except ChildProcessError:
-                    return
+            deadline = time.monotonic() + 30
+            while group_live_(pg):
+                if time.monotonic() > deadline:
+                    return False
+                time.sleep(0.01)
+            return True
 
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
-        # The sleeps do not hold the captured pipes, so run_bounded's
-        # communicate() returns once the shell is gone, whatever is left.
+        # The sleeps start only once the pid file is written, so teardown
+        # knows their group, and do not hold the captured pipes, so
+        # run_bounded's communicate() returns once the shell is gone,
+        # whatever is left. Teardown runs with SIGINT blocked.
         def group_left_(how):
             pidf = os.path.join(work, "run-bounded.pid")
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(pidf)
-            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 >/dev/null 2>&1 & '
+            cmd = ["sh", "-c", f'echo $$ > "{pidf}" || exit 1; sleep 77 >/dev/null 2>&1 & '
                                'sleep 77 >/dev/null 2>&1; wait']
 
             def interrupt(*_):
                 raise KeyboardInterrupt
             was_subreaper = subreaper_()
-            old_chld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            old_chld = signal.getsignal(signal.SIGCHLD)
             pg = None
+            cleaned = True
             try:
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
                 prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
                 old_h = signal.signal(signal.SIGALRM, interrupt)
                 try:
@@ -612,20 +618,30 @@ try:
                     signal.signal(signal.SIGALRM, old_h)
                 with open(pidf) as f:
                     pg = int(f.read())
+                left = True
                 for i in range(51):
                     if not group_live_(pg):
-                        return False
+                        left = False
+                        break
                     if i < 50:
                         time.sleep(0.1)
-                return True
             finally:
-                if pg is None:
-                    with contextlib.suppress(OSError, ValueError), open(pidf) as f:
-                        pg = int(f.read())
-                if pg is not None:
-                    group_kill_(pg)
-                prctl_(36, was_subreaper)
-                signal.signal(signal.SIGCHLD, old_chld)
+                old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+                try:
+                    try:
+                        if pg is None:
+                            with contextlib.suppress(OSError, ValueError), open(pidf) as f:
+                                pg = int(f.read())
+                        if pg is not None:
+                            cleaned = group_kill_(pg)
+                    finally:
+                        try:
+                            prctl_(36, was_subreaper)
+                        finally:
+                            signal.signal(signal.SIGCHLD, old_chld)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+            return left or not cleaned
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
 
