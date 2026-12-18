@@ -327,7 +327,7 @@ theorem comp_mention (h : emit o m al = .ok obj) (hm : m.Ok) (hn : NamesOk o m) 
     (hl : l ∈ (obj.toObject.component b).mentions) :
     l ∈ uLabels o m al ∨ (∃ g ∈ unitRefs o m, l = symLabel o g) ∨
       (∃ y ∈ uDefined m, ∃ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ y.2.1.toList ∧ l = refLabel o m s) := by
-  simp only [Link.Component.mentions, List.mem_flatMap] at hl
+  simp only [Link.Component.mentions, Link.Piece.mentions, List.mem_flatMap] at hl
   obtain ⟨p, hp, d, hd, hl⟩ := hl
   rcases comp_dir h hm hn hp hd with he | ⟨l', he, -⟩ | ⟨-, q, hq, i, he, hi⟩ | ⟨-, -, ⟨bs, he⟩ | ⟨y, hy, s, off, hs, he⟩⟩
   · rw [he] at hl; cases hl

@@ -51,11 +51,11 @@ def rmwTarget : RExpr → Option (QualType × Ptr)
   | _ => none
 
 /-- The read of a volatile read-modify-write, as `VolStep.load` makes
-it: the load (`Mem.Load`), the block's address revealed, and the value
+it: the load (`Mem.LoadV`), the block's address revealed, and the value
 read as an ABI value (`VolAbi`); `ev` is its event. -/
 inductive VolRMWRead (T : Target) : RExpr → Mem → Event → Prop
   | mk {r lt p m c al b off m₁ x m₂ base m₃ av} : rmwTarget r = some (lt, p) → accessOf T lt = some (c, al) →
-      m.Load c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ lt.ty x m₃ av →
+      m.LoadV c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ lt.ty x m₃ av →
       VolRMWRead T r m (.vol false (base + off) av)
 
 /-- The events a volatile read-modify-write that is undefined makes
@@ -115,7 +115,7 @@ inductive VolRMW (T : Target) (P : Program) : RExpr → Mem → List Event → R
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x base m₂ m₃ av₁ a m₄ s w z z' m₅ m₆ m₇ av₂} :
       l.ty.quals.volatile = true → accessOf T l.ty = some (c, al) →
       CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →
-      m.Load c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty x m₃ av₁ →
+      m.LoadV c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty x m₃ av₁ →
       Conv T P m₃ tc l.ty.ty ct.ty x m₄ (.int a) → arithIntOf k = some (s, w) → intArith o s w a y = some z →
       Conv T P m₄ fc ct.ty l.ty.ty (.int z) m₅ z' → m₅.Store c al p z' b off m₆ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ → VolAbi T m₆ l.ty.ty z' m₇ av₂ →
@@ -135,7 +135,7 @@ inductive VolRMW (T : Target) (P : Program) : RExpr → Mem → List Event → R
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x base m₂ m₃ av₁ kl kc s w r m₄ m₅ av₂} :
       l.ty.quals.volatile = true → accessOf T l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc →
       arithIntOf k = some (s, w) →
-      m.Load c al p b off m₁ (.int x) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.int x) m₃ av₁ →
+      m.LoadV c al p b off m₁ (.int x) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.int x) m₃ av₁ →
       intArith (if inc then .add else .sub) s w (convInt T kc x) 1 = some r →
       m₃.Store c al p (.int (convInt T kl r)) b off m₄ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       VolAbi T m₄ l.ty.ty (.int (convInt T kl r)) m₅ av₂ →

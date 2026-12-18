@@ -347,6 +347,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
+    | picked _ _ _ hr _ => simp [RedInSlice] at hr
     | nullptrAccess h _ _ => exact h.elim
     | bitField _ hr _ => cases hr
     | volObj ha => simp [accessed] at ha
