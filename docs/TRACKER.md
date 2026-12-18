@@ -548,30 +548,37 @@ run finished after the next merge. The page usually lags `main` by about
 one CI run (more after a cold build, or when a pending deploy job is
 replaced; below).
 
-The `newer` check reads, through the API (`gh api`):
-- `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`). The run's
-  revision equal to it publishes, and nothing more is read;
-- otherwise, whether the revision is an ancestor of the head (`compare`,
-  status `ahead`, from a call that succeeded). In the first three jobs
-  that is all: they only spare a build or a deploy job that could not
-  publish.
+The `newer` check reads, through the API (`gh api`), validating each
+answer in jq before the shell sees it (a malformed one reads as an API
+error, and an API error never publishes):
+- `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`: the ref
+  `refs/heads/main`, a commit, a 40-hex SHA). The run's revision equal to
+  it publishes, and nothing more is read;
+- otherwise, whether the revision is an ancestor of the head (`compare`:
+  status `ahead`, with `ahead_by` positive, `behind_by` zero and the
+  revision as merge base, from a call that succeeded). In the first three
+  jobs that is all: they only spare a build or a deploy job that could
+  not publish.
 - In the deploy job (`FINAL`), the page's revision, from the
-  `github-pages` deployments (`deployments: read`, the newest 100), newest
-  first, each with its statuses (all of them, not only the latest: GitHub
-  may mark a deployment inactive once a later job succeeds). A deployment
-  with a success status whose environment URL is set deployed the
-  revision its URL names: the deploy job sets the URL to the page's with
-  `?revision=` and the collected revision, and only when `deploy-pages`
-  ran. One with a URL and no query (from before the URL carried the
-  revision) deployed its own `sha`, which under the earlier rule was main's
-  head and the collected revision. One whose success has no URL is a job
-  that deployed nothing, and is passed over, as is this run's own
-  unfinished record (its statuses' log URLs name this run). Any other
-  record (a failure or error, which may still have deployed; another
-  run's unfinished one; a malformed record or URL), or an API error,
-  stops the search with the page's revision unknown;
+  `github-pages` deployments (`deployments: read`; the newest 100, and of
+  each the newest 100 statuses), newest first. A record is read by its
+  latest status, or, when that is `inactive` (GitHub marks a deployment
+  inactive once a later one succeeds), by its newest status that is not.
+  A success whose environment URL is this repository's page URL with
+  `?revision=` and a 40-hex SHA deployed that revision: the deploy job
+  sets the URL so, and only when `deploy-pages` ran. A success whose URL
+  is exactly the page URL (from before the URL carried the revision)
+  deployed the record's own `sha`, which under the earlier rule was main's
+  head and the collected revision. A success with an empty URL is a job
+  that deployed nothing, and is passed over, as is the newest record when
+  its latest status is unfinished (`pending`, `queued`, `waiting` or
+  `in_progress`) and its log URL names this run: the deploy job's own.
+  Any other record (a failure or error, which may still have deployed;
+  another unfinished one, including an earlier attempt of this run; a
+  malformed record or URL), or an API error, stops the search with the
+  page's revision unknown, as does finding none in those bounds;
 - then whether the revision follows the page's: equal to it (a run may
-  publish the page's revision again), or `compare` status `ahead`.
+  publish the page's revision again), or `compare` `ahead` as above.
 
 When `main` has moved on and the page's revision is unknown, nothing
 publishes; until a run for `main`'s head publishes, the page waits. The
@@ -594,7 +601,10 @@ its URL. So a job that passes the check and deploys R has deployed R
 before any later deploy job starts and makes its own check. The premise
 is that the later job reads that record as final; if it reads it as
 still unfinished (or as anything but a success), the page's revision is
-unknown to it, and only `main`'s head publishes. That later job deploys
+unknown to it, and only `main`'s head publishes. The argument also
+assumes that the deployments list is complete and newest first (GitHub
+lists them by creation, and each deploy job creates its record when it
+starts, so inside the serialised group a later job's record is newer). That later job deploys
 only if its revision is `main`'s head (R or a descendant of R, because
 `main` only moves forward: it is never force-pushed) or follows R.
 Later deployments are therefore of later revisions along `main`: the
@@ -665,8 +675,9 @@ is published with the page (`results.json`) and is never committed to
   first three `newer` checks need. Only the deploy job has
   `deployments: read` (its check reads the deployment records), and
   `pages: write` and `id-token: write`, which `deploy-pages` needs.
-  Checkout keeps no credentials, no secret is used, and every action is
-  pinned by its full commit SHA.
+  Checkout keeps no credentials; the `newer` checks use the run's
+  automatic token (`github.token`), and no configured secret is needed;
+  every action is pinned by its full commit SHA.
 - The pages are static HTML and CSS: no script, no form, no user input,
   nothing loaded from another site, and a content security policy
   (`default-src 'none'; style-src 'self'; img-src 'self'; base-uri
@@ -677,7 +688,8 @@ is published with the page (`results.json`) and is never committed to
   validated before they are used in file names or links.
 - The results contain the compiler versions, the CPU model, OS and kernel,
   and the diagnostics with sanitised locations. They contain no machine
-  identifier, user name or host path.
+  identifier, user name or host path (system headers keep theirs, such
+  as `/usr/include/stdio.h`; Collecting).
 
 Enabling Pages (Settings, Pages, Source: GitHub Actions) is a repository
 setting, done by a maintainer.

@@ -4063,9 +4063,10 @@ check("tracker.yml: the deploy job's environment URL carries the collected revis
 # error, and an answer may also exit nonzero. A revision publishes if it
 # is main's head; otherwise only if it is an ancestor of the head and, in
 # the deploy job (FINAL), follows the page's revision, read from the
-# github-pages deployments. Each case runs every job's copy of the script
-# with that job's FINAL, and passes only if they agree (the early jobs
-# where the history is not read are run as the deploy job too).
+# github-pages deployments. The cases run the deploy job's copy, with
+# FINAL=true, or the early jobs' copies with FINAL=false (or all four for
+# the head and the not-on-main cases); the identity check above makes the
+# copies the same script.
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
             for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
 script_ = scripts_.get("deploy", "")
@@ -4074,18 +4075,19 @@ finals_ = {k: re.findall(r"(?m)^          FINAL: (\S+)$", newer_steps[k][0])
 check("tracker.yml newer: FINAL is true in the deploy job only, and the script runs under bash with pipefail",
       finals_ == dict(current=["false"], build=["false"], ready=["false"], deploy=["true"])
       and all("        shell: bash\n        run: |\n" in newer_steps[k][0] for k in finals_))
-check("tracker.yml newer: jq is installed for the stand-in gh", shutil.which("jq") is not None)
+jq_ = shutil.which("jq")
+check("tracker.yml newer: jq is installed for the stand-in gh (CI installs it)", jq_ is not None)
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
 A_, B_, C_, D_ = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 RUN_ = "4242"
-PAGE_ = "https://kim-em.github.io/lean-verified-c-compiler/"
+PAGE_ = "https://o.github.io/r/"
 try:
     with open(os.path.join(nb, "gh"), "w") as f:
         f.write('#!/bin/bash\nprintf "%s\\n" "$2" >> "$DATA/calls"\n'
                 '[ "$1" = api ] && { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --jq ]; }; } || exit 9\n'
                 'f="$DATA/$(printf %s "$2" | sha1sum | cut -c1-40)"\n'
                 '[ -f "$f.json" ] || exit 1\n'
-                'if [ $# = 4 ]; then jq -r "$4" < "$f.json" || exit 1; else cat "$f.json"; fi\n'
+                'if [ $# = 4 ]; then "$JQ" -r "$4" < "$f.json" || exit 1; else cat "$f.json"; fi\n'
                 'exit "$(cat "$f.rc" 2>/dev/null || echo 0)"\n')
     os.chmod(os.path.join(nb, "gh"), 0o755)
     HEAD_ = "repos/o/r/git/ref/heads/main"
@@ -4097,47 +4099,56 @@ try:
     def cmp_(x, y):
         return f"repos/o/r/compare/{x}...{y}?per_page=1"
 
-    def st(state, url="", run=RUN_ if False else "17"):
+    def cmpj_(base, status):
+        """A compare body as GitHub's: for `ahead`, a positive ahead_by, no
+        behind_by, the merge base BASE."""
+        by_ = dict(ahead=(3, 0), behind=(0, 2), diverged=(1, 1), identical=(0, 0)).get(status, (0, 0))
+        return dict(status=status, ahead_by=by_[0], behind_by=by_[1],
+                    merge_base_commit=dict(sha=base if status in ("ahead", "identical") else D_))
+
+    def st(state, url="", run="17"):
         return dict(state=state, environment_url=url,
                     log_url=f"https://github.com/o/r/actions/runs/{run}/job/9")
 
     def deployed(rev, run="17"):
-        """A real deployment's statuses, newest first."""
+        """A real deployment's statuses, newest first, as GitHub records them
+        (deployment 8623251648, run 49982878310)."""
         return [st("success", PAGE_ + "?revision=" + rev, run), st("in_progress", "", run),
                 st("queued", "", run), st("waiting", "", run)]
     NOOP_ = [st("success"), st("in_progress"), st("queued")]
 
-    def world(head=C_, on_main="ahead", deps=((7, C_, deployed(A_)),), rels=None, rcs=None):
+    def world(head=C_, on_main="ahead", deps=((7, C_, deployed(A_)),), rels=None, rcs=None, sha=B_):
         """The API's answers (endpoint: JSON; None: no answer, an API
-        error): main's head, SHA...head's status, the deployments (id, sha,
-        statuses or None) and page...SHA's status for each REVS page
-        (default: A, ahead)."""
+        error): main's head, SHA...head's compare status, the deployments
+        (id, sha, statuses or None) and page...SHA's compare status for
+        each page in RELS (default: A, ahead)."""
         w = {}
         if head is not None:
-            w[HEAD_] = dict(object=dict(sha=head))
+            w[HEAD_] = dict(ref="refs/heads/main", object=dict(sha=head, type="commit"))
         if on_main is not None:
-            w[cmp_(B_, head)] = dict(status=on_main)
+            w[cmp_(sha, head)] = cmpj_(sha, on_main) if isinstance(on_main, str) else on_main
         if deps is not None:
-            w[DEPS_] = [dict(id=i, sha=s) for i, s, _ in deps]
-            for i, _, sts in deps:
+            w[DEPS_] = deps if isinstance(deps, (str, dict)) else [dict(id=i, sha=s) for i, s, _ in deps]
+            for i, _, sts in (deps if isinstance(deps, (tuple, list)) else ()):
                 if sts is not None:
                     w[stat_(i)] = sts
         for p_, r_ in (rels if rels is not None else {A_: "ahead"}).items():
-            w[cmp_(p_, B_)] = dict(status=r_)
-        return dict(answers=w, rcs=rcs or {})
+            w[cmp_(p_, sha)] = cmpj_(p_, r_) if isinstance(r_, str) else r_
+        return dict(answers=w, rcs=rcs or {}, sha=sha)
+
+    last_calls_ = {}
 
     def newer(w, jobs=None):
         """The scripts' common verdict in world W (JOBS: those whose
-        copies must agree, default all four); if they disagree, each
-        job's."""
-        got = {k: newer1(scripts_[k], w, finals_[k] == ["true"]) for k in (jobs or scripts_)}
+        copies run, default all four); if they disagree, each job's."""
+        jobs = jobs or ["current", "build", "ready", "deploy"]
+        got = {k: newer1(scripts_[k], w, finals_[k] == ["true"], k) for k in jobs}
         vals = set(got.values())
-        return vals.pop() if len(vals) == 1 and len(got) == len(jobs or ("current", "build", "ready", "deploy")) \
-            else repr(got)
+        return vals.pop() if len(vals) == 1 else repr(got)
 
     calls_seen_ = set()
 
-    def newer1(script, w, final):
+    def newer1(script, w, final, job):
         data = os.path.join(nb, "data")
         shutil.rmtree(data, ignore_errors=True)
         os.makedirs(data)
@@ -4155,16 +4166,20 @@ try:
         r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                             stdin=subprocess.DEVNULL,
                             env=dict(PATH=nb + os.pathsep + "/usr/bin:/bin", GITHUB_OUTPUT=out_, DATA=data,
-                                     RUNNER_TEMP=nb, REPO="o/r", SHA=B_, GITHUB_RUN_ID=RUN_,
-                                     FINAL="true" if final else "false"),
+                                     JQ=jq_ or "jq", RUNNER_TEMP=nb, REPO="o/r", SHA=w["sha"],
+                                     GITHUB_RUN_ID=RUN_, FINAL="true" if final else "false"),
                             capture_output=True, check=False)
+        calls_ = []
         if os.path.exists(os.path.join(data, "calls")):
             with open(os.path.join(data, "calls")) as f:
-                calls_seen_.update(f.read().split())
+                calls_ = f.read().split()
+        calls_seen_.update(calls_)
+        last_calls_[job] = calls_
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
     T_, F_ = "publish=true", "publish=false"
     ALL_, DEPLOY_, EARLY_ = None, ["deploy"], ["current", "build", "ready"]
+    SELF_ = [st("in_progress", "", RUN_), st("queued", "", RUN_), st("waiting", "", RUN_)]
     cases_ = [
         # (what, verdict, jobs, worlds)
         ("main's current head, reading no history (none is answered)", T_, ALL_,
@@ -4174,60 +4189,102 @@ try:
         ("an ancestor that follows the page's revision", T_, DEPLOY_, [world()]),
         ("the page's own revision again (equal, read from the record, not from compare)", T_, DEPLOY_,
          [world(deps=((7, C_, deployed(B_)),), rels={})]),
-        ("past no-op successes (no URL, also when inactive since) and this run's own unfinished record", T_,
-         DEPLOY_,
-         [world(deps=((9, C_, [st("in_progress", "", RUN_), st("queued", "", RUN_)]), (8, C_, NOOP_),
-                      (6, C_, [st("inactive")] + NOOP_), (5, C_, deployed(A_))))]),
-        ("a real deployment marked inactive since (its success with the URL stays in its history)", T_, DEPLOY_,
-         [world(deps=((7, C_, [st("inactive")] + deployed(A_)),))]),
-        ("a deployment from before the URL carried the revision: its sha", T_, DEPLOY_,
+        ("past no-op successes and the newest record when it is this run's own and unfinished", T_, DEPLOY_,
+         [world(deps=((9, C_, SELF_), (8, C_, NOOP_), (6, C_, [st("inactive")] + NOOP_),
+                      (5, C_, deployed(A_))))]),
+        ("a real deployment marked inactive since (the status under the inactive one decides)", T_, DEPLOY_,
+         [world(deps=((7, C_, [st("inactive"), st("inactive")] + deployed(A_)),))]),
+        ("a deployment from before the URL carried the revision (the page URL alone): its sha", T_, DEPLOY_,
          [world(deps=((7, A_, [st("success", PAGE_), st("in_progress")]),))]),
-        ("main's head unreadable or malformed", F_, ALL_,
-         [world(head=None), world(head=""), world(head="x; rm -rf /"), world(head=B_[:39]),
-          world(head=C_, rcs={HEAD_: 1})]),
-        ("a revision not on main (behind, diverged, an API error, or 'ahead' from a failed call)", F_, ALL_,
+        ("a malformed collected revision, or main's head unreadable or malformed", F_, ALL_,
+         [world(sha="x" * 40), world(head=None), world(head=""), world(head="x; rm -rf /"),
+          world(head=B_[:39]), world(head=C_, rcs={HEAD_: 1}),
+          dict(world(), answers=dict(world()["answers"], **{HEAD_: dict(ref="refs/heads/other",
+                                                                         object=dict(sha=C_, type="commit"))})),
+          dict(world(head=B_), answers=dict(world(head=B_)["answers"],
+                                            **{HEAD_: dict(ref="refs/heads/main", object=dict(sha=B_ + "\n",
+                                                                                             type="commit"))}))]),
+        ("a revision not on main (behind, diverged, an API error, 'ahead' from a failed call, or 'ahead' that "
+         "its counts or merge base contradict)", F_, ALL_,
          [world(on_main="behind"), world(on_main="diverged"), world(on_main=None),
-          world(rcs={cmp_(B_, C_): 1})]),
-        ("a revision older than the page's, beside it, an API error comparing them, or 'identical' for "
-         "different revisions", F_, DEPLOY_,
+          world(rcs={cmp_(B_, C_): 1}),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by=0)),
+          world(on_main=dict(cmpj_(B_, "ahead"), behind_by=1)),
+          world(on_main=dict(cmpj_(B_, "ahead"), merge_base_commit=dict(sha=C_)))]),
+        ("a revision older than the page's, beside it, an API error comparing them, 'identical' for "
+         "different revisions, or 'ahead' that its counts or merge base contradict", F_, DEPLOY_,
          [world(rels={A_: "behind"}), world(rels={A_: "diverged"}), world(rels={}),
-          world(rels={A_: "identical"}), world(rcs={cmp_(A_, B_): 1})]),
+          world(rels={A_: "identical"}), world(rcs={cmp_(A_, B_): 1}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by=0)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), behind_by=1)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), merge_base_commit=dict(sha=B_))})]),
         ("the newest real deployment newer than this revision, an older one beneath it", F_, DEPLOY_,
          [world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rels={D_: "behind", A_: "ahead"})]),
-        ("main moved on and the page's revision unknown: no deployments, an API error, a failed or another "
-         "run's unfinished deployment, a malformed record or URL, before an older real one", F_, DEPLOY_,
+        # Each with an older real deployment, and (where one is named) the
+        # newer record's own revision, answered as followed: only the
+        # record's reading refuses.
+        ("main moved on and the page's revision unknown: no deployments, an API error, a malformed list, a "
+         "newest record that failed (also over an earlier success), errored, is another run's or an earlier "
+         "attempt's unfinished one, is malformed, or has a malformed or foreign URL", F_, DEPLOY_,
          [world(deps=None), world(deps=()), world(rcs={DEPS_: 1}),
+          # An object, not a list, whose one value would be a usable record.
+          dict(world(deps={"deployment": dict(id=7, sha=C_)}),
+               answers=dict(world(deps={"deployment": dict(id=7, sha=C_)})["answers"], **{stat_(7): deployed(A_)})),
+          # A malformed status under a good latest one.
+          world(deps=((7, C_, deployed(A_) + ["junk"]),)),
+          dict(world(deps=((7, A_, deployed(A_)),)),
+               answers=dict(world(deps=((7, A_, deployed(A_)),))["answers"], **{DEPS_: [dict(id="7", sha=A_)]})),
           world(deps=((8, C_, None), (7, C_, deployed(A_)))),
-          world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rcs={stat_(8): 1}, rels={A_: "ahead"}),
-          world(deps=((8, C_, [st("failure"), st("in_progress")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rcs={stat_(8): 1},
+                rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((8, C_, [st("failure")] + deployed(D_)), (7, C_, deployed(A_))), rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((8, C_, [st("failure"), st("success"), st("in_progress")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("error")]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("inactive"), st("failure")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("in_progress", "", "99")]), (7, C_, deployed(A_)))),
+          # An earlier attempt of this run, not the newest record.
+          world(deps=((9, C_, SELF_), (8, C_, SELF_), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, NOOP_), (7, C_, SELF_), (6, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("failure", "", RUN_)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_), state="weird")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("inactive")]), (7, C_, deployed(A_)))),
-          # An earlier attempt of this same run (a re-run of all jobs)
-          # whose deploy job failed, or ended otherwise, is not this run's
-          # own unfinished record.
-          world(deps=((8, C_, [st("failure", "", RUN_), st("in_progress", "", RUN_)]), (7, C_, deployed(A_)))),
-          world(deps=((8, C_, [st("error", "", RUN_)]), (7, C_, deployed(A_)))),
-          world(deps=((8, C_, [st("inactive", "", RUN_)]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, []), (7, C_, deployed(A_)))),
           world(deps=((8, C_, {"state": "success"}), (7, C_, deployed(A_)))),
-          world(deps=((8, C_, [dict(environment_url=PAGE_ + "?revision=" + D_)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success").items() if k_ != "environment_url"}]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success", PAGE_ + "?revision=" + D_).items()
+                                if k_ != "state"}]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("success", False)]), (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [st("success", None)]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("success", 7)]), (7, C_, deployed(A_)))),
-          # Malformed URLs, with the legacy sha's comparison answered, so
-          # that only the URL check refuses them.
           world(deps=((7, A_, [st("success", "not a URL")]),)),
           world(deps=((7, A_, [st("success", PAGE_ + "?revision")]),)),
           world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_[:39])]),)),
           world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_ + "x")]),)),
-          world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_ + "\n" + PAGE_)]),)),
+          world(deps=((7, A_, [st("success", PAGE_ + "?revision=" + D_ + "\n")]),), rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((7, A_, [st("success", PAGE_ + "\n")]),)),
           world(deps=((7, A_, [st("success", PAGE_ + "#x")]),)),
-          world(deps=(("x", A_, deployed(A_)),)), world(deps=((7, "zz", deployed(A_)),))]),
+          world(deps=((7, A_, [st("success", "https://example.net/")]),)),
+          world(deps=((7, A_, [st("success", "https://example.net/?revision=" + D_)]),),
+                rels={A_: "ahead", D_: "ahead"}),
+          world(deps=((7, "zz", deployed(A_)),))]),
     ]
     for what, want, jobs, ws in cases_:
         got_ = [newer(w, jobs) for w in ws]
         check(f"tracker.yml newer: {'publishes' if want == T_ else 'publishes nothing for'} {what}"
               + ("" if got_ == [want] * len(ws) else f": {got_}"), got_ == [want] * len(ws))
+    # The short cuts, by the calls each makes.
+    short_ = []
+    newer(world(head=B_, on_main=None, deps=None, rels={}))
+    short_.append(all(v_ == [HEAD_] for v_ in last_calls_.values()))
+    newer(world(), EARLY_)
+    short_.append(all(last_calls_[k_] == [HEAD_, cmp_(B_, C_)] for k_ in EARLY_))
+    newer(world(on_main="behind"))
+    short_.append(all(v_ == [HEAD_, cmp_(B_, C_)] for v_ in last_calls_.values()))
+    newer(world(deps=((7, C_, deployed(B_)),), rels={}), DEPLOY_)
+    short_.append(last_calls_["deploy"] == [HEAD_, cmp_(B_, C_), DEPS_, stat_(7)])
+    check(f"tracker.yml newer: the head reads nothing more; the early jobs and a revision not on main read only "
+          f"the ref and one compare; the page's own revision is not compared ({short_})", all(short_))
     allowed_ = re.compile(r"^repos/o/r/(git/ref/heads/main|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\?per_page=1|"
                           r"deployments\?environment=github-pages&per_page=100|"
                           r"deployments/[0-9]+/statuses\?per_page=100)$")
@@ -4235,7 +4292,7 @@ try:
           + ("" if all(allowed_.match(c) for c in calls_seen_) else
              f": {sorted(c for c in calls_seen_ if not allowed_.match(c))}"),
           calls_seen_ and all(allowed_.match(c) for c in calls_seen_)
-          and "curl" not in script_ and "wget" not in script_ and script_.count("gh api") == 5)
+          and "curl" not in script_ and "wget" not in script_ and script_.count("gh api") == 4)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
@@ -4271,9 +4328,15 @@ check("tracker.yml: workflow permissions are contents: read only",
       top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
 
 def job_perms(text):
-    """The (scope, level) pairs of a job's own `permissions:` block."""
-    m = re.search(r"(?ms)^    permissions:\n((?:      [a-z-]+: (?:read|write)\n)+)", text)
-    return re.findall(r"(?m)^      ([a-z-]+): (read|write)$", m.group(1)) if m else []
+    """A job's own `permissions:` block, whole: every line after it up to
+    the next line indented no deeper than it, blank lines and comments
+    left out, each as (scope, level), or the raw line if it is not one."""
+    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*|      .*)\n)*)", text)
+    if not m:
+        return []
+    return [(lambda p_: (p_.group(1), p_.group(2)) if p_ else ln.strip())(
+                re.fullmatch(r"      ([a-z-]+): (read|write|none)", ln))
+            for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
 
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
