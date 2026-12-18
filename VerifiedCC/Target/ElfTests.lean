@@ -2149,11 +2149,15 @@ theorem raw_with_bias : True := by
   run_tac expectEq (({ zeroSec with nobits := true }.withBias [(0x1008, 0x1234)]).bytes.toList) (List.replicate 16 0)
   trivial
 
-/-- The fixture with a foreign object `far` of size `n` at `0x405100`. -/
-def farL (n : Nat) : Link.Linked :=
+/-- The fixture with a foreign object `far` of size `n` at `base`
+(`0x405100` by default), in a foreign piece of `max n 8` bytes. The
+piece follows `.bss`, out of `SecKind.rank` order, so this is a
+predicate fixture of `dynamicProblems`, not a link; the whole-reader
+cases are tests/link-image.sh's foreign RELRO ones. -/
+def farL (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
   { LinkTests.fixtureL with
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
-    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("far", 0)]] }
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data base (max n 8) [("far", 0)]] }
 
 /-- The fixture with a foreign object `far` of size 0 at `base`, whose
 address our `.data` word holds: our units mention it. -/
@@ -2164,10 +2168,19 @@ def farLUsed (base : Nat) : Link.Linked :=
       if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p) ++
       [Link.opaquePiece .data base 8 [("far", 0)]] }
 
-/-- An object of size 0 our units mention has an unknown extent
-(an array of unknown size declared elsewhere): refused when it starts in `PT_GNU_RELRO`, or below
-it, but not above it (#169's first review). -/
+/-- An object of modeled size 0 our units mention (a definition whose
+symbol records no size, as an assembly one without `.size`) has an
+unknown extent: refused when it starts below the end `hi` of the
+nonempty protected range (the header's span page-rounded, here
+`[0x405000, 0x406000)` for a header at `0x405100`), at the range's
+start, its last byte, or below it, in `ET_EXEC` and `ET_DYN` alike, but
+not at `hi` or above (#169's first review). -/
 theorem relro_unknown_extent : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405000)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405fff)) [.relro 0x405000 0x406000]
+  -- Below the range in a PIE and in a shared object (`ET_DYN`) too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLUsed 0x404f00) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
@@ -2208,22 +2221,186 @@ theorem dso_handle_size : True := by
   run_tac expectEq ({ dsoF with sections := [dsec 1 ".tdata" 1 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 
-/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
-`.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
-`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any
-other object of size 0, or one of size 8, it is refused, a PIE's too: a
-conservative rule now that `Open.Ops.alloc` refuses any announcement
-touching a kept range whatever the symbol's size (D5; #169's eighteenth
-review gave the writable-announcement reason); for a size-0 object our
-units mention, its unknown extent is a reason of its own. -/
-theorem relro_empty_object : True := by
+/-- `farL n base` with our `.data` word holding `far`'s address: our
+units mention it. -/
+def farLMentioned (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n base` with our `.data` holding the word `w` of `sz` bytes in
+place of its own; the callers pass a `w` naming `far`, its sole mention
+(a label plus an addend, a 4-byte word; #550's fourth review). -/
+def farLWord (n base sz : Nat) (w : ConstExpr) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word sz w, sz⟩] } else p }
+
+/-- `farL n base` with our `.rodata`, outside the range, holding an
+absolute word naming `far`, its sole mention (#550's fifth review). -/
+def farLRoWord (n base : Nat) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .rodata && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n base` with a word `w` in our `.text`, after our code's `ret`
+(the call dropped, so the piece still ends before the foreign one at
+`0x401010`), its sole mention of `far` (#550's sixth review). -/
+def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.loadI, 7⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.word 4 w, 4⟩] }
+      else p }
+
+/-- `farL n base` with a second name `far_alias` for `far` (a global
+alias, same address and size), our `.data` word naming `far_alias` when
+`mention`: a reference by the alias alone is detected (#550's eighth
+review). -/
+def farLAlias (n base : Nat) (mention : Bool) : Link.Linked :=
+  let L := farL n base
+  { L with
+    symbols := L.symbols ++ [{ name := "far_alias", func := false, size := n }]
+    pieces := L.pieces.map fun p =>
+      if p.foreign && p.base == base then Link.opaquePiece .data base (max n 8) [("far", 0), ("far_alias", 0)]
+      else if mention && p.kind == .data && !p.foreign then
+        { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far_alias"), 8⟩] }
+      else p }
+
+/-- `farL 8 0x405000` with our `.data` moved to `0x404ff8`, after our
+`.bss` in the piece list so that the pieces stay in address order,
+holding the `sz`-byte word `far - .` (8, which fits), its sole mention
+of `far` (#550's eighth and ninth reviews). -/
+def farLNarrow (sz : Nat) : Link.Linked :=
+  { farL 8 0x405000 with
+    pieces := (farL 8 0x405000).pieces.flatMap fun p =>
+      if p.kind == .data && !p.foreign then []
+      else if p.kind == .bss && !p.foreign then
+        [p, { foreign := false, kind := .data, base := 0x404ff8,
+              dirs := [⟨.label "counter", 0⟩, ⟨.word sz (.sub (.label "far") .before_current_instruction), sz⟩] }]
+      else [p] }
+
+/-- The RIP-relative operand naming `far`. -/
+def farRip : AddrExpr :=
+  { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }
+
+/-- `farL n` with our code's load replaced by `i`, of `sz` bytes, its
+sole mention of `far`: an SSE operand or a symbolic immediate (#550's
+seventh review). -/
+def farLInstr (n : Nat) (i : type_of% LinkTests.loadI) (sz : Nat) : Link.Linked :=
+  { farL n with
+    pieces := (farL n).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr i, sz⟩, ⟨.instr LinkTests.retI, 1⟩] }
+      else p }
+
+/-- `farLMentioned n` with `far` a weak definition (the image's winner,
+`STB_WEAK`; #550's sixth review). -/
+def farLWeak (n : Nat) : Link.Linked :=
+  { farLMentioned n with
+    symbols := (farLMentioned n).symbols.map fun d => if d.name == "far" then { d with weak := true } else d }
+
+/-- `farL n` with `helper`, which our code calls, recorded with size 0
+(an assembly function without `.size`): functions are not objects
+(#550's fifth review). -/
+def farLHelper0 (n : Nat) : Link.Linked :=
+  { farL n with
+    symbols := (farL n).symbols.map fun d => if d.name == "helper" then { d with size := 0 } else d }
+
+/-- `LinkTests.loadI` reading `far` instead of `counter`, RIP-relative. -/
+def loadFarI : type_of% LinkTests.loadI := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }))) false
+
+/-- `farL n` with our code's load reading `far` (`loadFarI`) and no data
+word naming it: our units mention it by an instruction alone (#550's
+first review). -/
+def farLLoaded (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr loadFarI, 7⟩, ⟨.instr LinkTests.retI, 1⟩] }
+      else p }
+
+/-- **Foreign objects under `PT_GNU_RELRO`** (issue #244, the
+foreign-RELRO PR; docs/TRUST.md, *The dynamic loader*): a foreign object
+our units do not mention may lie in a kept range, whatever its name and
+size and whether the file is a PIE (a PIE's or a non-PIE's
+`__dso_handle`, an object of size 0 or 8, as the Lean runtime's C++
+typeinfo and vtables do), the argument that nothing of ours writes it
+being docs/TRUST.md's (*The dynamic loader*). One our units mention, by
+a data word or by an instruction alone (`farLLoaded`), is refused (a
+PIE's `__dso_handle` too, #169's twenty-fourth review) when its extent
+meets the range, not merely its start (one straddling the range's start
+is refused, one ending at it or starting at its end is not), as is one
+of size 0 our units mention, whose extent is unknown
+(`relro_unknown_extent`). When the link otherwise succeeds (a writable
+extent in `.rodata` is refused first, `readOnlyObject`), a resolved
+writable extent of a unit's non-`const` declaration that meets the range
+drops it from the model,
+which the check refuses (the model's drop: `LinkTests`, D5; the
+check's `Problem.relroDropped`: `ImageTests.model_relro_only`). -/
+theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
-  -- A PIE's `__dso_handle` that our units mention is not exempt (#169's
-  -- twenty-fourth review).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 40)) []
+  -- Unmentioned at the lower boundary: one straddling the range's start,
+  -- and one of size 0 below it, pass too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 9 0x404ff8)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x404f00)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x405000)) []
+  -- A shared object (`ET_DYN`, no program interpreter): the same rule.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farL 8) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (interp := false) (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]
+  -- Mentioned by our units: refused.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 40)) [.relro 0x405000 0x406000]
+  -- Mentioned by an instruction alone.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 8)) [.relro 0x405000 0x406000]
+  -- Of size 0 below the range, mentioned by an instruction alone.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 0 0x404f00)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a word in our `.rodata`.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLRoWord 8 0x405100)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a PC-relative word in our `.text` (`.long far - .`)
+  -- or in our `.data` (`.long far + 4 - .`), or as a weak definition.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLTextWord 8 0x405100 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.add (.label "far") (.int64 4)) .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWeak 8)) [.relro 0x405000 0x406000]
+  -- An SSE load (`addsd far(%rip), %xmm0`), a symbolic immediate
+  -- (`movq $far, %rax`), and 1- and 2-byte PC-relative words.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem farRip))) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "far"))) false) 7)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 1)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLNarrow 2)) [.relro 0x405000 0x406000]
+  -- `far` as the first operand of a binary instruction (`cmpq $1,
+  -- far(%rip)`), and as the right operand of a label difference
+  -- (`.long counter - far`, a predicate-level expression: GNU `as`
+  -- refuses it with `far` undefined in the unit).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.cmp (.mem farRip) (.imm (.int64 1))) false) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.label "counter") (.label "far")))) [.relro 0x405000 0x406000]
+  -- An object enclosing the whole range, and one straddling its end.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 0x1010 0x404ff8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 2 0x405fff)) [.relro 0x405000 0x406000]
+  -- Aliases: the one our units mention is refused; unmentioned, both pass.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 true)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLAlias 8 0x405100 false)) []
+  -- A function of size 0 our code calls is no object.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
+  -- By its extent, not its start: one straddling the range's start is
+  -- refused; one ending at the start, or starting at the end, is not.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 9 0x404ff8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8 0x404ff8)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8 0x406000)) []
+  -- The last protected byte, and a one-byte object ending at the start.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 1 0x405fff)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 1 0x404fff)) []
+  -- Mentioned only by a label plus an addend, or by a 4-byte word.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 8 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.label "far"))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405108 8 (.sub (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
   trivial
 
 def biasSec : RawSection where

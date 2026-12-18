@@ -80,7 +80,7 @@ of GNU builtin forms and the lock-free-query refusal (1.2.15), checked
 on the builtin's name and typed operands before the frontend lowers or
 folds them, which a direct AST client must apply itself, and the link-time
 checks (`HelperRefsOK`, among them `call_once`'s definition check); the execution-level ones (marked
-below) are hypotheses of the C17 corollary, not source-check reasons:
+below) are hypotheses of the C17 corollary, not source-check reasons. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers (flagged by kim-em/lean-c-frontend#228, refused as `slice.atomic` since #526) until C4c and C6 land is CONCURRENCY.md 1.2.13's:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
   ruling), each a C17-defined use, a GNU extension or a runtime
@@ -131,7 +131,63 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
   6.5.16.2p3), which the source has no step for
-  (CONCURRENCY.md 7.1).
+  (CONCURRENCY.md 7.1);
+* unit references to `pthread_*`: any identifier beginning with
+  `pthread_` that a unit calls, takes the address of or otherwise
+  references, whether POSIX.1-2017 defines it or it is a GNU extension
+  such as `pthread_setattr_default_np`, and any declaration whose
+  `__asm__` label names such a symbol (CONCURRENCY.md, 2.2; the
+  2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls.
+  The prefix rule also refuses ordinary C17 identifiers that begin with
+  `pthread_` (`static int pthread_count;`), a collateral gap that the
+  rule accepts for simplicity;
+  Lifting the POSIX part needs the POSIX contracts (#371); the GNU
+  `_np` names stay refused unless a later ruling admits them;
+* a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__h_errno_location`, `__res_state`, `inet_ntoa`, `dlinfo` and `dl_iterate_phdr` (through an output or callback argument), and `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
+* a reference to `__libc_single_threaded` (CONCURRENCY.md, 2.2: the pinned `pthread_create` clears it before allocating the stack, a write no contract models), a GNU extension C17 does not define;
+* a reference to `strerror` (which C17 defines), `strerror_l`, `strsignal` or `dlerror` (CONCURRENCY.md, 2.3: the pinned glibc can return a buffer it frees when the calling thread ends; a foreign-supplied pointer to one, or into such a buffer, is `envBad`, `docs/TRUST.md`);
+* every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
+  the refused forms; the round-139 ruling): calls to, and the address
+  of, every function with a `FILE *` parameter or result and every
+  function that reads or writes a standard stream it is not passed (process termination excepted, 2.6),
+  any use of `stdin`, `stdout` or `stderr`, and an lvalue of type `FILE`, which C17 defines (a stream function or stream storage reached through a foreign-supplied pointer is a `docs/TRUST.md` premise);
+  docs/design/CONCURRENCY-STDIO.md plans the model that lifts it;
+* the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
+  address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
+  `thrd_detach`, and the round-133 refusal of `tss_delete`; an `mtx_init` whose type is not an integer constant
+  expression equal to `mtx_plain` or `mtx_timed` (which also refuses
+  defined calls, such as a runtime expression that evaluates to
+  `mtx_plain` or a permitted recursive combination), and any use of
+  `mtx_init` other than as a direct callee; and a `call_once` whose
+  first argument is not the expression `&f` for a static-storage
+  `once_flag f` whose definition, initialised with `ONCE_FLAG_INIT`, is in
+  the same unit and is the definition the link resolves `f` to (a pointer to such an `f` included, an `extern` flag
+  another unit defines refused, and a weak flag that another unit's or a foreign component's strong definition overrides refused by the link-time check, `HelperRefsOK`, CONCURRENCY.md 6.2), whose function argument is not an identifier (a source check: `c ? init_a : init_b` refused) naming a
+  function defined in a linked unit (a link-time check, `HelperRefsOK`, CONCURRENCY.md 6.2: an inline-only definition refused), or that
+  is not a direct call, any other use of a `once_flag` object, and any
+  type with a `once_flag` member or element. These include
+  C17-defined uses (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
+  7.26.5.3, 7.26.2.1, 7.26.6.2);
+* the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
+  `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
+  initialising one from another, and copying an aggregate that
+  contains one, at any depth, by assignment, initialiser, argument or
+  return), which C17 defines (6.3.2.1p2, 6.5.16.1, 7.26.1p4); pointers
+  to them, including an array of them converted to a pointer
+  (6.3.2.1p3), are not restricted;
+* taking the address of the `<stdatomic.h>` fence and flag functions
+  (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
+  C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
+  Taking the address of the generic functions, `atomic_is_lock_free`
+  among them, is not a gap on the pinned GCC 11.5, which provides them as macros: 7.17.1p6 makes suppressing such a macro undefined (it also lets an implementation provide a generic function with external linkage instead, which the profile's does not). The same refusal for the `libatomic` entry points is a
+  restriction on GNU symbols that C17 does not define. With it, every
+  call from the units that gets one of these entry points' named contracts is direct; calls
+  through environment-supplied addresses remain, under the generic
+  foreign-call contract. Lifting the refusal needs a separate follow-up
+  that models a unit's own indirect calls by the pointer's provenance:
+  a pointer the unit took from a named entry point keeps that entry
+  point's contract through an indirect call, on both sides, while a
+  pointer the environment supplied stays an ordinary foreign call.
 
 ## Failures at their own boundaries
 
@@ -163,8 +219,10 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
   reads the image's records with no map (docs/DRIVER.md, *Units the link
   discarded*). That path still refuses what the image check refuses, for
-  example an lld layout the model cannot describe, or Lake's link of a
-  Lean executable (docs/DRIVER.md, *Lean's Lake*);
+  example an lld layout the model cannot describe, or Lake's default
+  (lazy) link of a Lean executable; its eager link
+  (`moreLinkArgs := #["-Wl,-z,now"]`) is checked (docs/DRIVER.md,
+  *Lean's Lake*);
 * host resource limits.
 
 ## Current behaviour
