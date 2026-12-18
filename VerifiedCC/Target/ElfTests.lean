@@ -282,8 +282,8 @@ theorem elf_ok : True := by
   trivial
 
 def okSyms : List RawSym :=
-  [{ name := "main", value := 0x400100, size := 4, func := true },
-    { name := "x", value := 0x401200, size := 4, func := false }]
+  [{ name := "main", value := 0x400100, size := 4, func := true, obj := false },
+    { name := "x", value := 0x401200, size := 4, func := false, obj := true }]
 
 def okBytes : List (List UInt8) := [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], []]
 
@@ -583,8 +583,8 @@ symbols `environ`, a weak object. -/
 theorem dyn_ok : True := by
   run_tac expectEq ((dynF).isDynamic) true
   run_tac expectEq (dynErr (dynF)) none
-  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true }])
-  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, weak := true }]
+  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true, obj := false }])
+  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, obj := true, weak := true }]
   run_tac expectEq ((dynF).dynTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   trivial
 
@@ -1673,13 +1673,13 @@ local, no non-local symbol and no dynamic symbol has (`localsSyms`); an
 executable's are the global ones alone. -/
 theorem shared_locals : True := by
   run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true },
-           { name := "hid", value := 0x1010, size := 4, func := true },
-           { name := "obj", value := 0x1030, size := 8, func := false },
-           { name := "meta", value := 0x10a0, size := 4, func := true },
-           { name := "sect", value := 0x10b8, size := 4, func := true }]))
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false },
+           { name := "hid", value := 0x1010, size := 4, func := true, obj := false },
+           { name := "obj", value := 0x1030, size := 8, func := false, obj := true },
+           { name := "meta", value := 0x10a0, size := 4, func := true, obj := false },
+           { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
   run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
   -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial
@@ -1702,7 +1702,7 @@ refusal is the address comparison's, not a missing symbol's; at its
 checked address it passes. -/
 theorem shared_local_moved : True := by
   run_tac (expectEq ((((localsF movedSyms).rawSymbols).toOption).map (·.find? (·.name == "hid")))
-    (some (some { name := "hid", value := 0x100f, size := 4, func := true })))
+    (some (some { name := "hid", value := 0x100f, size := 4, func := true, obj := false })))
   run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
   trivial
 
@@ -2332,7 +2332,7 @@ thread-local `x` no symbol (its value is no address). -/
 theorem tls_ok : True := by
   run_tac (expectEq ((tlsView (tlsF)).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
-      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
+      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true, obj := false }])))
   -- No thread-local symbol, local ones included, is left for placement.
   run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
   -- An empty initialization image, and `p_align` 1; one at an address
@@ -2862,7 +2862,7 @@ theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
     (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
-      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false }])))
+      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false, obj := true }])))
   run_tac expectEq ((rpWhole (loadEnd := 0x401b00)).toRawImage.toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView rpLld).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),

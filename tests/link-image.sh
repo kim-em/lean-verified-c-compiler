@@ -322,7 +322,7 @@ reject "an image linked with -Ttext=0" "piece of the program starts at address 0
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
 # #558's first review: the foreign get defined in .text as an explicit
 # object (STT_OBJECT, get-obj.s) is no function, whatever its section
-# (ImageCheck.modelWith keeps a global STT_OBJECT an object; C17 6.2.7p2).
+# (ImageCheck.modelWith keeps an STT_OBJECT an object, RawSym.obj; C17 6.2.7p2).
 as "$src/get-obj.s" -o "$out/get-obj.o" \
   && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get-obj.o" -o "$out/get-objc" \
   || fail "assemble and link get-main.c with get-obj.s"
@@ -1116,7 +1116,10 @@ printf 'int counter = 5;\nint get(void) { return 7; }\n' > "$so/obj.c"
 printf '{ global: add; local: *; };\n' > "$so/hide.map"
 printf '{ global: bump; local: *; };\n' > "$so/ctr.map"
 printf 'V1 { global: add; twice; local: *; };\n' > "$so/v1.map"
-for u in lib call imp ptr ctr obj; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
+printf 'int get(void);\nint use(void) { return get() + 1; }\n' > "$so/useget.c"
+printf '{ global: use; local: *; };\n' > "$so/useget.map"
+sed 's/@object/@function/' "$src/get-obj.s" > "$so/get-fn.s" || fail "shared object: write get-fn.s"
+for u in lib call imp ptr ctr obj useget; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
 solink() { local s=$1 o=$2; shift 2; gcc -shared -Wl,-z,now,-z,relro,--emit-relocs "$so/$s.s" "$@" -o "$so/$o.so" 2>"$so/link-err" \
   || { fail "shared object: link $o.so: $(head -3 "$so/link-err")"; return 1; }; }
 checkso() { "$cc" --check-image="$so/$1.so" --c-unit="$so/$2.c" -fPIE "${@:3}"; }
@@ -1220,6 +1223,19 @@ fi
 if solink obj objexp $B && sosyms objexp --dyn-syms "$so/objexp.dyn" \
   && premise "objexp.so: counter a global object of .dynsym" grep -qE 'OBJECT +GLOBAL +DEFAULT +[0-9]+ counter$' "$so/objexp.dyn"; then
   reject "shared object: an exported object of ours" "counter: in our pieces but not a function" checkso objexp obj
+fi
+# #558's second review: a foreign get defined as an object (get-obj.s)
+# and made local by a version script stays an object: the reader keeps
+# the localised definition with its ELF type (RawSym.obj), and the
+# contract does not make it a function (C17 6.2.7p2). The same
+# definition typed as a function passes.
+if solink useget getobjhide $B "$src/get-obj.s" -Wl,--version-script="$so/useget.map" \
+  && solink useget getfnhide $B "$so/get-fn.s" -Wl,--version-script="$so/useget.map" \
+  && premise "getobjhide.so: get a local object of .symtab in .text" test "$(sokind getobjhide get .symtab)" = "LOCAL OBJECT .text" \
+  && premise "getfnhide.so: get a local function of .symtab in .text" test "$(sokind getfnhide get .symtab)" = "LOCAL FUNC .text"; then
+  acceptso "a foreign function made local by a version script" getfnhide useget --foreign=get:0
+  reject "shared object: a foreign get defined as an object and made local" \
+    "declared foreign function get is not a function defined outside our units" checkso getobjhide useget --foreign=get:0
 fi
 if solink lib defsym $B '-Wl,--defsym,extra=ADDR(.fini)' && sosyms defsym --dyn-syms "$so/defsym.dyn" \
   && premise "defsym.so: extra a section-backed global of .dynsym" grep -qE 'NOTYPE +GLOBAL +DEFAULT +[0-9]+ extra$' "$so/defsym.dyn" \

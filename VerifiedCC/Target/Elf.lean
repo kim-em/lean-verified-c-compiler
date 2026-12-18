@@ -2074,13 +2074,14 @@ def pltSymbols : R (List RawSym) := do
             match f.readAddr g 8 with
             | some v => unless f.lazyStub v i do throw (.plt p d.name s!"its GOT field at {hex g} does not hold its lazy stub")
             | none => throw (.plt p d.name s!"its GOT field at {hex g} is not in the file")
-            out := out.push { name := d.name, value := p, size := 16, func := true, weak := d.bind == STB_WEAK }
+            out := out.push { name := d.name, value := p, size := 16, func := true, obj := false, weak := d.bind == STB_WEAK }
           | _ => throw (.plt p "" s!"two R_X86_64_JUMP_SLOT relocations at {hex g}")
   pure out.toList
 
 def dynDefSymbols : List RawSym :=
   (f.dynDefs.filter (!f.tlsBound ·)).map fun d =>
-    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
+    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC,
+       obj := d.type == STT_OBJECT, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
 `n` the file defines at the same address: `ld`'s versioned name of
@@ -2225,7 +2226,7 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
         weak := s.bind == STB_WEAK }
   -- In a shared object, a definition made local by its visibility or a
   -- version script (GNU ld 2.41 turns a hidden external definition into
@@ -2266,7 +2267,8 @@ def rawSymbols : R (List RawSym) := do
       if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
-          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
+            weak := false }
   -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value

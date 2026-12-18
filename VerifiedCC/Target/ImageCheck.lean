@@ -760,16 +760,14 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
   let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value
   -- A declared foreign function is a function with its contract's arity
-  -- when its ELF type is a function's or none (an assembly label may be
-  -- `STT_NOTYPE`); a global or weak `STT_OBJECT` of that name stays an
-  -- object, whatever section it is in (C17 6.2.7p2: a function's
+  -- when the ELF type of the symbol the reader selected is a function's
+  -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
+  -- stays an object, whatever section it is in, a shared object's
+  -- localised definition included (C17 6.2.7p2: a function's
   -- declaration does not fit an object's definition).
-  let objNames : Std.HashSet String :=
-    (syms.filter fun s => s.isGlobal && s.type == Elf.STT_OBJECT).foldl (fun acc s => acc.insert s.name) {}
   let fdefs : List SymDef := fsyms.map fun s =>
     let decl := (foreign.find? (·.name == s.name)).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !objNames.contains s.name), size := s.size,
-      arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]

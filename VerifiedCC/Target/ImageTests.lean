@@ -661,7 +661,7 @@ theorem model_linkedFrom_order {f : Elf.File} {R : RawImage} {units : List Compi
 
 /-- `alignRaw` with a foreign function `fstart` in its `.text`. -/
 def orderRaw : RawImage :=
-  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true }] }
+  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true, obj := false }] }
 
 /-- The symbols of the model of `alignFile` with `orderRaw`'s foreign
 `fstart`: ours (`aux`, `tally`) first, then the foreign one, as in the link of
@@ -697,7 +697,7 @@ def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := a
 /-- `alignRaw` with a foreign object `y` whose symbol records 4 bytes at
 `0x403100`, in the foreign part of `.data`. -/
 def relroRawY : RawImage :=
-  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false }] }
+  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false, obj := true }] }
 
 /-- `auxAligned` modifying `y` as a declaration of `0x1000` bytes, which
 reaches the page `0x404000`. -/
@@ -1228,8 +1228,8 @@ theorem call_target : True := by
 /-- A foreign label our code branches to needs a contract wherever it is:
 `helper` in `.data` (`0x403000`, not code) is counted when it is a
 callee, and not otherwise. -/
-def helperData : List RawSym := [{ name := "helper", value := 0x403000, size := 8, func := false }]
-def helperCode : List RawSym := [{ name := "helper", value := 0x401010, size := 8, func := true }]
+def helperData : List RawSym := [{ name := "helper", value := 0x403000, size := 8, func := false, obj := true }]
+def helperCode : List RawSym := [{ name := "helper", value := 0x401010, size := 8, func := true, obj := false }]
 
 theorem contract_callee_data : True := by
   run_tac expectEq (foreignCodeLabels image helperData ["helper"]) ["helper"]
@@ -1240,7 +1240,7 @@ theorem contract_callee_data : True := by
 /-- A weak definition of ours losing to a weak foreign one is refused; to
 a strong foreign one, or a foreign weak one of a name we do not define
 weakly, it is not. -/
-def weakWfn : RawSym := { name := "wfn", value := 0x401010, size := 1, func := true, weak := true }
+def weakWfn : RawSym := { name := "wfn", value := 0x401010, size := 1, func := true, obj := false, weak := true }
 
 theorem weak_tie : True := by
   run_tac expectEq (weakTies [weakWfn] ["wfn"]) [.weakTie "wfn"]
