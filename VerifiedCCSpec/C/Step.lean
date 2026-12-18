@@ -2001,7 +2001,7 @@ inductive Step : State → Option Event → State → Prop
   /-- The resource fallback of an environment response (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
   see the premises and `envRespOps`. -/
-  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →
+  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log stk ev → EnvRespOK L stk m ev →
       m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
       Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
