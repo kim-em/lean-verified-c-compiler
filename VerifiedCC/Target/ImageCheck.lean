@@ -7,6 +7,7 @@ import VerifiedCC.Target.ImageFast
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedAsm.Program.Print
 import VerifiedAsm.Program.Check
+import LeanCFrontend.Ast.LibcBuiltins
 
 /-!
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
@@ -244,6 +245,15 @@ inductive Problem where
   what GCC emits for the other units; refused, in every image
   (a restriction: round 9 of PR #469). -/
   | hiddenCallTarget (name : Label)
+  /-- In a position-independent image (`ET_DYN`), a name one of our units
+  makes hidden is a function that unit defines with a local alias
+  (`aliasedNames`: a `-fpic` or `-fPIC` compile, docs/design/CODE-MODELS.md,
+  D1), through which the unit's own calls bind: GCC calls it through an
+  `R_X86_64_PLT32` relocation instead, which makes GNU ld localise the
+  hidden definition in a PIE, so the linked visibility would differ
+  from GCC's (round 10 of PR #469). Refused (a restriction: link with
+  `-no-pie`). -/
+  | hiddenAliased (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
   local symbol only: the linker made the hidden definition local in the
   output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
@@ -374,8 +384,10 @@ instance : ToString Problem where
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
       s!"our units make {n} hidden, and GCC may emit calls of that name on its own (it lowers loops to memset or memcpy, and calls the names C17 7.1.3 reserves), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
+    | .hiddenAliased n =>
+      s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to: GCC calls it through an R_X86_64_PLT32 relocation, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility would differ from GCC's; the check refuses it in a position-independent image (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab), as when the linker made the hidden definition local ( GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -561,24 +573,53 @@ calls none of them (GCC's manual, *C Language Standards*: a freestanding
 environment must provide `memcpy`, `memmove`, `memset` and `memcmp`):
 the string, memory and output functions its builtins lower to or from,
 the allocation and math functions it combines calls into, and every
-external identifier C17 7.1.3 reserves for the implementation (every
-one with a leading underscore: libgcc's helpers, `__stack_chk_fail`).
-A list kept conservatively broad. -/
+name with a leading underscore (libgcc's helpers, `__stack_chk_fail`):
+`gccCallTarget` filters ELF names so, conservatively (C17 7.1.3 reserves
+every identifier with a leading underscore at file scope, and an
+assembler label can spell one too). A list kept conservatively broad. -/
 def gccCallNames : List String :=
-  ["memset", "memcpy", "memmove", "memcmp", "bcmp", "bzero", "mempcpy",
-   "strlen", "strnlen", "strcpy", "stpcpy", "strncpy", "stpncpy", "strcat", "strncat",
-   "strchr", "strrchr", "strcmp", "strncmp", "strstr", "strpbrk", "strspn", "strcspn",
+  ["memcpy", "memmove", "memset", "memcmp", "bcopy",
    "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "printf", "fprintf",
-   "vprintf", "vfprintf", "sprintf", "snprintf",
-   "malloc", "calloc", "realloc", "free", "abort", "exit",
-   "sincos", "sincosf", "sincosl", "cexp", "cexpf", "cexpl", "cabs", "cabsf", "cabsl",
-   "sqrt", "sqrtf", "sqrtl", "pow", "powf", "powl", "exp", "expf", "expl",
-   "exp2", "exp2f", "exp2l", "exp10", "exp10f", "exp10l"]
+   "vprintf", "vfprintf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
+   "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked", "fwrite_unlocked",
+   "printf_unlocked", "fprintf_unlocked",
+   "malloc", "calloc", "realloc", "free", "aligned_alloc", "posix_memalign", "abort", "exit",
+   "abs", "labs", "llabs", "imaxabs",
+   "sincos", "cexp", "cexpi", "cabs", "cpow", "exp10", "pow10"]
 
-/-- Is `n` a name GCC may call on its own (`gccCallNames`, or reserved
-by C17 7.1.3)? -/
+/-- The math functions of `<math.h>` GCC knows as builtins and may call
+in another's place (`pow (2, x)` as `exp2 (x)`, a `sin` and `cos` pair as
+`sincos`), each with its `float` (`f`) and `long double` (`l`)
+variants. -/
+def gccMathNames : List String :=
+  ["acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign",
+   "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma",
+   "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp", "lgamma", "llrint",
+   "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf",
+   "nearbyint", "nextafter", "nexttoward", "pow", "remainder", "remquo", "rint", "round",
+   "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc",
+   "sincos", "cexp", "cabs", "cpow", "exp10", "pow10"]
+
+/-- Is `n` a name GCC may call on its own: one of `gccCallNames`, a math
+function of `gccMathNames` or its `f` or `l` variant, a string or memory
+function the frontend lowers its builtin to (`Ast.libcBuiltinNames`:
+`memchr`, `strdup`, `index`, ...), or an ELF name with a leading
+underscore (a conservative filter: C17 7.1.3 reserves such identifiers
+at file scope)? Kept conservatively broad; a later GCC builtin
+outside these lists is not covered (docs/COMPLETENESS.md). -/
 def gccCallTarget (n : String) : Bool :=
-  n.startsWith "_" || gccCallNames.contains n
+  n.startsWith "_" || gccCallNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
+    gccMathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
+
+/-- The names whose definition label follows a local alias in one of the
+unit's pieces (a `.Lv…_a` label, `Seq.aliasLabel`, directly before the
+symbol's label, as `Emit.entryLabels` places it): the functions a PIC
+compile gives a local alias. -/
+def aliasedNames (u : CompiledUnit) : List Label :=
+  u.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (a, b) =>
+    match a.directive, b.directive with
+    | .label la, .label lb => if la.startsWith ".Lv" && la.endsWith "_a" then some lb else none
+    | _, _ => none
 
 /-- **The visibility of our external symbols** (issue #245): for every
 name one of our units defines (a strong definition, which wins:
@@ -595,7 +636,9 @@ A name our units make hidden must also be defined hidden by one of our
 units (`hiddenByReference`): otherwise only a hidden declaration's
 reference makes it hidden, and whether a compiler keeps that reference
 is not fixed by the source.
-Nor may it be a name GCC calls on its own (`hiddenCallTarget`).
+Nor may it be a name GCC calls on its own (`hiddenCallTarget`), nor, in
+a position-independent image (`pic`, `ET_DYN`), a function its unit
+defines with a local alias (`hiddenAliased`).
 Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
@@ -617,7 +660,8 @@ ELF visibility; the source's attributes reach the theorems only through
 intake (`Slice.checkAttrs`) and link admission (`C.Linked.WF`'s
 `visOnly` and `visDef`), and `srcOf` does not read `hiddenDefault`
 (docs/design/LINKING.md, *Symbol visibility*). -/
-def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component) : List Problem :=
+def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component)
+    (pic : Bool := false) : List Problem :=
   -- In hash maps: a list scan per name would make the check quadratic in
   -- the number of our definitions.
   let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
@@ -627,6 +671,10 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
     let uh : Std.HashSet String := u.hidden.foldl (·.insert ·) {}
     (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
+  -- Our hidden functions with a local alias (only read in a
+  -- position-independent image).
+  let aliased : Std.HashSet String := if pic then
+    units.foldl (fun h u => (aliasedNames u).foldl (·.insert ·) h) {} else {}
   let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
     if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
   let localDef : Std.HashSet String := syms.foldl (fun h s =>
@@ -639,6 +687,7 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
     if hidden.contains l && gccCallTarget l then some (.hiddenCallTarget l) else
+    if pic && hidden.contains l && aliased.contains l then some (.hiddenAliased l) else
     match globalDef[l]? with
     | some s =>
       if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
@@ -709,7 +758,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    visProblems syms units (ours ++ [fc]) ++
+    visProblems syms units (ours ++ [fc]) (f.header.type == Elf.ET_DYN) ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with

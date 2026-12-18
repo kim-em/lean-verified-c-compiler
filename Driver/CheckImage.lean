@@ -38,9 +38,10 @@ registered units (`ImageUnits.registry`):
 ```
 lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
-        [-fpie | -fPIE | -fno-pie] [-fvisibility=hidden | -fvisibility=default]
+        [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
-lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fno-pie] [-fvisibility=hidden | -fvisibility=default]
+lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
+        [-fvisibility=hidden | -fvisibility=default]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file

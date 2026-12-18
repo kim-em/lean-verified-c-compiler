@@ -205,26 +205,37 @@ code it discards (`(void)x`, `0 && f()`, `if (0) f();`, an unused
 `static inline` body), can leave it default. This is the image check's,
 on the emitted symbols; link admission (`C.Linked.WF.visDef`) reads the
 source's references, so a unit whose only use is discarded (`(void)&x`)
-passes admission, emits no hidden reference, and this check does not
-apply. Workaround: give the definition the same hidden visibility
+still needs a checked C unit to define `x` (C17 6.9p5); with a default
+definition there it passes admission, emits no hidden reference, and
+this check does not apply. Workaround: give the definition the same hidden visibility
 (`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
 or drop the attribute from the declaration.
 
 **Refused: a hidden reference only in an unused definition of a system
 header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The
 intake leaves out the unused definitions of system headers with
-internal linkage (`Slice.prune`); GCC at `-O0` emits them. When such a
-definition is the unit's only reference to a symbol the unit declares
-hidden and does not define, GCC's object has the hidden undefined symbol
-and lean-cc's none, so the linked definition's visibility would differ:
-the unit is refused. Workaround: remove the declaration's attribute, or
-give the symbol's definition the hidden visibility in its own unit.
+internal linkage (`Slice.prune`); GCC at `-O0` may emit them (it does
+for a static function that is not `inline` and for a static object, the
+cases measured, tests/visibility's `pruned-f.c`, `pruned-g.c`; not for
+an unused `static inline` one). When such a definition refers to a
+symbol the unit declares hidden and does not define, GCC's object can
+have the hidden undefined symbol where lean-cc's has none, so the linked
+definition's visibility could differ: the unit is refused,
+conservatively, also when the unit's kept code refers to the symbol too
+(a kept use can be one emission discards, `(void)&x`, `pruned-d.c`).
+Workaround: remove the declaration's attribute (if the symbol must be
+hidden, give its definition the hidden visibility in its own unit).
 
 **Refused: hidden visibility on a name GCC may call on its own** (#245,
-`ImageCheck.gccCallTarget`, round 9 of PR #469): `memset`, `memcpy`,
-`memmove`, `memcmp` and the other string, output, allocation and math
-functions of `gccCallNames`, and every name with a leading underscore
-(reserved, C17 7.1.3: libgcc's helpers). GCC can discard a call the
+`ImageCheck.gccCallTarget`, rounds 9 and 10 of PR #469): `memset`,
+`memcpy`, `memmove`, `memcmp` and the other output (the `_unlocked`
+forms too), allocation and math functions of `gccCallNames` and
+`gccMathNames` (with their `f` and `l` variants), the string and memory
+functions whose builtins the frontend lowers to calls
+(`Ast.libcBuiltinNames`: `memchr`, `strdup`, `index`, ...), and every
+ELF name with a leading underscore (a conservative filter; C17 7.1.3
+reserves such identifiers at file scope; libgcc's helpers). The lists
+are conservative, not GCC's complete set of library builtins. GCC can discard a call the
 source writes and lower a loop to a call of its own, whose undefined
 symbol is default whatever the declaration's attribute (GCC 11,
 measured with `memset` and `memcpy` at `-O2`); and in a
@@ -235,6 +246,18 @@ check any such name our units make hidden, `-fvisibility=hidden`'s
 definitions included (`hiddenCallTarget`). Workaround: leave the symbol
 default (`visibility("default")` on its definition, or its unit without
 `-fvisibility=hidden`).
+
+**Refused in a position-independent image: a hidden function a PIC unit
+calls through its local alias** (#245, `ImageCheck.hiddenAliased`, round
+10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
+function it defines a local alias, which the unit's own calls bind to;
+GCC calls the function through an `R_X86_64_PLT32` relocation, and in a
+PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
+lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses a
+hidden function with a local alias in a position-independent image
+(`ET_DYN`); without PIE both keep it `GLOBAL HIDDEN` and the link is
+checked (tests/visibility's `picinner.c`). Workaround: link with
+`-no-pie`.
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an

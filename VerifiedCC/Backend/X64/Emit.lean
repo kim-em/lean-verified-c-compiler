@@ -261,7 +261,9 @@ def visOf (o : Opts) (vi : Std.HashMap String Bool) (g : SymRef) (defined : Bool
     | none => if defined && o.hiddenDefault then .hidden else .default
 
 /-- The external names an instruction refers to (an address's symbol, a
-call's target): the references emission turns into relocations. -/
+call's target): its symbolic operands, which become relocations when the
+assembler leaves them unresolved (a call of a same-unit PIC alias is
+resolved within the section). -/
 def instrExtRefs : Mx.Instr → List String :=
   let addr (a : Mx.Addr) : List String := match a.base with
     | .sym g => if g.internal then [] else [g.name]

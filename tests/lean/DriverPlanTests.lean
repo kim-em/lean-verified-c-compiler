@@ -349,7 +349,9 @@ private def leancFlags : List String :=
 #guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
 #guard honoured ((leancFlags.filter (· != "-fPIC")) ++ ["-fPIE", "f.c"])
 #guard honoured (leancFlags ++ ["f.c"])
-#guard honoured (leancFlags ++ ["f.c"])
+-- The whole set together: PIC level 2 and hidden visibility, neither
+-- clearing the other.
+#guard (cg (leancFlags ++ ["x.c"])).map (fun c => (c.pie, c.pic, c.hidden)) == some (some 0, 2, true)
 -- `-O3` is recorded as given; that it means `-O2` (no optional
 -- optimisation is specific to it) is checked on the assembly
 -- (tests/driver/flags.sh).

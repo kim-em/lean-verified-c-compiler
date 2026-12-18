@@ -364,6 +364,20 @@ def auxVis (v : Nat) : List Elf.Symbol :=
   [{ symAt "aux" 0x401020 with other := v }, symLocal "aux_data" 0x403010,
     { symAt "tally" 0x403010 with bind := 2, type := 1 }]
 
+/-- `aux`'s label preceded by a local alias label. -/
+def aliasDir (d : SDir) : List SDir :=
+  match d.directive with
+  | .label "aux" => [⟨.label ".Lvaux_0_a", 0⟩, d]
+  | _ => [d]
+
+/-- `ImageUnits.aux` with `aux` hidden and given a local alias, as a PIC
+compile places it (`Emit.entryLabels`). -/
+def aliasPiece (p : UnitPiece) : UnitPiece := { p with dirs := p.dirs.flatMap aliasDir }
+
+def aliasedAux : CompiledUnit :=
+  let ps := ImageUnits.aux.pieces.map aliasPiece
+  { ImageUnits.aux with hidden := ["aux"], pieces := ps }
+
 /-- Our strong definitions have the visibility our units give them:
 default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
 A weak definition (`tally`) is not compared; a hidden symbol with no
@@ -416,6 +430,17 @@ theorem visibility_checked : True := by
       [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
   run_tac (expectEq (gccCallTarget "_aux", gccCallTarget "memmove", gccCallTarget "aux", gccCallTarget "memsetx")
     (true, true, false, false))
+  -- Round 10: the frontend's builtin names, the unlocked stdio forms and
+  -- the math variants.
+  run_tac (expectEq (gccCallTarget "memchr", gccCallTarget "strdup", gccCallTarget "fwrite_unlocked",
+    gccCallTarget "floorf", gccCallTarget "sinl", gccCallTarget "bcopy", gccCallTarget "floorx") (true, true, true, true, true, true, false))
+  -- A hidden function with a local alias (a PIC compile, round 10 of PR
+  -- #469): refused in a position-independent image, not otherwise; one
+  -- with no alias is not refused.
+  run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) true) [.hiddenAliased "aux"])
+  run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) false) [])
+  run_tac (expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2)) true) [])
+  run_tac (expectEq (aliasedNames aliasedAux, aliasedNames ImageUnits.aux) (["aux"], []))
   trivial
 
 /-! ### Our pieces' alignment (PR 21's first review) -/
@@ -470,7 +495,7 @@ def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
 
 /-- The problem is about visibility (`visProblems`'). -/
 def Problem.isVis : Problem → Bool
-  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenLocalized _ => true
+  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenAliased _ | .hiddenLocalized _ => true
   | _ => false
 
 /-- **`model` checks our symbols' visibility** (`visProblems`, #245): it

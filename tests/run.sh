@@ -4025,7 +4025,7 @@ unsigned vcc_lake_add(unsigned a, unsigned b) { return a + b; }
 unsigned vcc_lake_dot(unsigned x) {
   unsigned s = 0;
   for (unsigned i = 0; i < 4; i++) s += weights[i] * (x + i);
-  return mix(s, bias);
+  return mix(vcc_lake_add(s, 0), bias);
 }
 EOF
   # Each flag alone (the include path as its pair): accepted with an
@@ -4114,6 +4114,14 @@ EOF
   if [ "$r" -ne 0 ]; then fail "lake: the package's build (exit $r): $(grep -m1 -i error "$lk/b1.log")"
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
+  # The exact set's two code-generation settings together: the note
+  # records the PIC level and the hidden visibility (vcc-unit-4: fields 8
+  # and 9), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-4\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[9] == b"hidden" else 1)' "$fxo" \
+       || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
+       || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
+       || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then
+    fail "lake: the object's note is not pic2 and hidden, or its definitions are not GLOBAL HIDDEN: $(tr '\n' ' ' < "$lk/fx.vis" 2>/dev/null)"
   else
     lake_bg "$lk/pkg/.lake/build/bin/lakefx" > "$lk/got.txt"; run_rc=$?
     if [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got.txt" && args_are "${inc[@]}" "${interim[@]}"; then

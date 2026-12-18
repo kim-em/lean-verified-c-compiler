@@ -1769,26 +1769,33 @@ written, `Driver.VisAttr`, below). What is trusted:
   tail call's branch; measured with the executables of tests/visibility) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
   definitions stay global is checked.
-* **References a compiler may drop (closed by the image check).** A
+* **References a compiler may drop or add (refused by the image check
+  and the intake, conservatively).** A
   hidden declaration's undefined symbol makes the linked definition
   hidden (the linker takes the most constraining visibility), and
   whether a compiler emits it depends on the references its code keeps:
   GCC drops one in code it discards (`(void)x`, `0 && f()`, an unused
-  `static inline` body) where this compiler may keep it. So the image
+  `static inline` body) where this compiler may keep it, and keeps one
+  this compiler's intake prunes. So the image
   check refuses a name our units make hidden that no unit of ours
   defines hidden itself (`hiddenByReference`; tests/visibility's
   dref.c with ddef.c): in an admitted image, the definition of every
   name our units make hidden is one a unit of ours makes hidden itself,
   whatever references are kept (a foreign definition of another name may
-  be hidden on its own). Two more such dependencies are refused: a
-  hidden reference only in an unused definition of a system header,
-  which the intake prunes and GCC at `-O0` emits (`Driver.prunedHiddenRef`),
-  and hidden visibility on a name GCC may call on its own (`memset`,
-  `memcpy`, a reserved name: `ImageCheck.gccCallTarget`), whose
-  undefined symbol GCC emits default for a call it makes itself, and
-  whose hidden definition GNU ld makes local in a PIE when such a call
-  refers to it (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget`
-  in the image).
+  be hidden on its own). That covers a reference this compiler keeps
+  and GCC drops. The reverse direction, and the calls GCC adds, are
+  refused by name: a hidden reference in an unused definition of a
+  system header, which the intake prunes and GCC at `-O0` may emit
+  (`Driver.prunedHiddenRef`, whatever the kept code refers to); hidden
+  visibility on a name GCC may call on its own (`memset`, `memcpy`,
+  `memchr`, `fwrite_unlocked`, a math function, a reserved name:
+  `ImageCheck.gccCallTarget`, a conservative list), whose undefined
+  symbol GCC emits default for a call it makes itself, and whose hidden
+  definition GNU ld makes local in a PIE when such a call refers to it
+  (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
+  image); and, in a position-independent image, a hidden function a PIC
+  unit calls through its local alias, which GCC calls through
+  `R_X86_64_PLT32` and GNU ld then localises (`hiddenAliased`).
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where

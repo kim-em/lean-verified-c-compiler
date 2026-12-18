@@ -1048,8 +1048,9 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, none => none
 
 /-- Why units fail `wfCore`: a target, the first symbol whose
-declarations do not agree (`symOK`), the first symbol declared hidden
-that no unit defines (`visDefB`), or the first static initialiser
+declarations do not agree (`symOK`), the first symbol declared hidden,
+by a declaration whose own unit refers to it, that no unit defines
+(`visDefB`), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit

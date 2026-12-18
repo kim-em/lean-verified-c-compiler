@@ -1212,8 +1212,9 @@ attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an exte
 contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). So it honours every setting except: debug
+non-allocated note with its source path, `UnitRecord.noteAsm`, which
+records the effective code model and visibility the unit was compiled
+under). So it honours every setting except: debug
 information, the visibilities `protected` and `internal`, keeping the
 frame pointer, either kind of unwind tables, `-fexceptions` and
 `-fno-plt`. Two settings are exceptions to "refused unless carried out",

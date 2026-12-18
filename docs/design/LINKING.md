@@ -225,9 +225,12 @@ may it be a name GCC may call on its own (`hiddenCallTarget`,
 to such a call, whose undefined symbol it emits default, and in a PIE
 the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
 The intake refuses the same names' explicit hidden attribute
-(`Driver.hiddenCallTarget`), and a hidden reference that only an unused
+(`Driver.hiddenCallTarget`), and a hidden reference that an unused
 system-header definition holds, which the intake prunes and GCC at
-`-O0` emits (`Driver.prunedHiddenRef`).
+`-O0` may emit (`Driver.prunedHiddenRef`). In a position-independent
+image, a hidden function a PIC unit calls through its local alias is
+refused (`hiddenAliased`): GCC calls it through `R_X86_64_PLT32`, which
+makes GNU ld localise it.
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with

@@ -6268,6 +6268,7 @@ on that path it is equivalent.
 | `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
 | `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
 | `vis-img-calltarget` | ImageCheck | visProblems: a name GCC may call on its own (memset) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-img-aliased` | ImageCheck | visProblems: a hidden function a PIC unit calls through its local alias passes in a position-independent image | ImageTests `visibility_checked` | not measured |
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
 

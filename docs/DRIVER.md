@@ -1627,8 +1627,7 @@ compiler detection, and each is tested:
 test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
 so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
-  naming `lean-cc` itself, as above, traces `lean-cc`'s); and that with the exact
-  set the build stops at the refusal of `-fvisibility=hidden`, with its reason. Skipped
+  naming `lean-cc` itself, as above, traces `lean-cc`'s). Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson

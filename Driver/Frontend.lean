@@ -736,29 +736,35 @@ def explicitHidden (P : Ast.Program) : Std.HashSet String :=
   let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
   P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
 
-/-- The global symbols the definitions of `P` refer to (`C.usedSyms`),
-with those of the other names' bodies (`sharedFunctions`, which
-`Slice.prune` keeps or removes with their symbol). -/
-def unitRefs (P : Ast.Program) : Std.HashSet String :=
-  let h : Std.HashSet String := (VerifiedCC.C.usedSyms P).foldl (·.insert ·) {}
-  P.sharedFunctions.foldl (fun h f => (VerifiedCC.Frontend.Slice.funRefs f).foldl (·.insert ·) h) h
-
-/-- **A hidden reference the pruning removes** (issue #245, round 9 of
-PR #469): a symbol the elaborated unit `p` declares hidden and does not
-define, that the definitions of `p` refer to and those of the pruned
-unit `q` (`Slice.prune`) do not. The pruning removes an unused
-definition of a system header with internal linkage; GCC at `-O0` emits
-it, and with it the hidden undefined symbol, which makes the linked
-definition hidden, where lean-cc's unit emits none and the definition
-stays default. Refused, conservatively (a restriction). -/
+/-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
+10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
+not define, that a definition the pruning removes (`Slice.prune`, `q` the
+pruned unit) refers to. The pruning removes an unused definition of a
+system header with internal linkage; GCC at `-O0` may emit it (it does
+for a static function that is not inline, and for a static object), and
+with it the hidden undefined symbol, which makes the linked definition
+hidden, where lean-cc's unit emits none. Refused conservatively, whether
+or not the kept definitions refer to the symbol too: a kept reference
+can be one emission discards (`(void)&x`). A restriction. -/
 def prunedHiddenRef (p q : Ast.Program) : Option String :=
   let hid := explicitHidden p
   if hid.isEmpty then none else
   let defined : Std.HashSet String :=
     let h := q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
     q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) h
-  let kept := unitRefs q
-  (unitRefs p).toList.find? fun n => hid.contains n && !defined.contains n && !kept.contains n
+  let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
+  let keptGlobals : Std.HashSet String :=
+    q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+  -- The references of the definitions the pruning removed (and of the
+  -- other names' bodies removed with their symbol).
+  let removed : List String :=
+    (p.functions.toList.filter fun f => f.body.isSome && !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
+        VerifiedCC.Frontend.Slice.globalRefs
+  removed.find? fun n => hid.contains n && !defined.contains n
 
 /-- **A hidden visibility on a name GCC may call on its own**
 (`ImageCheck.gccCallTarget`: `memset`, `memcpy`, ..., and the names
@@ -931,7 +937,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   if let some n := hiddenCallTarget p then
     return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: GCC may emit calls of that name on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls the names C17 7.1.3 reserves), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute"
   if let some n := prunedHiddenRef p q then
-    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune) and emits no reference to {n}, where GCC at -O0 emits it, and its hidden undefined symbol makes the linked definition of {n} hidden, so the visibility would differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset: remove the attribute from the declaration, or give {n}'s definition the hidden visibility in its own unit and remove the declaration's attribute"
+    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: remove the attribute from the declaration (if {n} must be hidden, give its definition the hidden visibility in its own unit)"
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static
