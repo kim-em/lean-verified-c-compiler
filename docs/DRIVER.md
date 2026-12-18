@@ -302,7 +302,7 @@ asks of the backend:
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
-| `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
+| `visibility` | give definitions that default visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
@@ -324,14 +324,17 @@ runs an optional pass) and `tuning`.
 The verified backend (`Compile.compileUnit`, which compiles every C
 input) addresses code and data PC-relatively and calls directly, so its
 code is PIE-compatible and also links without PIE; it keeps no frame
-pointer (frames are addressed from `%rsp`); it gives every definition
-default visibility in `.text`, `.data` or `.bss`; it emits no debug
+pointer (frames are addressed from `%rsp`); it places every definition
+in `.text`, `.data` or `.bss`, with default visibility, or hidden under
+`-fvisibility=hidden` (every external definition, `main` included, as
+GCC does) or a `visibility("hidden")` attribute (also on a declaration,
+whose undefined symbol is then hidden; issue #245); it emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`, `-fvisibility=hidden`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -828,8 +831,8 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-3`; a record of another format, such as an
-  older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
+* a format word (`vcc-unit-4`; a record of another format, such as an
+  older lean-cc's `vcc-unit-3`, is refused by name, and the objects and
   archives holding it must be rebuilt: there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
@@ -848,6 +851,8 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   `-U__PIE__` still undefines it), and whose code model it
   compiles under, whatever the host's default at the check (#187's first
   review);
+* `hidden` when the compile had `-fvisibility=hidden` (empty otherwise),
+  which the replay compiles under (`Opts.hiddenDefault`; issue #245);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment

@@ -144,14 +144,15 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile, the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code) and `hiddenDefault`, whether `visibility` is `"hidden"` (a record of `"internal"` or `"protected"`, which lean-cc refuses to compile, has no identity; issue #245); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
-| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
+| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-4"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
 <config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
-model of config.codegen.pie>}}`, the theorems' own
+model of config.codegen.pie>, hiddenDefault: <whether
+config.codegen.visibility is "hidden">}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
 record holds the PIE level itself (`config.codegen.pie`); the identity
 holds only its code model, so the `-fpie` and `-fPIE` records of one
@@ -236,10 +237,12 @@ naming the first check that failed (`AstRecord.checkWith`):
    aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
    part
    (`frontendSliceFull`, docs/DRIVER.md);
-6. compiling the unit with `config.unitTag.tag`, `config.profile` and
-   the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
-   driver's compile function, with `CUnit.codeModelOf`; a
-   `config.codegen.pie` other than 0, 1 or 2 is refused here)
+6. compiling the unit with `config.unitTag.tag`, `config.profile`, the
+   code model of `config.codegen.pie` and the visibility of
+   `config.codegen.visibility` (`CUnit.compileProgram`, the driver's
+   compile function, with `CUnit.codeModelOf` and `Opts.hiddenDefault`;
+   a `config.codegen.pie` other than 0, 1 or 2, or a visibility other
+   than `default` or `hidden`, is refused here)
    prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
@@ -247,14 +250,15 @@ naming the first check that failed (`AstRecord.checkWith`):
    (`fnv1a64`) is that of the replayed assembly, and its provenance is
    the record's: the source path, `canonical` (also
    `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
-   (also `config.codegen.pie`), the preprocessor arguments and the
+   (also `config.codegen.pie`), the visibility (also
+   `config.codegen.visibility`), the preprocessor arguments and the
    include-path variables. The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
-   `root` are null. The other `codegen` settings (`optLevel`,
-   `visibility`, the section flags) are informational: they change no
-   compiled code, and the note does not record them, so the check
-   requires only that they are present, of their types, with `optLevel`
-   and `visibility` among the spellings the format table lists;
+   `root` are null. The other `codegen` settings (`optLevel`, the
+   section flags) are informational: they change no compiled code, and
+   the note does not record them, so the check requires only that they
+   are present, of their types, with `optLevel` and `visibility` among
+   the spellings the format table lists;
 8. with `--ast=FILE` (an AST in the frontend's encoding, for instance
    the consumer's own elaboration of the unit): its canonical encoding
    is exactly `ast.document`.

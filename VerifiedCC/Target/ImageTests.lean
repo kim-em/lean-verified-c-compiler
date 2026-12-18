@@ -380,9 +380,12 @@ theorem visibility_checked : True := by
     [.hiddenUndefined "gone"])
   run_tac (expectEq (visProblems ({ symAt "gone" 0 with shndx := 0, vis := 2 } :: auxVis 0)
       [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "gone"])
-  -- lld's output: a hidden definition made local (245b accepts it).
+  -- A hidden definition the linker made local, as lld (LOCAL HIDDEN) and
+  -- GNU ld in a PIE (LOCAL DEFAULT) do: refused, as such, for now.
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, vis := 2 } :: (auxVis 0).drop 1)
-      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "aux"])
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
   trivial
 
 /-! ### Our pieces' alignment (PR 21's first review) -/

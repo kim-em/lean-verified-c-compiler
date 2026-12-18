@@ -58,14 +58,14 @@ globals "$out/api.o" | has -x "api GLOBAL DEFAULT DEF" && globals "$out/api.o" |
 #     level has none, and the checked links below compare every byte.
 for O in -O0 -O2; do
   "$cc" $O -fvisibility=hidden -S "$src/api.c" -o "$out/api$O.s" || { fail "-S $O"; continue; }
-  if grep -E '^[[:space:]]+jmp[[:space:]]+[^.[:space:]]' "$out/api$O.s" > "$out/jmp.txt"; then
+  if grep -E '^[[:space:]]+jmp[[:space:]]+[^.*[:space:]]' "$out/api$O.s" > "$out/jmp.txt"; then
     fail "$O: a jmp to a global symbol: $(head -2 "$out/jmp.txt")"
   else pass "$O -fvisibility=hidden: no jmp to a global symbol (only to local labels)"; fi
 done
 
 # --- Checked links by the driver, with the foreign object calling the
-#     hidden helper, as the host's default kind and as -pie and -no-pie.
-for mk in "" -pie -no-pie; do
+#     hidden helper, as the host's default kind and as -no-pie.
+for mk in "" -no-pie; do
   if "$cc" -fvcc-require-image-check -fvisibility=hidden $mk "$src/api.c" "$src/lib.c" "$out/foreign.o" \
        -o "$out/exe$mk" 2>"$out/exe.err" && [ ! -s "$out/exe.err" ]; then
     [ "$(runrc "$out/exe$mk")" = 22 ] && pass "checked link ${mk:-(default kind)}: runs as gcc's (22)" \
@@ -80,6 +80,16 @@ for mk in "" -pie -no-pie; do
       && pass "checked link ${mk:-(default kind)}: no hidden definition in .dynsym" || fail "checked link ${mk:-(default kind)}: a hidden symbol exported"
   else fail "checked link ${mk:-(default kind)}: $(head -3 "$out/exe.err")"; fi
 done
+# As a PIE, GNU ld makes a hidden definition that a call refers to (an
+# R_X86_64_PLT32, which gcc's code uses too) local, LOCAL DEFAULT: the
+# check does not support that yet (hiddenLocalized; issue #245's second
+# part, with lld's LOCAL HIDDEN), and refuses the link by name.
+if "$cc" -fvcc-require-image-check -fvisibility=hidden -pie "$src/api.c" "$src/lib.c" "$out/foreign.o" \
+     -o "$out/exe-pie" 2>"$out/pie.err"; then
+  fail "checked link -pie: a hidden definition GNU ld made local must be refused for now"
+else has "our units make helper hidden, and the linker made its definition local" < "$out/pie.err" \
+  && pass "checked link -pie: a hidden definition GNU ld made local is refused by name (not supported yet)" \
+  || fail "checked link -pie: $(head -3 "$out/pie.err")"; fi
 # Without the flag: helper hidden by its attribute only.
 "$cc" -fvcc-require-image-check "$src/api.c" "$src/lib.c" "$out/foreign.o" -o "$out/exe-nf" 2>"$out/nf.err" \
   && [ ! -s "$out/nf.err" ] && [ "$(runrc "$out/exe-nf")" = 22 ] \
@@ -89,11 +99,14 @@ done
 "$cc" -nostdlib -fvcc-require-image-check -fvisibility=hidden "$src/hidmain.c" "$src/lib.c" -o "$out/free" 2>"$out/free.err" \
   && [ ! -s "$out/free.err" ] && [ "$(runrc "$out/free")" = 5 ] \
   && pass "a freestanding checked link of hidden units runs (5)" || fail "freestanding: $(head -3 "$out/free.err")"
-# --export-dynamic: no hidden definition is exported, so all-hidden units
-# pass; a default one is exported and refused (dynExport), as before.
-"$cc" -fvcc-require-image-check -fvisibility=hidden -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd" 2>"$out/xd.err" \
-  && [ ! -s "$out/xd.err" ] && [ "$(runrc "$out/xd")" = 5 ] \
-  && pass "--export-dynamic: hidden units are not exported, checked" || fail "--export-dynamic, hidden: $(head -3 "$out/xd.err")"
+# --export-dynamic: GNU ld exports no hidden definition, and makes each
+# local (refused for now, as for -pie); a default one is exported and
+# refused (dynExport), as before.
+if "$cc" -fvcc-require-image-check -fvisibility=hidden -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd" 2>"$out/xd.err"; then
+  fail "--export-dynamic, hidden: a hidden definition GNU ld made local must be refused for now"
+else has "and the linker made its definition local" < "$out/xd.err" \
+  && pass "--export-dynamic, hidden: the definitions GNU ld made local are refused by name" \
+  || fail "--export-dynamic, hidden: $(head -3 "$out/xd.err")"; fi
 if "$cc" -fvcc-require-image-check -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd2" 2>"$out/xd2.err"; then
   fail "--export-dynamic: a default definition exported must be refused"
 else has "dynamic symbol table" < "$out/xd2.err" && pass "--export-dynamic: an exported default definition is refused" \

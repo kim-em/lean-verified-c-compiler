@@ -208,6 +208,13 @@ inductive Problem where
   image: a hidden reference binds only within the static link, never to a
   shared library's definition (`visProblems`). -/
   | hiddenUndefined (name : Label)
+  /-- A name one of our units makes hidden is defined in the image by a
+  local symbol only: the linker made the hidden definition local (GNU ld
+  in a position-independent or `--export-dynamic` executable, for a
+  symbol that a call or address reference made a dynamic candidate; lld
+  always). Not supported yet: the check reads our definitions from the
+  image's global symbols (issue #245's second part). -/
+  | hiddenLocalized (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
@@ -313,6 +320,8 @@ instance : ToString Problem where
       s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no global definition of it (a hidden reference binds only within the static link)"
+    | .hiddenLocalized n =>
+      s!"our units make {n} hidden, and the linker made its definition local (GNU ld does in a position-independent or --export-dynamic executable, lld always), which the check does not support yet (issue #245): link with -no-pie and GNU ld"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -514,7 +523,10 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
     match syms.find? (fun s => s.name == l && s.isGlobal && s.defined) with
     | some s => if s.vis == want then none else some (.visibility l want s.vis)
-    | none => if hidden.contains l then some (.hiddenUndefined l) else none
+    | none =>
+      if !hidden.contains l then none
+      else if syms.any (fun s => s.name == l && s.bind == Elf.STB_LOCAL && s.defined) then some (.hiddenLocalized l)
+      else some (.hiddenUndefined l)
 
 /-- Our units' pieces with the bases `place` gave them: each piece's
 alignment with its base (`LinkCheck.alignErrors` checks them; the

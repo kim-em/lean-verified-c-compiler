@@ -253,8 +253,11 @@ is gone: *Totality's link conjunct*, below):
   only the entries of the winning global and weak definitions
   (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
   A local object's or function's size or type is not checked. Symbol
-  visibility (always default) and the program's `.file` table are not
-  related to the model.
+  visibility (the default, or hidden on a global symbol,
+  `TotalOk.SymbolOk`; #245) and the program's `.file` table are not
+  related to the model; the linked-image check compares each of our
+  symbols' visibility in the image with the one our units give it
+  (*Symbol visibility* below).
 
   **Known imprecision of the sizes.** For some instructions GNU `as`
   emits another length than the asm library's encoder
@@ -1540,6 +1543,41 @@ calls out and returns (`tests/lean/CompiledLoadedTests.lean`,
 output there is checked by evaluation when the file is elaborated
 (`cc_compiled`), not in the kernel: `compileUnit` does not reduce in the
 kernel.
+
+### Symbol visibility (issue #245)
+
+`-fvisibility=hidden` (`Opts.hiddenDefault`) and the `default` and
+`hidden` visibility attributes are honoured; `protected` and `internal`
+are refused, as flag and as attribute. What is trusted:
+
+* **The source side.** `C.Linked.WF` admits a visibility alone, default
+  or hidden (`SymbolAttrs.visOnly`), and requires a C unit of the link
+  to define every symbol a unit declares hidden (`WF.visDef`: a hidden
+  reference binds only within the static link, so a foreign or
+  shared-library definition the semantics does not see is refused). The
+  semantics reads no visibility; resolution of units whose only
+  attributes are visibilities is their erasure
+  (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`). The theorems'
+  `srcOf` does not take `Opts.hiddenDefault`: in an executable,
+  visibility changes no binding (`Link.lean` models none), so it has no
+  C meaning until the shared-library slice (docs/design/LINKING.md,
+  *Symbol visibility*). That an executable's static link binds each
+  reference as `Link.lean` does whatever the visibilities is the
+  trusted premise; the image check below checks its result.
+* **The linked-image check.** `visProblems` (`Target/ImageCheck.lean`)
+  requires each strong definition of our units to be a global symbol of
+  the image with the visibility our units give it (`STV_HIDDEN` for a
+  symbol a unit makes hidden, `CompiledUnit.hidden`, from the object's
+  own symbol table; `STV_DEFAULT` otherwise), and every symbol a unit
+  makes hidden to have a global definition. The dynamic check already
+  refuses every definition of ours in `.dynsym`. The ELF reader's
+  visibility (`Symbol.vis`, the low two bits of `st_other`) is trusted,
+  and checked by `ElfTests.elf_sym_vis`. lld makes a hidden definition
+  local, which the check refuses for now (issue #245's second part).
+* **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
+  the visibilities the backend does not carry out; the unit record
+  (`vcc-unit-4`) and the AST record carry the visibility, and the
+  record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
 
