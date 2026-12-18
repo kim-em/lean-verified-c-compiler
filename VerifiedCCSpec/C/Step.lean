@@ -41,9 +41,11 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   carries input and output only, `asmRespOK`); external contracts (`EnvSpec`) restrict its responses
   to each external call and each `asm` block, and the top-level
   caller's contract (`EnvSpec.topLevel`) its responses with nothing
-  pending. Breaking a contract leads to `envWrong` (`Sem.Beh.envBad`),
-  not to undefined behaviour; which responses are violations and which
-  have no step is `EnvViolation`'s and `AsmViolation`'s.
+  pending. A response that breaks a contract leads to `envWrong`
+  (`Sem.Beh.envBad`), not to undefined behaviour; which responses are
+  violations and which have no step is `EnvViolation`'s and
+  `AsmViolation`'s. A trap a block's contract rules out is no step at
+  all (`Step.asmTrap`, `AsmContract.trap`).
 -/
 
 namespace VerifiedCC.C

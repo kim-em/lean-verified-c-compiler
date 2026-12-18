@@ -1318,8 +1318,9 @@ its boundary assumes of the other code in the process:
   `asmRet` to memory the block may write, which includes its memory
   output operands, shared or not, `C.Mem.AsmOps`: the block's callbacks,
   `exit` and `abort` carry input and output only), unless an `asm`
-  block's start made them indeterminate (`C.asmKill`, a write-only
-  memory output). Changes outside the modelled steps (C17 6.7.3p7: a
+  block's start made them indeterminate (`C.asmKill`: bytes of a
+  write-only memory output that no memory input or read-write memory
+  output covers). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the

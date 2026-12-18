@@ -5548,8 +5548,9 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   the unsequenced-access checks. A read sees the object's current bytes
   in the modelled memory: those of the last value stored by the units or
   by the environment's modelled writes, unless an `asm` block's start
-  made them indeterminate (`asmKill`: the bytes of a write-only memory
-  output that no input covers). The modelled writes are an `EnvOp.write` to a shared object
+  made them indeterminate (`asmKill`: the bytes a write-only memory
+  output covers that no memory input or read-write memory output
+  covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
   in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
