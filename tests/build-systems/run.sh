@@ -189,13 +189,29 @@ decisive_autoconf() {
 without_predef() {
   [ -r "$1" ] || return 1
   awk 'function emit(line,   n, w, i, out) {
+         # A line of Ninja'"'"'s log names one path, spaces and all.
+         if (line ~ /^[ \t]/ && line ~ /\/stdc-predef\.h[ \t]*$/) return
+         # In Make'"'"'s syntax a space in a name is `\ `: kept in its word.
+         gsub(/\\ /, "\001", line)
          n = split(line, w, /[ \t]+/); out = ""
-         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /\/stdc-predef\.h:?$/) out = out (out == "" ? "" : " ") w[i]
+         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /\/stdc-predef\.h:?$/) {
+           gsub(/\001/, "\\ ", w[i]); out = out (out == "" ? "" : " ") w[i] }
          if (out != "") print out
        }
        { if (sub(/\\$/, "")) { acc = acc $0 " "; next }; emit(acc $0); acc = "" }
        END { if (acc != "") emit(acc) }' "$1"
 }
+
+# The normaliser itself: a <stdc-predef.h> under a directory with a
+# space (CPATH, say), in Make's syntax and in Ninja's log, is dropped
+# whole, and other names with a space are kept.
+wp_t=$(mktemp -d); printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk"
+printf 'x.o: deps mtime 1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a b.h\n' > "$wp_t/nj"
+if [ "$(without_predef "$wp_t/mk")" = 'x.o: x.c a\ b.h mini.h' ] \
+   && [ "$(without_predef "$wp_t/nj" | tr '\n' '|')" = 'x.o: deps mtime 1 (VALID)|x.c|a b.h|' ]; then
+  pass "without_predef: an implicit header under a directory with a space is dropped whole"
+else fail "without_predef: $(without_predef "$wp_t/mk" | tr '\n' '|') / $(without_predef "$wp_t/nj" | tr '\n' '|')"; fi
+rm -r "$wp_t"
 
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 

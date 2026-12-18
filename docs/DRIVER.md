@@ -308,14 +308,22 @@ the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
 planning, `.` and empty components dropped (`./out.o` is `out.o`;
-`Driver.normPath`), and with `-c` again as files when the dependency
+`Driver.normPath`), though a name of a directory (ending in `/`, `/.` or
+`/..`) is no output's (`Driver.samePath`: `-MF out.o/` fails to be
+written, as in GCC; #634), and with `-c` again as files when the dependency
 file is published (after its unit's object, or the last sharing unit's,
 is written): a dependency path that is another name of an object of the
 invocation (`sub/../out.o`, a symbolic link to it; a `-c` object, or a
 link's object kept by `-save-temps`) is not copied there, so the object
 is kept, as GCC keeps its own unit's (#572; GCC's preprocessor of a later
 unit does replace an earlier unit's object, `-c -MD -MF a.o a.c b.c`, a
-departure). When compiling, assembling or linking (not `-E`, `-M` or
+departure). The same holds for a staged link's earlier output (#634:
+`app.d` a symbolic link to `app`, with `-MD a.c -o app`): the
+dependency file is not written through it, so a link or check that fails
+leaves `app` as it was (GCC's preprocessor writes it), and one that
+succeeds ends as GCC's, `app` the new executable (but for a hard link
+made before the build, which keeps the old executable, where GCC's holds
+the rule: a departure). When compiling, assembling or linking (not `-E`, `-M` or
 `-MM`, whose host preprocessor writes each unit's in turn), several units
 with one dependency file (a link of several inputs with `-o`, each
 unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
@@ -1439,7 +1447,11 @@ note, and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
-`-Wl,--version` neither reads nor removes an existing output. At
+`-Wl,--version` neither reads nor removes an existing output, with the
+exception *Inputs* gives: when the user's own dependency file has the
+output's name (`-MD -MF app main.S -Wl,--version -o app`), that write's
+changed stamp is taken for the link's output, so the file (now the
+dependency file) is read for records as a written output is. At
 `/dev/null`, whose stamp a write does not change, the link counts as
 written unless the linker is given an option after which GNU ld writes
 nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,

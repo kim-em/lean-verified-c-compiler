@@ -443,6 +443,15 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- Whether two names are one output by `normPath`, neither naming a
+directory (ending in `/`, or with a last component `.` or `..`): `out.o/`
+is not `out.o`, as a file cannot be opened there (#634; GCC refuses
+`-MF out.o/`). -/
+def samePath (a b : String) : Bool :=
+  let dirLike (p : String) := p.endsWith "/" || p == "." || p == ".." ||
+    p.endsWith "/." || p.endsWith "/.."
+  !dirLike a && !dirLike b && normPath a == normPath b
+
 /-- The linker options that are pure queries (issue #39): the linker
 prints its answer and exits with status 0 before it reads an input or
 writes an output, whatever else the command line says. GNU ld's
@@ -486,7 +495,7 @@ file, as GCC does (#378's twentieth review), while a staged one
 twenty-first review). -/
 def depNamesLinkOutput (o : Options) (i : Input) (staged : Bool := false) : Bool :=
   o.mode == .link && (staged || !linkerNoOutput o) && hasDepFile o && !userDepOpt o "-MF" &&
-    o.output.any fun out => normPath (depFileDefault o i) == normPath out
+    o.output.any fun out => samePath (depFileDefault o i) out
 
 /-- The refusal of a dependency-output option `w` forwarded to the
 preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
@@ -591,7 +600,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
     deps := some (depSpec o i depTmp)
     -- `-MF -` is standard output, never the object's file, `./-` say
     -- (#385, a6).
-    if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
+    if (depFile o i == "-" || !obj.any (samePath (depFile o i))) && !depNamesLinkOutput o i staged then
       publish := #[.copy #[depTmp] (depFile o i) (if depFile o i == "-" then #[] else obj.toArray)]
   s := s.push (.compile i asmFile deps)
   if let some ob := obj then
@@ -709,8 +718,8 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
   let asmDep (i : Input) : Option String :=
     if i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
         !depNamesLinkOutput o i staged then some (depFile o i) else none
-  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, and a
-  -- link's saved ones (`-save-temps`).
+  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, a
+  -- link's saved ones (`-save-temps`), and a staged link's output.
   let mut objs : Array String := #[]
   match o.mode with
   | .assemble =>
@@ -755,6 +764,11 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
       else
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | _ =>
+    -- A staged link's earlier output too (#634): a dependency file that
+    -- is it under another name (`app.d` a symbolic link to `app`) is not
+    -- written, as for `depNamesLinkOutput`'s, so that a link or check
+    -- that fails leaves it as it was.
+    if staged then objs := objs.push (o.output.getD "a.out")
     let mut linkArgs : Array String := #[]
     let mut n := 0
     for it in o.items do

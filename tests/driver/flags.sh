@@ -881,6 +881,18 @@ for mf in "sub/../out.o" "lnk.o" "hl.o"; do
     && pass "-c -MD -MF $mf -o out.o: the object and the dependency path as gcc leaves them" \
     || fail "-c -MD -MF $mf -o out.o: lean-cc $al_lean; gcc $al_gcc"
 done
+# A -MF path that names a directory is not the object's name (#634:
+# out.o/, out.o/.): gcc cannot open it and fails, and so does lean-cc.
+for mf in out.o/ out.o/.; do
+  for who in gcc lean; do
+    rm -rf "$work"; cp -a "$tmpl" "$work"
+    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err")
+    else (cd "$work" && "$cc" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err"); fi
+    eval "al_$who=\$?"
+  done
+  [ "$al_gcc" != 0 ] && [ "$al_lean" != 0 ] && pass "-c -MD -MF $mf -o out.o: fails, as in gcc" \
+    || fail "-c -MD -MF $mf -o out.o: lean-cc exit $al_lean; gcc exit $al_gcc"
+done
 # Several -c units whose shared dependency file is another name of one
 # object: with -MF sub/../b.o a.S b.S gcc's last assembly leaves b.o an
 # object, and so does lean-cc; with sub/../a.o, gcc's second preprocessor
@@ -1471,6 +1483,28 @@ for src in du.c "main.S du2.c"; do
   elif cmp -s "$work/.d" "$out/du.seed"; then pass "-MD $src -o .d, a link that fails: the earlier .d is left as it was"
   else fail "-MD $src -o .d, a link that fails: .d replaced ($(head -1 "$work/.d"))"; fi
 done
+#   The same when the default dependency file is the earlier output
+#   under another name (#634: app.d a symbolic link to app): it is not
+#   written through, so a link that fails leaves app as it was (gcc's
+#   preprocessor writes app; a departure). A link that succeeds leaves
+#   app the new executable and app.d the link to it, as gcc does.
+for src in du.c "main.S du2.c"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"; cp "$work/app" "$out/du.seed"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); then fail "-MD $src -o app, app.d -> app, an unresolved symbol: linked"
+  elif ! grep -q 'undefined reference' "$out/du.err"; then fail "-MD $src -o app, app.d -> app: $(head -1 "$out/du.err")"
+  elif cmp -s "$work/app" "$out/du.seed" && [ -L "$work/app.d" ]; then pass "-MD $src -o app, app.d -> app, a link that fails: app is left as it was"
+  else fail "-MD $src -o app, app.d -> app, a link that fails: app replaced ($(head -1 "$work/app"))"; fi
+done
+for who in gcc lean; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"
+  if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD solo.S du2.c -o app 2>"$out/du.err")
+  else (cd "$work" && "$cc" -MD solo.S du2.c -o app 2>"$out/du.err"); fi
+  rc=$?; k="exit $rc: $(file -b "$work/app" | cut -d, -f1); $( [ -L "$work/app.d" ] && echo link)"; eval "du_$who=\$k"
+done
+case $du_gcc in "exit 0: ELF"*"; link") ;; *) fail "-MD solo.S du2.c -o app, app.d -> app: gcc (the control): $du_gcc" ;; esac
+[ "$du_lean" = "$du_gcc" ] && pass "-MD solo.S du2.c -o app, app.d -> app: app linked, app.d its link, as gcc leaves them" \
+  || fail "-MD solo.S du2.c -o app, app.d -> app: lean-cc $du_lean; gcc $du_gcc"
 #   A staged link that writes no output (a linker query) fails after the
 #   link: the same, for C and for .S beside a recorded object (#378's
 #   twenty-first review).
