@@ -671,9 +671,9 @@ theorem wide_dead :
 
 `_Bool flag = 0; { int local = 0; int *p = &local; unsigned char *q =
 (unsigned char *)&p; __builtin_memcpy(&flag, q + 7, 1); } return flag;`:
-byte 7 of the pointer is 0 (every address is below `Mem.addrBound`), a
-valid `_Bool` representation, so C17 returns 0 (6.2.5p6, 6.2.6.1p4,
-7.24.2.1p2). Here, once `local` is dead, the load of `flag` gives
+byte 7 of the pointer is 0 on the pinned little-endian target (the top
+byte of `local`'s address, below 2^56), the representation of 0
+(6.2.5p2, 6.2.6.2p5), so C17 returns 0 (6.2.6.1p4, 7.24.2.1p2). Here, once `local` is dead, the load of `flag` gives
 `undef`. In the fixture, block 1 is `flag`, holding `p`'s fragment 7. -/
 
 /-- `flag` after the copy: `p`'s fragment 7. -/
