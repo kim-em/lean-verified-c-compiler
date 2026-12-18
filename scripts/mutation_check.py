@@ -7659,13 +7659,14 @@ MUTATIONS += [
          hunks=[("if d.func || !used.contains d.name then none else", "if d.func || true then none else")],
          test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="relro-foreign-unmentioned",
-         what="dynamicProblems: a foreign object our units do not mention is refused under PT_GNU_RELRO "
-              "(the rule before the foreign-RELRO PR), so the Lean runtime's typeinfo and vtables refuse Lake's link",
+         what="dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused "
+              "under PT_GNU_RELRO (and one of size 0 below the range), and the Lean runtime's typeinfo and vtables refuse Lake's link",
          file=IMGCHECK,
          hunks=[("if d.func || !used.contains d.name then none else", "if d.func then none else")],
          test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="m6-relro-unknown",
-         what="dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO",
+         what="dynamicProblems: the below-end rule for an object of size 0 that our units mention removed "
+              "(one starting inside the range is still refused)",
          file=IMGCHECK,
          hunks=[("if unk then a < hi else", "if false then a < hi else")],
          test=(ELFTESTS, "relro_unknown_extent")),

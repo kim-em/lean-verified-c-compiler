@@ -1012,7 +1012,8 @@ the predicate below refuses (PR 21's fourth and eighth reviews), with
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
-  -- An object of size 0 that our units mention has an extent the symbol
+  -- An object of modeled size 0 (after the reader's symbol processing,
+  -- `Elf.File.dsoHandleSize`) that our units mention has an extent the symbol
   -- table does not record (an array of unknown size declared elsewhere, C17 6.7.6.2p4): it may
   -- reach any address above its start (#169's first review). Read only
   -- when some range is protected (#169's twenty-fourth review).
@@ -1043,19 +1044,24 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
     -- An object of the model's symbol table that our units mention
     -- (`used`: an instruction or data word of our pieces names it) may
-    -- not lie there; one of size 0 our units mention has an extent the
-    -- symbol table does not record, and may reach the range from
-    -- anywhere below its end. An object our units do not mention may
-    -- (issue #244: the Lean runtime's C++ typeinfo and vtables in
+    -- not lie there; one of modeled size 0 our units mention has an
+    -- extent the symbol table does not record, and may reach the range
+    -- from anywhere below its end. An object our units do not mention
+    -- may (issue #244: the Lean runtime's C++ typeinfo and vtables in
     -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
-    -- objects may: no source block there is writable. Undeclared, it is
-    -- in the footprint (`Open.footprint`), so the environment cannot
-    -- announce it and a pointer to it has no provenance in the source
-    -- (docs/C-SEMANTICS.md, *Restrictions*, 8 (d)), and `Open.Ops.alloc`
-    -- refuses an announcement of a kept range's byte; declared `const`,
-    -- its block is read-only (`C.InitBlock.objEnv`); declared
-    -- otherwise, its extent is writable and the link drops the range
-    -- (`Linked.relroKept`), which the check refuses (`relroDropped`).
+    -- objects may: no source block there is writable. Our code reaches
+    -- it only through a pointer the environment hands it. With no
+    -- declaration a unit keeps (an unused one contributes no symbol,
+    -- `C.unitSyms`), its nonempty modeled extent is in the footprint
+    -- (`Open.footprint`), so such a pointer has no provenance for that
+    -- object in the source (docs/C-SEMANTICS.md, *Restrictions*, 8 (d));
+    -- and whatever its size, and for an object the model has no symbol
+    -- for, `Open.Ops.alloc` refuses an announcement of a kept range's
+    -- byte, so no environment block there is writable either. A kept
+    -- `const` declaration makes its block read-only
+    -- (`C.InitBlock.objEnv`); a kept non-`const` one makes its extent
+    -- writable, and a resolved writable extent meeting the range drops
+    -- it (`Linked.relroKept`), which the check refuses (`relroDropped`).
     -- docs/TRUST.md, *The dynamic loader*.
     if meetsOurs lo hi || code ||
         objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi) then some (.relro lo hi)

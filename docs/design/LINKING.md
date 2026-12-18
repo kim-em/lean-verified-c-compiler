@@ -839,8 +839,10 @@ The model:
   (glibc rounds both ends down, so a trailing partial page stays
   writable), meets none of our pieces, no code (a `.text` piece, ours or
   foreign, or an executable segment: `PROT_READ` removes execute
-  permission) and no object symbol's extent (a store there is to no
-  object of the source; PR 21's fifth review; no executable segment,
+  permission) and no extent of an object symbol our units mention
+  (a store there is to no object of the source; PR 21's fifth review;
+  since #244's foreign-RELRO PR, an object our units do not mention may
+  lie there, docs/TRUST.md, *The dynamic loader*; no executable segment,
   in `--loader-only` too, PR 21's ninth review), checked only when a
   program interpreter applies it: a static file's startup applies no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup

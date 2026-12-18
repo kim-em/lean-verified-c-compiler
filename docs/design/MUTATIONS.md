@@ -4359,7 +4359,7 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (one starting inside the range is still refused) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
 | `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
 | `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |
@@ -6305,16 +6305,21 @@ read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
 
 ## Issue #244: foreign objects under `PT_GNU_RELRO`
 
-`ImageCheck.dynamicProblemsWith` refuses a kept `PT_GNU_RELRO` range
-that meets an object our units mention (or, for one of size 0, starts
-below the range's end), and no longer one our units do not mention
+`ImageCheck.dynamicProblemsWith` refuses a candidate `PT_GNU_RELRO`
+range (a nonempty page-rounded range a header describes, read
+independently of the model's kept ranges, `Linked.relro`) that meets an
+object our units mention (or, for one of modeled size 0, starts below
+the range's end), and no longer one our units do not mention
 (docs/TRUST.md, *The dynamic loader*). This retires `m6-relro-objects`,
 `m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
 `__dso_handle` exemption is subsumed). Two mutants change the mention
-rule: one widens the exemption to every object, one restores the rule
-before this PR.
+filter: one widens the exemption to every object, one removes the
+filter. The latter is close to the rule before this PR but not the
+same: that rule also exempted a PIE's unmentioned 8-byte
+`__dso_handle`, and refused an unmentioned object of size 0 only when
+it started in the range.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
-| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: a foreign object our units do not mention is refused under PT_GNU_RELRO (the rule before this PR) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |

@@ -365,8 +365,8 @@ user.
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
    shows its own agree; the image check does not read these records. It is a premise for a link outside that
-   check, including Lake's link of a Lean executable, which the check
-   does not yet accept (docs/TRUST.md,
+   check, including a Lake link outside its checked configurations
+   (*What they do not give*, below; docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
@@ -402,12 +402,13 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
 - **Lake links: the checked configurations only.** `lean-cc
   --check-image=FILE` checks an `lld` link with the layout flags of
-  Lake's link (the repository's Lean toolchain's `clang` with `lld`, a
-  PIE, `--gc-sections`; not its full link line) with eager binding added,
-  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
-  tests/link-image.sh), of C alone or of a Lean executable whose
-  `extern_lib` is lean-cc's (`moreLinkArgs := #["-Wl,-z,now"]`;
-  tests/run.sh, `lake`), when the link keeps every recorded unit whole
+  Lake's link (a PIE, `--gc-sections`) with eager binding added,
+  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`):
+  of C alone, by the repository's Lean toolchain's (`lean-toolchain`)
+  `clang` with `lld`, not Lake's full link line (tests/link-image.sh);
+  and Lake's own link of a Lean executable whose `extern_lib` is
+  lean-cc's (`moreLinkArgs := #["-Wl,-z,now"]`), tested under the Lean
+  v4.37.0 toolchain the `lake` area pins (tests/run.sh, `lake`); when the link keeps every recorded unit whole
   (a unit whose sections it discards, in part or whole, is refused;
   docs/DRIVER.md, *Lean's Lake*). It refuses lazy binding, which Lake's
   default link uses. The Lean runtime's objects in `PT_GNU_RELRO`, which

@@ -480,7 +480,9 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 validation, shared by both kinds, is stricter, so some `ET_EXEC` files
 it accepted before are now refused: `PT_LOAD` headers out of address
 order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
-starting in `PT_GNU_RELRO` (`__dso_handle` is exempt only in a PIE),
+starting in `PT_GNU_RELRO` (`__dso_handle` was exempt only in a PIE;
+since #244's foreign-RELRO PR only objects our units mention are
+refused there, in either kind, docs/TRUST.md, *The dynamic loader*),
 `DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
 twenty-fourth review).
 
@@ -678,10 +680,11 @@ compare it for equality (C17 6.5.9p6); reading the object needs a
 source block for it, which a foreign unit's local object does not
 have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
-global and weak ones) whose recorded extent meets the range is refused
-even when our units only read it (`dynamicProblems`, settled on this
-PR; its full rule, with the `__dso_handle` exception and the size-0
-cases, is in docs/TRUST.md, *The dynamic loader*). The link drops
+global and weak ones) whose recorded extent meets the range was
+refused even when our units only read it (`dynamicProblems`, settled on
+this PR, with a `__dso_handle` exception). Since #244's foreign-RELRO
+PR only an object our units mention is refused there, with the size-0
+cases; its full rule is in docs/TRUST.md, *The dynamic loader*. The link drops
 rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full

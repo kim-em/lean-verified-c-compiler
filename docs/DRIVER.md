@@ -942,10 +942,14 @@ vtables), which our units do not mention; the check
 (`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
 `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding
 its start to the page holding its end, exclusive, as glibc protects)
-only where it meets our pieces, code, or an object of the model's
-symbol table that our units mention (one of size 0, whose extent is
-unknown, when it starts below the range's end). Why an object our units
-do not mention may lie there is docs/TRUST.md, *The dynamic loader*.
+as overlapping (`Problem.relro`) only where it meets our pieces, code,
+or an object of the model's symbol table that our units mention (one
+of modeled size 0, whose extent is unknown, when it starts below the
+range's end). Its other RELRO refusals stand: a range page left
+unmapped (`relroUnmapped`), more than one `PT_GNU_RELRO` header
+(`relroMultiple`), and a range the model drops because a writable
+extent of a unit meets it (`relroDropped`). Why an object our units do
+not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and
@@ -1544,8 +1548,12 @@ compiler detection, and each is tested:
 test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
 so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
-  naming `lean-cc` itself, as above, traces `lean-cc`'s); and that with the exact
-  set the build stops at the refusal of `-fPIC`, with its reason. Skipped
+  naming `lean-cc` itself, as above, traces `lean-cc`'s); that
+  `--check-image` refuses Lake's default (lazy) link of the executable,
+  and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244); and
+  that with the exact set the build stops at the refusal of `-fPIC`,
+  with its reason. Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
