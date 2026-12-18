@@ -17,6 +17,10 @@ import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsDeep
+import VerifiedCC.C.SemTestsPlacement
+import VerifiedCC.C.SemTestsRestriction1
+import VerifiedCC.C.SemTestsRecursion
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.C.SemTestsCompat

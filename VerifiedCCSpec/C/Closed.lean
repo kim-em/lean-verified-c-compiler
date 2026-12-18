@@ -103,9 +103,9 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
       BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs →
       CStep L E (.start m args) none
         (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
-  /-- The parameters of `main` cannot be placed once the arguments are
-  in memory (explicit restriction, "object too large to place", as for a
-  callback, `Step.callInUB`): undefined from startup. -/
+  /-- `main`'s parameters once the arguments are in memory: see
+  `BindParams` (explicit restriction, as for `Step.callInUB`; issue #309;
+  the full boot witness is #350). -/
   | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])

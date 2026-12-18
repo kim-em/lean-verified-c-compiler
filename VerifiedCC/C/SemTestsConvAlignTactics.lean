@@ -32,7 +32,8 @@ macro "no_conv" : tactic => `(tactic| (
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
     exact absurd this (by decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]))
 

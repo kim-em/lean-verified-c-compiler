@@ -104,6 +104,20 @@ theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk 
     cases h with
     | cons h _ => cases h
 
+/-- **Negative for `EnvRespOK`'s call-in payload** (see `EnvRespOK`
+and `OfAbiList`; issue #309; with permitted operations, see
+`callIn_ptr_unread`). -/
+theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
+    (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
+    (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
+    ¬ EnvRespOK L stk m (.callIn fa [.unread false 64] ops) := by
+  rintro ⟨u', d', body', h, -, -, m₂, vs, hdec⟩
+  obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ h
+  rw [hp] at hdec
+  cases hdec with
+  | cons h _ => cases h
+
 /-! ### Calls in outside the domain -/
 
 /-- **A covered definition's call in is never `callInUncovered`**: that
@@ -157,6 +171,8 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops s
   | callInUB _ ht hc => rw [hnc _ _ _ ht] at hc; cases hc
   | envBad => rfl
   | asmBad => rfl
+  | envPlaceUB _ _ hcov =>
+    obtain ⟨u, d, body, ht, hc, -⟩ := hcov; rw [hnc _ _ _ ht] at hc; cases hc
 
 /-! ### The shape rule for a return -/
 

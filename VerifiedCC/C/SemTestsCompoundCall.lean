@@ -94,7 +94,7 @@ theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
 theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
   intro pl hc
-  have h := (hc.1 b blk hb).1
+  have h := (hc.1.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
 

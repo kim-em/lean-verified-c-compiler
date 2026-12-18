@@ -70,7 +70,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTestsEnumFloat (rv qt)
 open VerifiedCC.C.SemTests (intTy)
 open VerifiedCC.C.SemTestsR1 (charQT aligned_of)
-open VerifiedCC.C.SemTests (intObj consistent_one blk0)
+open VerifiedCC.C.SemTests (intObj placement_one blk0)
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -340,7 +340,7 @@ theorem blk_struct_conv_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     exact absurd this (by decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
@@ -386,7 +386,7 @@ theorem red_revealed_conv_step :
   .conv (.ptrToPtr rfl (.inr (.inr (by
     simp only [Mem.norm]
     intro pl hc
-    have h := (hc.1 0 _ rfl).2.2.2 4096 rfl
+    have h := (hc.1.1 0 _ rfl).2.2.2 4096 rfl
     simp only [Mem.locOf, h]
     decide))))
 
@@ -416,7 +416,7 @@ theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 8 1 (.
     ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (by
       simp only [Mem.norm]
       intro pl hc
-      have h := (hc.1 0 _ (revealed_keep hm₁ hm rfl)).2.2.2 4096 rfl
+      have h := (hc.1.1 0 _ (revealed_keep hm₁ hm rfl)).2.2.2 4096 rfl
       simp only [Mem.locOf, h]
       decide))))⟩
   rintro (⟨_, hno⟩ | hub)
@@ -436,7 +436,7 @@ theorem red_revealed_conv_no_step : ¬ ∃ r' m', Red ctxCA (castB 0) (revMem 40
       rcases hal with hv | hv | hal
       · cases hv
       · exact absurd hv (by decide)
-      have := hal (fun _ => 4097) (consistent_one _ 4097 (by decide) (by decide) (by decide) (by simp [blk0]))
+      have := hal (fun _ => 4097) (placement_one _ 4097 (by decide) (by decide) (by decide) (by simp [blk0]))
       exact absurd this (by decide)
     | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
   | convEnumFlt _ hs => cases hs
@@ -499,7 +499,8 @@ theorem qual_cast_no_step : ¬ ∃ r' m', Red ctxCA (castCS true) Mem.empty.bump
       rcases hal with hv | hv | hal
       · cases hv
       · exact absurd hv (by decide)
-      have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+      have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
       exact absurd this (by decide)
     | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
   | convEnumFlt _ hs => cases hs
