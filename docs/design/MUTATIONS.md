@@ -163,7 +163,7 @@ on the baseline only.
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
-(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2743 today; 42
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2815 today; 42
 constants of the repository are such code, all quoting macros.
 
 The static reach cannot see code that evaluates a mutated definition by
