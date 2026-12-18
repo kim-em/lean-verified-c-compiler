@@ -194,7 +194,7 @@ end
 
 /-! ### The initialiser's step -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **An initialiser whose value's code has run**: C initialises the
 subobject, and the target's store and any address calculation, still

@@ -47,7 +47,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
   | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
   | wait stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
-    by_cases hc : ContractOK E log stk (.exit 0 [])
+    by_cases hc : ContractOK L E log stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>

@@ -509,7 +509,7 @@ end
 
 /-! ### The start of a zero initialisation -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/

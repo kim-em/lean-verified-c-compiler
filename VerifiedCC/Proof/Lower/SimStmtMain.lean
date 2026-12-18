@@ -23,12 +23,12 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **The start of a zero initialisation**: C zero-initialises the
 subobject (`C.Step.initZero`); for the lowered code of the step and its
 run see `OffR`, `ZeroL` and `ZeroRunS`. -/
-def ZeroSubH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroSubH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     Inv ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) → MemEq m m' →
@@ -41,7 +41,7 @@ def ZeroSubH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 /-- **The start of the initialisation of a structure or union**: C
 zeroes the whole object (`C.Step.initAgg`), and the lowered zeroing of it
 (`C.initPre`) runs to C's memory (`ZeroRunS`). -/
-def ZeroAggH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroAggH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     (a'.ctx us).slot s = some b → a.locals x = some b → X.vars.find? (·.name == x) = some lv →
@@ -55,7 +55,7 @@ def ZeroAggH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 lowered as one loop (`LowIs.zrun`): C zero-initialises each subobject of
 the run (`C.Step.initZero`, one step each), and the lowered loop runs to
 C's memory (`ZeroRunS`). -/
-def ZeroRunH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroRunH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
@@ -70,7 +70,7 @@ def ZeroRunH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`); for the lowered
 code of the step and its run see `StrSt`, `StrFill` and `ZeroRunS`. -/
-def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def StrH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
@@ -87,7 +87,7 @@ def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/
-def ZeroH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+def ZeroH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ZeroSubH ps us E ∧ ZeroAggH ps us E ∧ ZeroRunH ps us E ∧ StrH ps us E
 
 theorem zeroL_atoms {base : Expr .ptr} {es : Nat} {kk n cs n'} (h : ZeroL base es kk n cs n') : Atoms cs := by
@@ -279,13 +279,13 @@ theorem stmt_reach (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
 
 /-- **`StmtFacts.stmt`**, from the step lemmas of calls (`StmtFacts.call`)
 and of the start of a zero initialisation (`ZeroH`). -/
-theorem stmtFacts_stmt (F : ExprFacts) (hcall : ∀ {ps us}, Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E)
-    (hZ : ∀ {ps us}, Setting ps us → ∀ {E}, ZeroH ps us E) :
-    ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+theorem stmtFacts_stmt (F : ExprFacts) (hcall : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E)
+    (hZ : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E}, ZeroH ps us E) :
+    ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   by
-  intro ps us hS E log i S K a' stk' m' s k a stk m l t' hms hinv h
+  intro ps us _ hS E log i S K a' stk' m' s k a stk m l t' hms hinv h
   exact stmt_reach F hS (hcall hS) (hZ hS) _ (Nat.lt_succ_self _) hms hinv h
 
 end VerifiedCC.Proof.Lower
