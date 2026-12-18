@@ -490,6 +490,52 @@ theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
     exact .done fun b blk _ hb => mL_free_shared hb
   exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
 
+/-- The memory after converting `&x` (already exposed) to an address: the
+same as `mL`. -/
+theorem mL_expose_x : mL.update 1 { xLBlk with exposed := true } = mL := by
+  simp only [Mem.update, mL]
+  congr 1
+  funext b
+  by_cases h : b = 1
+  · subst h; rfl
+  · simp [h]
+
+/-- **Returning the address of an automatic object converts it before
+the object dies, and snapshots after**: `unsigned char *f(void) {
+unsigned char x = 7; remember(&x); return &x; }`, as a synthetic return
+state over `mL`. The ABI result is `x`'s old address `32` (C17
+6.8.6.4p3 evaluates `&x` while `x` is alive), the wait memory has `x`
+dead, and the snapshot `snapL` omits `x`'s old byte (6.2.4p2: the
+pointer's value is then indeterminate). -/
+theorem return_local_addr (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
+    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
+    Step L E log (.ret (.ptr (.blk 1 0)) (.endBlock [1] .stop) a [] mL)
+      (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) snapL)) (.wait [] (mL.free 1 xLBlk)) ∧
+      (mL.free 1 xLBlk).blocks 1 = some { xLBlk with alive := false, died := some mL.clock } := by
+  refine ⟨?_, by simp [Mem.free, Mem.update]⟩
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.ptr (.blk 1 0)) mL
+      (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) := by
+    have h0 : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL (.pointer q) (.ptr (.blk 1 0))
+        (mL.update 1 { xLBlk with exposed := true }) (some (.mk 64 (BitVec.ofNat 64 (32 + 0)))) :=
+      .val (.ptr ⟨xLBlk, rfl, rfl⟩ (.blk (blk := xLBlk) rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)))
+    rw [ha]; rwa [mL_expose_x] at h0
+  have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
+  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.ptr (.blk 1 0)] (mL.free 1 xLBlk) := by
+    rw [hfree]
+    exact .done fun b blk _ hb => mL_free_shared hb
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+
+/-- **A return into an internal caller is never a return to the
+environment**, whatever is below it: a callback's helper returns into
+the callback (C17 6.5.2.2p5: the result is the call expression's
+value), and records no `retOut` in the pending external call under
+it. -/
+theorem no_retOut_into_internal (L : Linked) (E : EnvSpec) (log : List Event) {v k a e c k' a' stk m r sn s'} :
+    ¬ Step L E log (.ret v k a (.internal e c k' a' :: stk) m) (some (.retOut r sn)) s' := by
+  intro h
+  cases h with
+  | retOut hn => exact hn _ _ _ _ _ rfl
+
 /-- **The same return, as a callback, keeps its caller's objects**:
 read block 0 as an automatic `unsigned char y = 3` of a C caller that
 passed `&y` to the foreign `g`, which called `f` back. While `g` is

@@ -17531,7 +17531,23 @@ MUTATIONS += [
 
 # --- #36's snapshot part (docs/design/IMAGE-CHECK.md, PR 1): the memory
 # the environment sees at a return to it.
+SNAP_TESTS = "VerifiedCC/C/SemTestsSnap.lean"
 MUTATIONS += [
+    dict(id="snap-retout-internal",
+         what="Step.retOut: a return into an internal caller may be a return to the environment "
+              "(the premise excluding an .internal head becomes True, same arity)",
+         file=C_STEP,
+         hunks=[("  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →",
+                 "  | retOut {v k a stk m m₁ r m₃ s} : True →")],
+         test=(SNAP_TESTS, "no_retOut_into_internal")),
+    dict(id="snap-retout-late-convert",
+         what="Step.retOut: the result is converted after the activation's objects die, not before",
+         file=C_STEP,
+         hunks=[("      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → "
+                 "(m₁.freeAll k.scopes).ExposeClosure [v] m₃ →",
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.freeAll k.scopes) a.fn.type.ret.ty.nonAtomic v m₁ r → "
+                 "m₁.ExposeClosure [v] m₃ →")],
+         test=(SNAP_TESTS, "return_local_addr")),
     dict(id="snap-retout-premise",
          what="Step.retOut: the snapshot need not agree with the memory (no Mem.SnapOK premise)",
          file=C_STEP,

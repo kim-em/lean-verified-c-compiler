@@ -273,11 +273,12 @@ source semantics. It has two parts:
   its earlier `envStep` responses, and, while it is the innermost
   pending frame, its callbacks' `callIn` and `retOut` events, the
   volatile accesses the units make in them and the functions they call,
-  and the start and end of an `asm` block they run; each event goes to
-  the innermost pending frame only, an external call or an `asm` block,
-  so `hist` omits the events recorded while an external call or `asm`
-  block nested in a callback is pending, and is not in general a suffix
-  of `log`). A
+  and the start and end of an `asm` block they run (the start is
+  recorded before the block's frame is pushed, a successful end after
+  it is popped); each event goes to the innermost pending frame only,
+  an external call or an `asm` block, so `hist` omits the events
+  recorded while an external call or `asm` block nested in a callback
+  is pending, and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 

@@ -5071,9 +5071,12 @@ duration, alive throughout the execution, brings `x`'s bytes
 (`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks, for
 every return from that fixture, the low byte at 16); an automatic `x` in a scope this return
 exits is dead by then, and the dead block constrains nothing at its old
-address (`return_after_free`). An automatic object of a suspended
-activation (a caller below a callback) is still alive, and its shared
-bytes are in the snapshot.
+address (`return_after_free`); returning `&x` for such an `x`
+converts it to `x`'s address before `x` dies (`return_local_addr`). An
+automatic object of a suspended activation (a caller below a callback)
+whose lifetime is still active when the caller is suspended, its block
+not yet exited, stays alive across the callback (6.2.4p6), and its
+shared bytes are in the snapshot (`callback_return_after_free`).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -7579,12 +7582,15 @@ Each external function is specified by a `Contract`:
   `abort`, `envStep`) it may give, given the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
-  which order), the arguments and everything that has happened during
-  the call (`hist`: the ordered events recorded for that pending frame:
-  its earlier `envStep` responses, and, while it is the innermost
-  pending frame, its callbacks' calls in and returns, the volatile
-  accesses the units make in them and the functions they call, and the
-  start and end of an `asm` block they run; each event is recorded for
+  which order), the arguments and the call's history (`hist`: the
+  ordered events recorded for that pending frame, not everything that
+  happens during the call: its earlier `envStep` responses, and, while
+  it is the innermost pending frame, its callbacks' calls in and
+  returns, the volatile accesses the units make in them and the
+  functions they call, and the start and end of an `asm` block they
+  run, the start recorded before the block's frame is pushed and a
+  successful end after it is popped, as for *Inline assembly* below;
+  each event is recorded for
   the innermost pending frame only, an external call or an `asm` block
   (`recordEv`, `vol_step_event_nearest`, `asm_record`), so `hist` omits
   what happens while a call or block nested in a callback is pending,
@@ -10655,7 +10661,8 @@ justified*):
    environment violation, and is no successful top-level activity. So an environment that, at the top level, makes
    operations and then never calls in or ends the process (a host that
    calls an exported function and then reads its exported state for
-   ever, or writes output for ever) has those operations in no trace:
+   ever, or writes output for ever) has those operations in no trace
+   but a violation trace's last event:
    the behaviour the theorems relate ends at the last top-level return
    (`Beh.term`), and they say nothing about the later reads, writes and
    output. Interactions at the top level are covered only when a call
@@ -10668,14 +10675,16 @@ justified*):
    `envBad`; `SafeStatement`'s safety premise excludes the first), each byte of a
    live object shared with the environment is mapped in the machine's
    data memory at the return, even one with no value in the source (an
-   indeterminate padding byte, `not_snapOK_undef_unmapped`), and is the
+   undefined shared byte, `not_snapOK_undef_unmapped`; the padding of a
+   shared structure is one application), and is the
    source's byte wherever `intByte` defines one; the target's event
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
    call in, `exit` or `abort`; with an external call pending, `envStep`
    or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
-   top-level activity that no such event follows is in none. TODO: top-level
+   successful top-level activity that no such event follows is in no
+   trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's
