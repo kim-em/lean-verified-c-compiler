@@ -252,6 +252,96 @@ cp a.o.vcc.json old.rec; ln -f old.rec old.link
 frozen a fa 'p@q' r4.o -fPIE > r4.log 2>&1 && fail "refuse: a package name with @ accepted" \
   || { has "package name" < r4.log && pass "refuse: a package name with '@'" || fail "refuse: package: $(tail -1 r4.log)"; }
 
+# Each required operand, and an output named '-': refused, nothing written.
+req='--ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg -o q.o -fvcc-ast-record=q.rec -fPIE'
+for drop in --ast= --pinned-record= --manifest= --package= -o -fvcc-ast-record=; do
+  for how in omit empty; do
+    set -- $req; args=()
+    while [ $# -gt 0 ]; do
+      if [ "$drop" = -o ] && [ "$1" = -o ]; then [ $how = empty ] && args+=(-o ""); shift 2; continue; fi
+      case $1 in "$drop"*) [ $how = empty ] && args+=("$drop") ;; *) args+=("$1") ;; esac; shift
+    done
+    rm -f q.o q.rec
+    "$cc" --compile-frozen "${args[@]}" > rq.log 2>&1 && fail "refuse: $drop $how accepted" \
+      || { has "is required" < rq.log && [ ! -e q.o ] && [ ! -e q.rec ] && pass "refuse: $drop $how, nothing written" \
+           || fail "refuse: $drop $how: $(tail -1 rq.log)"; }
+  done
+done
+for o in "-o - -fvcc-ast-record=q.rec" "-o q.o -fvcc-ast-record=-"; do
+  rm -f q.o q.rec ./-
+  "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg $o -fPIE > rq.log 2>&1 \
+    && fail "refuse: '$o' accepted" \
+    || { has "must be files" < rq.log && [ ! -e q.o ] && [ ! -e q.rec ] && [ ! -e ./- ] && pass "refuse: an output named '-' ($o)" \
+         || fail "refuse: '$o': $(tail -1 rq.log)"; }
+done
+# Two names of one absent output: refused before either is written.
+rm -f new.o
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o new.o -fvcc-ast-record=./new.o -fPIE > rq.log 2>&1 && fail "refuse: two names of one absent output accepted" \
+  || { has "name one file" < rq.log && [ ! -e new.o ] && pass "refuse: the object and the record as two names of one absent file" \
+       || fail "refuse: absent collision: $(tail -1 rq.log)"; }
+# A response file supplies the mode; the last -o (joined) wins.
+printf '%s\n' --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o wrong.o -ojob.o -fvcc-ast-record=job.o.vcc.json -fPIE > job.rsp
+rm -f wrong.o job.o
+"$cc" @job.rsp > rj.log 2>&1 && [ ! -e wrong.o ] && cmp -s job.o a.o && "$cc" --check-ast-record=job.o.vcc.json job.o >> rj.log 2>&1 \
+  && pass "compile: from a response file, the last -o (joined) used, and the pair replays" || fail "compile: response file: $(tail -1 rj.log)"
+# No output is a response file the arguments came from: directly, nested,
+# or through a hard link.
+frz='--compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg -fPIE'
+printf '%s -o rs1.rsp -fvcc-ast-record=rs1.rec\n' "$frz" > rs1.rsp; cp rs1.rsp rs1.seed
+printf '%s -o rs2.o -fvcc-ast-record=inner.rsp\n' "$frz" > inner.rsp; printf '@inner.rsp\n' > outer.rsp; cp inner.rsp inner.seed
+printf '%s -o rs3.link -fvcc-ast-record=rs3.rec\n' "$frz" > rs3.rsp; ln -f rs3.rsp rs3.link; cp rs3.rsp rs3.seed
+for c in "rs1.rsp rs1.seed" "outer.rsp inner.seed" "rs3.rsp rs3.seed"; do
+  set -- $c; src=$1; seed=$2; kept=${seed%.seed}.rsp; [ $seed = inner.seed ] && kept=inner.rsp
+  "$cc" @$src > rr.log 2>&1 && fail "refuse: an output naming the response file ($src) accepted" \
+    || { has "names a response file" < rr.log && cmp -s $kept $seed && pass "refuse: an output naming a response file the arguments came from ($src), which is kept" \
+         || fail "refuse: response file $src: $(tail -1 rr.log)"; }
+done
+# Each accepted spelling, recorded: the -O levels, the no-PIE spellings
+# (after -fPIE), -fvisibility=default, and the disabling section flags
+# after the enabling ones.
+for o in "-O0 O0" "-O O1" "-O1 O1" "-O3 O3" "-Os Os" "-Og Og"; do
+  set -- $o
+  frozen a fa pkg fl.o -fPIE $1 > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.optLevel)" = $2 ] \
+    && pass "settings: $1 recorded as $2" || fail "settings: $1: $(tail -1 fl.log)"
+done
+for p in -fno-PIE -fno-pic -fno-PIC; do
+  frozen a fa pkg fl.o -fPIE $p > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.pie)" = 0 ] \
+    && pass "settings: $p after -fPIE gives level 0" || fail "settings: $p: $(tail -1 fl.log)"
+done
+frozen a fa pkg fl.o -fPIE -fvisibility=default -ffunction-sections -fdata-sections -fno-function-sections -fno-data-sections > fl.log 2>&1 \
+  && [ "$(member fl.o.vcc.json config.codegen.visibility)" = default ] \
+  && [ "$(member fl.o.vcc.json config.codegen.functionSections)" = False ] && [ "$(member fl.o.vcc.json config.codegen.dataSections)" = False ] \
+  && pass "settings: -fvisibility=default, and -fno-function-sections, -fno-data-sections after the enabling flags" \
+  || fail "settings: visibility and sections: $(tail -1 fl.log)"
+
+# The staged object's checks and the object's synchronisation, with the
+# host tools altered on PATH: each refused, the record not published.
+realgcc=$(command -v gcc)
+mkfake() { mkdir -p "$1"; printf '%s\n' "#!/bin/sh" "$2" > "$1/$3"; chmod +x "$1/$3"; }
+mkfake fk-note "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --remove-section .note.vcc.unit \"\$o\"" gcc
+mkfake fk-mach "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\267' | dd of=\"\$o\" bs=1 seek=18 conv=notrunc 2>/dev/null" gcc
+mkfake fk-type "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\002' | dd of=\"\$o\" bs=1 seek=16 conv=notrunc 2>/dev/null" gcc
+mkfake fk-syncfail "exit 1" sync
+mkfake fk-syncflip "for f; do :; done; printf 'X' | dd of=\"\$f\" bs=1 seek=100 conv=notrunc 2>/dev/null; exit 0" sync
+for c in "fk-note does not carry exactly" "fk-mach ELF64 x86-64 relocatable" "fk-type ELF64 x86-64 relocatable"; do
+  set -- $c; d=$1; shift
+  cp s0.o fk.o; cp s0.o.vcc.json fk.o.vcc.json
+  PATH="$PWD/$d:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -o fk.o -fvcc-ast-record=fk.o.vcc.json -fPIE > fk.log 2>&1 && fail "refuse: $d accepted" \
+    || { has "$*" < fk.log && cmp -s fk.o s0.o && cmp -s fk.o.vcc.json s0.o.vcc.json && pass "refuse: a staged object the checker would not take ($d), both outputs kept" \
+         || fail "refuse: $d: $(tail -1 fk.log)"; }
+done
+for c in "fk-syncfail could not be synchronised" "fk-syncflip does not read back"; do
+  set -- $c; d=$1; shift
+  cp s0.o fk.o; cp s0.o.vcc.json fk.o.vcc.json
+  PATH="$PWD/$d:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+    -o fk.o -fvcc-ast-record=fk.o.vcc.json -fPIE > fk.log 2>&1 && fail "refuse: $d accepted" \
+    || { has "$*" < fk.log && cmp -s fk.o.vcc.json s0.o.vcc.json && pass "refuse: an object not on disk complete ($d), the earlier record kept" \
+         || fail "refuse: $d: $(tail -1 fk.log)"; }
+done
+
 # Refusals of the check: a tampered intake input, a namespace or tag not
 # lean-cc's, a record without its pre-intake AST.
 tamper() { py 'import json,sys
@@ -264,6 +354,14 @@ tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"canon
 "$cc" --check-ast-record=t1.json a.o > t1.log 2>&1 && fail "check: a tampered pinned record accepted" \
   || { [ -s t1.json ] && ! cmp -s t1.json a.o.vcc.json && has "not the intake of its AST" < t1.log && pass "check: a tampered pinned record is refused by the intake's replay" \
        || fail "check: tampered pinned record: $(tail -1 t1.log)"; }
+# h.h's identity made the primary file's: the replay keeps unused_ld (a
+# long double, outside the slice), so the replayed intake refuses it
+# before any comparison with unit.document.
+tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"canonical\":\"sys/h.h\"","\"canonical\":\"src/m.c\"")' t1b.json
+"$cc" --check-ast-record=t1b.json a.o > t1b.log 2>&1 && fail "check: a pinned record whose intake is outside the slice accepted" \
+  || { ! cmp -s t1b.json a.o.vcc.json && has "outside the slice" < t1b.log && ! has "not the intake of its AST" < t1b.log \
+       && pass "check: a pinned record whose replayed intake is outside the slice is refused by the intake" \
+       || fail "check: replayed intake: $(tail -1 t1b.log)"; }
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \
   || { has "derives from its namespace" < t2.log && pass "check: a namespace that does not give the tag is refused" || fail "check: namespace: $(tail -1 t2.log)"; }
@@ -299,6 +397,40 @@ gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":
 # reported.
 gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g13.json "compiles to other assembly" "a missing optLevel with another assembly digest (the assembly's diagnostic)"
 gate 'del r["config"]["codegen"]["optLevel"]; r["config"]["codegen"]["pie"]=1' g14.json "names another tag, assembly, PIE level" "a missing optLevel with another PIE level (the note's diagnostic)"
+# The digest's length and its characters, each alone.
+gate 'r["producer"]["executableSha256"]="a"*63' g15.json "version and a digest" "an executable digest of 63 hexadecimal digits"
+gate 'r["producer"]["executableSha256"]="A"*64' g16.json "version and a digest" "an executable digest of 64 uppercase digits"
+gate 'r["producer"]["executableSha256"]="g"*64' g17.json "version and a digest" "an executable digest of 64 characters, not hexadecimal"
+# The frozen replay's profile.
+gate 'r["config"]["profile"]["overflow"]="wrapping"' g18.json "profile is not one this lean-cc compiles under" "a frozen record with an unsupported profile"
+# The object's note: none, two, and each field changed alone (the
+# record's object digest and size made the new object's).
+LC_ALL=C objcopy --dump-section .note.vcc.unit=note.bin a.o dump.o && [ -s note.bin ] || fail "check: cannot extract a.o's note"
+notecase() { # notecase OBJ JSON EXPECT LABEL
+  py 'import json,sys,hashlib
+r=json.load(open("a.o.vcc.json")); b=open(sys.argv[1],"rb").read()
+r["object"]["sha256"]=hashlib.sha256(b).hexdigest(); r["object"]["size"]=len(b)
+open(sys.argv[2],"w").write(json.dumps(r,separators=(",",":"))+"\n")' "$1" "$2"
+  "$cc" --check-ast-record="$2" "$1" > "$2.log" 2>&1 && fail "check: $4 accepted" \
+    || { has "$3" < "$2.log" && pass "check: $4 is refused" || fail "check: $4: $(tail -1 "$2.log")"; }
+}
+LC_ALL=C objcopy --remove-section .note.vcc.unit a.o n0.o && notecase n0.o n0.json "carries 0 lean-cc unit records" "an object without its note" \
+  || fail "check: cannot make an object without its note"
+cat note.bin note.bin > note2.bin && LC_ALL=C objcopy --update-section .note.vcc.unit=note2.bin a.o n2.o \
+  && notecase n2.o n2.json "carries 2 lean-cc unit records" "an object with two copies of its note" \
+  || fail "check: cannot make an object with two notes"
+for f in 1:tag 2:hash 4:namespace 5:root 6:path; do
+  i=${f%%:*}; name=${f#*:}
+  py 'import sys,struct
+b=open("note.bin","rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
+d=b[off:off+dsz].split(b"\0"); i=int(sys.argv[1]); x=d[i]
+d[i]=x[:-1]+(b"0" if x[-1:]!=b"0" else b"1")
+nd=b"\0".join(d); assert len(nd)==dsz
+open(sys.argv[2],"wb").write(b[:off]+nd+b[off+dsz:])' "$i" note-$name.bin \
+    && LC_ALL=C objcopy --update-section .note.vcc.unit=note-$name.bin a.o nf-$name.o \
+    && notecase nf-$name.o nf-$name.json "names another tag, assembly, PIE level" "an object note with another $name" \
+    || fail "check: cannot make an object note with another $name"
+done
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \

@@ -142,6 +142,18 @@ def manifestHid : Pinned.Manifest :=
 #guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "inc/h.h"))] == #["inc/h.h"]
 #guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "usr/h.h"))] == #[]
 
+-- The primary file is a user seed: with the source root itself a system
+-- search root, a header the primary file includes both as `"h.h"`
+-- (beside it) and as `<h.h>` (through the system entry `src`) may have
+-- the primary file as its includer, so it is user.
+def manifestSrcSys : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "src", system := true, kind := .package "src" }], source := "src" }
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "h.h" true (some "src/") "src/h.h", find "h.h" false none "src/h.h"] } == #[]
+
 -- Tags: the namespace (package name and manifest digest), the root and
 -- the path all count; equal inputs give equal tags.
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d2") "src" "m.c"
@@ -171,6 +183,20 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
 #guard match UnitRecord.decode note.encode with
   | .error e => e == UnitRecord.frozenRefusal
   | .ok _ => false
+-- Each guard of the frozen reader: another format word, a PIE level
+-- spelled `02` or out of range, an empty tag, namespace, root or path, a
+-- trailing field, a missing final NUL.
+def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "02", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "3", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", ""])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c", "x"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption == some note
 
 -- The type-tree bound of the round trip (`Frozen.typeTreeSizes`).
 #guard (Frozen.typeTreeSizes (Json.obj #[("types", .arr #[

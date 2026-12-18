@@ -1406,9 +1406,16 @@ a descriptor (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, of a file
 since unlinked). Where a destination exists, an input that is a regular
 file whose device and inode cannot be found (an unlinked file named
 some other way, as `/proc/thread-self/fd/N`) is refused; a stream (a
-pipe) aliases no output.
-The object, assembled by the host `gcc` in a
-private directory, after the compile succeeded, then the record. The
+pipe) aliases no output, and neither output may be a response file the
+arguments were read from (`@FILE`, nested ones included).
+The object is assembled by the host `gcc` in a private directory, after
+the compile succeeded, and must be an ELF64 x86-64 relocatable object
+carrying exactly the unit's record; it is then written, synchronised
+(`sync FILE`) and read back exactly, and only then is the record
+published. If the object cannot be synchronised or does not read back,
+the command fails (exit 1) with the new object written and the record
+not: an earlier record at its destination is left as it was, and does
+not match the object. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
 link by lean-cc and `--check-image` without explicit units (`--unit=`,
 `--c-unit=`) and without `--loader-only` replay the image's units from

@@ -89,7 +89,8 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   *The record*): `-fvcc-ast-record=` and `--compile-frozen` refuse to
   record a program whose encoding does not decode to it, or with a type
   of more than 4096 nodes as a tree (*Current behaviour*). Not a branch of
-  `compileUnit`: `-c` without a record compiles the unit.
+  `compileUnit`: `-c` without a record compiles a unit that passes the
+  source intake and compilation otherwise.
 
 ## Current behaviour
 

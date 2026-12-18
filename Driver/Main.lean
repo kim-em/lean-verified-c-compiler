@@ -70,8 +70,10 @@ def versionBanner : String :=
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). A file that is already being expanded
-(a cycle) is an error; there is no depth limit. -/
-partial def expandResponse (args : List String) (active : List String := []) : IO (List String) := do
+(a cycle) is an error; there is no depth limit. The names of the files
+read are added to `read` (for `frozenMain`: its outputs are not one). -/
+partial def expandResponse (args : List String) (active : List String := [])
+    (read : Option (IO.Ref (Array String)) := none) : IO (List String) := do
   let mut out := #[]
   for a in args do
     if a.startsWith "@" && a.length > 1 then
@@ -80,7 +82,8 @@ partial def expandResponse (args : List String) (active : List String := []) : I
         let real := (← IO.FS.realPath path).toString
         if active.contains real then die s!"lean-cc: response file '{path}' includes itself"
         let s ← IO.FS.readFile path
-        out := out ++ (← expandResponse (splitResponse s).toList (real :: active))
+        if let some r := read then r.modify (·.push path)
+        out := out ++ (← expandResponse (splitResponse s).toList (real :: active) read)
       else out := out.push a
     else out := out.push a
   return out.toList
@@ -506,7 +509,7 @@ assembly, with its frozen unit record (`UnitRecord.FrozenNote`),
 assembled by the host gcc to the object `-o`, then its AST record
 (`AstRecord.frozenEncode`) published at `-fvcc-ast-record=`
 (`publishAstRecord`). -/
-def frozenMain (args : List String) : IO UInt32 := do
+def frozenMain (args : List String) (responseFiles : List String := []) : IO UInt32 := do
   try
     let a ← match frozenArgs args with
       | .ok a => pure a
@@ -534,10 +537,13 @@ def frozenMain (args : List String) : IO UInt32 := do
     -- the object's write would truncate the record (`frozenSameFile`).
     if same || (← frozenSameFile a.output [a.astRecord]) then
       die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
-    -- No output is one of the inputs, by real path or by device and inode.
+    -- No output is one of the inputs, by real path or by device and inode:
+    -- the documents, and the response files the arguments came from.
     for (d, n) in [(a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
       if ← frozenSameFile d [a.ast, a.record, a.manifest] then
         die s!"lean-cc: --compile-frozen: {n} {d} names one of the inputs (--ast=, --pinned-record=, --manifest=); it is not overwritten"
+      if ← frozenSameFile d responseFiles then
+        die s!"lean-cc: --compile-frozen: {n} {d} names a response file the arguments were read from; it is not overwritten"
     for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
       if let some e ← astRecordDestRefusal? d isRec then die e
     let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
@@ -901,14 +907,15 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
 
 def main (args : List String) : IO UInt32 := do
   try
-    let args ← expandResponse args
+    let rsp ← IO.mkRef (#[] : Array String)
+    let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
     if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     -- `--compile-frozen ...` (`frozenMain`), likewise.
-    if args.head? == some "--compile-frozen" then return ← frozenMain args.tail
+    if args.head? == some "--compile-frozen" then return ← frozenMain args.tail (← rsp.get).toList
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>

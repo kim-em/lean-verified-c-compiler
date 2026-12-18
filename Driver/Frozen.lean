@@ -165,8 +165,9 @@ structure Output where
 the manifest `m` (`m.source/path`), or why it is not one: the path in the
 normal form `Pinned.run` gives it (nonempty components, none `.` or `..`),
 so that each logical path has one normalized spelling, and so one tag
-(two logical paths of one physical file, through a symlink, are two
-paths and get two tags). -/
+input (two logical paths of one physical file, through a symlink, are
+two inputs, whose tags are distinct but for a collision of the 64-bit
+hash, which a link's refusal of duplicate tags is for). -/
 def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String × String) := do
   let some path := (main.dropPrefix? (m.source ++ "/")).map (·.toString)
     | throw s!"the record's primary file '{main}' is not in the manifest's source root '{m.source}'"
@@ -182,10 +183,12 @@ and the check of its record both require it. -/
 def packageOk (pkg : String) : Bool :=
   !pkg.isEmpty && !pkg.contains '\x00' && !pkg.contains '@'
 
-/-- Do the manifest `m` and the record `r` read back from their texts as
-themselves (`Manifest.toJson.render`, `Record.render`), so that the record
-of the compile embeds texts its check takes as canonical? (A manifest
-built in memory with its profile's lists out of order does not.) -/
+/-- Does parsing the canonical texts of the manifest `m` and the record `r`
+(`Manifest.toJson.render`, `Record.render`) give the same texts back, so
+that the record of the compile embeds texts its check takes as canonical?
+(A manifest built in memory with its profile's lists out of order does
+not.) The text names the target by name only: its facts are
+`FrozenIntake.intake`'s gate. -/
 def canonicalInputs (m : Pinned.Manifest) (r : Pinned.Record) : Bool :=
   let mt := FrozenIntake.manifestText m
   let rt := r.render

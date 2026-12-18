@@ -85,10 +85,13 @@ inductive Role where
   | user
   deriving BEq, Repr, Inhabited
 
-/-- The role of the found path `f` of the search `op n quoted dir start`
-of the manifest `m`: beside its includer when it is the first candidate
-(`includeCandidates`), else the first search entry from `start` that gives
-it, else none it can tell. -/
+/-- The role of the found path `f` of a search for the name `n` of the
+manifest `m`, with the includer's directory `dir` (a quoted search's,
+as the record names it) and the search list's start `start`: beside its
+includer when the name joined to `dir` is `f`, else the first search
+entry from `start` that gives it, else none it can tell (`user`; an
+absolute name too). Which searches count is `roles`'s filter
+(`includeOps`). -/
 def roleOf (m : Pinned.Manifest) (n : String) (dir : Option String) (start : Nat) (f : String) : Role :=
   let entries := (m.roots.filter (·.search))
   if n.startsWith "/" then .user else
