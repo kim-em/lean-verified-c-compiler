@@ -41,8 +41,12 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- `#include_next` from after `sys`: not the `sys` entry.
 #guard FrozenIntake.roleOf manifest "h.h" none 3 "sys/h.h" == .user
 -- A quoted search whose includer's directory has no candidate falls back
--- to the search list (C17 6.10.2p3): `"h.h"` from `src/m.c`, found in
--- `sys`, is that system entry's, and the header is system.
+-- to the search list. C17 6.10.2p3 leaves the quoted search
+-- implementation-defined and, where it fails, reprocesses the directive
+-- as an angled one (6.10.2p2); the includer's directory first, then the
+-- manifest's search list, is the pinned frontend's policy, which this
+-- pins: `"h.h"` from `src/m.c`, found in `sys`, is that system entry's,
+-- and the header is system.
 #guard FrozenIntake.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
 #guard sys #[find "h.h" true (some "src/") "sys/h.h"] == #["sys/h.h"]
 
@@ -374,7 +378,7 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
 -- scan the pruning reads does not show, #503)
 -- is refused by the second diagnostic.
 #guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
-  | .error e => (e.splitOn "without its unused system-header definitions").length == 2
+  | .error e => (e.splitOn "after pruning its system-header definitions the reference scan found unused").length == 2
   | .ok _ => false
 -- A manifest built in memory whose text does not read back as itself (the
 -- profile's list out of order) is refused before any record could embed

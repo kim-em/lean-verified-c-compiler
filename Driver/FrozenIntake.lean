@@ -239,20 +239,38 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   let out := paths.filter sys.contains
   return out.qsort (· < ·)
 
+/-- A checker error with its location, where the checker gives one. -/
+def checkMessage (e : Check.CheckError) : String :=
+  match e.loc with
+  | some l => s!"{l}: {e.msg}"
+  | none => e.msg
+
+/-- The frozen program `p` pruned (`intake`'s first part: the target, the
+checker on `p`, and the pruning by the interim classification), without
+the checks of the pruned unit. -/
+def pruned (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
+    Except String Ast.Program := do
+  unless p.target == Target.x86_64_linux.name && Target.sameFacts m.target Target.x86_64_linux do
+    throw s!"{what}: the program and the manifest must be for the target {Target.x86_64_linux.name} (the target the compiler and its theorems fix)"
+  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+    throw s!"{what}: the frontend's checker rejects the program ({checkMessage e})"
+  let sys := Std.HashSet.ofArray (systemFiles m r)
+  return VerifiedCC.Frontend.Slice.prune sys.contains p
+
+/-- The checks of a pruned unit `q` (`intake`'s last part): the checker
+again, and the intake's decision. -/
+def checkPruned (what : String) (q : Ast.Program) : Except String Unit := do
+  if let .error e := Check.checkWellTyped Target.x86_64_linux q then
+    throw s!"{what}: the frontend's checker rejects the unit after pruning its system-header definitions the reference scan found unused ({checkMessage e}); this is a bug in lean-cc's intake"
+  if let .error e := VerifiedCC.Compile.sourceCheck q then throw (intakeMessage what e)
+
 /-- The post-intake unit of the frozen program `p` with the intake inputs
 `m` and `r` (the module docstring), checked as the source path checks its
 intake, or why it is not one. `what` names the program in diagnostics. -/
 def intake (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
     Except String Ast.Program := do
-  unless p.target == Target.x86_64_linux.name && Target.sameFacts m.target Target.x86_64_linux do
-    throw s!"{what}: the program and the manifest must be for the target {Target.x86_64_linux.name} (the target the compiler and its theorems fix)"
-  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
-    throw s!"{what}: the frontend's checker rejects the program ({e.msg})"
-  let sys := Std.HashSet.ofArray (systemFiles m r)
-  let q := VerifiedCC.Frontend.Slice.prune sys.contains p
-  if let .error e := Check.checkWellTyped Target.x86_64_linux q then
-    throw s!"{what}: the frontend's checker rejects the unit without its unused system-header definitions ({e.msg}); this is a bug in lean-cc's intake"
-  if let .error e := VerifiedCC.Compile.sourceCheck q then throw (intakeMessage what e)
+  let q ← pruned what m r p
+  checkPruned what q
   return q
 
 end Driver.FrozenIntake

@@ -102,7 +102,7 @@ def roundTrip (what : String) (p : Ast.Program) : Except String String := do
   let sizes ← (typeTreeSizes j).mapError (s!"{what}: {·}")
   if sizes.any (· > maxTypeTree) then
     throw s!"{what} has a type (an entry of its encoding's type table) of more than {maxTypeTree} nodes as a tree (a chain of typedefs of function types, say), which the comparison of the program with its encoding read back cannot afford; it is not recorded"
-  let q ← (Ast.JsonCodec.decodeString doc).mapError fun e => s!"{what}: its encoding does not decode: {e.msg}"
+  let q ← (Ast.JsonCodec.decode j).mapError fun e => s!"{what}: its encoding does not decode: {e}"
   unless q == p do
     throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it (an enumeration whose compatible type is a bit-field's, say), so a record of it would not name it exactly; it is not recorded"
   return doc

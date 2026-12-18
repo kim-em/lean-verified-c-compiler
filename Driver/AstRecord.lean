@@ -439,16 +439,23 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
 /-- The replay of a frozen unit's record `j` (`producer.input`
 `"frozen-ast"`, docs/LVCC-COMPILE.md, *Frozen units*): its intake from
 the recorded manifest `m` and pinned record `r` (`frozenInputs`;
-`FrozenIntake.intake`, never from source), its tag from the recorded
+`FrozenIntake.pruned`, whose result must be the record's unit, checked
+by the common stage; never from source), its tag from the recorded
 namespace, root and path (`Frozen.tagOf`), its compile, and the object's
 frozen unit record (`UnitRecord.FrozenNote`). The other arguments are
 `checkSource`'s. -/
 def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.Program) (doc : String)
     (notes : List String) : Except String Unit := do
   let digest := m.digest
-  -- The intake, replayed from the AST and the intake inputs.
-  let u ← FrozenIntake.intake "the record's AST" m r p
-  ensure ((Ast.JsonCodec.encodeChecked u).toOption == some doc)
+  -- The intake, replayed from the AST and the intake inputs. A pruned
+  -- program that is the record's unit passed the unit's checks
+  -- (`WellTyped`, the intake's decision) in the common stage, so they are
+  -- not repeated; one that is not is checked first (its intake's
+  -- diagnostic before the comparison's).
+  let u ← FrozenIntake.pruned "the record's AST" m r p
+  let same := (Ast.JsonCodec.encodeChecked u).toOption == some doc
+  unless same do FrozenIntake.checkPruned "the record's AST" u
+  ensure same
     "the record's unit is not the intake of its AST (by its manifest and pinned record)"
   -- The tag, from the namespace and the logical primary file.
   let tag ← strField j ["config", "unitTag", "tag"]
@@ -610,7 +617,7 @@ def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : Str
   ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
   -- The frontend's checker of the elaborated program, as the driver runs
   -- it before the pruning (`frontendSliceFull`); for a frozen record, the
-  -- frozen intake runs it (after its target check, `FrozenIntake.intake`).
+  -- frozen intake runs it (after its target check, `FrozenIntake.pruned`).
   match inputs with
   | .inl sys =>
     if let .error e := Check.checkWellTyped Target.x86_64_linux p then

@@ -263,8 +263,12 @@ naming the first check that failed (`AstRecord.checkWith`):
    attribute arguments, overflowing constant
    expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
    could hide a folded pointer-to-`_Bool` conversion (through casts and
-   aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
-   part
+   aggregate initialisers too), designators in initialisers of automatic objects with a volatile
+   part, the placement attributes the frontend drops (`noinit`,
+   `persistent`, `retain`, and a `__has_attribute` query of one:
+   `Driver.PlacementAttr`), and, in a C99 unit, a read of the system
+   `<threads.h>` (an inclusion, or a `__has_include` or `__has_embed`
+   probe, decision 70(b), docs/DRIVER.md)
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` and `config.codegen.pic`
@@ -403,17 +407,23 @@ output that cannot be read fails the link.
 **The intake.** As the source path's, as far as the AST suffices
 (IMAGE-CHECK.md section 5, *Checks*): the target is `x86_64-linux` (the
 program's and the manifest's); the frontend's `WellTyped` checker
-accepts the program; `Slice.prune` removes the unused system-header
-definitions, by the classification below, and, whatever the
+accepts the program; `Slice.prune` removes the system-header
+definitions its reference scan finds unused, by the classification
+below (the scan can miss a reference that only a typed static
+initializer keeps, `_Bool b = &hidden;` for a system header's
+`static int hidden;`, #503: the checker after pruning then refuses the
+unit, as a bug of the intake), and, whatever the
 classification, the other names of the symbols it removes and the
 string literal objects no kept definition designates (`unit.strings`:
 `sizeof "abc"`'s literal, an unevaluated operand, C17 6.5.3.4p2, is
 removed even from a unit with no system header); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
-it. The driver's source-level refusals (check 5's list) read the
-preprocessed text or its syntax tree and are not run, so a frozen
-compile can accept a unit the source path refuses (IMAGE-CHECK.md
-section 5). Nor is the source path's elaboration-time profile: the
+it. The driver's source-level refusals (check 5's list, the placement
+attributes and the C99 `<threads.h>` read included) read the
+preprocessed text, its syntax tree or the preprocessor's file reads and
+are not run: the frozen intake sees only the AST they leave (a
+`noinit` object as an ordinary one, say), so a frozen compile can accept
+a unit the source path refuses (IMAGE-CHECK.md section 5). Nor is the source path's elaboration-time profile: the
 driver elaborates with a frontend profile without atomics
 (`frontendProfile`), under which elaboration reports an error for every
 atomic builtin, before it folds one, and the driver rejects that
@@ -499,7 +509,8 @@ the definition is kept**: `Slice.prune` decides by the location of each
 prunable entry of the AST (a definition without external linkage and
 without symbol attributes, an internal function or object or a
 block-scope `static` object, `Slice.funPrunable`, `globalPrunable`,
-removed when no kept entry reaches it), so an entry whose representative
+removed when the pruning's reference scan finds no kept entry reaching
+it), so an entry whose representative
 location is a user file's is never pruned, and the uncertain cases only
 prune less, never more. That protects the location the predicate is
 applied to, not every location of an entry: `Slice.prune` reads one

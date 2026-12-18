@@ -471,6 +471,12 @@ r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
 open("nocg.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record missing a code-generation setting" "code-generation settings are not all present" \
   --check-ast-record=nocg.rec fnv1a.o
+# A visibility not among its spellings is refused; another spelling is
+# informational (accepted).
+refused_by "a visibility not among its spellings" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["visibility"] = "bogus"'
+if mutate fnv1a.rec vprot.rec 'r["config"]["codegen"]["visibility"] = "protected"' && [ -s vprot.rec ] \
+   && "$cc" --check-ast-record=vprot.rec fnv1a.o > r.log 2>&1; then pass "match: a c-source record's visibility protected is informational, accepted"
+else fail "match: visibility protected: $(tail -2 r.log)"; fi
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '

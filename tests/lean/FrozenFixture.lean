@@ -23,11 +23,17 @@ program and record. It serves the test fixtures' manifests, which have no
 `toolchain` root: it binds the roots with `Pinned.load` and no toolchain
 directory, which `include_c` supplies (the Lean sysroot) and this tool
 does not.
+
+`vcc-frozen-fixture --tag NAMESPACE ROOT PATH` prints `Driver.Frozen.tagOf`
+of the three, for tests that build a record the compile refuses to
+write (a C23 manifest's).
 -/
 
 open LeanCFrontend
 
 def main (args : List String) : IO UInt32 := do
+  if let ["--tag", ns, root, path] := args then
+    IO.println (Driver.Frozen.tagOf ns root path); return 0
   let [manifest, file, out] := args
     | IO.eprintln "usage: vcc-frozen-fixture MANIFEST FILE OUT"; return 2
   let l ← match ← Pinned.load manifest none with

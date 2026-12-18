@@ -160,6 +160,20 @@ rm -f fpe.ast.json fpe.record.json
   || { has "absolute name" < fpe.fx.log && [ ! -e fpe.ast.json ] && [ ! -e fpe.record.json ] \
        && pass "fixture: an elaboration with a pinned path error is refused, no document written" \
        || fail "fixture: path error: $(tail -2 fpe.fx.log)"; }
+# ... and a program its encoding cannot represent (#480: a C23 fixed
+# underlying type of a bit-field's type), by the round trip.
+mkpkg lo; sed -i 's/"dialect":"c17"/"dialect":"gnu23"/' lo/m.json
+cat > lo/src/m.c <<'C'
+struct S { unsigned long b : 40; };
+typedef __typeof__((0, ((struct S *)0)->b)) W;
+enum E : W { A = 1 };
+int f(void) { return 7; }
+C
+rm -f flo.ast.json flo.record.json
+"$fx" lo/m.json m.c flo > flo.fx.log 2>&1 && fail "fixture: a program the encoding cannot represent accepted" \
+  || { has "not the program its encoding reads back as" < flo.fx.log && [ ! -e flo.ast.json ] && [ ! -e flo.record.json ] \
+       && pass "fixture: a program its encoding cannot represent is refused by the round trip, no document written" \
+       || fail "fixture: lossy: $(tail -2 flo.fx.log)"; }
 
 # Where the classification cannot tell, the definition is kept: a system
 # header also reached by a user path (beside the primary file) has
@@ -228,6 +242,13 @@ frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
   || { has "PIE level must be given" < r1.log && pass "refuse: a compile without a PIE level" || fail "refuse: no PIE: $(tail -1 r1.log)"; }
 frozen a fa pkg r2.o -fPIE -fvisibility=hidden > r2.log 2>&1 && fail "refuse: -fvisibility=hidden accepted" \
   || { has "not an option" < r2.log && pass "refuse: -fvisibility=hidden" || fail "refuse: visibility: $(tail -1 r2.log)"; }
+# No PIC setting: -fpic and -fPIC are refused, after a valid -fPIE too.
+for p in -fpic -fPIC; do
+  rm -f rp.o rp.o.vcc.json
+  frozen a fa pkg rp.o -fPIE $p > rp.log 2>&1 && fail "refuse: $p accepted" \
+    || { has -- "'$p' is not an option of a frozen compile" < rp.log && [ ! -e rp.o ] && [ ! -e rp.o.vcc.json ] \
+         && pass "refuse: $p (no PIC setting), nothing written" || fail "refuse: $p: $(tail -1 rp.log)"; }
+done
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=c/m.json --package=pkg \
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
@@ -559,6 +580,23 @@ gate 'r["config"]["codegen"]["functionSections"]="yes"' g29.json "$gs" "a frozen
 # The PIC level: 0, a frozen compile having no PIC setting (at PIE level
 # 0, where a nonzero PIC level is otherwise well formed).
 gate 'r["config"]["codegen"]["pie"]=0; r["config"]["codegen"]["pic"]=2' g30.json "PIC level is not 0, the only one a frozen unit" "a frozen record with PIC level 2"
+# A C23 manifest (canonical, with the pinned record, the frozen member,
+# the namespace and the tag made to match it): no edition lean-cc
+# implements, refused by the edition check, before the assembly.
+d23=$(py 'import json,sys,hashlib; r=json.load(open(sys.argv[1])); print(hashlib.sha256(r["intakeInputs"]["manifest"].replace("\"dialect\":\"c17\"","\"dialect\":\"c23\"").encode()).hexdigest())' a.o.vcc.json)
+t23=$("$fx" --tag "pkg@$d23" src m.c)
+# The unit's own intake decision (common to both producers) before the
+# producer's intake inputs: the pre-intake AST (with its long double
+# helper) as the unit, and an unknown intake kind.
+gate 'import hashlib
+r["unit"]["document"]=r["ast"]["document"]; r["unit"]["sha256"]=hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
+r["intakeInputs"]["kind"]="other"' g33.json "the record's unit is outside the intake" "a unit outside the intake, before an unknown intake kind"
+export D23=$d23 T23=$t23; gate 'import os
+d=os.environ["D23"]; old=r["frozen"]["manifest"]
+r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace("\"dialect\":\"c17\"","\"dialect\":\"c23\"")
+r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace(old,d)
+r["frozen"]["manifest"]=d; r["config"]["unitTag"]["namespace"]="pkg@"+d; r["config"]["unitTag"]["tag"]=os.environ["T23"]' g32.json \
+  "another edition of C than its manifest's dialect selects" "a frozen record of a C23 manifest"
 gate 'del r["config"]["codegen"]["pic"]' g31.json "no member 'config.codegen.pic'" "a frozen record without its PIC level"
 [ "$(member a.o.vcc.json config.codegen.pic)" = 0 ] && pass "record: a frozen record's PIC level is 0" || fail "record: frozen PIC level"
 # The digest's length and its characters, each alone.

@@ -542,7 +542,7 @@ def frozenMain (args : List String) (responseFiles : List String := []) : IO UIn
       try IO.FS.readFile f catch e => die s!"lean-cc: --compile-frozen: {f}: {e}"
     let p ← match LeanCFrontend.Ast.JsonCodec.decodeString (← read a.ast) with
       | .ok p => pure p
-      | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e.msg}"
+      | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e}"
     let r ← match LeanCFrontend.Pinned.Record.parse (← read a.record) with
       | .ok r => pure r
       | .error e => die s!"lean-cc: --compile-frozen: {a.record}: {e}"
