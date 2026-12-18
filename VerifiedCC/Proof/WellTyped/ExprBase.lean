@@ -60,6 +60,14 @@ theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
 
+/-- The composite pass of an expression has no rejections only if that of
+its node has none (`Slice.compExpr`). -/
+theorem compNode_of {cs : Array Composite} {n : ExprNode} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (h : (compExpr cs (.mk n ty c loc)).rejections.isEmpty = true) :
+    (compNode cs loc n).rejections.isEmpty = true := by
+  simp only [compExpr, rej_append] at h
+  exact (isEmpty_append.mp h).1
+
 /-- An object type of the slice: a scalar, structure or union, or an
 array of either (`Slice.checkObjTy`). -/
 def ObjTy (q : QualType) : Prop :=

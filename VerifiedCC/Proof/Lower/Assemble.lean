@@ -34,7 +34,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 theorem star_log {L : C.Linked} {s s' : C.State × List C.Event} {tr} (h : Star (C.openLTS L E) s tr s') :
     s'.2 = s.2 ++ tr := by
@@ -101,15 +101,15 @@ the steps of a target state matched to a C statement; a call
 instruction, once C has its operands ready (`CallReady`); the target's
 progress at related states. -/
 structure StmtFacts (F : ExprFacts) : Prop where
-  stmt : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+  stmt : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
     MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t'
-  call : ∀ {ps us}, Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m l t'},
+  call : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MS (F.EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
     Inv ps (.expr e c k a stk m) → CallReady (F.EM ps us) ps us E log dst f sig args K a' m' e c k a stk m →
     Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t' →
     Reach (F.EM ps us) ps us E i (.expr e c k a stk m, log) l t'
-  progress : ∀ {ps us}, Setting ps us → ∀ {E i t s}, Rel (F.EM ps us) ps us E i t s → ¬ (Lc.lts us E).final t →
+  progress : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E i t s}, Rel (F.EM ps us) ps us E i t s → ¬ (Lc.lts us E).final t →
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t'
 
@@ -118,9 +118,9 @@ units' lowering, `Typed` and `Scoped`, the definitions' facts
 (`DefsOK`, `RetsOK`, `ObjsPos`), and the positive sizes of the startup
 memory's objects. -/
 structure SliceFacts : Prop where
-  setting : ∀ {ps us}, ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
+  setting : ∀ {ps us} [Profiles ps], ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     DefsOK ps ∧ RetsOK ps ∧ ObjsPos ps
-  init : ∀ {ps us m₀}, ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
+  init : ∀ {ps us m₀} [Profiles ps], ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     C.InitMem (srcL ps) m₀ → ObjPos m₀
 
 theorem notCall_or {S : St} : NotCall S ∨ ∃ dst f sig args, S = .instr (.call dst f sig args) := by
@@ -184,7 +184,7 @@ def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) 
 /-- **`Lower.correct`**, from the expression match's facts, the
 statement-side step lemmas and the first slice's facts. -/
 theorem correct_of_facts (F : ExprFacts) (G : StmtFacts F) (H : SliceFacts) : CorrectStatement := by
-  intro ps lcs E m₀ hl ht hwf hm hok
+  intro ps _ lcs E m₀ hl ht hwf hm hok
   obtain ⟨hD, hR, hO⟩ := H.setting hl ht
   have hU : Progress.Units (srcL ps) :=
     ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩

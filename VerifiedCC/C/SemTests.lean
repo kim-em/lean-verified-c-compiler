@@ -85,6 +85,8 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
@@ -394,12 +396,20 @@ theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ 
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
   · by_cases h : b = 0
-    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, h₃, h₄⟩
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, Block.fits_of_le h₁ h₂ h₃ h₄, h₄⟩
     · simp [mem1, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
       · exact absurd (h.trans h'.symm) hne
       · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+
+/-- The placement of `consistent_one` (see `Mem.placement_of_bounded`). -/
+theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
+    (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Placement (mem1 blk) (fun _ => a) :=
+  Mem.placement_of_bounded (consistent_one blk a h₁ h₂ h₃ h₄) fun b blk' hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact h₃
     · simp [mem1, h] at hb
 
 /-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
@@ -411,7 +421,7 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
   intro h
   cases h with
   | blk _ _ _ _ hal =>
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     simp [Mem.locOf] at this
 
 /-- A byte access at offset 1 is aligned in every placement. -/
@@ -444,7 +454,7 @@ def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
 theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
-    ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -553,6 +563,32 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
       | blk =>
         exact hcl (by unfold WriteClash Touch.Same; decide)
 
+/-! ### Signed left shift (c17-137) -/
+
+def shlNode : ExprNode := .arith .shl (.signed 32) (ex (.intConst (-1))) (ex (.intConst 1)) false
+
+/-- `(-1) << 1` at `int`, its operands evaluated: a value step to -2
+(`Red.arith`; GCC's two's complement, c17-137, undefined in C17
+6.5.7p4), and the redex is not undefined (no `RedWrong`). -/
+theorem shl_negative_step (m : Mem) :
+    Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m ∧
+      ¬ RedWrong ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m := by
+  have hs' : ∀ m, Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m := by
+    intro m
+    refine .arith rfl ?_ (by decide)
+    rintro i j f g - hf - ⟨x, hx, -⟩
+    have hf' := List.mem_of_getElem? hf
+    simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
+    subst hf'; simp at hx
+  refine ⟨hs' m, ?_⟩
+  rintro (⟨-, h⟩ | h)
+  · exact h ⟨_, _, hs' m⟩
+  · cases h with
+    | placed _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | bitField _ hb _ => cases hb
+    | volBitField _ _ _ _ _ hb => cases hb
+    | _ => simp_all [shlNode, RedInSlice, NodeInSlice, accessed, NullptrRedex, vmStride, vaAccessed, bfAccessed]
+
 /-! ### The environment -/
 
 /-- An allocation by the environment creates a shared, exposed object it
@@ -560,7 +596,7 @@ owns, at the address it gives. -/
 theorem env_alloc_shared (m' : Mem) (h : Mem.EnvOps EnvSpec.any.imageArea Mem.empty [.alloc 16 8] m') :
     ∃ blk, m'.blocks 0 = some blk ∧ blk.shared ∧ blk.exposed ∧ blk.owner = .envHeap ∧ blk.addr = some 16 := by
   cases h with
-  | alloc _ _ hb _ hn =>
+  | alloc _ _ hb _ _ hn =>
     cases hn
     simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb ⊢
     subst hb
@@ -586,7 +622,7 @@ theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea sh
 
 /-- The contract of `f`: it returns 0, touching nothing. -/
 def retZeroSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+  { contract := fun f => if f = "f" then { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
       else Contract.any }
 
 /-- A response the contract does not allow is a contract violation, and
@@ -599,6 +635,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
   | extRet hal | extRetNoreturnUB hal => simp [retZeroSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, retZeroSpec] at hc
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=

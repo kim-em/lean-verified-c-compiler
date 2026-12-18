@@ -1,6 +1,7 @@
 import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
@@ -16,6 +17,10 @@ import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsDeep
+import VerifiedCC.C.SemTestsPlacement
+import VerifiedCC.C.SemTestsRestriction1
+import VerifiedCC.C.SemTestsRecursion
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.C.SemTestsCompat
@@ -60,6 +65,8 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.AbiTests
+import VerifiedCC.Target.AccessBytes
+import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
@@ -399,6 +406,8 @@ import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsQualCmp
+import VerifiedCC.C.SemTestsPtrBytes
+import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields

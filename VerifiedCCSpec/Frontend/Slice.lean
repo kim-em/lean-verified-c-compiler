@@ -73,8 +73,11 @@ docs/design/SLICES.md).
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
   has no effect on the unit's code and is ignored.
 * **Statements.** Expression statements, initialisations of locals
-  (stores and zero initialisation, of the whole object or of a subobject,
-  an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
+  (stores, zero initialisation and string steps, an array initialised
+  from a literal's code units, `strArrOk`; of the whole object or of a subobject,
+  an array element or a member at any depth, not a bit-field, on no path
+  through an array of arrays, also inside a structure member, so no row
+  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
@@ -1177,12 +1180,15 @@ pointer type of a stricter alignment (`Ty.size`, which is the alignment
 of a scalar of the slice; a structure or union, or `void`, counts as 1,
 so a structure or union destination is never stricter, and a structure
 or union source ties with any one-byte destination: `(char *)sp` and
-`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
-pointer to `T` not aligned for `T` (from a foreign caller) converted to
-`unsigned char *` and back would be undefined at the conversion back,
-where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
-imprecisions*). A conversion from `void *` checks no alignment
-(`fromVoidPtr`). -/
+`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the
+destination's alignment at the value, which the intake cannot show, so
+the check refuses whatever the value: for a pointer to `T` aligned for
+`T`, whose round trip through `unsigned char *` C17 6.3.2.3p7 defines, a
+conservative refusal (issue #361); for one not aligned for `T` (from a
+foreign caller) the conversion back is undefined in C17 (6.3.2.3p7) as
+in the model (docs/C-SEMANTICS.md, `c17-4`, *Known imprecisions*). A
+conversion from `void *` checks no alignment (`fromVoidPtr`; more
+defined than C17 for a misaligned value, `c17-4`). -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
@@ -1410,7 +1416,9 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
-  | .string _ _ _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: checked
+  -- with the object's type (`compInitStep`, `strArrOk`).
+  | .string _ _ _, _ => ok
 
 /-! ### GNU range designators without a temporary
 
@@ -2051,7 +2059,10 @@ mutual
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). Strings are outside the slice;
+(int *)1;` is an eight-byte integer). An array initialised from a string
+literal (`StaticInit.string`) is accepted here (for the object and its
+flattened data see `checkGlobal`); for a literal used as a pointer
+value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
@@ -2059,7 +2070,14 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
   | .zero, _ => ok
-  | .string _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: its
+  -- bytes are among the flattened ones, as for any other array (the
+  -- frontend's `StaticInit.string` carries the code units retained for
+  -- the destination (see `LeanCFrontend.Elab.toStatic`) and references
+  -- no literal object; an unreferenced `StringData` the elaboration may
+  -- still record, through brace elision into a nested member, is removed
+  -- by `prune`).
+  | .string _, _ => ok
 
 def checkStaticInits (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result
   | [], _ => ok
@@ -2466,10 +2484,68 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
+/-- The alignment the intake gives a pointer conversion's source pointee:
+the larger of its kept `Quals.align` and its object alignment with the
+unit's table (`C.objAlign`), which defaults to 1 for an incomplete
+structure or union, an array of unknown length, `void` and the types
+without one there (enumerated types, `long double` and the complex types
+the frontend alone lays out), before the maximum with `Quals.align`; the
+message reports that estimate, not their alignment (conservative: `checkCompCast` refuses
+more; other checks refuse such pointers too). -/
+def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
+  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
+
+/-- The tag a diagnostic names for a structure or union type, or an array
+of them (`struct S`, `union <anonymous>`), if `t` is one. -/
+def compTag? (cs : Array Composite) (t : CType) : Option String :=
+  (CType.heldComp? t).bind fun c => (cs[c]?).map fun e =>
+    (if e.isUnion then "union " else "struct ") ++ e.tag.getD "<anonymous>"
+
+/-- A pointer-to-pointer conversion to a pointer to a structure or union,
+or to an array of them, from a pointer to an object type other than
+`void` whose alignment as `srcAlign` estimates it is less than the
+structure's or union's (its table entry; an incomplete entry contributes
+1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
+`Quals.align` is the semantics' alone) is refused (decision 72, as `checkBackCast` does for the scalars). The
+check compares pointee type alignments only (the destination's
+`compAlign`, the source's `srcAlign`): it cannot show the value aligned
+for the stricter type, and `C.Conv.ptrToPtr` judges the value's
+alignment, so it refuses the conversion whatever the value. For a
+suitably aligned value (`(struct S *)(char *)sp` for an aligned `sp`),
+whose round trip C17 6.3.2.3p7 defines, the refusal is conservative
+(issue #361). A conversion
+from a source at least as aligned (`(struct base *)dp`), or from `void
+*`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
+passes this check; it may still be refused by `checkBackCast` (`(union
+u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
+provenance). The innermost element type is found by `CType.heldComp?`
+(`struct S`, `struct S [2][3]`). A function pointee has no object
+alignment (C17 6.2.8p1): such a conversion is refused elsewhere, not here. -/
+def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
+  | .conv .pointerToPointer e _ _ =>
+    match e.ty.ty, ty.ty with
+    | .pointer s, .pointer d =>
+      match CType.heldComp? d.ty with
+      | some c =>
+        let sa := srcAlign cs s
+        let da := (VerifiedCC.C.compAlign cs c).getD 1
+        let tags := match compTag? cs s.ty, compTag? cs d.ty with
+          | some a, some b => s!"; {a} to {b}"
+          | none, some b => s!"; to {b}"
+          | _, _ => ""
+        if s.ty != .void && !(s.ty matches .function _) && sa < da then
+          reject "slice.conv" loc
+            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}{tags}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
+        else ok
+      | none => ok
+    | _, _ => ok
+  | _ => ok
+
 mutual
-/-- The member accesses of an expression (`checkMember`). -/
+/-- The member accesses of an expression (`checkMember`), and its
+conversions to pointers to structures and unions (`checkCompCast`). -/
 def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node _ _ loc => compNode cs loc node
+  | .mk node ty _ loc => compNode cs loc node ++ checkCompCast cs loc ty node
 
 def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .member e c i => checkMember cs loc c i ++ compExpr cs e
@@ -2522,19 +2598,49 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
     | none => false
   | _, _ => false
 
-/-- An initialisation step of an object of type `ty`: its subobject
-exists (`C.subobject`: elements within their arrays, members that are no
-bit-fields) within the object (`initFits`); a store's is of a type of
-the slice (`QualType.slice?`: not `volatile`, say), and a zero
-initialisation's is an object of the slice. These are `Typed.initStep`'s
-facts of the subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. Its path also meets no array
-of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
-over a member `int m[2][3]` would type and lower), but a restriction of
-the intake, which keeps the slice as it was before `C.subobject` had
-paths through arrays of arrays. An object whose type is outside
-the slice is refused for its type (`checkObjTy`), not for its
-initialisers. -/
+/-- The array `sty` at `path` in an object of type `ty`, initialised
+from the code units `units` of a string literal, `count` of them copied
+(the frontend's `InitStep.string`), meets this array predicate (for
+the slice's decision on the step see `compInitStep`, which also asks
+`initFits` and `rowsOnPath`; for the rule's premises see
+`C.Step.initString`): an array of a known
+number `n` of elements of an
+integer type of the slice (`intKindOk`, a restriction of the slice, not
+of the rule), with no volatile part and not
+inside a volatile object (`C.volAbove`), and `count` and `units` with: `count = min n units.size`, and at most one unit, the last,
+not copied (`units.size ≤ n + 1`). No null is checked. For the
+frontend's own check see `StringStepOK`; for the units the elaboration
+gives see docs/TRUST.md. -/
+def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
+    (units : Array Nat) (count : Nat) : Bool :=
+  match sty.ty with
+  | .array (.mk (.int k) _ _) (.fixed n) => intKindOk k && !VerifiedCC.C.hasVolatile sty &&
+      !VerifiedCC.C.volAbove cs ty path.toList && count == min n units.size && decide (units.size ≤ n + 1)
+  | _ => false
+
+/-- The diagnostic of the string branch of `compInitStep` (see there)
+past its `rowsOnPath` check: the premise of `initFits` and
+`strArrOk` that fails, for the diagnostic, in this order: the shape of
+the array (for an enumerated element type see `C.objSize`), the element kind (`intKindOk`), the fit,
+the volatility, then the counts. -/
+def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
+    (units : Array Nat) (count : Nat) : String :=
+  let what := s!"a string initialiser of a destination of type '{QualType.show sty}'"
+  match sty.ty with
+  | .array (.mk (.int k) _ _) (.fixed n) =>
+    if !intKindOk k then s!"{what} is outside the slice (its element type)"
+    else if !initFits cs ty off sty then s!"{what} that does not fit in its object is outside the slice"
+    else if VerifiedCC.C.hasVolatile sty || VerifiedCC.C.volAbove cs ty path.toList then
+      s!"{what} is outside the slice (a volatile array, or one inside a volatile object)"
+    else s!"{what} is outside the slice (the literal's {units.size} code units, {count} copied, are not a step of the semantics into {n} elements)"
+  | _ => s!"{what} is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+
+/-- An initialisation step of an object of type `ty`: for what each case
+asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
+`strArrOk`, and the `.store` case's exemption, for which see that
+branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
+`Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
+zero case's volatility check, with `C.hasVolatile`). -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
@@ -2553,7 +2659,14 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
     | some (off, sty) => if initFits cs ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
-  | .string _ _ _, _ => ok
+  | .string path units count, _ =>
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    | some (off, sty) =>
+        if rowsOnPath cs ty path.toList then
+          reject "slice.init" loc "a string initialiser into or through an array of arrays is outside the slice"
+        else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
+        reject "slice.init" loc (strWhy cs ty path off sty units count)
+    | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
@@ -2562,7 +2675,10 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
   | .expr e, _ => compExpr cs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
-    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs loc v.type st fl) ok
+    -- The declaration's own position (`v.loc`): a zero or string step
+    -- has none, and `loc` is only the position available, of an earlier
+    -- statement, of this one's first store, or of the enclosing one.
+    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs v.loc v.type st fl) ok
     | none => ok
   | .block _ body, fl => compStmts cs vars loc body fl
   | .ite c t e, fl => compExpr cs c ++ compStmt cs vars c.loc t fl ++ compStmt cs vars c.loc e fl
@@ -3590,8 +3706,17 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- which the compiler does not emit yet, so a unit with any is refused,
   -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
   -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- removes the literals of the header definitions it removes). A use of
-  -- a literal is refused where it is too (`slice.expr`, `slice.init`).
+  -- keeps only the literal objects its kept definitions designate, so it
+  -- also removes those the frontend recorded unreferenced, of a folded
+  -- `sizeof` or of brace elision). For a literal as an expression see
+  -- `checkExpr`, `prune` and `InSlice.strings`. An array
+  -- initialised from one references no literal object (`prune` removes
+  -- any entry left unreferenced): automatic, it is a
+  -- string step (`InitStep.string`); static, a `StaticInit.string` with
+  -- flattened startup bytes; with a later designator overriding an
+  -- element (`{ .a = "ab", .a[2] = 'x' }`), see
+  -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
+  -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

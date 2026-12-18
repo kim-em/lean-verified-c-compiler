@@ -1,0 +1,10 @@
+/* Outside the slice (original work, Apache-2.0): an initialiser that
+   writes into the object being initialised, around string members
+   designated out of layout order (C17 6.7.9p19, p23): the frontend
+   hoists the value naming x, refused by Slice.checkHoisted.
+   expect: slice.init-order */
+struct S { char a[2]; int i; char b[2]; };
+int main(void) {
+  struct S x = { .b = "B", .a = "A", .i = (x.a[0] = 'X', x.b[0] = 'Y', 0) };
+  return x.a[0] + x.b[0];
+}

@@ -235,13 +235,43 @@ prs = []
 issues = [54]
 
 [[unblocker]]
+id = "d72-ptr-bytes"
+title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
+order = 33
+plan = "the-source-semantics"
+milestone = ""
+prs = [457]
+issues = [440]
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
+
+[[unblocker]]
+id = "d72-unions"
+title = "Decision-72 refusals: union members (slice.union-addr, slice.union-unseq)"
+order = 34
+plan = "the-source-semantics"
+milestone = ""
+prs = []
+issues = [455, 435]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.union-addr and slice.union-unseq; #435 is exemptions for member addresses, #455 member-aware access tracking through converted bases"
+
+[[unblocker]]
+id = "d72-sequencing"
+title = "Decision-72 refusals: calls and builtins against the accesses around them (slice.call-order, slice.builtin-rmw)"
+order = 35
+plan = "the-source-semantics"
+milestone = ""
+prs = []
+issues = [319]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+
+[[unblocker]]
 id = "bounds"
 title = "Size, alignment and parameter bounds of the intake"
 order = 31
 plan = "the-compiler"
 milestone = ""
 prs = []
-issues = []
+issues = [361]
 
 # --- Code models and later language slices ----------------------------------
 
@@ -256,7 +286,7 @@ issues = []
 
 [[unblocker]]
 id = "codegen-settings"
-title = "Code-generation settings the verified backend does not implement yet (sections, frame pointer, unwind tables, -fexceptions, -fno-plt)"
+title = "Code-generation settings the verified backend does not implement yet (frame pointer, unwind tables, -fexceptions, -fno-plt)"
 order = 41
 plan = "the-compiler"
 milestone = ""
@@ -456,6 +486,26 @@ code = "slice.type"
 unblocker = "aggregates"
 
 [[rule]]
+code = "slice.ptr-bytes"
+unblocker = "d72-ptr-bytes"
+
+[[rule]]
+code = "slice.union-addr"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.union-unseq"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.builtin-rmw"
+unblocker = "d72-sequencing"
+
+[[rule]]
+code = "slice.call-order"
+unblocker = "d72-sequencing"
+
+[[rule]]
 code = "slice.pun"
 unblocker = "provenance"
 
@@ -467,6 +517,11 @@ unblocker = "provenance"
 [[rule]]
 code = "slice.conv"
 match = "to a pointee the intake's size check takes as larger"
+unblocker = "bounds"
+
+[[rule]]
+code = "slice.conv"
+match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
 
 [[rule]]
@@ -709,8 +764,9 @@ code = "driver.option"
 match = "^'-fcommon' "
 unblocker = "common"
 
-# -fpic and -fPIC: position-independent code arrives in milestone 6
-# (Driver/Flags.lean, whyPic), not refused by design.
+# -fpic and -fPIC: refused by binaries from before milestone 6's PIC
+# compile side (PIC PR 6a, #243), which accepts them; position-independent
+# code was planned work, not refused by design.
 [[rule]]
 code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "

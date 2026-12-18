@@ -770,18 +770,6 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   | some c, some al => some (c, al)
   | _, _ => none
 
-/-- The alignment of the innermost element of an array type, which is
-the array's (C11 6.2.5p20, 6.7.6.2): the slice's (`objAlign`), or the
-frontend's layout of the unit `P` for an element the slice has no values
-of (`alignOfTy`: `long double`, complex and enumerated types), and at
-least the alignment the frontend keeps on an element type at any depth
-(`Quals.align`, from an `aligned` attribute on a typedef, a GCC
-extension). -/
-def rowAlign (T : Target) (P : Program) : CType → Nat
-  | .array (.mk t q _) _ => max q.align (rowAlign T P t)
-  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1
-  termination_by structural t => t
-
 /-- The size of a row of an array: of an element (`objSize`, or the
 frontend's layout of the unit `P` for an element the slice has no values
 of, `sizeOfTy`: `long double[2]` is 32 bytes), or of an array of fixed
@@ -1248,7 +1236,7 @@ format has no rule). -/
   indeterminate operand, a pointer to a dead object converted to an
   integer or tested, a pointer whose address does not fit the integer
   type (C11 6.3.2.3p6). -/
-  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
+  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
   /-- An implicit (`cst = false`) pointer-to-pointer conversion between
   pointers to the same type with the same GNU alignment (`qualsOnly`)
@@ -1516,8 +1504,8 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
-      intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      intArith o s w a y = some z → Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
       m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
@@ -1851,9 +1839,8 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ bfInitFoot bf b off) :: hs)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
-  a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
-  field's store footprint, settled. A unit beyond the object (`BFInit`)
-  has no step, stuck as `Step.initZeroBF` is. -/
+  a member not explicitly initialised), as `Step.initZeroBF` (see
+  `BFInit` and `RedUB.litZeroBFUB`). -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
@@ -1883,8 +1870,8 @@ format has no rule). -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
       CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →
-      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
-      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
+      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
@@ -1936,7 +1923,7 @@ format has no rule). -/
   | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →
       m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
-      Conv X.L.target (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
+      Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
       m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
@@ -2042,9 +2029,9 @@ format has no rule). -/
   | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
       blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
       arithIntOf k = some (s, w) → intArith op s w a y = some z →
-      Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int y) f₂]) m
         (.val (.int (bfWrap bf z')) (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
@@ -2063,9 +2050,9 @@ format has no rule). -/
   | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
       blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
-      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
       m₃.BFWrite bf b o z' m₄ → ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
         (.val (.int z') (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
@@ -2386,7 +2373,7 @@ has a volatile member. -/
   `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
   `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
   | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →
+      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
 
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
@@ -3263,14 +3250,11 @@ def EntryRead (X : Ctx) : RExpr → Prop
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
 
-/-- A redex that has a step, and is nevertheless undefined in some
-execution (`Step.exprUBSome`): converting a pointer to an integer type
-when some placement consistent with what has been observed puts the
-address out of the type's range (C11 6.3.2.3p6). The placement is
-unspecified, so the execution in which it is out of range is undefined,
-even though `Conv.ptrToInt` gives a result in the others (an unrevealed
-`x` in `(int)&x`). -/
+/-- A redex undefined in some execution (`Step.exprUBSome`); see the
+constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
+  /-- The range check of a pointer-to-integer conversion (see
+  `Mem.PtrToInt`; C11 6.3.2.3p6). -/
   | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
@@ -3327,8 +3311,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.Load c al p b off m₁ x →
-      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
-      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
+      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
       RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
   /-- An access to a `nullptr_t` object with no step (`NullptrRedex`),
   also once more addresses are revealed (`Mem.RevealMore`, as for
@@ -3343,9 +3327,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z} :
       FltCompoundInSlice X.L.target op k l.ty.ty ct.ty tc fc →
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
-      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
+      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
       RedUB X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
   /-- A bit-field access (`BFRedex`) with no step, in this memory or once
   some addresses are revealed (as `placed`), is undefined: the cases of
@@ -3420,6 +3404,15 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
+  /-- The resource fallback of a compound literal's zero step of a
+  bit-field (`Red.litZeroBF`), as `Step.initZeroBFUB` (restriction 1 (b),
+  issue #309). -/
+  | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .zero path :: rest →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
+      (¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →
+      RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
   -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
   /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
   indeterminate one, `.undef` or `.mixed`) is undefined. This is the

@@ -655,8 +655,15 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   at every type the operand is computed through (`Slice.memcpyChainOk`),
   so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
   char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  converted pointer held in a variable or returned by a call is
-  docs/C-SEMANTICS.md's *Not yet kept out* case (#440); a full expression with the copy and a `++`,
+  converted pointer loaded from a variable or returned by a call whose
+  visible pointee type holds no pointer (a character view, or `unsigned
+  long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
+  7.24.1p3) hides its conversion, as both checks follow a pointer value
+  only as far as a load or a call result, and still apply to what they
+  see; it is docs/C-SEMANTICS.md's *Not yet
+  kept out* case, whose remaining gap is a later relational comparison
+  of distinct unresolved ambiguous pointers that share a candidate under
+  which it is defined (#440); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
@@ -758,12 +765,16 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
   approximated by `Ty.size`, in which a structure or union counts as 1,
   so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to the back-cast check below): `Conv.ptrToPtr`
-  checks the destination's alignment, so the round trip of an `int *`
-  not aligned for `int` (a foreign caller's) through `unsigned char *`,
-  which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
-  *Known imprecisions*); through `void *` (`(int *)(void *)cp`) it is
-  in. A cast of a pointer to its
+  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
+  checks the destination's alignment at a known address, which the
+  intake cannot show, so the check refuses whatever the value: for an
+  aligned `int *`, whose round trip through `unsigned char *` C17
+  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
+  not aligned for `int` (a foreign caller's), the conversion back is
+  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
+  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
+  it is in, where for a misaligned value the model is more defined
+  (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
@@ -822,8 +833,11 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `(struct node *)n->next`). Refused: everything else, such as the address of
   a member, or of an object, of another type, and pointer arithmetic
   between the conversions that hides the chain's start (a literal `+ 0`
-  or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
-  round trip) (`(union u *)&g.i`, `(union u *)(void
+  or `- 0` does not: for `struct s { int a; }` and a structure `struct
+  o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
+  0)` is a round trip, refused by `Slice.checkCompCast` alone, as
+  `struct s`'s alignment 4 exceeds `char`'s; with `struct s { char a;
+  }` it is in, and with a union `g` `slice.union-addr` refuses it too) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -831,6 +845,42 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   semantics classifies by syntax as a possible representation access
   (`C.ptrCast`): a spurious unsequenced conflict. The list is
   conservative; subobject provenance (ledger decision 52) widens it.
+* `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
+  pointer to a structure or union, or to an array (of arrays) of them,
+  from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) is refused (`slice.conv`) when the
+  structure's or union's alignment, from the unit's composite table, is
+  stricter than the source pointee's (`objAlign` and its `Quals.align`):
+  `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
+  *bytes` (tests/intake/reject/struct-char-roundtrip.c,
+  struct-from-bytes.c). The check compares the pointee types'
+  alignments (the destination's `compAlign` from the unit's table, the
+  source's `srcAlign`, an estimate: the larger of its kept `Quals.align`
+  and its `objAlign`, which falls back to 1 where it has no layout, as
+  for an enumerated type or `long double`, whose pointers other checks
+  refuse anyway), not the value's:
+  `Conv.ptrToPtr` checks the value's alignment for the destination
+  (`C.ptrAlign`), which the intake cannot show, so it refuses the
+  conversion whatever the value's history. For a suitably aligned value,
+  whose round trip through the less aligned type C17 6.3.2.3p7 defines,
+  the refusal is conservative (issue #361); for a misaligned original
+  (an `sp` at an odd address, from an implementation-defined integer
+  conversion, 6.3.2.3p5), the conversion back to `struct S *` is
+  undefined in C17 by 6.3.2.3p7, as in the model (`Conv.ptrToPtr`). Going through `void *` removes this refusal (as a bridge for a
+  type-changing cast it is sound only for an address known to be suitably
+  aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
+  its history, a genuine round trip of a misaligned pointer to the type
+  included, where the model gives the equal pointer of 6.3.2.3p1 and is
+  more defined, C-SEMANTICS `c17-4`), though the conversion
+  must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
+  `int x` is refused there). An incomplete destination counts as alignment 1
+  (its natural alignment in `C.ptrAlign`: it passes this check, and
+  `checkBackCast` judges it too, subject to the remaining intake gates:
+  a `volatile struct O *` destination is `slice.type`), an incomplete source pointee as 1
+  (conservative: refused when the destination's alignment exceeds 1;
+  `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
+  in); `(struct base *)dp` for a `struct derived *dp`
+  whose first member is a `struct base` is in
+  (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
   `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
   access (`*q`, `q[i]`, a member of `*q`) through a pointer conversion
@@ -926,3 +976,150 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   is followed through comma expressions' right operands, assignments'
   right operands (6.5.16p3) and both arms of a conditional (Codex rounds
   3 to 5).
+## Arrays initialised from string literals (decision 46, first part)
+
+An array initialised from a string literal, optionally in braces, is in
+the slice (C17 6.7.9p14 and p15), with automatic or static storage
+duration. C17 requires the element type to match the literal's prefix
+(for the frontend's check see `LeanCFrontend.Elab.stringInitFor?`): a character type (`char`, `signed char`, `unsigned
+char`) for a character string literal (`"ab"`, not a character
+constant such as `'a'`) or a UTF-8 string literal (`u8"ab"`, p14), and a type compatible
+with a qualified or unqualified version of `wchar_t` (`int` on the
+x86-64 Linux target),
+`char16_t` (`unsigned short`) or `char32_t` (`unsigned int`) for an `L`,
+`u` or `U` literal (p15; `const unsigned short gcw[3] = u"\x4321"` say); `int
+a[] = "ab"` is rejected by the frontend, and so is `unsigned int w[] =
+L"ab"`, of `wchar_t`'s width but not compatible with it
+(`init.string-type`, tests/intake/reject/string-init-wide-type.c).
+Adjacent literals concatenate (6.4.5p5): an unprefixed token takes the
+prefix of a wide neighbour (`"A" u"B"` is a `u` literal), and the frontend
+refuses two different nonempty prefixes (`parse.string-prefix-mismatch`):
+`u8` with a wide prefix (`u8"a" L"b"`), which C17 forbids (6.4.5p2), and
+two different wide prefixes (`u"a" U"b"`), which C17 leaves
+implementation-defined, both whether they concatenate and, if so, how
+the result is treated (6.4.5p5). So `char a[] = "ok";`, `char
+a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
+dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
+`unsigned short u[] = u"..."`, `unsigned int U[2] = U"\x10ffff"` and the member
+of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
+intake's admission: see `Slice.strArrOk` and `Slice.compInitStep`; the
+rule: see `C.Step.initString`. Since the qualifiers slice (#222), `const` arrays are
+in too: `const char s[] = "ok";` automatic (see `Slice.strArrOk`;
+initialisation is no modification, 6.7.3p6) and at file scope
+(in `.rodata`, *Qualifiers*). The slice's other restrictions still
+apply: a structure with a `const` member is refused, its type at the
+definition (`slice.type`) and each access to the member as well
+(`slice.member`), and
+so is a block-scope `static` array (below). The pinned frontend
+rejects a definition whose bound comes from an earlier declaration
+with a different fixed bound from the literal's,
+`extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with
+`extern char a[3];` the bounds agree and it is accepted), where
+C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
+later declaration (6.2.7p4), and zero-fills it. A later designator
+overriding an element (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the
+fixture's `so` and `gso`, with ASCII units; for a code unit above 127
+in an override see `LeanCFrontend.Elab.ITree.setAt`) is in the
+slice:
+the frontend's expansion gives element initialisers, scalar ones and
+implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;
+static: a typed array of scalar and `StaticInit.zero` entries), not the
+string nodes below.
+
+For an automatic `InitStep.string`, see `C.Step.initString`; for a
+static `StaticInit.string`, the startup memory's flattened bytes; both in
+*String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
+initialiser's source of values: the frontend gives the step with no
+`StringData`. C17 6.4.5p6 still gives the literal an array of static
+storage duration, but a direct initialisation does not observe its
+identity (6.3.2.1p3, 6.7.9p14), so it cannot be observed and the elaborated program leaves it out (an
+omission of the representation, as *String literals* in
+`docs/C-SEMANTICS.md` says). The frontend may still record a
+`StringData` that no initialiser references: with brace elision through
+a nested structure (`struct S { struct { char a[2]; } inner; } s = {
+"a" };`) it records one while probing whether the literal initialises
+the enclosing structure, then uses only the code units for the member.
+`prune`, not the elaboration, removes such an entry, as it removes the
+literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchanged: `slice.string` refuses the
+entries that survive `prune`. For a literal as an
+expression see `Slice.checkExpr`, `Slice.prune` and `InSlice.strings`
+(`char *p = "hi";` is refused, `slice.string` and `slice.expr`): its object needs the start memory to
+place the literal's block at its label, which the main statements'
+`ImageMem` does not yet say (ledger decision 49; the next PRs).
+
+* The intake: for a static array's typed `StaticInit.string` see
+  `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
+  `InitStep.string` see `Slice.compInitStep`, `Slice.strArrOk`,
+  `Slice.initFits`, `Slice.rowsOnPath` and `Slice.strWhy` (its
+  `slice.init` message); for the rule see `C.Step.initString`, and for
+  its run-time premises `Proof.Progress.fits_bound` and the progress
+  invariant; for the frontend's own check see `StringStepOK`; for the
+  facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`.
+  For a `volatile char s[3] = "ab"` see `Slice.compInitStep`
+  (automatic) and `Slice.checkGlobal` (file scope); for a designated
+  initialiser of an automatic volatile object see `Driver.frontendSlice`
+  and `Driver.VolInit.volDesignators` (`slice.volatile-designator`,
+  tests/intake/reject/string-init-volatile-designator.c).
+* The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
+  (`strData`, each unit little-endian at the element's width), stored
+  in pieces of 8, 4, 2 and 1 bytes (`pieceLen`: the largest that fits),
+  each one `init` of a constant at its offset in the object, then, when
+  `count < n`, the zero fill of the remaining `n - count` elements by
+  `Lower.zeroLoop` (as for `Step.initZero`): one `init` of a zero
+  element when one remains, otherwise a loop of `init` stores of zero
+  elements (`zeroBody`), whose code does not grow with the array. The IR and the back end are unchanged: a long string
+  initialiser has an address temporary per piece at a nonzero offset
+  from the slot (`offsetAddr` reuses the slot's address at offset zero,
+  so a piece of a member at offset 1 has one too), none live at the function's
+  entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
+  adds nothing for them. With the SSA pass (#210) and live-only entry
+  zeroing, a 512 KiB automatic literal compiled in 6.1 s to assembly
+  (`-S`) and in 6.3 s to an object (`-c`), in one measurement on a
+  development host.
+* In the proofs, `LowIAt.string` (with `StrSt` and `StrFill`) is the
+  relational form. In `Proof/Lower/InitString.lean`, `zgood_strSt`
+  shows that the stores write the copied units' bytes; for the zero
+  fill's proof see `strH` and `zgood_zero_u`. Together they
+  write the bytes `strInitBytes` gives (`strInitBytes_split`: the copied
+  units, then `(n - count) * w` zero bytes), so the step simulates
+  `initString` as the zero steps do (`StrH` in `ZeroH`). Progress (`Progress/Step.lean`)
+  takes `initString` from `Typed.strStep_facts`.
+* Tests: `tests/intake/accept/string-init.c` and
+  `tests/intake/accept-env/string-init.c` (end to end, against gcc: the
+  forms above, without the `extern` redeclaration examples, and `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
+  re-initialisation in a loop, arrays passed as `char *` and `unsigned
+  char *` to functions compiled by gcc, one of which writes a copied and
+  a zero-filled byte through the pointer, `sizeof` of ordinary and wide
+  literals, and every element of the string-initialised arrays outside
+  the loop printed and compared (the static rows through the six bytes
+  copied from `grw`), the loop's checked in place on each pass),
+  `tests/intake/reject/string-init-volatile.c`
+  and `string-init-order.c` (an initialiser writing into string members
+  designated out of order, refused as a hoisted value, see
+  `Slice.checkHoisted`, `slice.init-order`), `tests/lean/IntakeTests.lean`
+  (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
+  `string_arr_kind`, `static_string_init_accepted`, with their
+  mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,
+  `string_step_bytes`, and the lowered stores' widths and values, the
+  zero loop and the one-element tail, with exact fits that store no
+  terminator), and the difftest generator's opt-in feature
+  `strinit` (gen_slice.py; check_slice.py `--allow strinit`).
+
+A parenthesised literal (`char s[] = ("foo");`) is accepted with the
+literal's meaning, as GCC accepts it (an extension it diagnoses only
+in pedantic mode): the frontend's elaboration drops the parentheses, so
+the intake cannot tell it from `"foo"`. C17 makes it undefined, not a
+constraint violation (6.7.9p16: the initialiser of an aggregate "shall
+be" a brace-enclosed list, outside a constraint), so no diagnostic is
+required and the meaning given is one C allows.
+
+Missing: string literals as expressions (decay to a pointer, arguments,
+`static const char *p = "hi";`) and their emission into `.rodata`, which
+wait on decision 49; automatic initialisation of the rows of an array of
+arrays from literals (`rowsOnPath`, also through a member: `struct S {
+char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
+such object at file scope is accepted, its bytes flattened like any static
+initialiser, though indexing its rows is outside the slice, and a
+standalone array of arrays is refused as a type outside the slice); a
+block-scope `static` array (refused as every block-scope static is,
+`names.symbol`).

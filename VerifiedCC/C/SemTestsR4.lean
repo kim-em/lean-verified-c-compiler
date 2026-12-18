@@ -54,6 +54,8 @@ semantics*):
 
 namespace VerifiedCC.C.SemTestsR4
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsR3
 
@@ -161,7 +163,7 @@ def LO : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- `f` may be called once (as `exit`, C11 7.22.4.4p2). -/
 def onceSpec : EnvSpec :=
-  { contract := fun g => if g = "f" then { pre := fun log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
+  { contract := fun g => if g = "f" then { pre := fun _ log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
 
 /-- After a first call, the precondition, which sees the trace, rejects a
 second one: undefined behaviour of the units, not a response the
@@ -201,7 +203,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
 
 /-- `exit` may not be called with status 0. -/
 def noZeroExit : EnvSpec :=
-  { contract := fun f => if f = "exit" then { pre := fun _ vs _ => vs ≠ [.int 0] } else Contract.any }
+  { contract := fun f => if f = "exit" then { pre := fun _ _ vs _ => vs ≠ [.int 0] } else Contract.any }
 
 /-- Returning 0 from `main` calls `exit(0)`, whose precondition fails:
 undefined, as the explicit call is. -/
@@ -321,10 +323,12 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
 
 def voidQT : QualType := .mk .void {} none
 
-/-- The conversion back from `void *` is defined, though the pointer is
-not aligned for `int` (C11 6.3.2.3p1). -/
+/-- The conversion back from `void *` steps in the model, though the
+pointer is not aligned for `int`: the model's exemption (`fromVoidPtr`),
+more defined than C17, where 6.3.2.3p7 makes the misaligned result
+undefined (docs/C-SEMANTICS.md `c17-4`). -/
 theorem void_ptr_round_trip :
-    Conv T Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
+    Conv T P Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inl rfl)
 
 /-! ### Qualification conversions of a foreign pointer: `int *raw(void);` returning address 1 -/
@@ -339,13 +343,13 @@ alignment; a C producer can make one, C11 6.3.2.3p5) converts to
 `const int *` (6.3.2.3p2). -/
 theorem qual_conv_misaligned_ok :
     OfAbi T #[] #[] Mem.empty (.pointer intTy) (.mk 64 1) Mem.empty.bumpAmb (.ptr (.addr 1)) ∧
-      Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
+      Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
         Mem.empty.bumpAmb (.ptr (.addr 1)) :=
   ⟨.ptr (fun _ h => nomatch h) (.none fun _ _ _ h => nomatch h.1), .ptrToPtr rfl (.inr (.inl rfl))⟩
 
 /-- ... but not to `const unsigned *`, a different object type (6.3.2.3p7). -/
 theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cUIntQT) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cUIntQT) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -353,7 +357,9 @@ theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cUIntQT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -363,7 +369,7 @@ theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
 /-- ... nor from `const int *` to `int *`, which removes a qualifier
 (6.3.2.3p2 does not cover it). -/
 theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer cIntQT) (.pointer intTy) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer cIntQT) (.pointer intTy) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -371,7 +377,9 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -381,7 +389,7 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
 /-- ... nor from `int *` to `const A *` for `typedef int A
 __attribute__((aligned(16)))`, another GNU alignment. -/
 theorem qual_conv_align_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -389,7 +397,9 @@ theorem qual_conv_align_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cA16QT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -445,7 +455,7 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 forbids computing for ever. -/
 def putcharMustSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ => False }
+      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- A silent step of the environment during an external call keeps the
@@ -543,7 +553,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
   have hb' : (m.alloc n 1 [] (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
-  rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+  rcases hv.1.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
 
 /-! ### The environment's allocations over the image's area -/
 
@@ -566,12 +576,12 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
     · subst e1
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
       simp only [Nat.one_ne_zero, ↓reduceIte, Nat.mod_one, true_and]
-      exact ⟨h₁, h₁', fun _ h => by cases h⟩
+      exact ⟨h₁, Block.fits_of_le (Nat.mod_one _) h₁ h₁' (fun _ h => by cases h), fun _ h => by cases h⟩
     · by_cases e0 : b = 0
       · subst e0
         simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
           Option.some.injEq] at hb; subst hb
-        exact ⟨h₀, h₀', h₀'', fun _ h => by cases h⟩
+        exact Block.placed_of_le h₀ h₀' h₀'' (fun _ h => by cases h)
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
   · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
       fun c blk h => by
@@ -593,19 +603,82 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
     · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
     · exact absurd rfl hne
 
+/-- `consistent_unrev_alloc`'s placement is bounded. -/
+theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrBound) (h₁' : a₁ + n ≤ Mem.addrBound) :
+    Mem.Bounded (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+  fun b blk hb => by
+    by_cases e1 : b = 1
+    · subst e1
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simpa using h₁'
+    · by_cases e0 : b = 0
+      · subst e0
+        simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at hb; subst hb
+        simpa [blk0] using h₀''
+      · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
+
+/-- `consistent_unrev_alloc`'s placement (see `Mem.placement_of_bounded`). -/
+theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
+    Mem.Placement (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
+  Mem.placement_of_bounded (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
+
+/-- Revealing block `b` at its position in a bounded consistent
+placement keeps that placement bounded and consistent, so the result has
+a bounded placement (`Mem.KeepsBound` from any memory). Proved here from
+the definitions, so that the tests import no proof module. -/
+theorem keeps_of_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
+    (hb : m₀.blocks b = some blk) (hc : Mem.Consistent m₀ pl) (hbd : Mem.Bounded m₀ pl) (hpl : pl b = a) :
+    Mem.KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
+  refine Mem.keepsBound_of_bounded ⟨pl, ⟨fun b' x hx => ?_, fun b₁ b₂ x₁ x₂ hne h₁ h₂ ho ho' => ?_, hc.2.2⟩,
+    fun b' x hx => ?_⟩
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx
+      obtain ⟨hm, hp, hf, -⟩ := hc.1 b' blk hb
+      refine ⟨hm, hp, ⟨hf.1, hf.2.1, fun a' ha' => ?_⟩, fun a' ha' => ?_⟩
+      · cases ha'; rw [← hpl]; exact hbd b' blk hb
+      · cases ha'; exact hpl
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hc.1 _ _ hx
+  · have hx : ∀ c y, (m₀.update b { blk with addr := some a, exposed := e, shared := s }).blocks c = some y →
+        ∃ z, m₀.blocks c = some z ∧ y.size = z.size ∧ y.born = z.born ∧ y.died = z.died := fun c y h => by
+      by_cases hcb : c = b
+      · subst hcb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h; subst h; exact ⟨_, hb, rfl, rfl, rfl⟩
+      · simp only [Mem.update, hcb, ↓reduceIte] at h; exact ⟨_, h, rfl, rfl, rfl⟩
+    obtain ⟨z₁, hz₁, s₁, bo₁, d₁⟩ := hx _ _ h₁
+    obtain ⟨z₂, hz₂, s₂, bo₂, d₂⟩ := hx _ _ h₂
+    rw [s₁, s₂]
+    exact hc.2.1 _ _ _ _ hne hz₁ hz₂ (by unfold Mem.lifetimesOverlap at ho ⊢; rwa [← bo₁, ← d₂])
+      (by unfold Mem.lifetimesOverlap at ho' ⊢; rwa [← bo₂, ← d₁])
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx; exact hbd b' blk hb
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hbd _ _ hx
+
+/-- The environment's allocation at `a₁` keeps the bound
+(`Mem.KeepsBound`): the same placement, with the new block revealed at
+`a₁`. -/
+theorem keeps_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) {blk : Block}
+    (hblk : (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks unrevUnitObj.next = some blk) :
+    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.update unrevUnitObj.next
+      { blk with addr := some a₁, exposed := true, shared := true }) :=
+  keeps_of_reveal hblk (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
+    (by simp [unrevUnitObj, mem1])
+
 /-- Without the image's area, the environment may allocate over a block
 of the units whose address the semantics has not revealed: the
 allocation only constrains its placement (the object then goes to 32),
 although the compiled program has the object there. -/
 theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea unrevUnitObj [.alloc 16 8] m' := by
-  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
+    (keeps_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide) (.inr (by decide)) rfl) .nil⟩
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0
     · subst e0
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
         Option.some.injEq] at hb'; subst hb'; cases ha'
     · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
-  · exact ⟨_, consistent_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact ⟨_, placement_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
       (.inr (by decide)), by simp [unrevUnitObj, mem1]⟩
 
 /-- **An allocation over an unrevealed object of the units is a contract
@@ -616,7 +689,7 @@ theorem env_alloc_over_unrevealed_bad :
       Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
 
 /-- **An allocation over the stack is a contract violation** when the
 image's area covers the stack, although the semantics knows no stack
@@ -626,13 +699,14 @@ theorem env_alloc_over_stack_bad :
       Mem.EnvBadOps areaSpec.imageArea Mem.empty [.alloc 8000 512] := by
   refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inr (by decide)⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
 
 /-- **An ordinary allocation is permitted**: outside the image's area,
 the environment allocates as before, with the units' object still
 unrevealed. -/
 theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 64 8] m' := by
-  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
+    (keeps_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide) (.inl (by decide)) rfl) .nil⟩
   · simp only [areaSpec] at h; omega
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0
@@ -640,7 +714,7 @@ theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevU
       simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
         Option.some.injEq] at hb'; subst hb'; cases ha'
     · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
-  · exact ⟨_, consistent_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact ⟨_, placement_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
       (.inl (by decide)), by simp [unrevUnitObj, mem1]⟩
 
 /-- The step relation checks the area: the environment's response with
@@ -661,17 +735,17 @@ the memory without it (`Mem.envView`). -/
 /-- A precondition that would distinguish the bookkeeping: it holds only
 once a call has bound a definition of `f`. -/
 def boundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" ≠ none } }
 
 /-- A precondition that holds only while no call has bound one. -/
 def unboundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" = none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" = none } }
 
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
-theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
+theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
     (d : String → Option (Nat × FunType × Bool)) :
-    c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
+    c.pre std log vs (Mem.envView { m with extDefs := d }) ↔ c.pre std log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
 to the environment is made, whatever the memory, also one in which an

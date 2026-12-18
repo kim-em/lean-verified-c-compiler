@@ -152,14 +152,14 @@ theorem getBytes_at {m : Mem} {b : BlockId} {blk : Block} (h : m.blocks b = some
 
 theorem aligned_addr {m : Mem} {b : BlockId} {blk : Block} {off al a : Nat} (hb : m.blocks b = some blk)
     (ha : blk.addr = some a) (h : al ∣ a + off) : m.Aligned (.blk b off) al := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   simp only [Mem.locOf]
   rw [(hc.1 b blk hb).2.2.2 a ha]
   exact Nat.mod_eq_zero_of_dvd h
 
 theorem aligned_of {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : m.Aligned (.blk b off) al := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   have h := (hc.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
@@ -1762,8 +1762,9 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
     exact ⟨hbN, this.1.1, this.1.2, this.2⟩
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := key b blk hb
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 _)),
-      (fun x : Nat => show 0 < 256 * (x + 1) by omega) b, ?_, by simp [h₄]⟩
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 256 * (x + 1) by omega) b
+    refine ⟨h0, hpos, Block.fits_of_le h0 hpos ?_ (by simp [h₄]), by simp [h₄]⟩
     exact (fun (x s : Nat) (_ : x < N) (_ : s ≤ 256) => show 256 * (x + 1) + s ≤ Mem.addrBound from
       Nat.le_trans (by omega : 256 * (x + 1) + s ≤ 2 ^ 20) (by decide)) b _ h₁ h₂
   · obtain ⟨-, h₂, -⟩ := key b blk hb

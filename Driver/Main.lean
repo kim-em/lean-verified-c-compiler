@@ -105,11 +105,15 @@ structure Compiled where
   record : String
   intake : Option Intake := none
   asm : String := ""
-  /-- The profile it was compiled under (`Codegen.profile`). -/
-  profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
+  /-- The profile it was compiled under (`Codegen.profile` with the
+  edition of its dialect, `Options.cProfile`; for a replayed unit, its
+  record's, `CUnit.replayDriverOptions`). No default: every unit says. -/
+  profile : VerifiedCC.C.Profile
   /-- The effective PIE level it was compiled at (`Options.pieLevel`, or
-  its unit record's); its code model is `CUnit.codeModelOf` of it. -/
+  its unit record's), and its PIC level (`Options.picLevel`, or the
+  record's); its code model is `CUnit.codeModelOf` of the two. -/
   pie : Nat
+  pic : Nat
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -133,16 +137,19 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       | .error e => die e
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
+    -- The profile with the edition of the dialect the unit was elaborated
+    -- under (`Options.cProfile`), whatever `settings` says of it.
+    let profile := { settings.profile with std := o.cProfile.std }
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile o.pieLevel p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile := settings.profile, pie := o.pieLevel })
+                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -178,6 +185,9 @@ def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Uni
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
   if let some m := macroMapRefusal? o then die m
+  -- Before the freestanding startup is assembled (#442's first review).
+  if let some w := bareDepOption o then
+    unless o.dryRun do die (bareDepMsg w)
 
 
 /-- The identity of the file at `path` (device, inode, size and
@@ -386,8 +396,8 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie },
-    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic },
+    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
     | .ok text => pure text
@@ -502,42 +512,55 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
   if free then cPreflight o fo
-  -- ld (2.40 and later) reads a `%` in a map's name as the output's
-  -- name, so the private map's directory has none: in `/tmp` if
-  -- `TMPDIR`'s path has one (#378's seventeenth review).
-  let mapDir ← if readsMap then do
-      let d ← mkTempDir
-      if d.contains '%' then
-        IO.FS.removeDir d
-        some <$> mkTempDir (tmpdir := some "/tmp")
-      else pure (some d)
-    else pure none
-  let mapFile := mapDir.map (· ++ "/link.map")
-  -- Where the driver copies the private map to, for a link whose map it
-  -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
-  -- reads the map (`readsMap`), and it refuses a map named by a
-  -- directory (`checkStagedLink`); a link whose map the driver does not
-  -- read passes `-Map` to ld, which writes it itself (#378's sixth to
-  -- eleventh reviews).
-  let userMapDest := if mapFile.isSome then userMap else none
-  -- A link that is not staged writes its output in place: its records are
-  -- read only if this link produced it (PR 61's first review: a linker
-  -- query such as `-Wl,--version` writes nothing, and an existing output
-  -- is not this link's).
-  let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
-  -- A link to `/dev/null` in place changes no stamp (`linkProduced`).
-  let discard ← if finalLink && !staged && !o.dryRun then discardsOutput (o.output.getD "a.out") else pure false
-  -- Why the link, checked in scope, checked nothing (it included none of
-  -- the recorded units, or none of its units has code or data).
-  let notChecked ← IO.mkRef (none : Option String)
-  -- A freestanding link gets the driver's startup object, assembled in a
-  -- private directory (shown, not made, under `-###`).
-  let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+  -- The private scratch directories (the map's, the freestanding
+  -- startup's): the removal of each is attempted after the link however
+  -- it ends, from the moment it is made, whether or not another's removal
+  -- fails, and the first failure is reported (#385, a3).
+  let scratchDirs ← IO.mkRef (#[] : Array String)
   try
+    -- ld (2.40 and later) reads a `%` in a map's name as the output's
+    -- name, so the private map's directory has none: in `/tmp` if
+    -- `TMPDIR`'s path has one (#378's seventeenth review).
+    -- Each directory is registered as soon as it is made (#442's first
+    -- review: the one with `%` too, until it is removed).
+    let mapDir ← if readsMap then do
+        let d ← mkTempDir
+        scratchDirs.modify (·.push d)
+        if d.contains '%' then
+          IO.FS.removeDir d
+          scratchDirs.modify (·.pop)
+          let d ← mkTempDir (tmpdir := some "/tmp")
+          scratchDirs.modify (·.push d)
+          pure (some d)
+        else pure (some d)
+      else pure none
+    let mapFile := mapDir.map (· ++ "/link.map")
+    -- Where the driver copies the private map to, for a link whose map it
+    -- reads (`mapFile`, which ld writes): the user's effective `-Map`
+    -- operand, which ld does not write in this link. Only a staged link
+    -- reads the map (`readsMap`), and it refuses a map named by a
+    -- directory (`checkStagedLink`); a link whose map the driver does not
+    -- read passes `-Map` to ld, which writes it itself (#378's sixth to
+    -- eleventh reviews).
+    let userMapDest := if mapFile.isSome then userMap else none
+    -- A link that is not staged writes its output in place: its records are
+    -- read only if this link produced it (PR 61's first review: a linker
+    -- query such as `-Wl,--version` writes nothing, and an existing output
+    -- is not this link's).
+    let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
+    -- A link to `/dev/null` in place changes no stamp (`linkProduced`).
+    let discard ← if finalLink && !staged && !o.dryRun then discardsOutput (o.output.getD "a.out") else pure false
+    -- Why the link, checked in scope, checked nothing (it included none of
+    -- the recorded units, or none of its units has code or data).
+    let notChecked ← IO.mkRef (none : Option String)
+    -- A freestanding link gets the driver's startup object, assembled in a
+    -- private directory (shown, not made, under `-###`).
+    let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+    if let some d := startDir then scratchDirs.modify (·.push d)
     let o ← if free then do
         let start := (startDir.getD dryRunScratch) ++ "/vcc-start.o"
         if let some d := startDir then
-          IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
+          CUnit.writeFileChecked (d ++ "/vcc-start.s") startupAsm.toUTF8
           timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
         pure (freestandingLink o start)
       else if exe then pure (hostLink o)
@@ -550,13 +573,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
-      (stage := staged)
+      (stage := staged) (privateMap := mapFile)
       -- Every check passed: the user's map is copied out, before the
       -- output is published (PR 61's fourth review: a map that cannot be
       -- written leaves an existing output as it was).
       (beforePublish := do
         if let (some dest, some mf) := (userMapDest, mapFile) then
-          IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
+          CUnit.writeFileChecked dest (← IO.FS.readBinFile mf))
       (postLink := fun path out => do
         -- A linker query (`-Wl,--version`) writes no output.
         let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
@@ -635,7 +658,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie }
+            -- Recompiled under its record's profile, as `compileRecorded` does.
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
+                                        profile := (CUnit.replayDriverOptions d).cProfile }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
@@ -692,8 +717,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if let some f := o.astRecord then
       writeAstRecord o f (← units.get)
   finally
-    if let some d := startDir then IO.FS.removeDirAll d
-    if let some d := mapDir then IO.FS.removeDirAll d
+    let mut err : Option IO.Error := none
+    for d in (← scratchDirs.get).reverse do
+      try IO.FS.removeDirAll d catch e => if err.isNone then err := some e
+    if let some e := err then throw e
 
 def main (args : List String) : IO UInt32 := do
   try

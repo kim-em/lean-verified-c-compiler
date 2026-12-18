@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Driver behaviour against the host gcc, flag family by flag family
-# (docs/DRIVER.md). This checks argument parsing and pass-through, not code
-# generation: wherever lean-cc hands a step to the host toolchain (the
+# (docs/DRIVER.md). This checks argument parsing and pass-through, and,
+# for the code-generation settings, the verified backend's refusals and
+# its no-op settings (the assembly unchanged, its sections, its probed
+# frame growth); otherwise not code generation: wherever lean-cc hands a step to the host toolchain (the
 # user's assembly, preprocessing of assembly, dependency files, linking),
 # lean-cc and gcc are run with the same arguments in the same directory,
 # and their exit statuses (zero or not), their standard output and every
@@ -159,21 +161,28 @@ done
 rejected -gsplit-dwarf
 
 echo "# code generation (-f)"
-for f in -fpie -fPIE -fno-pie -fno-PIE -fno-pic -ffunction-sections -fdata-sections \
+for f in -fpie -fPIE -fpic -fPIC -fno-pie -fno-PIE -fno-pic -fno-PIC -ffunction-sections -fdata-sections \
          -fvisibility=hidden -fvisibility=default -fno-common -fno-builtin -fno-builtin-memcpy \
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
-         -fcf-protection=none -fno-stack-clash-protection -fsigned-char -ffp-contract=off \
+         -fcf-protection=none -fno-stack-clash-protection -fstack-clash-protection -fsigned-char -ffp-contract=off \
          -fexcess-precision=standard -fno-fast-math -fmath-errno -fstrict-overflow -fwrapv-pointer; do
   case $f in -fwrapv-pointer) continue ;; esac
   macros_as_gcc "$f"
 done
+# The eight code-model flags are one family, the last winning, as in gcc:
+# mixed PIC and PIE flags in both orders, and each cancellation.
+for f in "-fPIC -fpie" "-fpie -fPIC" "-fPIE -fpic" "-fpic -fPIE" "-fPIC -fno-PIC" "-fpic -fno-PIE" \
+         "-fPIC -fno-pic" "-fpic -fno-pie" "-fno-pic -fPIC" "-fpie -fno-PIC" "-fPIC -fpic" "-fpic -fPIC"; do
+  # shellcheck disable=SC2086
+  macros_as_gcc $f
+done
 same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-prefix-map="$work"=/src main.S -o m.o
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
          -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
-         -fms-extensions -fopenmp -fpic -fPIC -fstack-protector -fstack-protector-strong \
-         -fstack-protector-all -fstack-clash-protection -fcf-protection -fcf-protection=full \
+         -fms-extensions -fopenmp -fstack-protector -fstack-protector-strong \
+         -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
          -finstrument-functions -ftls-model=initial-exec -fexec-charset=latin1 -frounding-math \
          -fsignaling-nans -fmerge-all-constants; do
@@ -197,23 +206,157 @@ echo "# code-generation settings reach the backend"
 # carry out is refused before anything runs, never accepted unseen
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
 # verified backend (compileUnit).
-for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
+for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
          -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); then
+  (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); r=$?
+  if [ "$r" -eq 0 ]; then
     fail "$f with the verified backend: accepted although it is not carried out"
+  elif [ "$r" -ne 1 ]; then fail "$f with the verified backend: exit $r, not 1 (a refusal): $(head -1 "$out/cg.err")"
   elif ! grep -qF -- "'${f%% *}' is not supported: the verified backend" "$out/cg.err"; then fail "$f with the verified backend: $(head -1 "$out/cg.err")"
   elif [ -e "$work/fx.o" ]; then fail "$f with the verified backend: an output was written"
   else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
 for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
-         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
+         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
+         -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
     && pass "$f honoured by the verified backend" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
+
+# Honoured as no-ops, so the assembly is the same as without them:
+# -ffunction-sections and -fdata-sections (layout requests: at most one
+# section of each kind per unit, docs/DRIVER.md), each alone and
+# together, on a unit of several functions and objects of every section
+# kind; -fstack-clash-protection and -fno-stack-clash-protection (the
+# dated exception of decision 62:b: no further stack probes before
+# milestone 11), on a frame that grows in several probed steps, which
+# both keep; and -O3 alone, which means -O2 alone, on a unit with a loop
+# and calls.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+cat > "$work/lay.c" <<'EOF'
+int g1 = 1;
+int g2 = 2;
+int *gp = &g1;
+static int s1;
+static int s2;
+static const int tbl[3] = {4, 5, 6};
+static const int tbl2[3] = {7, 8, 9};
+static int helper(int v) { s2 += v; return v * g2 + s1 + s2 + tbl[v & 1] + tbl2[v & 1]; }
+int fa(int v) { return v + 1; }
+int loop(int n) { int s = 0; for (int i = 0; i < n; i++) s += helper(i); return s + g1; }
+int big(int i) {
+  int a[3000];
+  for (int k = 0; k < 3000; k++) a[k] = k;
+  return a[i & 1023] + fa(i);
+}
+EOF
+# probes_ok FILE: in every function, the prologue is a run of steps,
+# each a decrement of %rsp by at most 4096 bytes followed at once by its
+# probe; every ret follows at once an addq of exactly that total (and
+# none of a frameless one); no other instruction writes %rsp, push and
+# pop included (a call's own push aside); and big's frame takes two
+# full steps and covers its 12000-byte array.
+probes_ok() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+ls = open(sys.argv[1]).read().split("\n")
+step = re.compile(r"\tsubq \$(\d+), %rsp")
+restore = re.compile(r"\taddq \$(\d+), %rsp")
+probe = "\tcmpb $0, (%rsp)"
+writes = re.compile(r"\t([a-z]+ [^#]*, %rsp|push[a-z]* .*|pop[a-z]* .*|leave|enter .*)")
+label = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:")
+frames, cur, i = {}, None, 0
+while i < len(ls):
+    l = ls[i]
+    if label.fullmatch(l):
+        cur, i = l[:-1], i + 1
+        frames[cur] = []
+        while i + 1 < len(ls) and step.fullmatch(ls[i]) and ls[i + 1] == probe:
+            n = int(step.fullmatch(ls[i])[1])
+            if n > 4096: sys.exit(1)
+            frames[cur].append(n); i += 2
+        continue
+    if re.fullmatch(r"\.Lv\w*_end:", l): cur = None
+    elif l == "\tret":
+        total = sum(frames.get(cur, [])) if cur else 0
+        m = restore.fullmatch(ls[i - 1])
+        if cur is None or (total and not (m and int(m[1]) == total)) or (not total and m): sys.exit(1)
+    elif writes.fullmatch(l):
+        m = restore.fullmatch(l)
+        if cur is None or not m or ls[i + 1] != "\tret": sys.exit(1)
+    i += 1
+big = frames.get("big", [])
+sys.exit(0 if big.count(4096) >= 2 and sum(big) >= 12000 else 1)
+PY
+}
+# sections_ok OBJECT: the assembled object's text and data sections are
+# exactly one of each kind the unit populates (two live objects of each
+# data kind), whatever directive spelled them, and each function and
+# object symbol is in the section of its kind.
+sections_ok() {
+  LC_ALL=C python3 -I - "$1" <<'PY'
+import os, subprocess, sys
+run = lambda *a: subprocess.run(["readelf", *a, sys.argv[1]], capture_output=True, text=True, check=True).stdout
+secs = {}
+for l in run("-SW").split("\n"):
+    l = l.strip().replace("[ ", "[")
+    if l.startswith("[") and "]" in l:
+        k, rest = l[1:].split("]", 1)
+        if k.strip().isdigit(): secs[int(k)] = rest.split()[0]
+kinds = sorted(n for n in secs.values() if n.split(".")[1:2] and n.split(".")[1] in ("text", "rodata", "data", "bss"))
+if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit("its text and data sections are %s" % kinds)
+want = {"helper": ".text", "fa": ".text", "loop": ".text", "big": ".text", "g1": ".data", "g2": ".data", "gp": ".data",
+        "s1": ".bss", "s2": ".bss", "tbl": ".rodata", "tbl2": ".rodata"}
+got = {}
+for l in run("-sW").split("\n"):
+    f = l.split()
+    if len(f) >= 8 and f[3] in ("FUNC", "OBJECT") and f[6].isdigit():
+        got[f[7].rsplit(".", 1)[-1]] = secs.get(int(f[6]))
+if got != want:
+    sys.exit("symbols in other sections: %s" % sorted((k, got.get(k)) for k in set(got) | set(want) if got.get(k) != want.get(k)))
+PY
+}
+# code_of OBJECT OUT: its machine code and data, with their relocations
+# (objdump -d -r and -s of the four sections), without the file name,
+# then the four sections' headers (name, type, size, flags, alignment),
+# then every relocation (readelf -rW: its section, offset, type, symbol
+# and addend), into OUT; fails if either tool does.
+code_of() {
+  LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" > "$2.raw" \
+    && tail -n +3 "$2.raw" > "$2" && LC_ALL=C readelf -SW "$1" > "$2.sh" \
+    && sed 's/^ *\[ *[0-9]*\] //' "$2.sh" | awk '$1 ~ /^\.(text|rodata|data|bss)$/ {print $1, $2, $5, $7, $(NF)}' >> "$2" \
+    && [ "$(grep -cE '^\.(text|rodata|data|bss) ' "$2")" = 4 ] \
+    && LC_ALL=C readelf -rW "$1" > "$2.rel" \
+    && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
+    && has '^.\.rela\.data.$' < "$2"
+}
+nop_ok=1; nop_err=
+if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
+elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
+elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(head -1 "$out/cg.err")"
+elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
+elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
+else
+  for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
+           "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
+    rm -f "$work/v.s" "$work/v.o" "$work/v.code"
+    # shellcheck disable=SC2086
+    why=
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why="a compile failed: $(head -1 "$out/cg.err")"
+    elif [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ]; then why="no assembly or no object"
+    elif ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
+    elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
+    elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
+    [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
+  done
+fi
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (one section of each kind; every frame step probed)" \
+  || fail "the no-op settings or -O3 change the assembly: $nop_err"
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \
@@ -321,6 +464,99 @@ same_as_gcc "-S -MD on two .S inputs" -S -MD main.S "odd name.S"
 same_as_gcc "-M -MF t.c -Wp,-MF,dep.d t.c: only dep.d is written" -M -MF t.c -Wp,-MF,dep.d t.c
 same_as_gcc "-M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S" -M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S
 same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,--MD=f.s,--MD=dep.d main.S f.s
+# A dependency option without a dependency mode is refused for C, as by
+# GCC's preprocessor (#385, a8), though not by -###, which runs none.
+# -MF, -MT, -MQ and -MP are taken with -MD or -MMD; -MG only with -M or
+# -MM (GCC refuses -MD -MG itself).
+for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "-c $f t.c, no -MD: refused" -c $f t.c -o t.o
+  has -- "'$f': to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" \
+    && pass "-c $f t.c: refused for the dependency mode" || fail "-c $f t.c: wrong refusal: $(head -1 "$out/l.stderr")"
+done
+same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
+grep -q -- '"-cc1" "t.c"' "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
+# Not a dry run: refused for -S too, no assembly written; and -MT's operand
+# -MD is a target, not a mode.
+for a in "-S -MP t.c" "-c -MT -MD t.c -o t.o"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "$a: refused" $a
+  has -- "to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" && [ ! -e "$out/l/t.s" ] \
+    && pass "$a: refused for the dependency mode" || fail "$a: wrong refusal: $(head -1 "$out/l.stderr")"
+done
+LC_ALL=C same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
+has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
+  && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
+# Refused before the freestanding startup is assembled (no gcc runs).
+rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
+GLOG_LOG="$out/glog/log" GLOG_GCC=$(type -P gcc); case $GLOG_GCC in /*) ;; *) GLOG_GCC="$PWD/$GLOG_GCC" ;; esac; export GLOG_LOG GLOG_GCC
+printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+# The wrapper logs (its control), then the refusal runs none.
+"$out/glog/gcc" --version > /dev/null && [ -s "$out/glog/log" ] || fail "-nostdlib -fno-pie -MP: the logging gcc does not run"
+rm -f "$out/glog/log"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o app 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
+  pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
+else fail "-nostdlib -fno-pie -MP a.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
+# And with the default PIE level, before its probe runs gcc.
+rm -rf "$work"; cp -a "$tmpl" "$work"; rm -f "$out/glog/log"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -c -MP t.c 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ]; then
+  pass "-c -MP t.c: refused before any gcc runs (the PIE probe too)"
+else fail "-c -MP t.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
+# A C unit including a header not yet generated: -MG names it, without
+# -MG the preprocessor fails.
+printf '#include "gen.h"\nint g;\n' > "$tmpl/mgc.c"
+for m in -M -MM; do
+  same_as_gcc "$m -MG mgc.c: accepted" $m -MG mgc.c
+  has 'gen\.h' < "$out/l.stdout" && pass "$m -MG mgc.c: the missing header in the rule" || fail "$m -MG mgc.c: no gen.h in the rule"
+  same_as_gcc "$m mgc.c: refused (gen.h is missing)" $m mgc.c
+  [ -s "$out/l.stderr" ] && ! [ -s "$out/l.stdout" ] || fail "$m mgc.c: not refused for the missing header"
+done
+rm -f "$tmpl/mgc.c"
+for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
+  rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  (cd "$work" && gcc "${base[@]}" -c $f t.c -o t.o) && cp "$work/x.d" "$out/gdep"
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -c $f t.c -o t.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/x.d"; then
+    pass "-c $f t.c: the dependency file GCC writes"
+  else fail "-c $f t.c: the dependency file differs from GCC's"; fi
+done
+# -MF - is standard output, never the object's file ./- (#385, a6).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && gcc "${base[@]}" -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null && file -b ./- | has '^ELF') || fail "-c -MD -MF - -o ./-: gcc's reference run failed"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 'hdr\.h' < "$out/mfgcc" && cmp -s "$out/mfgcc" "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
+else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The control: -MF ./- names the object's file explicitly, and the object
+# wins that collision, as GCC's: no rule is printed.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF ./- -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && [ ! -s "$out/mfstdout" ] && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF ./- -o ./- t.c: nothing on standard output, the object at ./-"
+else fail "-c -MD -MF ./- -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The same-file guard as GCC's: /dev/null as both is no collision, and an
+# absent input named as the output is (#385, a7).
+same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
+same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
+has 'same as output' < "$out/l.stderr" && pass "-### -S missing.c -o missing.c: the same-file refusal" || fail "-### -S missing.c -o missing.c: wrong refusal: $(head -1 "$out/l.stderr")"
+same_as_gcc "-### -S missing.c -o other.s: accepted" -### -S missing.c -o other.s
+# The boundaries: names that do not resolve compare by spelling, and the
+# two exceptions are literal (#442's fifth review).
+same_as_gcc "-### -S missing.c -o ./missing.c: accepted" -### -S missing.c -o ./missing.c
+same_as_gcc "-### -E -x c /dev/null -o /dev/./null: refused" -### -E -x c /dev/null -o /dev/./null
+has 'same as output' < "$out/l.stderr" && pass "-o /dev/./null: the same-file refusal" || fail "-o /dev/./null: wrong refusal: $(head -1 "$out/l.stderr")"
+cp "$tmpl/t.c" "$tmpl/-"
+same_as_gcc "-### -E -x c ./- -o -: accepted" -### -E -x c ./- -o -
+rm -f "$tmpl/-"
+# By real path: an output that is a symlink to the input is the input.
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s t.c "$work/ln.c"
+(cd "$work" && gcc "${base[@]}" -### -S t.c -o ln.c >/dev/null 2>&1); rg=$?
+if (cd "$work" && ! "$cc" -### -S t.c -o ln.c > /dev/null 2>"$out/ln.err") && [ "$rg" -ne 0 ] && has 'same as output' < "$out/ln.err"; then
+  pass "-### -S t.c -o ln.c, ln.c a symlink to t.c: refused, as by GCC"
+else fail "-### -S t.c -o ln.c (gcc exit $rg): $(head -1 "$out/ln.err")"; fi
 
 echo "# -save-temps"
 same_as_gcc "-c -save-temps" -c -save-temps main.S f.s
@@ -856,7 +1092,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 # A separate signed size is no size to ld: -G +8 is a shared request and
 # an input +8; joined, -G+8 is a size (Codex round 16 on PR #155).
 printf 'INPUT(x.o)\n' > "$tmpl/+8"
-refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "position-independent code for shared libraries" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
+refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
 rm -f "$tmpl/+8"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
@@ -907,7 +1143,7 @@ refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a
 refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
-refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
 for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
 done
@@ -959,9 +1195,11 @@ done
 rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2.o) || fail "-c du2.c: the fixture is not compiled"
 for args in "-fvcc-require-image-check du.c -Wl,--target-help" "solo.S du2.o -Wl,--version"; do
   rm -f "$work/app.d"; echo old > "$work/app.d"; cp "$work/app.d" "$out/du.seed"
+  case $args in *target-help) ans=elf_x86_64 ;; *) ans='GNU ld' ;; esac
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" -MD $args -o app.d > /dev/null 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
-  elif ! grep -q "the linker wrote no output\|the linker wrote no map" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  if (cd "$work" && "$cc" -MD $args -o app.d > "$out/du.out" 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
+  elif ! grep -q "the linker wrote no output" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  elif ! grep -q "$ans" "$out/du.out"; then fail "-MD $args -o app.d: ld did not answer before the refusal"
   elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: refused after the link, the earlier app.d left as it was"
   else fail "-MD $args -o app.d, a staged query: app.d replaced ($(head -1 "$work/app.d"); $(head -1 "$out/du.err"))"; fi
 done

@@ -31,7 +31,8 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
 * the environment's calls: `lc_callIn_by_address` (`CallInTarget`),
-  `lc_ext_pre_blind` (`CallStep.external`, `Mem.envView`);
+  `lc_envStep_unchecked`, `lc_extRet_unchecked` (`Step.envStep`,
+  `Step.extRet`: no library clause is checked);
 * symbols: `lc_resolve` (`symOfRef`, `syms`, `resolve`);
 * well-formedness: `lc_ok_exit_depth`, `lc_ok_slot_once`,
   `lc_ok_accepts` (`Stmt.check`, `Func.check`).
@@ -84,12 +85,19 @@ theorem lc_indet_operand_ub :
     (Expr.temp (t := .cint) ⟨0⟩).eval ctx ρ₀ = some .undef ∧
     (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx (ρ₀.set ⟨.cint, ⟨0⟩⟩ (.int 41)) = some (.int 42) := by decide
 
-/-- A shift's count has its own type: `1 << 31u` is undefined at `int`
-(6.5.7p4), `1u << 31` is `2^31`; a count of 32 is undefined (6.5.7p3). -/
+/-- A shift's count has its own type: `1 << 31u` is `INT_MIN` at `int`
+(GCC's two's complement, c17-137), `1u << 31` is `2^31`; a count of 32
+is undefined (6.5.7p3), and so is a 64-bit count of `2^32 + 1`, not
+narrowed to the left operand's width, while a 64-bit count of 1 shifts
+`-1` to -2, and a signed 64-bit count of `-2^32` is undefined, not
+narrowed to 0. -/
 theorem lc_shift_count_type :
-    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
-    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b64) 4294967297)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci (-1)) (Expr.const (s := false) (w := .b64) 1)).eval ctx ρ₀ = some (.int (-2)) ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := true) (w := .b64) (BitVec.ofInt 64 (-4294967296)))).eval ctx ρ₀ = none := by decide
 
 /-! ### Floating expressions and instructions -/
 
@@ -420,7 +428,7 @@ theorem lc_ptrAdd_member_at_size :
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/
 theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o) 4 := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   have := (hc.1 0 arr (by simp [memArr])).1
   simp only [arr] at this
   simp only [Mem.locOf]
@@ -440,7 +448,7 @@ theorem lc_store_load :
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
   have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, arr] at this
     simp only [Mem.locOf]
@@ -465,7 +473,7 @@ theorem lc_init_const :
       (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
   have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 arrRO (by simp [memRO])).1
     simp only [arrRO, arr] at this
     simp only [Mem.locOf]
@@ -591,7 +599,7 @@ theorem lc_ok_accepts :
 /-! ### The environment's silent step -/
 
 /-- An environment whose contracts allow no silent divergence. -/
-def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ _ => False } }
 
 /-- During an external call, the environment computes silently whatever
 the call's contract says (`C.Contract.diverge` is the environment's
@@ -607,32 +615,32 @@ theorem lc_idle_needs_contract (m : Mem) (a : Act) :
 /-! ### The environment's operations during a call, and the trace -/
 
 /-- An environment whose contracts allow no response. -/
-def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => False } }
+def noResp : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
 
 /-- During an external call, the environment makes operations and keeps
-control, the call still pending, only if the call's contract allows it
-(`C.Step.envStep`; otherwise the step is a violation, `envBad`); the
-operations are recorded in the call's history. -/
-theorem lc_envStep_needs_contract (m : Mem) (a : Act) :
-    ¬ Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
-      (.wait [.pending "f" [] [.envStep []] none none .stop a] m) ∧
-    Step [] EnvSpec.any [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
+control, the call still pending, whatever the call's contract allows:
+`Lc` does not check the library clauses, which the C semantics reads at
+the calling unit's edition (`C.Step.envStep`; where C's fails, C's
+environment has broken its contract, `C.EnvViolation`). The operations
+are recorded in the call's history. -/
+theorem lc_envStep_unchecked (m : Mem) (a : Act) :
+    Step [] noResp [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.envStep []))
       (.wait [.pending "f" [] [.envStep []] none none .stop a] m) :=
-  ⟨fun h => by cases h with | envStep h _ => exact h, .envStep trivial .nil⟩
+  .envStep .nil
 
 /-- An environment whose contracts allow a response only as the first
 event of the execution. -/
-def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun log _ _ _ => log = [] } }
+def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ => log = [] } }
 
-/-- The contracts see the trace of the whole execution (`C.Contract.allowed`
-takes it): an external call may return when nothing has happened, not
-after an earlier event. -/
-theorem lc_contract_sees_log (m : Mem) (a : Act) :
+/-- `Lc` accepts the same return of an external call on either trace
+(it checks no library clause): after an earlier event, which
+`firstOnly` forbids, as before it. -/
+theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
       (.stmt .skip .stop a [] m) ∧
-    ¬ Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
+    Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
       (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
-  ⟨.extRet rfl .nil .void, fun h => by cases h with | extRet h _ _ => cases h⟩
+  ⟨.extRet .nil .void, .extRet .nil .void⟩
 
 /-! ### Pointer-to-integer conversion -/
 
@@ -651,7 +659,7 @@ theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a 
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
   · by_cases h : b = 0
     · subst h; simp only [memObj, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact ⟨h₁, h₂, h₃, by simp [obj]⟩
+      exact Block.placed_of_le h₁ h₂ h₃ (by simp [obj])
     · simp [memObj, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
@@ -673,7 +681,11 @@ theorem lc_ptrToInt_high_placement_ub :
     have hp := hall _ _ (.blk (b := 0) (off := 0) (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
         fun b' _ _ hne hb _ _ => by simp [memObj, hne] at hb,
-        ⟨_, memObj_consistent 4294967296 (by decide) (by decide) (by decide), rfl⟩⟩) rfl))
+        ⟨_, Mem.placement_of_bounded (memObj_consistent 4294967296 (by decide) (by decide) (by decide))
+          (fun b _ hb => by
+            simp only [memObj] at hb; split at hb
+            · cases hb; simp [obj, Mem.addrBound]
+            · cases hb), rfl⟩⟩) rfl))
     exact absurd hp (by decide)
 
 /-- `(int)p` for `p` pointing to an object placed at 8 converts to 8. -/
@@ -723,20 +735,6 @@ theorem lc_callIn_by_address :
   · simp [memF, h] at hb
 
 
-/-- A precondition that would read the bookkeeping of the C semantics'
-external definitions (`Mem.extDefs`): it holds only once one is bound. -/
-def lcBoundSpec : EnvSpec := { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
-
-/-- Contracts see the memory without that bookkeeping (`Mem.envView`), as
-in C (`C.CallStep.external`): `lcBoundSpec`'s precondition never holds,
-whatever the memory, so no call to the environment is made. -/
-theorem lc_ext_pre_blind (us : List Lc.Unit) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
-    (i : Instr) (abis : List AbiVal) (s' : State) :
-    ¬ CallStep us lcBoundSpec log a k stk m i (some (.extCall "f" abis)) s' := by
-  intro h
-  cases h with
-  | external _ _ _ _ hpre => exact hpre rfl
-
 /-- A unit declaring `void h(void)`. -/
 def unitDeclH : Lc.Unit :=
   { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [] }
@@ -744,10 +742,10 @@ def unitDeclH : Lc.Unit :=
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
 step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). -/
-theorem lc_ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
+theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
     (hs : sig ≠ ⟨[], none⟩) :
-    ¬ CallStep [unitDeclH] E log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
+    ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
   intro h
   cases h with
   | external _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitDeclH)) _ (List.mem_singleton_self _) rfl).symm

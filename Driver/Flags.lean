@@ -10,7 +10,12 @@ import VerifiedCCSpec.C.Profile
 `lean-cc` accepts the GCC flags that real builds pass, under one rule
 (PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
 semantics of the generated code is accepted; a flag that would change
-semantics is rejected, with the reason. This file is the single place that
+semantics is rejected, with the reason. Two kinds of accepted flag
+qualify this (docs/DRIVER.md, *The rule*): the layout requests
+`-ffunction-sections` and `-fdata-sections`, which change no C rule but
+can change placement-dependent observations under GCC, and which the
+verified backend accepts and keeps its layout for; and
+`-fstack-clash-protection`, a dated exception. This file is the single place that
 decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
 `-W…` (warnings), `-w`, `-pedantic…` and `--param`.
 
@@ -21,8 +26,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`); `docs/DRIVER.md` lists what each field promises and which the
-current backend honours.
+`refusal`), with two documented exceptions, accepted though the backend
+does nothing for them: the layout requests `-ffunction-sections` and
+`-fdata-sections` (the backend keeps its layout), and
+`-fstack-clash-protection` (the dated exception of decision 62:b);
+`docs/DRIVER.md` lists what each field promises and which the current
+backend honours.
 
 A rejected flag is rejected for one of these reasons, each with its own
 message:
@@ -30,11 +39,14 @@ message:
   `-funsigned-char`, `-fcommon`, …);
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
-* it asks for a guarantee that a later milestone provides (`-fPIC`:
-  milestone 6; the hardening options: milestone 11; `-ftls-model=`:
-  milestone 9);
+* it asks for a guarantee that a later milestone provides (`-shared`:
+  milestone 6's checked `-shared` link, PIC PR 6b; the hardening options: milestone
+  11, except `-fstack-clash-protection`, accepted before then under the
+  dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
   (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
+* it is a link mode or option spelling the model does not cover and no
+  milestone plans (`-static-pie`, `-symbolic`);
 * it is unknown. Unknown flags are rejected because they may change
   semantics.
 -/
@@ -59,17 +71,42 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2) or `-fno-pie`,
-  `-fno-PIE`, `-fno-pic`, `-fno-PIC` (0), the last given; `none` if none
-  is. The effective level is `Options.pieLevel` (this one, else the host
-  gcc's default, `hostPieLevel`). The effective level seeds the
-  predefined PIE macros (`Driver.pieMacros`), before the preprocessing
-  options apply, and selects the code model (`CUnit.codeModelOf`), whose
-  code is the same at every level for one elaborated unit. -/
+  /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2), or 0 for
+  `-fno-pie`, `-fno-PIE`, `-fno-pic`, `-fno-PIC`, `-fpic` and `-fPIC`,
+  the last of these eight given (GCC reads them as one family, the last
+  winning: `-fPIC -fno-pie` is neither PIC nor PIE, and `-fPIE -fpic` is
+  PIC); `none` if none is. The effective level is `Options.pieLevel`
+  (this one, else the host gcc's default, `hostPieLevel`). With the PIC
+  level (`pic`), it seeds the predefined code-model macros
+  (`Driver.pieMacros`), before the preprocessing options apply, and
+  selects the code model (`CUnit.codeModelOf`). -/
   pie : Option Nat := none
+  /-- The flag's PIC level: that of `-fpic` (1) or `-fPIC` (2) when one
+  of them is the last of the eight code-model flags (`pie`), else 0.
+  Such a compile is PIC and not PIE (`pie` is then `some 0`): it
+  predefines `__pic__` and `__PIC__` as the level and leaves `__pie__`
+  and `__PIE__` undefined, and compiles under `VerifiedAsm.CodeModel.pic`
+  (the local aliases of docs/design/CODE-MODELS.md, section 10, D1). -/
+  pic : Nat := 0
   visibility : Visibility := .default
+  /-- `-ffunction-sections` and `-fdata-sections`: object-layout requests
+  (GCC puts each eligible function and object of static storage
+  duration in its own section, those given a section attribute aside, which lets the linker drop unused
+  ones and can change which objects end up adjacent).
+  The verified backend accepts them and leaves its layout as it is
+  without them: at most one section of each kind per unit
+  (docs/DRIVER.md, *Code-generation settings*; the per-symbol split is
+  #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
+  /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
+  a dated exception (decision 62:b, PLAN.md *Hardening options*;
+  docs/TRUST.md, *The finite stack*): no stack probes are emitted for it
+  beyond those of every compiled prologue, which grows its frame in
+  probed steps of at most `guardSize`. That is not the flag's own
+  guarantee for the allocations it covers (PLAN.md, *Hardening
+  options*), which milestone 11 gives, ending the exception. -/
+  stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
   /-- `-f[no-]unwind-tables`: (synchronous) unwind tables. Kept apart from
@@ -101,12 +138,14 @@ structure Codegen where
   a program, and this compiler's optimiser does not read them; they are
   recorded so that nothing is dropped unseen. -/
   tuning : Array String := #[]
-  /-- The profile of C17's choices the unit is compiled under
-  (`VerifiedCC.C.Profile`, `Compile.Opts.profile`): what the flags of
-  `profileVerdict` select. Every field has one value today, so a flag
-  either selects it, or asks for less defined semantics that it refines
-  (`-fstrict-aliasing`, `-ffp-contract=fast`, `-ffinite-loops`), or
-  needs a value that does not exist yet and is rejected (`-fwrapv`). -/
+  /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
+  `Compile.Opts.profile`): its edition of C, which `-std=` selects
+  (`Options.withStd`, `editionOf`; C17 without one), and the choices
+  that the flags of `profileVerdict` select. Every choice field has one
+  value today, so a flag either selects it, or asks for less defined
+  semantics that it refines (`-fstrict-aliasing`, `-ffp-contract=fast`,
+  `-ffinite-loops`), or needs a value that does not exist yet and is
+  rejected (`-fwrapv`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
   deriving Repr, BEq, Inhabited
 
@@ -131,7 +170,9 @@ def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags
 def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
-def whyPic : String := "position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
+def whyPic : String := "lean-cc's own shared-library link waits for milestone 6's checked -shared link, PIC PR 6b (after PIC PRs 4b and 5; PIC PR 4a's --check-image already checks a shared object linked elsewhere; docs/design/CODE-MODELS.md section 10); -fpic and -fPIC objects for executables are accepted"
+def whyStaticPie : String := "lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
+def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, milestone 6's planned GNU ld -Bsymbolic-functions link (docs/design/CODE-MODELS.md section 10, PR 6b)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
 def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
 def whyTls : String := "TLS arrives in milestone 9"
@@ -195,10 +236,11 @@ def classifyF (a body : String) : Verdict :=
   let rej (why : String) := Verdict.reject (rejectMsg a why)
   match body with
   -- Code model.
-  | "pie" => acc fun c => { c with pie := some 1 }
-  | "PIE" => acc fun c => { c with pie := some 2 }
-  | "no-pie" | "no-PIE" | "no-pic" | "no-PIC" => acc fun c => { c with pie := some 0 }
-  | "pic" | "PIC" => rej whyPic
+  | "pie" => acc fun c => { c with pie := some 1, pic := 0 }
+  | "PIE" => acc fun c => { c with pie := some 2, pic := 0 }
+  | "no-pie" | "no-PIE" | "no-pic" | "no-PIC" => acc fun c => { c with pie := some 0, pic := 0 }
+  | "pic" => acc fun c => { c with pie := some 0, pic := 1 }
+  | "PIC" => acc fun c => { c with pie := some 0, pic := 2 }
   | "function-sections" => acc fun c => { c with functionSections := true }
   | "no-function-sections" => acc fun c => { c with functionSections := false }
   | "data-sections" => acc fun c => { c with dataSections := true }
@@ -250,12 +292,16 @@ def classifyF (a body : String) : Verdict :=
   | "excess-precision=standard" | "excess-precision=fast" | "no-allow-store-data-races"
   | "delete-null-pointer-checks" | "aggressive-loop-optimizations" | "no-gnu89-inline"
   | "no-merge-all-constants" | "no-stack-protector" | "cf-protection=none"
-  | "no-stack-clash-protection" | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
+  | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
   | "no-profile-arcs" | "no-test-coverage" | "no-instrument-functions" | "no-openmp"
   | "extended-identifiers" | "dollars-in-identifiers" | "input-charset=UTF-8"
   | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
   | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
   | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
+  -- `leanc` passes it (v4.37.0 and v4.38.0-rc1, x86-64 Linux), so `lean-cc` accepts it before milestone 11
+  -- under the dated exception of decision 62:b (`Codegen.stackClashProtection`).
+  | "stack-clash-protection" => acc fun c => { c with stackClashProtection := true }
+  | "no-stack-clash-protection" => acc fun c => { c with stackClashProtection := false }
   | "visibility=default" => acc fun c => { c with visibility := .default }
   | "visibility=hidden" => acc fun c => { c with visibility := .hidden }
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
@@ -280,7 +326,7 @@ def classifyF (a body : String) : Verdict :=
   | "short-enums" | "short-wchar" | "pcc-struct-return" | "reg-struct-return"
   | "leading-underscore" | "strict-volatile-bitfields" | "no-strict-volatile-bitfields" => rej whyAbi
   | "stack-protector" | "stack-protector-strong" | "stack-protector-all"
-  | "stack-protector-explicit" | "stack-clash-protection" | "stack-check" | "cf-protection"
+  | "stack-protector-explicit" | "stack-check" | "cf-protection"
   | "cf-protection=full" | "cf-protection=branch" | "cf-protection=return"
   | "split-stack" => rej whyHardening
   | "profile-arcs" | "test-coverage" | "instrument-functions" | "branch-probabilities"

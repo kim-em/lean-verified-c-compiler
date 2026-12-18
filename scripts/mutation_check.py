@@ -21,7 +21,9 @@ test's module, and reports
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
-  normally refused as a setup error before the mutants run).
+  normally refused as a setup error before the mutants run);
+* `NOTEST`   the file cannot be read, or a scan of it that completes finds
+  the named test declared nowhere (likewise normally a setup error).
 
 The copies never share files with the working tree or each other:
 symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
@@ -33,8 +35,11 @@ starts a top-level command: any non-continuation line in column 0, or an
 indented line starting with a command-only keyword (Lean ignores
 indentation between commands). A named test that is missing, declared
 twice, or whose span contains an indented line that may or may not start
-a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`) is a setup
-error (exit 2) before any mutant is built.
+a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`), whose file
+cannot be read or is not UTF-8, or whose file holds a form the scan
+refuses (see refused_form) or gets a span other than main's parser where
+the scan is unsure (see decl_span_lines) is a setup error (exit 2) before
+any mutant is built.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -51,6 +56,7 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 docs/design/MUTATIONS.md.
 """
 import fcntl
+import hashlib
 import os
 import re
 import shutil
@@ -947,6 +953,28 @@ MUTATIONS += [
          file=C_VAL,
          hunks=[("  | .shl => if b < 0 ∨ (w : Int) ≤ b then none else", "  | .shl => if b < 0 ∨ (w : Int) < b then none else")],
          test=(C_TESTS, "shift_width_ub")),
+    # The signed left shift is GCC's two's complement (docs/C-SEMANTICS.md,
+    # c17-137): of a negative value and past the sign bit, defined.
+    dict(id="c-shl-signed-checked",
+         what="intArith: a signed left shift whose product is not representable is undefined (checkS, not GCC's two's complement)",
+         file=C_VAL,
+         hunks=[("if signed then some (wrapS w (a * 2 ^ b.toNat))", "if signed then checkS w (a * 2 ^ b.toNat)")],
+         test=("VerifiedCC/C/SemTestsInts.lean", "shift_signed_gcc")),
+    dict(id="c-shl-signed-negative",
+         what="intArith: a signed left shift of a negative value is undefined",
+         file=C_VAL,
+         hunks=[("if signed then some (wrapS w (a * 2 ^ b.toNat))", "if signed then (if a < 0 then none else some (wrapS w (a * 2 ^ b.toNat)))")],
+         test=("VerifiedCC/C/SemTestsInts.lean", "shift_signed_gcc")),
+    dict(id="c-shl-signed-unreduced",
+         what="intArith: a signed left shift is not reduced into the type's range",
+         file=C_VAL,
+         hunks=[("if signed then some (wrapS w (a * 2 ^ b.toNat))", "if signed then some (a * 2 ^ b.toNat)")],
+         test=("VerifiedCC/C/SemTestsInts.lean", "shift_signed_gcc")),
+    dict(id="c-shl-negative-count",
+         what="intArith: a left shift by a negative amount is defined",
+         file=C_VAL,
+         hunks=[("  | .shl => if b < 0 ∨ (w : Int) ≤ b then none else", "  | .shl => if (w : Int) ≤ b then none else")],
+         test=("VerifiedCC/C/SemTestsInts.lean", "shift_signed_gcc")),
     dict(id="c-shr-logical",
          what="intArith: the right shift of a negative signed value is logical, not arithmetic",
          file=C_VAL,
@@ -966,7 +994,7 @@ MUTATIONS += [
     dict(id="c-ptrtoint-range",
          what="Conv.ptrToInt: a pointer whose address does not fit the integer type converts",
          file=C_VAL,
-         hunks=[("      InRange T k a.toNat → Conv T m .pointerToInt", "      True → Conv T m .pointerToInt")],
+         hunks=[("      InRange T k a.toNat → Conv T P m .pointerToInt", "      True → Conv T P m .pointerToInt")],
          test=(C_TESTS, "ptrToInt_out_of_range_ub")),
     dict(id="c-conflict-rw",
          what="Conflict: a write and a read of one object, unsequenced, do not conflict (only two writes do)",
@@ -987,12 +1015,12 @@ MUTATIONS += [
     dict(id="c-align-none",
          what="Mem.Aligned: accesses need no alignment",
          file=C_MEM,
-         hunks=[("∀ pl, Consistent m pl → locOf pl p % al = 0", "∀ pl, Consistent m pl → locOf pl p % 1 = 0")],
+         hunks=[("∀ pl, Placement m pl → locOf pl p % al = 0", "∀ pl, Placement m pl → locOf pl p % 1 = 0")],
          test=(C_TESTS, "misaligned_int_ub")),
     dict(id="c-align-word",
          what="Mem.Aligned: every access must be 8-aligned, so a byte access at offset 1 is undefined",
          file=C_MEM,
-         hunks=[("∀ pl, Consistent m pl → locOf pl p % al = 0", "∀ pl, Consistent m pl → locOf pl p % 8 = 0")],
+         hunks=[("∀ pl, Placement m pl → locOf pl p % al = 0", "∀ pl, Placement m pl → locOf pl p % 8 = 0")],
          test=(C_TESTS, "byte_access_unaligned_ok")),
     dict(id="c-store-readonly",
          what="Mem.Store: a read-only (const) object may be written",
@@ -1025,7 +1053,7 @@ MUTATIONS += [
     dict(id="c-contract-extret",
          what="Step.extRet: the pending call's contract does not restrict its return",
          file=C_STEP,
-         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →\n"
+         hunks=[("      (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet",
                  "      True → m.EnvOps E.imageArea ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet")],
@@ -1207,7 +1235,7 @@ MUTATIONS += [
     dict(id="c-r1-conv-align",
          what="Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment)",
          file=C_VAL,
-         hunks=[("∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
+         hunks=[("∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T P q)) →",
                  "∨ addsQuals src q = true ∨ m.Aligned (m.norm p) 1) →")],
          test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
     dict(id="c-r1-fallthrough",
@@ -1280,8 +1308,8 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand is not in the conflict check "
               "(x += (x = 3, 4) is defined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      NoConflict [f₁, f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      NoConflict [f₁, f₂] → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_R2, "compound_read_conflict_ub")),
     dict(id="c-r2-ptrcompound-read",
          what="Red.ptrCompound: the read of the left operand is not in the conflict check",
@@ -1363,7 +1391,7 @@ MUTATIONS += [
               "so an environment that computes a while before exit terminates is not matched (PR 21's second review)",
          file=C_STEP,
          hunks=[("  | envIdle {f args hist rt e c k a stk m} :\n",
-                 "  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge log args hist →\n")],
+                 "  | envIdle {f args hist rt e c k a stk m} : (E.contract f).diverge (L.profile a.unit).std log args hist →\n")],
          test=(C_TESTS_R2, "exit_idle_stays")),
     dict(id="c-r2-io-output",
          what="EnvOps.output: an output operation is not a valid environment operation, so no I/O can be "
@@ -1398,8 +1426,8 @@ MUTATIONS += [
          what="ContractOK: the contracts do not see the trace before the call, so exit cannot see the "
               "handlers atexit registered",
          file=C_STEP,
-         hunks=[("  | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev",
-                 "  | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed [] args hist ev")],
+         hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std log args hist ev",
+                 "  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std [] args hist ev")],
          test=(C_TESTS_R3, "exit_sees_atexit")),
     dict(id="c-r3-open-log",
          what="openLTS: a step does not extend the trace the contracts see",
@@ -1429,13 +1457,13 @@ MUTATIONS += [
          what="Step.envStep: the environment cannot make operations while a call stays pending, so the "
               "output of a function that then diverges is lost",
          file=C_STEP,
-         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →",
+         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std log args hist (.envStep ops) →",
                  "  | envStep {f args hist rt e c k a stk m ops m₁} : False →")],
          test=(C_TESTS_R3, "output_then_diverge")),
     dict(id="c-r3-env-step-bad",
          what="EnvViolation: an envStep the contract forbids is no violation",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK E log stk (.envStep ops))", "        False)")],
+         hunks=[("        ¬ ContractOK L E log stk (.envStep ops))", "        False)")],
          test=(C_TESTS_R3, "envStep_contract_checked")),
     dict(id="c-r3-ext-knr",
          what="ExtTypeOK: a call without a prototype to an old-style definition of the environment has "
@@ -1683,18 +1711,18 @@ MUTATIONS += [
     dict(id="c-r4-pre-log",
          what="CallStep.external: the precondition does not see the trace, so a second exit is defined",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre log vs m.envView →", "      (E.contract sym).pre [] vs m.envView →")],
+         hunks=[("      (E.contract sym).pre (L.profile a.unit).std log vs m.envView →", "      (E.contract sym).pre (L.profile a.unit).std [] vs m.envView →")],
          test=(C_TESTS_R4, "second_call_pre_ub")),
     dict(id="c-r4-mainret-pre",
          what="CStep.mainRet: returning from main calls exit without checking its precondition",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre log [v] m.envView →\n      CStep",
+         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView →\n      CStep",
                  "(.wait [] m) →\n      True →\n      CStep")],
          test=(C_TESTS_R4, "main_ret_pre_checked")),
     dict(id="c-r4-mainret-ub",
          what="CStep.mainRetUB: a failed precondition of the implicit exit is not undefined",
          file=C_CLOSED,
-         hunks=[("      ¬ (E.contract \"exit\").pre log [v] m.envView → CStep", "      False → CStep")],
+         hunks=[("      ¬ (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView → CStep", "      False → CStep")],
          test=(C_TESTS_R4, "main_ret_pre_ub")),
     dict(id="c-r4-conflict-red",
          what="Step.exprStep: redexes still step in a conflicting expression",
@@ -1755,7 +1783,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)\n",
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)\n"
-                 "  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge log args hist →\n"
+                 "  | envIdleBad {f args hist rt e c k a stk m} : ¬ (E.contract f).diverge (L.profile a.unit).std log args hist →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) none .envWrong\n")],
          test=(C_TESTS_R2, "exit_contract_no_idle")),
     dict(id="c-r4-callin-addr",
@@ -2306,13 +2334,13 @@ MUTATIONS += [
     dict(id="c-a7-pre-view-call",
          what="CallStep.external: the precondition sees the definitions earlier calls bound (Mem.extDefs)",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre log vs m.envView →", "      (E.contract sym).pre log vs m →")],
+         hunks=[("      (E.contract sym).pre (L.profile a.unit).std log vs m.envView →", "      (E.contract sym).pre (L.profile a.unit).std log vs m →")],
          test=(C_TESTS_R4, "ext_pre_blind")),
     dict(id="c-a7-pre-view-mainret",
          what="CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre log [v] m.envView →",
-                 "(.wait [] m) →\n      (E.contract \"exit\").pre log [v] m →")],
+         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView →",
+                 "(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m →")],
          test=(C_TESTS_R4, "main_ret_pre_blind")),
 ]
 # --- Integration round 2: the loaded image's footprint (decision 12) ---
@@ -2445,7 +2473,7 @@ MUTATIONS += [
     dict(id="elf-entry",
          what="File.toRawImage: the entry point need not be in an executable section",
          file=ELF,
-         hunks=[("  if (R.codeByte f.header.entry).isNone then throw", "  if false then throw")],
+         hunks=[("  if !f.isShared && (R.codeByte f.header.entry).isNone then throw", "  if false then throw")],
          test=(ELFTESTS, "elf_entry")),
     dict(id="elf-page",
          what="parseSegment: p_vaddr and p_offset need be congruent only modulo p_align, not the page",
@@ -2626,7 +2654,8 @@ MUTATIONS += [
     dict(id="img-loader-start",
          what="loaderProblems: the loader-only check does not check the startup symbol",
          file=IMGCHECK,
-         hunks=[("    startProblems f.definedSymbols f.header.entry start ++", "    [] ++")],
+         hunks=[("    (if f.isShared then sharedStartProblems start else startProblems f.definedSymbols f.header.entry start) ++",
+                 "    (if f.isShared then sharedStartProblems start else []) ++")],
          test=(ELFTESTS, "loader_only")),
 ]
 
@@ -3257,9 +3286,11 @@ MUTATIONS += [
                  "      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length := by\n"
                  "  unfold ifaceProblems at h"),
                 ("      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by",
+                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) ∧\n"
+                 "      sharedExportProblems L.addr f L units iface = [] := by",
                  "      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length) := by")],
+                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length) ∧\n"
+                 "      sharedExportProblems L.addr f L units iface = [] := by")],
          test=(IMGTESTS, "arity_checked")),
     dict(id="s1-static-unused",
          what="Slice.checkStaticDecl: an unused static prototype is rejected too",
@@ -3313,7 +3344,7 @@ MUTATIONS += [
     dict(id="elf-dyn-tags",
          what="File.dynamicErrors: unknown dynamic tags (DT_TEXTREL) are accepted",
          file=ELF,
-         hunks=[("    unless knownTags.contains t do throw", "    unless true do throw")],
+         hunks=[("    unless knownTags.contains t || (f.isShared && t == DT_SONAME) do throw", "    unless true do throw")],
          test=(ELFTESTS, "dyn_tables")),
     dict(id="elf-dynreloc-field",
          what="File.dynRelocErrors: a dynamic relocation may write a section that is not writable",
@@ -3352,8 +3383,9 @@ MUTATIONS += [
     dict(id="img-dyn-export",
          what="dynamicProblems: the dynamic symbol table may define a symbol in our pieces",
          file=IMGCHECK,
-         hunks=[("  (f.dynDefs.filterMap fun d => if ours.any", "  (f.dynDefs.filterMap fun d => if false && ours.any")],
-         test=(ELFTESTS, "dyn_problems")),
+         hunks=[("    if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++",
+                 "    if false && ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++")],
+         test=(IMGTESTS, "shared_dyn_export")),
     dict(id="img-dyn-relro",
          what="dynamicProblems: PT_GNU_RELRO may cover our pieces",
          file=IMGCHECK,
@@ -3656,7 +3688,7 @@ MUTATIONS += [
     dict(id="r8-elf-name-offsets",
          what="dynamicErrors: DT_NEEDED, DT_RPATH and DT_RUNPATH offsets need not name strings of the dynamic string table",
          file=ELF,
-         hunks=[("    if t == 1 || t == 15 || t == 29 then\n", "    if false then\n")],
+         hunks=[("    if t == 1 || t == 15 || t == 29 || t == DT_SONAME then\n", "    if t == DT_SONAME then\n")],
          test=(ELFTESTS, "dyn_name_offsets")),
     dict(id="r8-elf-vernum-bound",
          what="lookupTableErrors: DT_VERNEEDNUM/DT_VERDEFNUM are not bounded by the table before the walk",
@@ -3682,8 +3714,8 @@ MUTATIONS += [
     dict(id="r8-loader-relro",
          what="loaderProblems: --loader-only does not check that PT_GNU_RELRO's pages are mapped",
          file=IMGCHECK,
-         hunks=[("    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f ++",
-                 "    startProblems f.definedSymbols f.header.entry start ++ [] ++")],
+         hunks=[("    relroMapProblems f ++ relroExecProblems f\n\n/-- **The loader's view alone**",
+                 "    [] ++ relroExecProblems f\n\n/-- **The loader's view alone**")],
          test=(ELFTESTS, "loader_relro_unmapped")),
     # --- PR 21's ninth review (R9) ---
     dict(id="r9-elf-rela-layout",
@@ -5307,19 +5339,19 @@ MUTATIONS += [
          what='Contract.chk: a check that fired may respond as the unchecked function',
          file=C_BUILTINS,
          hunks=[('    (k.Fires args → ChkAbort ev) ∧',
-                 '    (k.Fires args → ChkAbort ev ∨ c.allowed log (k.baseArgs args) hist ev) ∧')],
+                 '    (k.Fires args → ChkAbort ev ∨ c.allowed std log (k.baseArgs args) hist ev) ∧')],
          test=(C_TESTS_B2, 'chk_fires_aborts')),
     dict(id='b2-chk-diverge',
          what='Contract.chk: a check that fired may diverge',
          file=C_BUILTINS,
-         hunks=[('  diverge log args hist := ¬ k.Fires args ∧ c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)',
-                 '  diverge log args hist := c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)')],
+         hunks=[('  diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)',
+                 '  diverge std log args hist := c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)')],
          test=(C_TESTS_B2, 'chk_fires_aborts')),
     dict(id='b2-chk-pre',
          what="Contract.chk: the precondition is the unchecked function's on all the arguments",
          file=C_BUILTINS,
-         hunks=[('  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m',
-                 '  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) vs m')],
+         hunks=[('  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) m',
+                 '  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) vs m')],
          test=(C_TESTS_B2, 'chk_unknown_never_fires')),
     dict(id='b2-chk-type',
          what='Contract.chk: no prototype',
@@ -5448,8 +5480,8 @@ MUTATIONS += [
     dict(id='b2-chk-proj-log',
          what="Contract.chk: the unchecked function's contract sees the trace unprojected",
          file=C_BUILTINS,
-         hunks=[('      (¬ k.Fires args → c.allowed (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨\n',
-                 '      (¬ k.Fires args → c.allowed log (k.baseArgs args) hist ev ∨\n')],
+         hunks=[('      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨\n',
+                 '      (¬ k.Fires args → c.allowed std log (k.baseArgs args) hist ev ∨\n')],
          test=(C_TESTS_B2, 'chk_unknown_never_fires')),
 ]
 
@@ -5748,7 +5780,7 @@ MUTATIONS += [
          what="CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed",
          file=C_CLOSED,
          hunks=[("      (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →\n", "      False →\n")],
-         test=(C_TESTS_MA, "params_unplaceable_ub")),
+         test=(C_TESTS_MA, "params_unfit_ub")),
     dict(id="ma-boot-ub",
          what="CStep.bootUB: undefined static initialisers never make the startup undefined",
          file=C_CLOSED,
@@ -5801,9 +5833,11 @@ MUTATIONS += [
          what="ArgsMem: the array argv has no element argv[argc]",
          file=C_ARGS,
          hunks=[("      (∃ pl, Mem.Consistent (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 pl) →\n"
+                 "      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →\n"
                  "      ArgsMem m args (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1\n"
                  "        (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).2",
                  "      (∃ pl, Mem.Consistent (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1 pl) →\n"
+                 "      m.KeepsBound (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1 →\n"
                  "      ArgsMem m args (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).1\n"
                  "        (m₁.allocArg (8 * args.length) 8 (argvBytes bs) a).2")],
          test=(C_TESTS_MA, "args2_mem")),
@@ -6176,7 +6210,19 @@ def make_copy(dest):
 # never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|deriving(?=[.'!?]))")
+# A line beginning with `deriving` (in column 0 or indented) is judged
+# alone: the commands `deriving instance` and `deriving noncomputable
+# instance`, with only spaces between the words, end the span; a clause
+# `deriving C, ...` in column 0 continues it (as on main: a class list
+# continued on the next column-0 line is not seen); an indented clause is
+# not decided and is refused (as on main); any other spelling (a comment,
+# a line break or whitespace other than spaces after `deriving` or
+# `noncomputable`) is refused.
+# The keyword boundaries are ASCII (a non-ASCII character after a
+# keyword, which may continue an identifier, is refused).
+DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
+DERIVING_COMMAND = re.compile(r"deriving +(noncomputable +)?instance(?![A-Za-z0-9_'!?.])")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6219,11 +6265,38 @@ class SpanError(Exception):
     pass
 
 
-def lex_state(line, depth, in_str):
-    """The (block-comment depth, inside a string literal) after LINE, given
-    those before it. Nested `/- -/` comments, `--` line comments, string
-    literals with escapes, and character literals such as '"' (so that
-    they open no string) are recognised."""
+def lex_state(line, depth, in_str, murky=False, ev=None):
+    """The (block-comment depth, inside a string literal, murky) after
+    LINE, given those before it. Nested `/- -/` comments, `--` line
+    comments, string literals with escapes (a quote toggles: neither
+    interpolation nor raw strings are lexed), and character literals such
+    as '"' (so that they open no string) are recognised, as by main's
+    parser before #411.
+
+    MURKY says whether the file so far may hold text that the quote
+    toggling misplaces: an escaped identifier `«`, a syntax quotation
+    `` `( `` or a `⟦` (`raw⟦...⟧`) anywhere (in comments and strings
+    too), or a `{` inside an
+    ordinary string as the toggling reads it (an interpolation), or a word
+    that declares syntax (SYNTAX_WORD: `notation`, `macro`, `elab`, ...)
+    anywhere, which may make a command's spelling a term or a command
+    unknown to the scan. In such a
+    file the span is refereed by main's parser (see decl_span_lines).
+    EV, if a dict (refused_form's), collects events on LINE: "live", the
+    index of each block comment opened on LINE (at any depth) and still
+    open at its end; "raws", the index of each `r`, `r#`, ... followed by a
+    quote outside comments and strings (a raw-string opener, or an
+    identifier ending in `r` before a string: either is refused);
+    "charq", the index of each `'"'` or `'\"'` whose reading (a character literal
+    or an identifier's apostrophe before a string) is uncertain (after
+    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
+    of each `/-`, `--`, `r#`, `'"'` or `'\"'`, or `r"` after no identifier character, inside an interpolated string (opened by
+    `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
+    interpolation, opens a comment or a raw string, or holds a quote). EV["brace"] carries
+    across lines the open interpolated string's `{` depth (None for an
+    ordinary string)."""
+    if ev is not None:
+        ev.update(live=[], raws=[], interp=[], charq=[])
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6231,32 +6304,136 @@ def lex_state(line, depth, in_str):
             if c == "\\":
                 i += 2
                 continue
+            if ev is not None and ev.get("brace") and (
+                    line.startswith(("/-", "--", "r#"), i) or CHAR_QUOTE.match(line, i)
+                    or (line.startswith('r"', i) and not (i and (line[i - 1].isalnum() or line[i - 1] in "_'.!?")))):
+                ev["interp"].append(i)
             if c == '"':
                 in_str = False
+            elif c == "{":
+                murky = True
+                if ev is not None and ev.get("brace") is not None:
+                    ev["brace"] += 1
+            elif c == "}" and ev is not None and ev.get("brace"):
+                ev["brace"] -= 1
         elif depth > 0:
             if line.startswith("/-", i):
+                if ev is not None:
+                    ev["live"].append(i)
                 depth += 1
                 i += 2
                 continue
             if line.startswith("-/", i):
+                if ev is not None and ev["live"]:
+                    ev["live"].pop()
                 depth -= 1
                 i += 2
                 continue
         elif line.startswith("--", i):
             break
         elif line.startswith("/-", i):
+            if ev is not None:
+                ev["live"].append(i)
             depth += 1
-            i += 2
+            # a doc comment's opener `/--` or `/-!` is three characters:
+            # in `/--/` the last two do not close it
+            i += 3 if line.startswith(("/--", "/-!"), i) else 2
             continue
         elif c == '"':
             in_str = True
+            if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
+                ev["brace"] = 0 if i and line[i - 1] == "!" and re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
+        elif (c == "'" and ev is not None and i and CHAR_QUOTE.match(line, i)
+              and line[i - 1] not in " \t([{,;=⟨"):
+            # `'"'` after anything but a space or an opening bracket: a
+            # character literal (`!'"'`, `²'"'` after a prefix notation) or
+            # an identifier's apostrophe (`get!'`, `f℀'`, `x'`) before a
+            # string; the toggling cannot tell
+            ev["charq"].append(i)
+            if line[i - 1].isalnum() or line[i - 1] in "_'!?":  # as main toggles it
+                i += 1
+                continue
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            i += m.end()
+            continue
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
                 i += m.end()
                 continue
+        elif c == "r" and ev is not None and RAW_OPENER.match(line, i):
+            ev["raws"].append(i)
         i += 1
-    return depth, in_str
+    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or (ev is None and bool(SYNTAX_WORD.search(line)))
+
+
+RAW_OPENER = re.compile(r'r#*"')
+CHAR_QUOTE = re.compile(r"'\\?\"'")
+
+
+# A word that declares notation or syntax, or may register it (see
+# lex_state), anywhere, with no left boundary: a word glued to a
+# literal (`0notation`, `'x'syntax`) or a qualified name's component
+# (`Lean.Parser.parserExtension`) counts, as may a longer word
+# (`denotation`: a false alarm costs only a refusal where the scans
+# differ).
+SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
+                         r"elab(?:_rules)?|declare_syntax_cat|_elab|[a-z_]_parser|binder_predicate|"
+                         r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
+                         r"(?![\w'!?])")
+
+
+# A raw string with hashes, anywhere in a file's text (comments and
+# strings included, where the quote toggling may have put it).
+RAW_TEXT = re.compile(r'r#+"')
+
+
+def refused_form(lines):
+    """The first form in LINES that the span parser refuses rather than
+    lexes, as (line number, description), or None. The forms: a raw
+    string literal (an `r"`, `r#"`, ... outside comments and strings,
+    whatever precedes the `r`, or an `r#"`, `r##"`, ... anywhere); a block
+    comment still open at the end of the line where it opened, after a
+    token on that line or on a line that began inside a comment or string
+    (at any depth; closed on a later line, it may hide or expose a
+    command: `trivial /- c` then `-/ theorem u`); a `'"'` or `'\"'` whose reading as a character literal is uncertain
+    (after anything but a space or an opening bracket, a comma, a
+    semicolon or `=`); a `/-`, `--`, `r#`, `'"'`, `'\"'` or non-identifier `r"`
+    inside an interpolated string's `{...}` (a conservative text trigger, see
+    lex_state; best effort, #417). The line is the earliest that holds
+    one; on that line the checks run in this order: the `r#"` text, a
+    raw opener in code, the uncertain `'"'`, the interpolation text, a
+    comment left open. Under the
+    accidental threat model a form refused is a loud setup error; no test
+    file uses any (#411, ruling C)."""
+    depth, in_str, ev = 0, False, {}
+    for i, l in enumerate(lines):
+        m = RAW_TEXT.search(l)
+        if m:
+            return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
+        d0, s0 = depth, in_str
+        depth, in_str, _ = lex_state(l, depth, in_str, False, ev)
+        if ev["raws"]:
+            return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
+        if ev["charq"]:
+            j = ev["charq"][0]
+            q = CHAR_QUOTE.match(l, j).group()
+            return i + 1, (f"a `{q}` after {l[j - 1]!r} (not a space or an opening bracket), which may "
+                           f"be a character literal or an identifier's apostrophe before a string")
+        if ev["interp"]:
+            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or quote character literal (`'\"'`, `'\\\"'`) "
+                           "inside an interpolated string's `{...}` "
+                           "(a conservative text trigger: there it may open a comment or a raw string, "
+                           "or hold a quote, that the quote toggling does not see)")
+        live = ev["live"]
+        if live and (d0 > 0 or s0):
+            return i + 1, ("a block comment opened on a line that began inside a comment or string, "
+                           "and still open at the end of that line")
+        if live:
+            pos, _ = first_token(l, 0)
+            if pos is not None and pos < live[-1]:  # any live opener after the first token
+                return i + 1, "a block comment opened after a token and still open at the end of its line"
+    return None
 
 
 def first_token(line, depth):
@@ -6297,9 +6474,79 @@ def unknown_word(eff):
     return m.group(1)
 
 
-def decl_span_lines(lines, name):
+# Main's span parser before #411, verbatim but for the names (`_MAIN_`,
+# `_main_`): the referee for files whose text the quote toggling may
+# misplace (see decl_span_lines). It shares MODIFIERS, NAMED, ATTRS,
+# AMBIGUOUS, FIRST_WORD, WORD_SHAPED, FOLLOW_INFIX, CONT_WORDS and
+# first_token, unchanged by #411. #417 replaces both with Lean's parser.
+_MAIN_CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
+                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                     r"local|scoped)\s+)*"
+                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
+                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
+                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+
+
+def _main_lex_state(line, depth, in_str):
+    """The (block-comment depth, inside a string literal) after LINE, given
+    those before it. Nested `/- -/` comments, `--` line comments, string
+    literals with escapes, and character literals such as '"' (so that
+    they open no string) are recognised."""
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif depth > 0:
+            if line.startswith("/-", i):
+                depth += 1
+                i += 2
+                continue
+            if line.startswith("-/", i):
+                depth -= 1
+                i += 2
+                continue
+        elif line.startswith("--", i):
+            break
+        elif line.startswith("/-", i):
+            depth += 1
+            i += 2
+            continue
+        elif c == '"':
+            in_str = True
+        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            if m:
+                i += m.end()
+                continue
+        i += 1
+    return depth, in_str
+
+
+def _main_unknown_word(eff):
+    """The first token of the indented line EFF if it is shaped like a
+    command keyword, is not a known term or tactic word and is not
+    followed by an operator or closing bracket; otherwise None."""
+    m = FIRST_WORD.match(eff)
+    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
+        return None
+    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
+        return None
+    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
+        return None
+    return m.group(1)
+
+
+def _main_decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    in LINES (see _MAIN_CONTINUATION, _MAIN_COMMAND), or None if there is none. Raises
     SpanError if `name` is declared more than once, an AMBIGUOUS line
     occurs inside its span, or the span runs into a block comment that is
     never closed. A line that begins with plain block comments is judged
@@ -6336,7 +6583,143 @@ def decl_span_lines(lines, name):
                                 f"{(span or (start + 1,))[0]} and {i + 1})")
             start = i
         elif start is not None and eff is not None:
-            if (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
+            if (eff[:1] not in ("", " ", "\t") and not _MAIN_CONTINUATION.match(eff)) or _MAIN_COMMAND.match(eff):
+                span, start = (start + 1, i + 1), None
+            elif AMBIGUOUS.match(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
+                                f"command; cannot determine where {name} ends")
+            elif _main_unknown_word(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
+                                f"{_main_unknown_word(eff)!r}, which may start a command and is not a "
+                                f"known term or tactic word (CONT_WORDS); cannot determine "
+                                f"where {name} ends")
+        depth, in_str = _main_lex_state(l, depth, in_str)
+    if start is not None:
+        if depth > 0 or in_str:
+            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
+                            f"end of the file; cannot determine where {name} ends")
+        span = (start + 1, len(lines) + 1)
+    return span
+
+
+_REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
+
+
+def decl_span_lines(lines, name):
+    """The 1-based line range [start, end) of top-level declaration `name`
+    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    SpanError if `name` is declared more than once, an AMBIGUOUS line
+    occurs inside its span, or the span runs into a block comment that is
+    never closed. A line that begins with plain block comments is judged
+    by its first token after them (review 23: `/- c -/ opaque o` starts a
+    command), as if that token began the line: in column 0 if the line (or
+    the line where the comments began) does, indented otherwise.
+
+    A file holding a form the scan refuses rather than lexes (see
+    refused_form, which lists them: a raw string, a block comment still
+    open at the end of its line after a token or on a line that began
+    inside a comment or string, a `'"'` or `'\"'` whose reading is uncertain, a
+    comment or raw-string opener or a quote character (`'"'`, `'\"'`) in an
+    interpolation's `{...}`) gives a
+    SpanError for every name. Main's
+    parser before #411 (`_main_decl_span_lines`) referees the rest: its
+    refusal of a duplicate declaration stands, and in a file whose text
+    the quote toggling may misplace, or with syntax the scan does not
+    know (see lex_state: an escaped identifier, a syntax quotation, an
+    interpolation, a syntax declaration), a result other than its result
+    is refused. So the `deriving` rules give a span of their own only in
+    files the toggling reads as Lean does, with Lean's own syntax."""
+    key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
+    if key not in _REFUSED_FORMS:  # reused once published (not locked: concurrent first queries may both scan)
+        _REFUSED_FORMS[key] = refused_form(lines)
+    form = _REFUSED_FORMS[key]
+    if form is not None:
+        raise SpanError(f"line {form[0]} has {form[1]}, which the span parser refuses rather than "
+                        f"lexes (#411); no span in this file is determined, {name}'s included")
+    try:
+        main = ("span", _main_decl_span_lines(lines, name))
+    except SpanError as e:
+        if str(e).startswith(f"{name} is declared more than once (lines "):  # not quoted source text
+            raise
+        main = ("refused", e)
+    murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
+    if murky and main != ("span", span):
+        raise SpanError(f"the file holds text the span parser's quote toggling may misplace, or "
+                        f"syntax the scan does not know (an escaped identifier, a syntax "
+                        f"quotation, an interpolation or a syntax declaration), and #411's scan "
+                        f"gives {name} another span than main's parser "
+                        f"({span} against {main[1] if main[0] == 'span' else 'a refusal'}); cannot "
+                        f"determine where {name} ends")
+    return span
+
+
+def _head_span_lines(lines, name):
+    """(murky, span) for decl_span_lines: the scan with #411's `deriving`
+    rules, and whether the file holds text the quote toggling may
+    misplace."""
+    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
+                     + re.escape(name) + r"(?![\w'!?.])")
+    depth, in_str, span, start = 0, False, None, None
+    # Column mode ("0" or "indent") of a leading comment still open at the
+    # end of the previous line, whose first token is still to come.
+    pending = None
+    murky = False  # see lex_state
+    for i, l in enumerate(lines):
+        eff = None  # the line as judged, or None (nothing to judge)
+        if depth == 0 and not in_str:
+            pos, d = first_token(l, 0)
+            col0 = l[:1] not in ("", " ", "\t")
+            if pos is None:
+                pending = ("0" if col0 else "indent") if d > 0 else None
+            elif pos == 0 or not l[:pos].strip():
+                eff = l
+            else:
+                eff = l[pos:] if col0 else " " + l[pos:]
+        elif pending is not None and not in_str:
+            pos, d = first_token(l, depth)
+            if pos is not None:
+                eff = l[pos:] if pending == "0" else " " + l[pos:]
+                pending = None
+            elif d == 0:
+                pending = None
+        if eff is not None and pat.match(eff):
+            if span is not None or start is not None:
+                raise SpanError(f"{name} is declared more than once (lines "
+                                f"{(span or (start + 1,))[0]} and {i + 1})")
+            start = i
+        elif start is not None and eff is not None:
+            tok = eff.lstrip()
+            if DERIVING.match(tok):
+                dc = DERIVING_COMMAND.match(tok)
+                if re.match(r"deriving[^\x00-\x7f]", tok) or (dc and re.match(r"[^\x00-\x7f]", tok[dc.end():])):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a non-ASCII "
+                                    f"character next to a `deriving` keyword, which may continue "
+                                    f"an identifier; cannot determine where {name} ends")
+                if re.match(r"deriving(?: +noncomputable(?![A-Za-z0-9_'!?.]))? *[^\S ]", tok):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has whitespace "
+                                    f"other than spaces after a `deriving` keyword; cannot "
+                                    f"determine where {name} ends")
+                if dc:
+                    span, start = (start + 1, i + 1), None
+                elif eff[:1] not in ("", " ", "\t") and not re.match(
+                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance(?![A-Za-z0-9_])", tok):
+                    pass  # a column-0 clause continues the span, as on main
+                elif re.match(r"deriving *(?:$|/-|--)|deriving +noncomputable *(?:$|/-|--)", tok):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a comment or a "
+                                    f"line break after a `deriving` keyword, so it is neither of the "
+                                    f"two command spellings nor a clause; cannot determine where "
+                                    f"{name} ends")
+                elif eff[:1] in (" ", "\t"):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
+                                    f"`deriving` line other than `deriving instance` or `deriving "
+                                    f"noncomputable instance`: an indented clause is not "
+                                    f"supported (as on main); cannot determine where {name} ends")
+                else:
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
+                                    f"`deriving` not followed on the line by `instance` or "
+                                    f"`noncomputable instance` after spaces, nor by a class; "
+                                    f"cannot determine where {name} ends")
+            elif (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
                 span, start = (start + 1, i + 1), None
             elif AMBIGUOUS.match(eff):
                 raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
@@ -6346,18 +6729,21 @@ def decl_span_lines(lines, name):
                                 f"{unknown_word(eff)!r}, which may start a command and is not a "
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
-        depth, in_str = lex_state(l, depth, in_str)
+        depth, in_str, murky = lex_state(l, depth, in_str, murky)
     if start is not None:
         if depth > 0 or in_str:
             raise SpanError(f"{name} runs into an unterminated block comment or string at the "
                             f"end of the file; cannot determine where {name} ends")
         span = (start + 1, len(lines) + 1)
-    return span
+    return murky, span
 
 
 def decl_span(path, name):
-    """The 1-based line range [start, end) of top-level declaration `name`."""
-    return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+    """The 1-based line range [start, end) of top-level declaration `name`.
+    Lines are Lean's: a line ends at LF (CRLF counts as one break), not at
+    a lone CR, on which Python's newline translation would also split."""
+    with open(path, encoding="utf-8", newline="") as f:
+        return decl_span_lines(f.read().replace("\r\n", "\n").split("\n"), name)
 
 
 def in_package(file):
@@ -6565,6 +6951,8 @@ def test_span_errors(base, muts):
                 bad.append(f"no declaration {tdecl} in {tfile}")
         except SpanError as e:
             bad.append(f"{tfile}: {e}")
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
     return bad
 
 
@@ -6577,6 +6965,8 @@ def classify(scratch, m, rc, out):
         span = decl_span(os.path.join(scratch, tfile), tdecl)
     except SpanError as e:
         return "NOSPAN", f"{tfile}: {e}"
+    except (OSError, UnicodeDecodeError) as e:
+        return "NOTEST", f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})"
     if span is None:
         return "NOTEST", f"no declaration {tdecl} in {tfile}"
     errs = []
@@ -6989,9 +7379,9 @@ MUTATIONS += [
 # (Target/ImageCheck.lean). One mutation per new rule.
 MUTATIONS += [
     dict(id="m6-df1-pie",
-         what="dynamicErrors: an ET_DYN without DF_1_PIE (a shared library) is read as a PIE",
+         what="dynamicErrors: an ET_DYN with a program interpreter but without DF_1_PIE is read as a PIE",
          file=ELF,
-         hunks=[("  unless (flags1 &&& DF_1_PIE != 0) == f.isPie do", "  unless true do")],
+         hunks=[("  unless (flags1 &&& DF_1_PIE != 0) == (f.isPie && !f.isShared) do", "  unless true do")],
          test=(ELFTESTS, "pie_reader")),
     dict(id="m6-relative-nonpie",
          what="dynRelocErrors: R_X86_64_RELATIVE is allowed in a non-PIE",
@@ -7015,9 +7405,9 @@ MUTATIONS += [
          hunks=[("0x6ffffff9, 0x6ffffffb, 0x6ffffffc,\n", "0x6ffffffb, 0x6ffffffc,\n")],
          test=(ELFTESTS, "pie_loader")),
     dict(id="m6-static-pie",
-         what="toRawImage: an ET_DYN without a program interpreter (a static PIE) is read",
+         what="toRawImage: a static PIE (DF_1_PIE, no program interpreter) passes its own early refusal (the test's file is then refused by pieLayoutErrors: the test asserts the early diagnostic's precedence)",
          file=ELF,
-         hunks=[("  if f.isPie && !f.segments.any (·.type == PT_INTERP) then throw", "  if false then throw")],
+         hunks=[("  if f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& DF_1_PIE != 0 then", "  if false then")],
          test=(ELFTESTS, "pie_static")),
     dict(id="m6-vaddr0",
          what="pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias)",
@@ -7032,7 +7422,7 @@ MUTATIONS += [
     dict(id="m6-phdr-first",
          what="dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header",
          file=ELF,
-         hunks=[("    unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do", "    unless true do")],
+         hunks=[("    unless f.isShared || (f.segments.head?.map (·.type == PT_PHDR)).getD false do", "    unless true do")],
          test=(ELFTESTS, "pie_loader")),
     dict(id="m6-dyn-writable",
          what="dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG)",
@@ -7227,20 +7617,20 @@ MUTATIONS += [
          hunks=[("p.base < o + 8) && !words.any (·.1 == o) then", "p.base < o + 8) && false then")],
          test=(ELFTESTS, "pie_relative")),
     dict(id="m6-bias-align",
-         what="biasAlignProblems: a piece of ours may need an alignment above loadAlign",
+         what="biasAlignProblems: a piece of ours may need an alignment that does not divide biasAlign (one above loadAlign in a PIE, above the page in a shared object)",
          file=IMGCHECK,
-         hunks=[("    if p.align != 0 && f.loadAlign % p.align == 0 then none", "    if true then none")],
-         test=(ELFTESTS, "pie_bias_align")),
+         hunks=[("    if p.align != 0 && f.biasAlign % p.align == 0 then none", "    if true then none")],
+         test=(IMGTESTS, "shared_bias_align")),
     dict(id="m6-bias-align-iface",
-         what="biasAlignProblems: a declared foreign object may need an alignment above loadAlign",
+         what="biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign",
          file=IMGCHECK,
-         hunks=[("       if x.2 != 0 && f.loadAlign % x.2 == 0 then none", "       if true then none")],
-         test=(ELFTESTS, "pie_bias_align")),
+         hunks=[("       if x.2 != 0 && f.biasAlign % x.2 == 0 then none", "       if true then none")],
+         test=(IMGTESTS, "shared_bias_align")),
     dict(id="m6-bias-align-decl",
-         what="biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign",
+         what="biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign",
          file=IMGCHECK,
          hunks=[("F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))", "([] : List (Label × Nat × Nat)).map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))")],
-         test=(ELFTESTS, "pie_bias_align")),
+         test=(IMGTESTS, "shared_bias_align")),
     dict(id="m6-beyond-loads",
          what="beyondLoadsProblems: a piece may end past every loadable segment",
          file=IMGCHECK,
@@ -7718,13 +8108,13 @@ MUTATIONS += [
     dict(id="flt-fltout-extok",
          what="FltCallOut: a call to the environment through an incompatible type is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
-                 "      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre log vs m.envView ∧")],
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile u₀).std log vs m.envView ∧",
+                 "      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre (L.profile u₀).std log vs m.envView ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_incompat")),
     dict(id="flt-fltout-pre",
          what="FltCallOut: a call to the environment whose precondition fails is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile u₀).std log vs m.envView ∧",
                  "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_pre")),
     dict(id="flt-fltout-pass",
@@ -8302,8 +8692,8 @@ MUTATIONS += [
     dict(id="asm-volrmw-nowrite",
          what="Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write",
          file=C_STEP,
-         hunks=[("      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →",
-                 "      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ False →")],
+         hunks=[("      VolRMW L.target (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →",
+                 "      VolRMW L.target (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ False →")],
          test=(ASM_TESTS, "asm_vol_rmw_read_conflict_ub")),
     dict(id="asm-volrmw-conflict",
          what="Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too",
@@ -8655,9 +9045,9 @@ MUTATIONS += [
     dict(id="me-rmw-compound-order",
          what="VolRMW.compound: the write's event before the read's",
          file=C_VOLRMW,
-         hunks=[("      VolRMW T (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
+         hunks=[("      VolRMW T P (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
                  "        [.vol false (base + off) av₁, .vol true (base + off) av₂]",
-                 "      VolRMW T (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
+                 "      VolRMW T P (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
                  "        [.vol true (base + off) av₂, .vol false (base + off) av₁]")],
          test=(C_TESTS_RMW, "vol_add_events")),
     dict(id="me-rmw-incdec-post",
@@ -8685,8 +9075,8 @@ MUTATIONS += [
     dict(id="me-volrmw-readconflict",
          what="Step.volRMW: the write is made although the read conflicts",
          file=C_STEP,
-         hunks=[("      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →\n",
-                 "      VolRMW L.target r m evs r' m' → True → ¬ c.asmConflict eR.touched →\n")],
+         hunks=[("      VolRMW L.target (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →\n",
+                 "      VolRMW L.target (L.prog a.unit) r m evs r' m' → True → ¬ c.asmConflict eR.touched →\n")],
          test=(C_TESTS_RMW, "vol_rmw_read_conflict_no_write")),
     dict(id="me-readconflict-write",
          what="Step.volRMWReadConflictUB: the write's event is made too",
@@ -8950,7 +9340,7 @@ MUTATIONS += [
     dict(id="cx-cplx-parts",
          what="Conv.cplxToCplx: the imaginary part is the converted real part",
          file=C_VAL,
-         hunks=[("      cplxOfParts re' im' = some r → Conv T m k src dst v m r", "      cplxOfParts re' re' = some r → Conv T m k src dst v m r")],
+         hunks=[("      cplxOfParts re' im' = some r → Conv T P m k src dst v m r", "      cplxOfParts re' re' = some r → Conv T P m k src dst v m r")],
          test=(C_TESTS_CX, "cplx_to_cplx")),
     dict(id="cx-toflt-kind",
          what="Conv.cplxToFlt: the usual arithmetic conversions may convert a complex operand to a real type",
@@ -8961,7 +9351,7 @@ MUTATIONS += [
     dict(id="cx-toflt-part",
          what="Conv.cplxToFlt: the imaginary part is kept",
          file=C_VAL,
-         hunks=[("      cplxRe v = some re → FltConv f₁ f₂ re r → Conv T m k src dst v m r", "      cplxIm v = some re → FltConv f₁ f₂ re r → Conv T m k src dst v m r")],
+         hunks=[("      cplxRe v = some re → FltConv f₁ f₂ re r → Conv T P m k src dst v m r", "      cplxIm v = some re → FltConv f₁ f₂ re r → Conv T P m k src dst v m r")],
          test=(C_TESTS_CX, "cplx_to_real")),
     dict(id="cx-toint-bool",
          what="Conv.cplxToInt: a complex value converts to _Bool by truncating its real part",
@@ -9005,7 +9395,7 @@ MUTATIONS += [
     dict(id="cx-scalar",
          what="IsScalar: a complex type is not a scalar type (no toBool conversion in the slice)",
          file=C_VAL,
-         hunks=[("  | .complex k => (cplxFmt T k).isSome\n  | _ => False\n\n/-- The element type of an array", "  | _ => False\n\n/-- The element type of an array")],
+         hunks=[("  | .complex k => (cplxFmt T k).isSome\n  | _ => False\n\n/-- An array type with a run-time length", "  | _ => False\n\n/-- An array type with a run-time length")],
          test=(C_TESTS_CX, "slice_convs")),
     dict(id="cx-const-fmt",
          what="Red.complexConst: the constant's patterns may be of either format",
@@ -9388,15 +9778,15 @@ MUTATIONS += [
     dict(id="fc-back",
          what="Red.fcompound: the result is stored without the conversion back to l's type",
          file=C_EXPR,
-         hunks=[("      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store", "      m₂ = m₃ ∧ z = z' → m₃.Store")],
+         hunks=[("      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store", "      m₂ = m₃ ∧ z = z' → m₃.Store")],
          test=(C_TESTS_FLTC, "fcompound_int_trunc")),
     dict(id="fc-tocomp",
          what="Red.fcompound: l's value is not converted to the computation type",
          file=C_EXPR,
-         hunks=[("      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →\n"
-                 "      Conv X.L.target m₂ (fltBack",
+         hunks=[("      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →\n"
+                 "      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack",
                  "      m₁ = m₂ ∧ x = a → arithFltOf X.L.target k = some f → FltArith f o a y z →\n"
-                 "      Conv X.L.target m₂ (fltBack")],
+                 "      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack")],
          test=(C_TESTS_FLTC, "fcompound_int_trunc")),
     dict(id="fc-value",
          what="Red.fcompound: the value is the result before the conversion back, not the stored value",
@@ -9407,8 +9797,8 @@ MUTATIONS += [
     dict(id="fc-kind",
          what="Red.fcompound: the format is not the node's kind (any format the operands have)",
          file=C_EXPR,
-         hunks=[("arithFltOf X.L.target k = some f → FltArith f o a y z →\n      Conv X.L.target m₂ (fltBack",
-                 "True → FltArith f o a y z →\n      Conv X.L.target m₂ (fltBack")],
+         hunks=[("arithFltOf X.L.target k = some f → FltArith f o a y z →\n      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack",
+                 "True → FltArith f o a y z →\n      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack")],
          test=(C_TESTS_FLTC, "fcompound_kind_mismatch")),
     dict(id="fc-volatile",
          what="Red.fcompound: a volatile left operand is updated as an ordinary object",
@@ -9478,7 +9868,7 @@ MUTATIONS += [
     dict(id="fc-back-ub",
          what="RedUB.fcompoundBack: a result without a conversion back is not undefined when another one converts",
          file=C_EXPR,
-         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →\n", "      False →\n")],
+         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →\n", "      False →\n")],
          test=(C_TESTS_FLTC, "fcompound_snan_ub")),
     dict(id="fc-back-slice",
          what="RedUB.fcompoundBack: also for a node outside the slice (a conversion back with no result is undefined)",
@@ -9493,8 +9883,8 @@ MUTATIONS += [
     dict(id="fc-op",
          what="Red.fcompound: every operator adds",
          file=C_EXPR,
-         hunks=[("arithFltOf X.L.target k = some f → FltArith f o a y z →\n      Conv X.L.target m₂ (fltBack",
-                 "arithFltOf X.L.target k = some f → FltArith f .add a y z →\n      Conv X.L.target m₂ (fltBack")],
+         hunks=[("arithFltOf X.L.target k = some f → FltArith f o a y z →\n      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack",
+                 "arithFltOf X.L.target k = some f → FltArith f .add a y z →\n      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack")],
          test=(C_TESTS_FLTC, "fcompound_div")),
 ]
 
@@ -9602,6 +9992,66 @@ MUTATIONS += [
          hunks=[('        (.stmt .null (.initRest b ty rest k) a stk\n          (m.update b (Mem.setBytes blk off (strInitBytes',
                  '        (.stmt .null (.initRest b ty (rest.take 0) k) a stk\n          (m.update b (Mem.setBytes blk off (strInitBytes')],
          test=(C_TESTS_STR, "init_string_keeps_siblings")),
+    # Decision 46, first part: arrays initialised from string literals in
+    # the intake.
+    dict(id="stri-slice-step",
+         what="Slice.checkInitStep: an automatic array's string initialiser is refused",
+         file=SLICE,
+         hunks=[("  | .string _ _ _, _ => ok\n",
+                 "  | .string _ _ _, _ => reject \"slice.init\" loc \"string initialisers are outside the slice\"\n")],
+         test=(INTAKE_TESTS, "string_init_accepted")),
+    dict(id="stri-slice-static",
+         what="Slice.checkStaticInit: a static array's string initialiser is refused",
+         file=SLICE,
+         hunks=[("  | .string _, _ => ok\n",
+                 "  | .string _, _ => reject \"slice.init\" loc \"string initialisers are outside the slice\"\n")],
+         test=(INTAKE_TESTS, "static_string_init_accepted")),
+    dict(id="stri-slice-arrok",
+         what="Slice.compInitStep: strArrOk not asked",
+         file=SLICE,
+         hunks=[("        else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else\n",
+                 "        else if initFits cs ty off sty then ok else\n")],
+         test=(INTAKE_TESTS, "string_init_counts")),
+    dict(id="stri-slice-rows",
+         what="Slice.compInitStep: a string step into a row of an array of arrays is admitted",
+         file=SLICE,
+         hunks=[("    | some (off, sty) =>\n        if rowsOnPath cs ty path.toList then\n          reject \"slice.init\" loc \"a string initialiser into or through an array of arrays is outside the slice\"\n        else if initFits",
+                 "    | some (off, sty) =>\n        if initFits")],
+         test=(INTAKE_TESTS, "string_init_rows")),
+    dict(id="stri-arrok-count",
+         what="Slice.strArrOk: a string step may copy fewer units than fit (count ≤ n, not min n units.size)",
+         file=SLICE,
+         hunks=[("count == min n units.size && decide (units.size ≤ n + 1)",
+                 "decide (count ≤ n) && decide (units.size ≤ n + 1)")],
+         test=(INTAKE_TESTS, "string_init_counts")),
+    dict(id="stri-arrok-room",
+         what="Slice.strArrOk: a literal longer than the array by more than its null is admitted",
+         file=SLICE,
+         hunks=[("count == min n units.size && decide (units.size ≤ n + 1)",
+                 "count == min n units.size && true")],
+         test=(INTAKE_TESTS, "string_init_counts")),
+    dict(id="stri-arrok-volatile",
+         what="Slice.strArrOk: an array with a volatile part is admitted",
+         file=SLICE,
+         hunks=[("intKindOk k && !VerifiedCC.C.hasVolatile sty &&", "intKindOk k && true &&")],
+         test=(INTAKE_TESTS, "string_arr_volatile")),
+    dict(id="stri-arrok-vol-above",
+         what="Slice.strArrOk: an array inside a volatile object is admitted",
+         file=SLICE,
+         hunks=[("      !VerifiedCC.C.volAbove cs ty path.toList && count == min n units.size",
+                 "      true && count == min n units.size")],
+         test=(INTAKE_TESTS, "string_arr_volatile")),
+    dict(id="stri-arrok-kind",
+         what="Slice.strArrOk: an array of any integer kind (__int128) is admitted",
+         file=SLICE,
+         hunks=[("  | .array (.mk (.int k) _ _) (.fixed n) => intKindOk k && ", "  | .array (.mk (.int k) _ _) (.fixed n) => true && ")],
+         test=(INTAKE_TESTS, "string_arr_kind")),
+    dict(id="stri-typed-arrok",
+         what="Typed.initStep: a string step need not have Step.initString's premises",
+         file=TYPED,
+         hunks=[("    | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count\n",
+                 "    | some (off, sty) => fits X ty off sty\n")],
+         test=(LOWER_TESTS, "typed_string_step")),
 ]
 
 # Compound assignment after a call: `Touch.byCall`, `Footprint.settleCall`,
@@ -9612,8 +10062,8 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand conflicts with a write a call settled "
               "(x += f(x = 4) is undefined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CC, "assign_call_compound_ok")),
     dict(id="cc-ptrcompound-call-read",
          what="Red.ptrCompound: the read of the left operand conflicts with a write a call settled",
@@ -9813,11 +10263,11 @@ MUTATIONS += [
          hunks=[("  | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true\n", "")],
          test=(STRUCTS_TESTS, "comp_init_rows")),
     dict(id="md-ptralign-depth",
-         what="ptrAlign: a pointer to an array of arrays asks no alignment (one dimension only)",
+         what="rowAlign: an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (int (*)[2][3]) and at the decay of an array whose element is one (int[2][2][3]; arrayExtent of int[2][3] asks rowAlign of int[3], unchanged)",
          file=C_VAL,
-         hunks=[("  | .array (.mk t _ _) _ => arrayBase t\n",
-                 "  | .array (.mk (.array ..) _ _) _ => .void\n"
-                 "  | .array (.mk t _ _) _ => arrayBase t\n")],
+         hunks=[("  | .array (.mk t q _) _ => max q.align (rowAlign T P t)\n",
+                 "  | .array (.mk (.array ..) _ _) _ => 1\n"
+                 "  | .array (.mk t q _) _ => max q.align (rowAlign T P t)\n")],
          test=(C_TESTS_MD, "cast_mat_ptr_align")),
     dict(id="md-slice-rows-elem",
          what="Slice.rowsOnPath: a path through an element of an array of structures is not followed",
@@ -10131,8 +10581,8 @@ MUTATIONS += [
     dict(id="bf-fcompound-fit",
          what="Red.bfFCompound: a floating result that does not fit the field is stored reduced",
          file=C_EXPR,
-         hunks=[("      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →",
-                 "      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → True →")],
+         hunks=[("      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →",
+                 "      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → True →")],
          test=(BF_TESTS, "bf_fcompound_range_no_step")),
     dict(id="bf-fcompound-redex",
          what="BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex",
@@ -10143,8 +10593,8 @@ MUTATIONS += [
     dict(id="bf-fcompound-back",
          what="RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined",
          file=C_EXPR,
-         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →",
-                 "      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z')) →")],
+         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →",
+                 "      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z')) →")],
          test=(BF_TESTS, "bf_fcompound_range_ub")),
     dict(id="bf-sub-member-offset",
          what="bfSubobject: a member's offset is not added",
@@ -10167,8 +10617,8 @@ MUTATIONS += [
     dict(id="bf-fcompound-bool",
          what="Red.bfFCompound: the result converts back by the node's kind, not fltBack, so a _Bool field is stuck",
          file=C_EXPR,
-         hunks=[("      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →",
-                 "      Conv X.L.target m₂ fc ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →")],
+         hunks=[("      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →",
+                 "      Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →")],
          test=(BF_TESTS, "bf_fcompound_bool")),
     dict(id="bf-assign-writable",
          what="Red.bfAssign: a read-only object may be stored to",
@@ -10615,21 +11065,15 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("    | some sz, _ => (n * sz, max q.align (rowAlign T P t))", "    | some sz, _ => (n * sz, (objAlign T P.composites t).getD 1)")],
          test=(VLA_TESTS, "fixed_rows_extent")),
-    dict(id="vla-ptralign",
-         what="ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double)",
-         file=C_VAL,
-         hunks=[("  if runtimeArray q.ty then max q.quals.align (innerAlign T q.ty) else (alignOf T (arrayBase q.ty)).getD 1",
-                 "  (alignOf T (arrayBase q.ty)).getD 1")],
-         test=(VLA_TESTS, "vm_ptr_align")),
     dict(id="vla-runtimearray",
          what="runtimeArray: only the outermost length counts",
          file=C_VAL,
          hunks=[("  | .array (.mk t _ _) len => lenRuntime len || runtimeArray t", "  | .array (.mk t _ _) len => lenRuntime len")],
-         test=(VLA_TESTS, "vm_ptr_align")),
-    dict(id="vla-inneralign",
-         what="innerAlign: the alignment of the outermost element only",
+         test=(VLA_TESTS, "vla_decay_incomplete_rows")),
+    dict(id="vla-rowalign-outer",
+         what="rowAlign: the immediate element's scalarAlign, 1 without one (no recursion, no frontend layout)",
          file=C_VAL,
-         hunks=[("  | .array (.mk t q _) _ => max q.align (innerAlign T t)", "  | .array (.mk t q _) _ => (scalarAlign T t).getD 1")],
+         hunks=[("  | .array (.mk t q _) _ => max q.align (rowAlign T P t)", "  | .array (.mk t q _) _ => (scalarAlign T t).getD 1")],
          test=(VLA_TESTS, "vm_ptr_align")),
     dict(id="vla-alloc-sizeok",
          what="Step.vlaAllocV: a wrapped or too large size is allocated",
@@ -10681,7 +11125,7 @@ MUTATIONS += [
          test=(VLA_TESTS, "vla_ld_rows_extent")),
     dict(id="vla-rowalign-layout",
          what="rowAlign: an element the slice has no values of asks no alignment",
-         file=C_EXPR,
+         file=C_VAL,
          hunks=[("  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1", "  | t => (objAlign T P.composites t).getD 1")],
          test=(VLA_TESTS, "vla_ld_rows_extent")),
     dict(id="vla-decay-exact",
@@ -10689,11 +11133,6 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("    if runtimeArray t then\n      match vlaExact L.target P a m t, t with", "    if false then\n      match vlaExact L.target P a m t, t with")],
          test=(VLA_TESTS, "vla_decay_short_no_step")),
-    dict(id="vla-inneralign-layout",
-         what="innerAlign: an element the slice has no values of asks no alignment",
-         file=C_VAL,
-         hunks=[("  | t => ((scalarAlign T t).orElse fun _ => LeanCFrontend.Check.alignOfTy T default t).getD 1", "  | t => (scalarAlign T t).getD 1")],
-         test=(VLA_TESTS, "vm_ptr_align")),
     dict(id="vla-rowsize-enum",
          what="rowSize: the frontend's layout without the unit's enumeration table",
          file=C_EXPR,
@@ -10727,7 +11166,7 @@ MUTATIONS += [
          test=(VLA_TESTS, "vm_ptr_diff_zero_stride_ub")),
     dict(id="vla-rowalign-quals",
          what="rowAlign: an aligned typedef of a nested element type is not asked",
-         file=C_EXPR,
+         file=C_VAL,
          hunks=[("  | .array (.mk t q _) _ => max q.align (rowAlign T P t)", "  | .array (.mk t q _) _ => rowAlign T P t")],
          test=(VLA_TESTS, "vm_ptr_align_typedef")),
     dict(id="vla-extent-quals",
@@ -10735,15 +11174,10 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("  | .array (.mk t q _) _ => (max ((rowSize T P t).getD 1) 1, max q.align (rowAlign T P t))", "  | .array (.mk t q _) _ => (max ((rowSize T P t).getD 1) 1, rowAlign T P t)")],
          test=(VLA_TESTS, "vm_ptr_align_typedef")),
-    dict(id="vla-inneralign-quals",
-         what="innerAlign: an aligned typedef of the element type is not asked",
-         file=C_VAL,
-         hunks=[("  | .array (.mk t q _) _ => max q.align (innerAlign T t)", "  | .array (.mk t q _) _ => innerAlign T t")],
-         test=(VLA_TESTS, "vm_ptr_align_typedef")),
     dict(id="vla-ptralign-quals",
-         what="ptrAlign: an aligned typedef of the VLA type itself is not asked",
+         what="ptrAlign: an aligned typedef of the pointee type itself is not asked (also of a VLA type)",
          file=C_VAL,
-         hunks=[("  if runtimeArray q.ty then max q.quals.align (innerAlign T q.ty) else", "  if runtimeArray q.ty then innerAlign T q.ty else")],
+         hunks=[("  max q.quals.align (rowAlign T P q.ty)\n", "  rowAlign T P q.ty\n")],
          test=(VLA_TESTS, "vm_ptr_align_typedef")),
     dict(id="vla-ret-stmtexpr-refused",
          what="Slice: a return with a statement expression in a VLA's scope is not refused for itself",
@@ -10975,9 +11409,9 @@ MUTATIONS += [
     dict(id="vla-vol-vm-ptr-compound-order",
          what="VolRMW.vmPtrCompound: the write's event before the read's",
          file=C_VOLRMW,
-         hunks=[("      VolRMW T (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m\n"
+         hunks=[("      VolRMW T P (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m\n"
                  "        [.vol false (base + off) av₁, .vol true (base + off) av₂]",
-                 "      VolRMW T (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m\n"
+                 "      VolRMW T P (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m\n"
                  "        [.vol true (base + off) av₂, .vol false (base + off) av₁]")],
          test=(C_TESTS_RMW, "vol_vm_ptr_add_events")),
     dict(id="vla-vol-vm-ptr-incdec-post",
@@ -11119,7 +11553,7 @@ MUTATIONS += [
     dict(id="atom-rmw-back",
          what="AtomicRMWNew.arith: the result is not converted back to the object's type",
          file=C_ATOMIC,
-         hunks=[("intArith o s w a b = some z → Conv T m₁ fc ct.ty A (.int z) m₂ z' →",
+         hunks=[("intArith o s w a b = some z → Conv T P m₁ fc ct.ty A (.int z) m₂ z' →",
                  "intArith o s w a b = some z → (m₂ = m₁ ∧ z' = .int z) →")],
          test=(C_TESTS_ATOM, "rmw_fetch_wraps")),
     dict(id="atom-nand-not",
@@ -11137,14 +11571,14 @@ MUTATIONS += [
     dict(id="atom-ptraddr-ub",
          what="AtomicRMWNew.ptrAddr: the fetch builtins on a pointer need pointer arithmetic in the object",
          file=C_ATOMIC,
-         hunks=[("  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : Conv T m .pointerToInt",
-                 "  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : (∃ q', m.PtrAdd (m.norm q) n q') ∧ Conv T m .pointerToInt")],
+         hunks=[("  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : Conv T P m .pointerToInt",
+                 "  | ptrAddr {sz : Nat} {sub m q n m₁ a m₂ v} : (∃ q', m.PtrAdd (m.norm q) n q') ∧ Conv T P m .pointerToInt")],
          test=(C_TESTS_ATOM, "rmw_ptr_address")),
     dict(id="atom-farith-back",
          what="AtomicRMWNew.farith: the old value is stored back",
          file=C_ATOMIC,
-         hunks=[("FltArith f o a b z → Conv T m₁ (fltBack fc A) ct.ty A z m₂ z' →",
-                 "FltArith f o a b z → Conv T m₁ (fltBack fc A) ct.ty A a m₂ z' →")],
+         hunks=[("FltArith f o a b z → Conv T P m₁ (fltBack fc A) ct.ty A z m₂ z' →",
+                 "FltArith f o a b z → Conv T P m₁ (fltBack fc A) ct.ty A a m₂ z' →")],
          test=(C_TESTS_ATOM, "rmw_double_add")),
     dict(id="atom-opin-fenv",
          what="AtomicRMWOpIn: a floating operation under FENV_ACCESS is in the semantics",
@@ -11373,7 +11807,7 @@ MUTATIONS += [
     dict(id="atom-farith-bool",
          what="AtomicRMWNew.farith: the result goes back with the frontend's tag, also to _Bool (truncation)",
          file=C_ATOMIC,
-         hunks=[("Conv T m₁ (fltBack fc A) ct.ty A z m₂ z' →", "Conv T m₁ fc ct.ty A z m₂ z' →")],
+         hunks=[("Conv T P m₁ (fltBack fc A) ct.ty A z m₂ z' →", "Conv T P m₁ fc ct.ty A z m₂ z' →")],
          test=(C_TESTS_ATOM, "rmw_bool_double")),
     dict(id="atom-param-nonatomic",
          what="CallStep.internal: an argument is matched against the atomic parameter type",
@@ -11461,8 +11895,8 @@ MUTATIONS += [
     dict(id="atom-ubsome-back",
          what="AtomicUBSome.farithBack: undefined when the result does convert back",
          file=C_ATOMIC,
-         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n",
-                 "      (∃ m₃ z', Conv X.L.target m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n")],
+         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n",
+                 "      (∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n")],
          test=(C_TESTS_ATOM, "rmw_one_no_ubsome")),
     dict(id="atom-casok-expected-val",
          what="AtomicStep.casOk: the label has the object's value for *expected's",
@@ -11479,7 +11913,7 @@ MUTATIONS += [
     dict(id="atom-ubsome-drop",
          what="AtomicUBSome.farithBack: undefined whatever the result",
          file=C_ATOMIC,
-         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n",
+         hunks=[("      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc obj.ty.ty.nonAtomic) ct.ty obj.ty.ty.nonAtomic z m₃ z') →\n",
                  "      True →\n")],
          test=(C_TESTS_ATOM, "rmw_one_no_ubsome")),
     dict(id="atom-cas-chunk",
@@ -12305,8 +12739,8 @@ MUTATIONS += [
     dict(id="cm-compound-repr",
          what="Red.compound: the implicit read is checked as a member access whatever the lvalue",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CM, "compound_repr_over_wide_ub")),
     dict(id="cm-elemrepr-qualconv",
          what="elemRepr: a qualifier-only pointer conversion of &g.b[1] may be a representation access",
@@ -12403,8 +12837,8 @@ MUTATIONS += [
     dict(id="cm-compound-read-flagged",
          what="Red.compound: the implicit read is checked as a possible representation access whatever the lvalue",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CM, "compound_member_over_wide_step")),
     dict(id="cm-load-repr",
          what="Red.load: the read is recorded as a member access whatever its lvalue",
@@ -12581,7 +13015,7 @@ MUTATIONS += [
     dict(id="cm-fcompound-read-member",
          what="Red.fcompound: the implicit read is checked as a member access whatever the lvalue",
          file=C_EXPR,
-         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a →')],
+         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →')],
          test=(C_TESTS_CM, "fcompound_repr_pending_wide_ub")),
     dict(id="cm-fcompound-store-member",
          what="Red.fcompound: the store is checked as a member access whatever the lvalue",
@@ -15392,8 +15826,8 @@ MUTATIONS += [
     dict(id="ef-red-table",
          what="Red.convEnumFlt: the enumerated type read in another unit's table",
          file=C_EXPR,
-         hunks=[("      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →",
-                 "      enumFltConvTys (X.L.enums (X.act.unit + 1)) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →")],
+         hunks=[("      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →",
+                 "      enumFltConvTys (X.L.enums (X.act.unit + 1)) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →")],
          test=(C_TESTS_EF, "enum_to_double")),
     dict(id="ef-ub-slice",
          what="RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice",
@@ -15416,8 +15850,8 @@ MUTATIONS += [
     dict(id="ef-red-unit0",
          what="Red.convEnumFlt: the enumerated type read in unit 0's table",
          file=C_EXPR,
-         hunks=[("      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →",
-                 "      enumFltConvTys (X.L.enums 0) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →")],
+         hunks=[("      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →",
+                 "      enumFltConvTys (X.L.enums 0) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →")],
          test=(C_TESTS_EF, "unit1_to_enum")),
     dict(id="ef-ub-unit0",
          what="RedUB.enumFlt: the enumerated type read in unit 0's table",
@@ -15540,7 +15974,7 @@ MUTATIONS += [
          file=C_TLS,
          hunks=[("      (∃ pl, Mem.Consistent (m.threadStart L).1 pl) →",
                  "      (∃ pl, Mem.Consistent m pl) →")],
-         test=(TLS_TESTS, "threadStart_no_room")),
+         test=(TLS_TESTS, "threadStart_huge_none")),
     dict(id="m4t-start-fresh",
          what="ThreadStart: a thread may start in a tick in which a block was already born",
          file=C_TLS,
@@ -16080,12 +16514,12 @@ MUTATIONS += [
     dict(id="m50-callin-addr",
          what='AbiMatch: a call in may be at any address',
          file=ABI,
-         hunks=[("=> fa = pc ∧ ops = ops' ∧ ArgsAt vs d top", "=> True ∧ ops = ops' ∧ ArgsAt vs d top")],
+         hunks=[("=> fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top", "=> True ∧ ops = ops' ∧ ArgsInAt vs d top")],
          test=(ABI_TESTS, "not_abiMatch_callIn_addr")),
     dict(id="m50-callin-args",
          what="AbiMatch: a call in's arguments need not be placed",
          file=ABI,
-         hunks=[("=> fa = pc ∧ ops = ops' ∧ ArgsAt vs d top", "=> fa = pc ∧ ops = ops' ∧ True")],
+         hunks=[("=> fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top", "=> fa = pc ∧ ops = ops' ∧ True")],
          test=(ABI_TESTS, "not_abiMatch_callIn_args")),
     dict(id="m50-extret",
          what="AbiMatch: an environment return's result need not be placed",
@@ -16110,27 +16544,27 @@ MUTATIONS += [
     dict(id="m50-touches-hi",
          what="Touches: an access must start below the range's start, not its end",
          file=ABI,
-         hunks=[('0 < a.bytes.length ∧ a.addr < r.2 ∧', '0 < a.bytes.length ∧ a.addr < r.1 ∧')],
+         hunks=[('0 < a.width ∧ a.addr < r.2 ∧', '0 < a.width ∧ a.addr < r.1 ∧')],
          test=(ABI_TESTS, "not_accsMatch_unmatched_vol")),
     dict(id="m50-touches-lo",
          what="Touches: an access straddling a range's start does not touch it",
          file=ABI,
-         hunks=[('r.1 < a.addr + a.bytes.length', 'r.1 < a.addr')],
+         hunks=[('r.1 < a.addr + a.width', 'r.1 < a.addr')],
          test=(ABI_TESTS, "not_accsMatch_unmatched_straddle")),
     dict(id="m50-accs-skip",
          what='AccsMatch: an unmatched access may touch a volatile range',
          file=ABI,
-         hunks=[('  | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X as cs →', '  | skip {a as cs} : AccsMatch X as cs →')],
+         hunks=[('  | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X xchg as cs →', '  | skip {a as cs} : AccsMatch X xchg as cs →')],
          test=(ABI_TESTS, "not_accsMatch_unmatched_vol")),
     dict(id="c1-accs-unread",
          what="AccsMatch: a volatile event's value may be unread",
          file=ABI,
-         hunks=[('v.isUnread = false → a.bytes.length * 8 = valWidth v →', 'True → a.bytes.length * 8 = valWidth v →')],
+         hunks=[('v.isUnread = false → a.width * 8 = valWidth v →', 'True → a.width * 8 = valWidth v →')],
          test=(ABI_TESTS, "not_accsMatch_vol_unread")),
     dict(id="m50-accs-bytes",
          what="AccsMatch: a volatile access need not have the value's bytes",
          file=ABI,
-         hunks=[('      a.bytes = valBytes v →', '      True →')],
+         hunks=[('      a.bytes = some (valBytes v) →', '      True →')],
          test=(ABI_TESTS, "not_accsMatch_vol_value")),
     dict(id="m50-accs-kind",
          what='AccsMatch: a read may be a volatile write',
@@ -16165,12 +16599,12 @@ MUTATIONS += [
     dict(id="m50-touches-empty",
          what='Touches: an empty access touches a range it lies in',
          file=ABI,
-         hunks=[('r.1 < r.2 ∧ 0 < a.bytes.length ∧', 'r.1 < r.2 ∧ True ∧')],
+         hunks=[('r.1 < r.2 ∧ 0 < a.width ∧', 'r.1 < r.2 ∧ True ∧')],
          test=(ABI_TESTS, "accsMatch_empty")),
     dict(id="m50-accs-width",
          what="AccsMatch: a volatile access may have fewer bytes than the value's width",
          file=ABI,
-         hunks=[('a.bytes.length * 8 = valWidth v →', 'True →')],
+         hunks=[('a.width * 8 = valWidth v →', 'True →')],
          test=(ABI_TESTS, "not_accsMatch_vol_width")),
     dict(id="m50-argbytes-ret",
          what="argBytes: a stack argument's offset is from %rsp, not above the return address",
@@ -16195,7 +16629,7 @@ MUTATIONS += [
     dict(id="m50-callin-ops",
          what="AbiMatch: a call in's operations need not be the machine's",
          file=ABI,
-         hunks=[("  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsAt vs d top", "  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ True ∧ ArgsAt vs d top")],
+         hunks=[("  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top", "  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ True ∧ ArgsInAt vs d top")],
          test=(ABI_TESTS, "not_abiMatch_callIn_ops")),
     dict(id="m50-extret-ops",
          what="AbiMatch: an environment return's operations need not be the machine's",
@@ -16300,7 +16734,7 @@ MUTATIONS += [
     dict(id="m50-callin-top",
          what="AbiMatch: a call in's stack window ends above the event's top",
          file=ABI,
-         hunks=[("  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsAt vs d top", "  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsAt vs d (top + 8)")],
+         hunks=[("  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top", "  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d (top + 8)")],
          test=(ABI_TESTS, "not_abiMatch_callIn_stack_top")),
     dict(id="m50-membytes-zero",
          what='memBytes: an unmapped byte reads as zero',
@@ -16360,12 +16794,12 @@ MUTATIONS += [
     dict(id="m50-accs-rest",
          what='AccsMatch: accesses after the last volatile event need not be checked',
          file=ABI,
-         hunks=[('  | nil : AccsMatch X [] []', '  | nil {as} : AccsMatch X as []')],
+         hunks=[('  | nil : AccsMatch X xchg [] []', '  | nil {as} : AccsMatch X xchg as []')],
          test=(ABI_TESTS, "not_accsMatch_extra_vol")),
     dict(id="m50-accs-missing",
          what='AccsMatch: no accesses match any remaining volatile events',
          file=ABI,
-         hunks=[('  | nil : AccsMatch X [] []', '  | nil {cs} : AccsMatch X [] cs')],
+         hunks=[('  | nil : AccsMatch X xchg [] []', '  | nil {cs} : AccsMatch X xchg [] cs')],
          test=(ABI_TESTS, "not_accsMatch_missing_vol")),
     dict(id="m50-touches-range",
          what='Touches: an empty range touches an access around it',
@@ -16397,6 +16831,130 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[('!isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&', '!isVaListParam cs q.incoming.ty && !isVaListParam cs q.var.type.ty &&')],
          test=(ABI_TESTS, "not_defCovered_atomic_vaList_body")),
+]
+
+# The ABI relation completed for the switch (decision 50, PR C2a;
+# docs/design/ABI-MATCH.md, sections 2 and 4): Target/X64/Abi.lean and
+# the access bytes of Target/X64/Event.lean, tested in
+# VerifiedCC/Target/AbiTests.lean.
+EVENT = "VerifiedCCSpec/Target/X64/Event.lean"
+MUTATIONS += [
+    dict(id="c2a-abity-unread-class",
+         what="abiTy: an unread argument is classified by the other class",
+         file=ABI,
+         hunks=[('  | .mk w _ | .unread false w =>', '  | .mk w _ | .unread true w =>'),
+                ('  | .sse w _ | .unread true w =>', '  | .sse w _ | .unread false w =>')],
+         test=(ABI_TESTS, "not_argsInAt_unread_sse")),
+    dict(id="c2a-readable-window",
+         what="Readable: a stack slot reaching past the free stack is readable",
+         file=ABI,
+         hunks=[('  | .stack off => InWindow d top i ∧ (memBytes', '  | .stack off => True ∧ (memBytes')],
+         test=(ABI_TESTS, "argsInAt_unread_top")),
+    dict(id="c2a-readable-mapped",
+         what="Readable: a stack slot with an unmapped byte is readable",
+         file=ABI,
+         hunks=[('InWindow d top i ∧ (memBytes d.dmem (d.regs.rsp.toNat + 8 + off) i.ty.size).isSome', 'InWindow d top i ∧ True')],
+         test=(ABI_TESTS, "argsInAt_unread_hole")),
+    dict(id="c2a-argsin-unread",
+         what="ArgsInAt: an unread argument may be in a readable slot",
+         file=ABI,
+         hunks=[('(v.isUnread = true ∧ ¬ Readable d top a) ∨', '(v.isUnread = true ∧ True) ∨')],
+         test=(ABI_TESTS, "not_argsInAt_unread_readable")),
+    dict(id="c2a-argsin-readable",
+         what="ArgsInAt: a passed argument may be in an unreadable slot",
+         file=ABI,
+         hunks=[('(v.isUnread = false ∧ Readable d top a ∧', '(v.isUnread = false ∧ True ∧')],
+         test=(ABI_TESTS, "not_argsInAt_unread_top_value")),
+    dict(id="c2a-argsin-bytes",
+         what="ArgsInAt: a passed argument's slot need not hold its bytes",
+         file=ABI,
+         hunks=[('Readable d top a ∧ argBytes d a = some (valBytes v))', 'Readable d top a ∧ True)')],
+         test=(ABI_TESTS, "not_abiMatch_callIn_args")),
+    dict(id="c2a-callin-argsin",
+         what="AbiMatch: a call in's arguments are read as a call out's",
+         file=ABI,
+         hunks=[("fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top", "fa = pc ∧ ops = ops' ∧ ArgsAt vs d top")],
+         test=(ABI_TESTS, "abiMatch_callIn_unread")),
+    dict(id="c2a-uncovered-addr",
+         what="AbiMatch: an uncovered call in may be at any address",
+         file=ABI,
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => True ∧ ops = ops'")],
+         test=(ABI_TESTS, "not_abiMatch_callInUncovered_addr")),
+    dict(id="c2a-uncovered-ops",
+         what="AbiMatch: an uncovered call in may have other operations",
+         file=ABI,
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ True")],
+         test=(ABI_TESTS, "not_abiMatch_callInUncovered_ops")),
+    dict(id="c2a-uncovered-none",
+         what="AbiMatch: an uncovered call in matches no machine call in",
+         file=ABI,
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => False")],
+         test=(ABI_TESTS, "abiMatch_callInUncovered")),
+    dict(id="c2a-xchg-tag",
+         what="AccsMatch: any instruction's read and write may be one volatile write",
+         file=ABI,
+         hunks=[('  | xchg {addr w r bs as cs v} : xchg = true →', '  | xchg {addr w r bs as cs v} : True →')],
+         test=(ABI_TESTS, "not_accsMatch_xchg_plain")),
+    dict(id="c2a-xchg-width",
+         what="AccsMatch: an xchg may write fewer bytes than the value's width",
+         file=ABI,
+         hunks=[('v.isUnread = false → w * 8 = valWidth v →', 'v.isUnread = false → True →')],
+         test=(ABI_TESTS, "not_accsMatch_xchg_width")),
+    dict(id="c2a-xchg-unread",
+         what="AccsMatch: an xchg may write an unread value",
+         file=ABI,
+         hunks=[('AccsMatch X xchg as cs → v.isUnread = false → w * 8', 'AccsMatch X xchg as cs → True → w * 8')],
+         test=(ABI_TESTS, "not_accsMatch_xchg_unread")),
+    dict(id="c2a-xchg-bytes",
+         what="AccsMatch: an xchg may write other bytes than the value's",
+         file=ABI,
+         hunks=[('      bs = valBytes v →', '      True →')],
+         test=(ABI_TESTS, "not_accsMatch_xchg_value")),
+    dict(id="c2a-forbidden-touch",
+         what="AccsMatch: an access touching no volatile range may be forbidden",
+         file=ABI,
+         hunks=[('  | forbidden {a as} : Touches X.volRanges a →', '  | forbidden {a as} : True →')],
+         test=(ABI_TESTS, "not_accsMatch_forbidden_other")),
+    dict(id="c2a-forbidden-end",
+         what="AccsMatch: events may follow a forbidden access",
+         file=ABI,
+         hunks=[('  | forbidden {a as} : Touches X.volRanges a → AccsMatch X xchg (a :: as) [.forbidden]', '  | forbidden {a as cs} : Touches X.volRanges a → AccsMatch X xchg (a :: as) (.forbidden :: cs)')],
+         test=(ABI_TESTS, "not_accsMatch_forbidden_more")),
+    dict(id="c2a-forbidden-none",
+         what="AccsMatch: an unmatched access to a volatile range never ends a block",
+         file=ABI,
+         hunks=[('  | forbidden {a as} : Touches X.volRanges a →', '  | forbidden {a as} : False →')],
+         test=(ABI_TESTS, "accsMatch_forbidden_after")),
+    dict(id="c2a-evmatch-tag",
+         what="EvMatch: an instruction's accesses are matched as if it were never an xchg",
+         file=ABI,
+         hunks=[('  | mem {x accs cs} : AccsMatch X x accs cs → EvMatch X (.mem x accs) cs', '  | mem {x accs cs} : AccsMatch X false accs cs → EvMatch X (.mem x accs) cs')],
+         test=(ABI_TESTS, "evMatch_xchg")),
+    dict(id="c2a-lift-before",
+         what="liftAccesses: a read sees the memory before the step even after a write of the step",
+         file=EVENT,
+         hunks=[('  if !write && writesAt before x = 0 then X64.byte m x', '  if !write then X64.byte m x')],
+         test=(ABI_TESTS, "lift_write_read")),
+    dict(id="c2a-lift-once",
+         what="liftAccesses: a byte written twice is taken from the memory after the step",
+         file=EVENT,
+         hunks=[('  else if writesAt all x = 1 then', '  else if True then')],
+         test=(ABI_TESTS, "lift_twice")),
+    dict(id="c2a-lift-after",
+         what="liftAccesses: a byte written once is taken from the memory before the step, for the write and for a later read of it",
+         file=EVENT,
+         hunks=[("  else if writesAt all x = 1 then m'.bind fun m'' => X64.byte m'' x", "  else if writesAt all x = 1 then X64.byte m x")],
+         test=(ABI_TESTS, "lift_read_write")),
+    dict(id="c2a-lift-prefix",
+         what="liftAccesses: the accesses before an access are not counted",
+         file=EVENT,
+         hunks=[('liftFrom m m\' all (before ++ [a]) rest', 'liftFrom m m\' all before rest')],
+         test=(ABI_TESTS, "lift_write_read")),
+    dict(id="c2a-lift-width",
+         what="liftAccess: an access is one byte narrower than its span",
+         file=EVENT,
+         hunks=[('  let w := a.span.upper.val - a.span.lower.val', '  let w := a.span.upper.val - a.span.lower.val - 1')],
+         test=(ABI_TESTS, "lift_read_write")),
 ]
 
 # Foreign thread-local storage (issue #290, item 2): another object's
@@ -16803,8 +17361,8 @@ MUTATIONS += [
 # check refuses more than one PT_GNU_RELRO header in a dynamically loaded
 # file, and refuses a range the link dropped (modelWith); relroRanges
 # treats an ET_DYN file without a PT_INTERP (a shared object, or a static
-# PIE) as dynamically loaded (the helper only, on a constructed Elf.File:
-# the reader refuses such a file; PIC PR 4 is to admit shared objects).
+# PIE) as dynamically loaded (the helper only, on a constructed Elf.File;
+# the reader refuses a static PIE and reads a shared object since PIC PR 4a).
 MUTATIONS += [
     dict(id="d5-relro-ro",
          what="toImage: the kept RELRO ranges are not read-only",
@@ -16941,7 +17499,8 @@ MUTATIONS += [
     dict(id="c1-callinshape-nonatomic",
          what="CallInShape: an atomic parameter's shape is its atomic type's (none)",
          file=C_STEP,
-         hunks=[("tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =", "tyShape L.target (L.comps u) (L.enums u) p.incoming.ty) =")],
+         hunks=[("\n    body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =",
+                 "\n    body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty) =")],
          test=(C_TESTS_ATOM, "callIn_atomic_param")),
     dict(id="c1-retshape-void",
          what="RetShape: a void call cannot return",
@@ -17003,20 +17562,20 @@ MUTATIONS += [
     dict(id="c1-step-callin-covered",
          what="Step.callIn: a call in may enter a definition that is not covered",
          file=C_STEP,
-         hunks=[("  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
+         hunks=[("  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
+                 "  | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-step-callinvol-covered",
          what="Step.callInVol: a call in may enter a definition that is not covered",
          file=C_STEP,
-         hunks=[("  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
+         hunks=[("  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
+                 "  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-step-callinub-covered",
          what="Step.callInUB: a call in to a definition that is not covered may be undefined",
          file=C_STEP,
-         hunks=[("  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
+         hunks=[("  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
+                 "  | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK L E log stk (.callIn f args ops) →\n      CallInTarget L m f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-shape-unread",
          what="AbiVal.shape: an unpassed argument is INTEGER, of either class",
@@ -17109,6 +17668,208 @@ MUTATIONS += [
          test=(TLS_TESTS, "allocTls_instance")),
 ]
 
+
+# --- Issue #309: an object that cannot be placed below the bound; see
+# docs/design/MUTATIONS.md, *Objects that cannot be placed below the bound*.
+C_TESTS_PLACE = "VerifiedCC/C/SemTestsPlacement.lean"
+C_TESTS_DEEP = "VerifiedCC/C/SemTestsDeep.lean"
+MUTATIONS += [
+    dict(id="rf-validaddr-placement",
+         what="ValidAddr: the witness is any consistent placement, not a Placement",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
+         test=(C_TESTS_PLACE, "two_holes_reveal")),
+    dict(id="rf-validaddr-placement-env",
+         what="ValidAddr: the witness is any consistent placement, not a Placement (an environment allocation's provisional check)",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
+         test=(C_TESTS_PLACE, "env_alloc_hole_invalid")),
+    dict(id="rf-placewith-placement",
+         what="PlaceWith: any consistent placement decides a comparison, an unbounded one too",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r", "  ∃ pl, Consistent m pl ∧ decide (locOf pl p = locOf pl q) = r")],
+         test=(C_TESTS_PLACE, "cmp_high_false")),
+    dict(id="rf-aligned-placement",
+         what="Aligned: every consistent placement must align the pointer, the unbounded ones too",
+         file=C_MEM,
+         hunks=[("  ∀ pl, Placement m pl → locOf pl p % al = 0", "  ∀ pl, Consistent m pl → locOf pl p % al = 0")],
+         test=(C_TESTS_PLACE, "forced_aligned")),
+    dict(id="rf-initzerovol-ub",
+         what="Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →\n", "      False →\n")],
+         test=(C_TESTS_DEEP, "init_zero_vol_full_ub")),
+    dict(id="rf-envalloc-keepsbound",
+         what="EnvOps.alloc: an environment allocation may take the only bounded room a local needs",
+         file=C_ENV,
+         hunks=[("      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n",
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n")],
+         test=(C_TESTS_PLACE, "env_alloc_keeps_bound")),
+    dict(id="rf-envalloc-bounded",
+         what="EnvOps.alloc: an environment allocation must leave a bounded placement, even in a memory that had none",
+         file=C_ENV,
+         hunks=[("      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n",
+                 "      (∃ pl, Consistent ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) pl ∧ Bounded ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) pl) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n")],
+         test=(C_TESTS_PLACE, "env_alloc_unbounded_ok")),
+    dict(id="rf-argsmem-keepsbound",
+         what="ArgsMem: the program's arguments may take the only bounded room an object needs",
+         file=C_ARGS,
+         hunks=[("      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →\n", "")],
+         test=(C_TESTS_PLACE, "argv_keeps_bound")),
+    dict(id="rf-asms0place-ub",
+         what="Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined",
+         file=C_STEP,
+         hunks=[("outs.size + ins.size = 0 →\n      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →\n",
+                 "outs.size + ins.size = 0 →\n      False →\n")],
+         test=(C_TESTS_DEEP, "asm_s0_place_ub")),
+    dict(id="rf-asmplace-ub",
+         what="Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →\n      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong\n",
+                 "      False →\n      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong\n")],
+         test=(C_TESTS_DEEP, "asm_place_ub")),
+    dict(id="rf-asmplace-itemsok",
+         what="Step.asmPlaceUB without AsmItemsOK: an asm block with an operand AsmItemsOK refuses is undefined when its objects cannot all be placed",
+         file=C_STEP,
+         hunks=[("      res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →\n"
+                 "      AsmOutsApart",
+                 "      res.set i (some r) = rs.map some → True →\n"
+                 "      AsmOutsApart")],
+         test=(C_TESTS_DEEP, "asm_place_refused_not_ub")),
+    dict(id="rf-asmplace-apart",
+         what="AsmOutsApart with the outputs' alignments for 1 in its two Mem.Resolve premises",
+         file=C_ASM,
+         hunks=[("    m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →\n",
+                 "    m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →\n")],
+         test=(VOL_CASES, "asm_place_overlap_not_ub")),
+    dict(id="rf-retoutshare-ub",
+         what="Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
+                 "      False → Step (.ret v k a stk m) none .wrong\n")],
+         test=(C_TESTS_DEEP, "ret_out_share_ub")),
+    dict(id="rf-retoutshare-demonic",
+         what="Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
+                 "      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        ¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n")],
+         test=(C_TESTS_DEEP, "ret_choice_not_ub")),
+    dict(id="rf-envplace-ub",
+         what="Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined",
+         file=C_STEP,
+         hunks=[("      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →\n", "      False →\n")],
+         test=(C_TESTS_DEEP, "env_read_place_ub")),
+    dict(id="rf-fits-align",
+         what="Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay",
+         file=C_MEM,
+         hunks=[("  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧", "  0 < blk.align ∧ blk.size ≤ addrBound ∧")],
+         test=(C_TESTS_PLACE, "fits_exact")),
+    dict(id="rf-initzerobf-ub",
+         what="Step.initZeroBFUB: a bit-field zero step whose write cannot reveal a kept fragment's block is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m', m.BFWrite bf b off 0 m') →\n", "      False →\n")],
+         test=(BF_TESTS, "bf_zero_place_ub")),
+    dict(id="rf-initzerobf-inblock",
+         what="Step.initZeroBFUB without FragsInBlock: a bit-field zero step whose kept fragment is beyond its block is undefined",
+         file=C_STEP,
+         hunks=[("      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →\n", "      True →\n")],
+         test=(BF_TESTS, "bf_zero_oob_not_ub")),
+    dict(id="rf-litzerobf-inblock",
+         what="RedUB.litZeroBFUB without FragsInBlock: a literal's bit-field zero step whose kept fragment is beyond its block is undefined",
+         file=C_EXPR,
+         hunks=[("      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →\n", "      True →\n")],
+         test=(C_TESTS_CLBF, "lit_bf_zero_oob_not_ub")),
+    dict(id="rf-litzerobf-ub",
+         what="RedUB.litZeroBFUB: a literal's bit-field zero step whose write cannot reveal a kept fragment's block is never undefined",
+         file=C_EXPR,
+         hunks=[("(¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →", "False → LitSlots x ty hs →")],
+         test=(C_TESTS_CLBF, "lit_bf_zero_place_ub")),
+    dict(id="rf-envplace-expose",
+         what="EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined",
+         file=C_ENV,
+         hunks=[("      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)\n",
+                 "      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → False → EnvPlaceFail A m (.read a v :: ops)\n")],
+         test=(C_TESTS_DEEP, "env_read_place_ub")),
+    dict(id="rf-envplace-inblock",
+         what="EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined",
+         file=C_ENV,
+         hunks=[("SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →\n",
+                 "SharedAt m a b blk base → True →\n")],
+         test=(C_TESTS_DEEP, "env_read_oob_not_ub")),
+    dict(id="rf-envplace-expose-byte",
+         what="EnvPlaceFail.readExpose without its ByteMayRead premise",
+         file=C_ENV,
+         hunks=[("      ByteMayRead m (blk.contents (a - base)) v →\n", "      True →\n")],
+         test=(C_TESTS_DEEP, "env_read_expose_wrong_byte")),
+    dict(id="rf-bytemayread-observed",
+         what="ByteMayRead without the recorded comparisons",
+         file=C_MEM,
+         hunks=[("      (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧\n"
+                 "      (∀ b blk, m.blocks b = some blk → ((∃ off,",
+                 "      True ∧\n"
+                 "      (∀ b blk, m.blocks b = some blk → ((∃ off,")],
+         test=(C_TESTS_DEEP, "mFrC_no_read")),
+    dict(id="rf-bytemayread-bound",
+         what="ByteMayRead without the bound on the fragment's block",
+         file=C_MEM,
+         hunks=[("      (∀ b blk, m.blocks b = some blk → ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) →\n"
+                 "        pl b + blk.size ≤ addrBound) ∧\n",
+                 "      (∀ b blk, m.blocks b = some blk → ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) →\n"
+                 "        True) ∧\n")],
+         test=(C_TESTS_DEEP, "mFr_no_read_high")),
+    dict(id="rf-bytemayread-own",
+         what="ByteMayRead with the bound on every block, not only the fragment's",
+         file=C_MEM,
+         hunks=[("      (∀ b blk, m.blocks b = some blk → ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) →\n",
+                 "      (∀ b blk, m.blocks b = some blk → True →\n")],
+         test=(C_TESTS_DEEP, "mFrU_may_read")),
+    dict(id="rf-envplace-closure",
+         what="EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined",
+         file=C_ENV,
+         hunks=[("      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →\n"
+                 "      (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)\n",
+                 "      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →\n"
+                 "      False → EnvPlaceFail A m (.read a v :: ops)\n")],
+         test=(C_TESTS_DEEP, "env_read_closure_ub")),
+    dict(id="rf-envplace-closure-byte",
+         what="EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives",
+         file=C_ENV,
+         hunks=[("      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →\n",
+                 "      True →\n")],
+         test=(C_TESTS_DEEP, "env_read_closure_wrong_byte")),
+    dict(id="rf-envresp-pending",
+         what="EnvRespOK: a step of a call (envStep) need not have a pending call to be undefined",
+         file=C_STEP,
+         hunks=[("  | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'\n",
+                 "  | .envStep _ => True\n")],
+         test=(C_TESTS_DEEP, "env_read_no_pending")),
+    dict(id="rf-envresp-decode",
+         what="EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined",
+         file=C_STEP,
+         hunks=[("      stk = .pending f args hist rt e c k a :: stk' ∧\n"
+                 "      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v\n",
+                 "      stk = .pending f args hist rt e c k a :: stk'\n")],
+         test=(C_TESTS_DEEP, "env_ret_bad_bool_not_ub")),
+    dict(id="rf-envresp-decode-callin",
+         what="EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined",
+         file=C_STEP,
+         hunks=[("        args.map (fun a => some a.shape) ∧\n"
+                 "      ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic))\n"
+                 "        args m₂ vs\n",
+                 "        args.map (fun a => some a.shape)\n")],
+         test=(C_TESTS_SHAPE, "callIn_unread_not_respOK")),
+]
+
 # --- Issue #359: a conversion that only adds qualifiers is not checked
 # for alignment (C17 6.3.2.3p2).
 MUTATIONS += [
@@ -17159,6 +17920,524 @@ MUTATIONS += [
          hunks=[("  | .pointer q', .pointer q => CType.same q'.ty q.ty && q'.quals.align == q.quals.align",
                  "  | .pointer q', .pointer q => CType.same q'.ty q.ty && true")],
          test=(C_TESTS_QC, "implicit_align_no_step")),
+]
+
+
+# The edition (CHOICE-ORACLE.md section 10, PR 2): the library clauses at
+# the calling unit's edition, against VerifiedCC/C/SemTestsEdition.lean.
+C_TESTS_ED = "VerifiedCC/C/SemTestsEdition.lean"
+C_PROFILE = "VerifiedCCSpec/C/Profile.lean"
+MUTATIONS += [
+    dict(id="ed-contractok-c17",
+         what="ContractOK: a response is judged at C17 whatever the edition of the pending call's unit",
+         file=C_STEP,
+         hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std log args hist ev",
+                 "  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed .c17 log args hist ev")],
+         test=(C_TESTS_ED, "response_c99_caller_checked")),
+    dict(id="ed-contractok-c99",
+         what="ContractOK: a response is judged at C99 whatever the edition of the pending call's unit",
+         file=C_STEP,
+         hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed (L.profile a.unit).std log args hist ev",
+                 "  | .pending f args hist _ _ _ _ a :: _, ev => (E.contract f).allowed .c99 log args hist ev")],
+         test=(C_TESTS_ED, "response_c17_caller_free")),
+    dict(id="ed-mainret-ub-c17",
+         what="CStep.mainRetUB: the implicit exit is judged at C17 whatever main's unit's edition",
+         file=C_CLOSED,
+         hunks=[("      ¬ (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView → CStep",
+                 "      ¬ (E.contract \"exit\").pre .c17 log [v] m.envView → CStep")],
+         test=(C_TESTS_ED, "main_return_c99_ub")),
+    dict(id="ed-mainret-c99",
+         what="CStep.mainRet: the implicit exit is judged at C99 whatever main's unit's edition",
+         file=C_CLOSED,
+         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView →\n      CStep",
+                 "(.wait [] m) →\n      (E.contract \"exit\").pre .c99 log [v] m.envView →\n      CStep")],
+         test=(C_TESTS_ED, "main_return_c17_calls_exit")),
+    dict(id="ed-mainret-ub-unit0",
+         what="CStep.mainRetUB: the implicit exit is judged at unit 0's edition, not main's unit's",
+         file=C_CLOSED,
+         hunks=[("      ¬ (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView → CStep",
+                 "      ¬ (E.contract \"exit\").pre (L.profile 0).std log [v] m.envView → CStep")],
+         test=(C_TESTS_ED, "main_return_unit1_c99_ub")),
+    dict(id="ed-envstep-c17",
+         what="Step.envStep: the environment's operations are judged at C17 whatever the call's edition",
+         file=C_STEP,
+         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std log args hist (.envStep ops) →",
+                 "  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed .c17 log args hist (.envStep ops) →")],
+         test=(C_TESTS_ED, "envStep_c99_caller_envBad")),
+    dict(id="ed-mainret-unit0",
+         what="CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's",
+         file=C_CLOSED,
+         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView →\n      CStep",
+                 "(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile 0).std log [v] m.envView →\n      CStep")],
+         test=(C_TESTS_ED, "main_return_unit1_c17_calls_exit")),
+    dict(id="ed-envviol-extret-c17",
+         what="EnvViolation: a return is judged a violation at C17 whatever the call's edition",
+         file=C_STEP,
+         hunks=[("        ¬ ContractOK L E log stk (.extRet r ops) ∨",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log stk (.extRet r ops) ∨")],
+         test=(C_TESTS_ED, "response_c99_caller_envBad_step")),
+    dict(id="ed-envviol-envstep-c17",
+         what="EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition",
+         file=C_STEP,
+         hunks=[("        ¬ ContractOK L E log stk (.envStep ops))",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log stk (.envStep ops))")],
+         test=(C_TESTS_ED, "envStep_c99_caller_envBad_step")),
+    dict(id="ed-mainret-c17",
+         what="CStep.mainRet: the implicit exit is judged at C17 whatever main's unit's edition",
+         file=C_CLOSED,
+         hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView →\n      CStep",
+                 "(.wait [] m) →\n      (E.contract \"exit\").pre .c17 log [v] m.envView →\n      CStep")],
+         test=(C_TESTS_ED, "main_return_c99_no_exit")),
+    dict(id="ed-mainret-ub-c99",
+         what="CStep.mainRetUB: the implicit exit is judged at C99 whatever main's unit's edition",
+         file=C_CLOSED,
+         hunks=[("      ¬ (E.contract \"exit\").pre (L.profile a.unit).std log [v] m.envView → CStep",
+                 "      ¬ (E.contract \"exit\").pre .c99 log [v] m.envView → CStep")],
+         test=(C_TESTS_ED, "main_return_c17_no_ub")),
+    dict(id="ed-envviol-extret-c99",
+         what="EnvViolation: a return is judged a violation at C99 whatever the call's edition",
+         file=C_STEP,
+         hunks=[("        ¬ ContractOK L E log stk (.extRet r ops) ∨",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log stk (.extRet r ops) ∨")],
+         test=(C_TESTS_ED, "response_c17_caller_no_violation")),
+    dict(id="ed-envviol-envstep-c99",
+         what="EnvViolation: the environment's operations are judged a violation at C99 whatever the call's edition",
+         file=C_STEP,
+         hunks=[("        ¬ ContractOK L E log stk (.envStep ops))",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log stk (.envStep ops))")],
+         test=(C_TESTS_ED, "envStep_c17_caller_no_violation")),
+    dict(id="ed-base-c99",
+         what="Profile.base: the default profile is C99's",
+         file=C_PROFILE,
+         hunks=[("def Profile.base : Profile := Profile.ofStd .c17", "def Profile.base : Profile := Profile.ofStd .c99")],
+         test=(C_TESTS_ED, "base_is_c17")),
+]
+
+# Milestone 6, PIC PR 4a: shared objects (docs/design/CODE-MODELS.md,
+# section 10): the reader's shared-object rules (Target/Elf.lean) and the
+# check's exports, entry point and bias alignment (Target/ImageCheck.lean).
+# Selective: one mutation per refusal rule and per gate that selects the
+# shared-object rules, each killed by a Lean test. Covered by
+# tests/link-image.sh only (no Lean test reads a whole shared object or
+# runs the driver): that `toRawImage` does not validate a shared object's entry
+# point and the driver's `--start` default (`CheckImage.startFor`). The
+# sharing of the hash walks among exports (`sharedExportProblems`'s
+# `walks`) changes no result, so it is not tested.
+MUTATIONS += [
+    dict(id="so-interp",
+         what="dynamicErrors: a file without a program interpreter needs none, whatever its type",
+         file=ELF,
+         hunks=[("  if interps.isEmpty && !f.isShared then", "  if false then")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-df1-pie",
+         what="dynamicErrors: a shared object needs DF_1_PIE, as a PIE does",
+         file=ELF,
+         hunks=[("  unless (flags1 &&& DF_1_PIE != 0) == (f.isPie && !f.isShared) do", "  unless (flags1 &&& DF_1_PIE != 0) == f.isPie do")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-interp-count",
+         what="dynamicErrors: a second PT_INTERP passes",
+         file=ELF,
+         hunks=[("  unless interps.length ≤ 1 && dsegs.length == 1 do", "  unless dsegs.length == 1 do")],
+         test=(ELFTESTS, "shared_phdr_counts")),
+    dict(id="so-dyn-count",
+         what="dynamicErrors: a second PT_DYNAMIC passes",
+         file=ELF,
+         hunks=[("  unless interps.length ≤ 1 && dsegs.length == 1 do", "  unless interps.length ≤ 1 do")],
+         test=(ELFTESTS, "shared_phdr_counts")),
+    dict(id="so-soname-utf8",
+         what="dynamicErrors: DT_SONAME's string need not be UTF-8",
+         file=ELF,
+         hunks=[("    if t == 1 || t == 15 || t == 29 || t == DT_SONAME then\n      match str f.bytes strs.index strs v with\n      | .ok _ => pure ()\n      | .error _ =>",
+                 "    if t == 1 || t == 15 || t == 29 || t == DT_SONAME then\n      match str f.bytes strs.index strs v with\n      | .ok _ => pure ()\n      | .error (.badString _ _ \"not UTF-8\") =>\n        if t == DT_SONAME then pure ()\n        else throw (.dynamic s!\"dynamic tag {hex t}: an offset that names no string of the dynamic string table\")\n      | .error _ =>")],
+         test=(ELFTESTS, "shared_soname")),
+    dict(id="so-soname-exec",
+         what="dynamicErrors: DT_SONAME is accepted in an executable too",
+         file=ELF,
+         hunks=[("knownTags.contains t || (f.isShared && t == DT_SONAME) do", "knownTags.contains t || t == DT_SONAME do")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-soname-once",
+         what="dynamicErrors: DT_SONAME may occur twice",
+         file=ELF,
+         hunks=[("  for t in DT_SONAME :: readTags do", "  for t in readTags do")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-soname-string",
+         what="dynamicErrors: DT_SONAME's offset need name no string",
+         file=ELF,
+         hunks=[("    if t == 1 || t == 15 || t == 29 || t == DT_SONAME then", "    if t == 1 || t == 15 || t == 29 then")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-phdr",
+         what="dynamicErrors: a shared object needs a PT_PHDR first, as a PIE does",
+         file=ELF,
+         hunks=[("    unless f.isShared || (f.segments.head?.map (·.type == PT_PHDR)).getD false do",
+                 "    unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do")],
+         test=(ELFTESTS, "shared_reader")),
+    dict(id="so-not-dynamic",
+         what="toRawImage: an ET_DYN without a program interpreter needs no dynamic linking information",
+         file=ELF,
+         hunks=[("  if f.isShared && !f.isDynamic then", "  if false then")],
+         test=(ELFTESTS, "pie_static")),
+    dict(id="so-align-zero",
+         what="sharedLayoutErrors: p_align 0 passes",
+         file=ELF,
+         hunks=[("      unless g.align > 0 && g.align % 4096 == 0 do", "      unless g.align % 4096 == 0 do")],
+         test=(ELFTESTS, "shared_layout")),
+    dict(id="so-align",
+         what="sharedLayoutErrors: a shared object's p_align need not be a multiple of the page",
+         file=ELF,
+         hunks=[("      unless g.align > 0 && g.align % 4096 == 0 do", "      unless g.align > 0 do")],
+         test=(ELFTESTS, "shared_layout")),
+    dict(id="so-align-exec",
+         what="sharedLayoutErrors: an executable's p_align must be a positive multiple of the page too",
+         file=ELF,
+         hunks=[("  if f.isShared then\n    for g in f.loads do\n      unless g.align > 0", "  if true then\n    for g in f.loads do\n      unless g.align > 0")],
+         test=(ELFTESTS, "shared_layout")),
+    dict(id="so-locals-size",
+         what="localCandidate: a shared object's local symbols of size 0 are in its loader view",
+         file=ELF,
+         hunks=[("  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&\n    SHN_UNDEF",
+                 "  s.bind == STB_LOCAL && (s.type == STT_FUNC || s.type == STT_OBJECT) &&\n    SHN_UNDEF")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-type",
+         what="localCandidate: a shared object's local labels of no type are in its loader view",
+         file=ELF,
+         hunks=[("  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&\n    SHN_UNDEF",
+                 "  s.bind == STB_LOCAL && s.size > 0 &&\n    SHN_UNDEF")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-section",
+         what="localCandidate: a local may run past the end of the section its index names",
+         file=ELF,
+         hunks=[("    | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size\n    | none => false",
+                 "    | some t => t.alloc && !t.tls && t.addr ≤ s.value\n    | none => false")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-lower",
+         what="localCandidate: a local may start before the section its index names",
+         file=ELF,
+         hunks=[("    | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size\n    | none => false",
+                 "    | some t => t.alloc && !t.tls && s.value + s.size ≤ t.addr + t.size\n    | none => false")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-alloc",
+         what="localCandidate: a local may lie in a section that is not allocated",
+         file=ELF,
+         hunks=[("    | some t => t.alloc && !t.tls && t.addr ≤ s.value", "    | some t => !t.tls && t.addr ≤ s.value")],
+         test=(ELFTESTS, "shared_local_sections")),
+    dict(id="so-locals-tls",
+         what="localCandidate: a local may lie in a thread-local section",
+         file=ELF,
+         hunks=[("    | some t => t.alloc && !t.tls && t.addr ≤ s.value", "    | some t => t.alloc && t.addr ≤ s.value")],
+         test=(ELFTESTS, "shared_local_sections")),
+    dict(id="so-locals-reserved",
+         what="localCandidate: a reserved section index (SHN_ABS) names the section of its number",
+         file=ELF,
+         hunks=[("    SHN_UNDEF < s.shndx && s.shndx < SHN_LORESERVE &&\n    match secs[s.shndx]? with",
+                 "    SHN_UNDEF < s.shndx &&\n    match secs[s.shndx]? with")],
+         test=(ELFTESTS, "shared_local_sections")),
+    dict(id="so-locals-unique",
+         what="rawSymbols: a local name two local symbols have is in a shared object's loader view",
+         file=ELF,
+         hunks=[("      if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then",
+                 "      if localCandidate secs s && !taken.contains s.name then")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-count-all",
+         what="rawSymbols: only the candidates are counted, so a local beside one of no type or size 0 of its name is kept",
+         file=ELF,
+         hunks=[("      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then\n        count :=",
+                 "      if localCandidate secs s then\n        count :=")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-taken",
+         what="rawSymbols: a local of a name a global or dynamic symbol has is kept",
+         file=ELF,
+         hunks=[("      if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then",
+                 "      if localCandidate secs s && count.getD s.name 0 == 1 then")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-undef",
+         what="rawSymbols: a local of a name only an undefined global has (an import) is kept",
+         file=ELF,
+         hunks=[("      if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name",
+                 "      if s.index != 0 && s.bind != STB_LOCAL && s.defined then taken := taken.insert s.name")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-dyn",
+         what="rawSymbols: a local of a name only .dynsym has is kept",
+         file=ELF,
+         hunks=[("    for s in f.dynsyms do\n      if s.index != 0 then taken := taken.insert s.name",
+                 "    for s in f.dynsyms do\n      if false then taken := taken.insert s.name")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-dyn-local",
+         what="rawSymbols: a local of a name only a local .dynsym entry has is kept",
+         file=ELF,
+         hunks=[("      if s.index != 0 then taken := taken.insert s.name", "      if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-unique-blocker",
+         what="rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept",
+         file=ELF,
+         hunks=[("      if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name",
+                 "      if s.index != 0 && (s.bind == STB_GLOBAL || s.bind == STB_WEAK) then taken := taken.insert s.name")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-meta",
+         what="rawSymbols: a section symbol of a local's name counts against it",
+         file=ELF,
+         hunks=[("      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then",
+                 "      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_FILE then")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-file",
+         what="rawSymbols: a file symbol of a local's name counts against it",
+         file=ELF,
+         hunks=[("      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then",
+                 "      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION then")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-locals-exec",
+         what="rawSymbols: an executable's local symbols are in its loader view",
+         file=ELF,
+         hunks=[("  if f.isShared then\n    let secs := f.sections.toArray\n    let mut taken", "  if true then\n    let secs := f.sections.toArray\n    let mut taken")],
+         test=(ELFTESTS, "shared_locals")),
+    dict(id="so-bias-align",
+         what="biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align",
+         file=ELF,
+         hunks=[("def biasAlign : Nat := if f.isShared then 4096 else f.loadAlign", "def biasAlign : Nat := f.loadAlign")],
+         test=(IMGTESTS, "shared_bias_align")),
+    dict(id="so-start",
+         what="sharedStartProblems: a startup symbol asked of a shared object is not refused",
+         file=IMGCHECK,
+         hunks=[("  | some l => [.entry s!\"a shared object has no startup symbol (given {l})\"]", "  | some _ => []")],
+         test=(IMGTESTS, "shared_entry")),
+    dict(id="so-entry",
+         what="entryProblemsOf: a shared object's entry point is checked as an executable's",
+         file=IMGCHECK,
+         hunks=[("  if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start",
+                 "  entryProblems f.definedSymbols R L f.header.entry start")],
+         test=(IMGTESTS, "shared_entry")),
+    dict(id="so-loader-start",
+         what="loaderFileProblems: a shared object's startup symbol is checked as an executable's (--loader-only)",
+         file=IMGCHECK,
+         hunks=[("    (if f.isShared then sharedStartProblems start else startProblems f.definedSymbols f.header.entry start) ++",
+                 "    startProblems f.definedSymbols f.header.entry start ++")],
+         test=(IMGTESTS, "shared_entry")),
+    dict(id="so-dynexport",
+         what="dynamicProblemsWith: a shared object's function of ours in .dynsym is refused as a dynExport",
+         file=IMGCHECK,
+         hunks=[("  (if f.isShared then [] else f.dynDefs.filterMap fun d =>", "  (if false then [] else f.dynDefs.filterMap fun d =>")],
+         test=(IMGTESTS, "shared_dyn_export")),
+    dict(id="so-exports-gate",
+         what="sharedExportProblems: an executable's dynamic symbols are checked as exports",
+         file=IMGCHECK,
+         hunks=[("  if !f.isShared then [] else\n  let ours := L.pieces.filter (!·.foreign)\n  let inOurs",
+                 "  let ours := L.pieces.filter (!·.foreign)\n  let inOurs")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-undef-value",
+         what="sharedExportProblems: an undefined dynamic symbol of nonzero value passes",
+         file=IMGCHECK,
+         hunks=[("      if d.value != 0 then\n        some (.sharedExport d.name \"an undefined", "      if false then\n        some (.sharedExport d.name \"an undefined")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-abs",
+         what="sharedExportProblems: an absolute dynamic symbol, global, weak or unique and of a type glibc's lookup returns, is not refused (found by a lookup or not)",
+         file=IMGCHECK,
+         hunks=[("      if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then", "      if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-abs-unique",
+         what="sharedExportProblems: a GNU-unique absolute dynamic symbol passes",
+         file=IMGCHECK,
+         hunks=[("      if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then",
+                 "      if d.isGlobal && Elf.File.lookupCandidate d then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-abs-local",
+         what="sharedExportProblems: a local absolute dynamic symbol is refused too",
+         file=IMGCHECK,
+         hunks=[("      if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then",
+                 "      if Elf.File.lookupCandidate d then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-our-name",
+         what="sharedExportProblems: a dynamic entry of our definition's name outside our pieces need not be where the model has it",
+         file=IMGCHECK,
+         hunks=[("      if names.contains d.name && (d.isGlobal", "      if false && names.contains d.name && (d.isGlobal")],
+         test=(IMGTESTS, "shared_exports_name")),
+    dict(id="so-our-name-unique",
+         what="sharedExportProblems: a GNU-unique dynamic entry of our definition's name outside our pieces passes",
+         file=IMGCHECK,
+         hunks=[("      if names.contains d.name && (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) &&", "      if names.contains d.name && (d.isGlobal) &&")],
+         test=(IMGTESTS, "shared_exports_name")),
+    dict(id="so-in-ours",
+         what="sharedExportProblems: a dynamic symbol in our pieces is passed over",
+         file=IMGCHECK,
+         hunks=[("    else if !inOurs d.value then\n      -- Outside our pieces", "    else if true then\n      -- Outside our pieces")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-notfn",
+         what="sharedExportProblems: an object of ours, or a symbol of no type, in .dynsym passes the function rules",
+         file=IMGCHECK,
+         hunks=[("        if d.type != Elf.STT_FUNC then some \"in our pieces", "        if false then some \"in our pieces")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-entry-def",
+         what="sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes)",
+         file=IMGCHECK,
+         hunks=[("  let isEntry (n : Label) : Bool := defs.contains n &&", "  let isEntry (n : Label) : Bool := true &&")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-entry-iface",
+         what="sharedExportProblems: with C units, an export need not be an entry of the interface",
+         file=IMGCHECK,
+         hunks=[("defs.contains n && (admitted.map (·.contains n)).getD true", "defs.contains n && true")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-addr",
+         what="sharedExportProblems: an export need not be at its definition's checked address",
+         file=IMGCHECK,
+         hunks=[("        else if (addr d.name).map (·.toBitVec.toNat) != some d.value then", "        else if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-text",
+         what="sharedExportProblems: an export need not be in our code",
+         file=IMGCHECK,
+         hunks=[("        else if !inText d.value then some", "        else if false then some")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-bind",
+         what="sharedExportProblems: a weak, unique or local export passes",
+         file=IMGCHECK,
+         hunks=[("        else if d.bind != Elf.STB_GLOBAL then", "        else if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-vis",
+         what="sharedExportProblems: an export of another visibility passes",
+         file=IMGCHECK,
+         hunks=[("        else if !d.defaultVis then", "        else if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-version",
+         what="sharedExportProblems: an export with a named version passes",
+         file=IMGCHECK,
+         hunks=[("        else if version d.index != 1 then", "        else if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-version-hidden",
+         what="sharedExportProblems: the hidden bit of an export's version index is ignored",
+         file=IMGCHECK,
+         hunks=[("    | some s => if 2 * i + 2 ≤ s.size then f.secWord s (2 * i) 2 else 0",
+                 "    | some s => if 2 * i + 2 ≤ s.size then f.secWord s (2 * i) 2 % 0x8000 else 0")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-versym-tag",
+         what="sharedExportProblems: the version table is the first SHT_GNU_VERSYM section, not DT_VERSYM's",
+         file=IMGCHECK,
+         hunks=[("  let versym := f.tagSection 0x6ffffff0 Elf.SHT_GNU_VERSYM", "  let versym := f.sections.find? (·.type == Elf.SHT_GNU_VERSYM)")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-lookup",
+         what="sharedExportProblems: an export glibc's lookup does not find passes",
+         file=IMGCHECK,
+         hunks=[("        else if !finds d then", "        else if false then")],
+         test=(IMGTESTS, "shared_exports")),
+    dict(id="so-ranges-merge",
+         what="rangesOf: overlapping or adjacent piece ranges are not merged",
+         file=IMGCHECK,
+         hunks=[("      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)",
+                 "      | some (b', h') => if false then acc.pop.push (b', max h h') else acc.push (b, h)")],
+         test=(IMGTESTS, "shared_ranges")),
+    dict(id="so-ranges-empty",
+         what="rangesOf: empty pieces are kept",
+         file=IMGCHECK,
+         hunks=[("((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)", "(ps.map fun p => (p.base, p.hi))")],
+         test=(IMGTESTS, "shared_ranges")),
+    dict(id="so-ranges-bisect",
+         what="lastAtOrBelow: a range starting at the address is passed over",
+         file=IMGCHECK,
+         hunks=[("      | some (b, _) => if b ≤ v then lastAtOrBelow", "      | some (b, _) => if b < v then lastAtOrBelow")],
+         test=(IMGTESTS, "shared_ranges")),
+    dict(id="so-ranges-end",
+         what="inRanges: a range's end is inside it",
+         file=IMGCHECK,
+         hunks=[("  | some (b, h) => b ≤ v && v < h", "  | some (b, h) => b ≤ v && v ≤ h")],
+         test=(IMGTESTS, "shared_ranges")),
+]
+
+# --- Issue #440: a pointer's bytes rewritten through a character view.
+C_TESTS_PB = "VerifiedCC/C/SemTestsPtrBytes.lean"
+MUTATIONS += [
+    dict(id="c440-char-read-exposes",
+         what="Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p",
+         file=C_MEM,
+         hunks=[("  | int {n s bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →",
+                 "  | int {n s bs m' ints} : RevealFrags m bs m' → intBytes m' bs = some ints →")],
+         test=(C_TESTS_PB, "char_read_exposes")),
+    dict(id="c440-expose-skip",
+         what="ExposeFrags.fragDead: a live pointer's fragment may be skipped, so a character read of it need not expose its object",
+         file=C_MEM,
+         hunks=[("  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'",
+                 "  | fragDead {m m' p i bs} : True → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'")],
+         test=(C_TESTS_PB, "expose_known")),
+    dict(id="c440-cand-unexposed",
+         what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p",
+         file=C_MEM,
+         hunks=[("blk.isObject ∧ blk.exposed ∧ blk.addr = some a ∧ a ≤ v ∧",
+                 "blk.isObject ∧ True ∧ blk.addr = some a ∧ a ≤ v ∧")],
+         test=(C_TESTS_PB, "no_cand")),
+    dict(id="c440-inttoptr-none-any",
+         what="IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p",
+         file=C_MEM,
+         hunks=[("  | none : (∀ b blk a, ¬ Cand m v.toNat b blk a) → IntToPtr m v (.addr v)",
+                 "  | none : (∀ b blk a, ¬ Cand m v.toNat b blk a ∨ True) → IntToPtr m v (.addr v)")],
+         test=(C_TESTS_PB, "charcopy_reload_every")),
+    dict(id="c440-inttoptr-two-upper",
+         what="IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity",
+         file=C_MEM,
+         hunks=[("      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.amb b₁ b₂ m.ambNext)",
+                 "      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.blk b₂ 0)")],
+         test=(C_TESTS_PB, "boundary_load")),
+    dict(id="c440-amb-same-any",
+         what="SameObj.ambSame: two distinct ambiguities with the same candidates are in one object",
+         file=C_MEM,
+         hunks=[("  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0",
+                 "  | ambSame {b₁ b₂ i j} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
+         test=(C_TESTS_PB, "sameObj_distinct_amb_none")),
+    dict(id="c440-ptrints-no-bump",
+         what="Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity",
+         file=C_MEM,
+         hunks=[("      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m'.bumpAmb (.ptr p)",
+                 "      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m' (.ptr p)")],
+         test=(C_TESTS_PB, "ptrInts_amb_fresh")),
+]
+
+# --- Conversions to pointers to structures, unions and enumerated types
+# (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
+# enumeration tables and the pointee's own alignment, and
+# `Slice.checkCompCast` refuses a conversion, from a pointer to an object
+# type other than (possibly qualified) `void`, whose source pointee type is
+# less aligned (as `Slice.srcAlign` estimates it, falling back to 1 where
+# `objAlign` has no layout) than the destination's structure or union type
+# (or array element's; a comparison of type alignments, not of the value's).
+C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
+MUTATIONS += [
+    dict(id="ca-rowalign-comp",
+         what="rowAlign: a structure or union asks no alignment, so a misaligned char * converts to a structure pointer",
+         file=C_VAL,
+         hunks=[("  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1",
+                 "  | .composite _ => 1\n"
+                 "  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1")],
+         test=(C_TESTS_CA, "struct_conv_ub")),
+    dict(id="ca-rowalign-enum",
+         what="rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer",
+         file=C_VAL,
+         hunks=[("  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1",
+                 "  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T { P with enums := #[] } t).getD 1")],
+         test=(C_TESTS_CA, "enum_conv_ub")),
+    dict(id="ca-red-conv-unit",
+         what="Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer",
+         file=C_EXPR,
+         hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
+                 "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target default m k")],
+         test=(C_TESTS_CA, "red_struct_conv_no_step")),
+    dict(id="ca-red-conv-unit0",
+         what="Red.conv: converts with unit 0's program, not the acting unit's",
+         file=C_EXPR,
+         hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
+                 "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog 0) m k")],
+         test=(C_TESTS_CA, "red_struct_conv_no_step")),
+    dict(id="ca-slice-src-size",
+         what="Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted",
+         file=SLICE,
+         hunks=[("  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)",
+                 "  max q.quals.align ((VerifiedCC.C.objSize Target.x86_64_linux cs q.ty).getD 1)")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="ca-slice-dst-size",
+         what="Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused",
+         file=SLICE,
+         hunks=[("        let da := (VerifiedCC.C.compAlign cs c).getD 1",
+                 "        let da := (VerifiedCC.C.objSize Target.x86_64_linux cs (.composite c)).getD 1")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="ca-slice-compcast",
+         what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
+         file=SLICE,
+         hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
+                 "        if s.ty != .void && !(s.ty matches .function _) && false then")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
 if __name__ == "__main__":

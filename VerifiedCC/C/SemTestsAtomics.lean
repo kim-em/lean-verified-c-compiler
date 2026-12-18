@@ -79,6 +79,8 @@ mutations. The frontend's side (which C gives which node) is in
 
 namespace VerifiedCC.C.SemTestsAtomics
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 
@@ -224,7 +226,7 @@ theorem atomic_ldbl64_rmw (m : Mem) :
     AtomicNodeIn Target.x86_64_linux_ldbl64 (.atomicRMW (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false)
       (lv (.mk (.atomic (.float .longDouble) 8 8) {} none)) vE false .seqCst) ∧
     ¬ AtomicRMWOpIn T (.float .longDouble) (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) ∧
-    AtomicRMWNew Target.x86_64_linux_ldbl64 (.float .longDouble)
+    AtomicRMWNew Target.x86_64_linux_ldbl64 default (.float .longDouble)
       (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) m
       (.f64 SemTestsFloat.two24d) (.f64 SemTestsFloat.one64) m (.f64 SemTestsFloat.two24p1d) := by
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.two24d SemTestsFloat.one64 = SemTestsFloat.two24p1d :=
@@ -439,7 +441,7 @@ def rmwR (op : AtomicRMWOp) (old : Bool) (y : Int) (t : QualType := aIntTy) (o :
 
 theorem conv_int {m : Mem} {k : ConvKind} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨
     k = .assign ∨ k = .cast) (k₁ k₂ : IntKind) (v : Int) :
-    Conv T m k (.int k₁) (.int k₂) (.int v) m (.int (convInt T k₂ v)) :=
+    Conv T P m k (.int k₁) (.int k₂) (.int v) m (.int (convInt T k₂ v)) :=
   .int hk rfl rfl
 
 /-- `x += 2` with `x` 5: the new value 7 is stored and is the value; the
@@ -646,7 +648,7 @@ theorem rmw_ptr_oob_ub :
 GCC's (`sz` 1), with no undefined behaviour: from a null pointer, the
 address 1 (7.17.7.5p3). -/
 theorem rmw_ptr_address :
-    AtomicRMWNew T (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
+    AtomicRMWNew T P (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
       (aMem 5 0).bumpAmb (.ptr (.addr 1)) :=
   .ptrAddr (.ptrToInt rfl trivial .addr (by decide))
     (.intToPtr rfl (fun _ h => by cases h) (.none (by
@@ -1174,7 +1176,7 @@ def aDblTy : QualType := .mk (.atomic (.float .double) 8 8) {} none
 /-- `d += 1.0` on an `_Atomic double` holding `2^24`: `2^24 + 1`, exact
 (6.5.16.2p3, F.3). -/
 theorem rmw_double_add (m : Mem) :
-    AtomicRMWNew T (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
+    AtomicRMWNew T P (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
       (.f64 SemTestsFloat.two24d) (.f64 SemTestsFloat.one64) m (.f64 SemTestsFloat.two24p1d) := by
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.two24d SemTestsFloat.one64 = SemTestsFloat.two24p1d :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -1191,7 +1193,7 @@ truncation. -/
 def half64 : BitVec 64 := 0x3FE0000000000000
 
 theorem rmw_bool_double (m : Mem) :
-    AtomicRMWNew T (.int .bool) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
+    AtomicRMWNew T P (.int .bool) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
       (.int 0) (.f64 half64) m (.int 1) := by
   have h0 : intToFlt T .bool .f64 0 = .f64 SemTestsFloat.zero64 := by decide +kernel
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.zero64 half64 = half64 :=
@@ -2103,15 +2105,12 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h5 ‹_›
     | exact h6 ‹_› ‹_›
 
-/-- `({ char big[2^47]; })`, whose object cannot be placed
-(`SemTestsCompLit.stmt_expr_alloc_ub`). -/
+/-- A synthetic statement expression of type `int` declaring `char
+big[1UL << 47]` (see `SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
-/-- **Nor of a statement expression whose objects cannot be placed**
-(`Step.stmtExprUB`): in `x++ + ({ char big[2^47]; })` with `x++`'s store
-pending, the statement expression, which cannot start, does not make
-the expression undefined until the store is made; nothing else does
-either. -/
+/-- **Nor of a statement expression whose objects cannot be placed**:
+see `Step.stmtExprUB`. -/
 theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (m : Mem)
     (hm : ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true) :
     ¬ Step SemTestsCompLit.LS E log (.expr (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) .discard k
@@ -2311,10 +2310,10 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, ?_⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
-        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)))
+      ((fun x : Nat => show 0 < 16 * (x + 1) by omega) b)
+      ((fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
+        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂) ?_
     · intro a ha; rcases h₄ with h₄ | h₄ <;> rw [h₄] at ha <;> cases ha; rfl
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
@@ -2527,7 +2526,7 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2546,7 +2545,7 @@ theorem knr_atomic_bool_bind_atomic_incoming (u : Nat) (d : FunctionDecl) (body 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2566,7 +2565,7 @@ theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody)
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
     (by vdecide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩

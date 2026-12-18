@@ -152,7 +152,7 @@ theorem implicit_align_no_step :
 `const int *` are different types (C17 6.7.6.1p2), and `Conv.ptrToPtr`
 refuses address 1 for a pointer to a pointer. -/
 theorem inner_qual_conv_ub (m' : Mem) (v : Val) :
-    ¬ Conv ctxE.L.target Mem.empty.bumpAmb .pointerToPointer (.pointer intPQT) (.pointer pcIntQT)
+    ¬ Conv ctxE.L.target (ctxE.L.prog ctxE.act.unit) Mem.empty.bumpAmb .pointerToPointer (.pointer intPQT) (.pointer pcIntQT)
       (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
@@ -161,7 +161,8 @@ theorem inner_qual_conv_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc

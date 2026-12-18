@@ -57,7 +57,10 @@ whether or not GCC would honour it there, in system headers too (glibc
 2.34's headers, and GCC 11.5's and 14's own, use none). An occurrence is one in a GNU
 `__attribute__((...))` or `__attribute((...))` group (any spelling of the name, `retain` or
 `__retain__`) or in a C23 `[[...]]` one under the `gnu` namespace
-(`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). GCC ignores the
+(`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). The C23 forms are the
+scan's behaviour in a C23 dialect: `lean-cc` refuses the C23 modes
+before it (`cEdition`), and in GNU C17 the frontend's parser rejects
+`[[`. GCC ignores the
 attribute in a C23 group without that namespace (`[[noinit]]`, with a
 warning) or under another (`[[clang::noinit]]`), and so does the
 frontend, so those are not refused.
@@ -336,9 +339,11 @@ in the set agree (both answer 0 to `__has_c_attribute(retain)`); the
 refusal covers the whole set, not only the queries known to differ. The driver
 records the queries the preprocessor makes (its `Host.query?`, which
 answers none of them, so the frontend's own answers stand) and refuses,
-conservatively, a unit that makes any attribute query on a name of
-`placementAttrs` or `pointerAttrs`, whatever the branches contain
-(`queryRefused`). The one exception is a plain `__has_attribute(a)` to
+conservatively, a unit that makes any `__has_attribute`,
+`__has_cpp_attribute` or `__has_c_attribute` query on a name of
+`placementAttrs` or `pointerAttrs`, unscoped or under `gnu::` or
+`__gnu__::` (not another namespace, `project::retain`), whatever the
+branches contain (`queryRefused`). The one exception is a plain `__has_attribute(a)` to
 which the frontend answers 1, as GCC 11.5 and 14 do in every dialect
 (`section`, `used`, `weak`, `alias`, `visibility`, `tls_model`,
 `gnu_inline`): glibc's `<sys/cdefs.h>` asks `__has_attribute (__used__)`.
