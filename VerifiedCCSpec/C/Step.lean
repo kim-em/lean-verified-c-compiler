@@ -1137,8 +1137,8 @@ are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
 it, an ill-formed value, no such function to call). A call in's target
 and shapes are judged in the memory after its operations, whose reads
-may share the callee (issue #487); with operations that are not
-permitted, in the memory before them. No such function
+may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
+memory before them. No such function
 includes a call in at a non-exported entry, the address of a function
 the environment cannot call (a static one it never saw), with any
 arguments: a call-in at a non-exported entry; removed by C2 via
@@ -1185,7 +1185,8 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
 /-- **A premise of `Step.envPlaceUB`** (issue #309). A call in's target
 and arguments are judged in `m`, the memory before the response's
 operations: the rule applies when those operations fail at placement
-(`Mem.EnvPlaceFail`), so there is no memory after them (issue #487). -/
+(`Mem.EnvPlaceFail`) and have no result (no `Mem.EnvOps`), so there is no
+memory after them (issue #487). -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
