@@ -372,8 +372,7 @@ theorem _root_.VerifiedCC.C.Block.placed_of_le {blk : Block} {x : Nat} (h₀ : x
   ⟨h₀, h₁, Block.fits_of_le h₀ h₁ h₂ h₃, h₃⟩
 
 /-- `pl` is a placement of all the blocks of `m` consistent with
-everything observed (the spike's `Consistent`, with per-block alignment
-and `Block.Fits`). -/
+everything observed (see `Block.Fits`). -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧

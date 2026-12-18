@@ -1757,13 +1757,10 @@ inductive Step : State → Option Event → State → Prop
   is in progress. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
-  /-- A call whose operands are evaluated but which cannot be made is
-  undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
-  its type is not compatible with the function's or the arguments do not
-  agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
-  or a dangling pointer (explicit restriction), the contract's
-  precondition fails (the library's clause), or the parameters cannot be
-  placed (explicit restriction). A call that passes a `long double` to
+  /-- A call whose operands are evaluated but which cannot be made
+  (no `CallStep`) is undefined; for when, see `CallStep` and
+  `CallUBGuard` (C11 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause
+  for a contract's precondition; docs/C-SEMANTICS.md, *Restrictions*, 1). A call that passes a `long double` to
   or from the environment is outside the domain (`FltCallOut`: no rule),
   not undefined, and so is a call to a variadic definition of the units
   with a floating argument or parameter, or a structure or union result
