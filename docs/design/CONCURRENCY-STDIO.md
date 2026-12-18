@@ -1,8 +1,7 @@
-# Concurrency: the stdio stream model (draft, unreviewed)
+# Concurrency: the stdio stream model
 
-Status: **draft design note, the planned next increment after Part B of
-docs/design/CONCURRENCY.md** (PR #149), stacked on it and not yet
-reviewed. The coordinator's round-139 ruling moved the stream model out
+Status: **design note, the planned next increment after Part B of
+docs/design/CONCURRENCY.md** (PR #149, merged). The coordinator's round-139 ruling moved the stream model out
 of Part B: under the first concurrency profile, `Intake` refuses every
 stream operation of a unit (CONCURRENCY.md 2.6). This note keeps the
 model that lifts that refusal, as Part B had it at round 138: each
