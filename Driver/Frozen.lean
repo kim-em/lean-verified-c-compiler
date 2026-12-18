@@ -177,6 +177,15 @@ def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String ×
   if (m.source ++ path).contains '\x00' then throw "the primary file's name has a NUL byte"
   return (m.source, path)
 
+/-- The edition of C of the manifest `m`'s dialect (`Driver.editionOf` of
+its name: `c99` and `gnu99` give C99, the C11 and C17 dialects C17), the
+edition of the profile a frozen unit is compiled and replayed under, or
+why it has none (a C23 dialect, which lean-cc does not implement). -/
+def editionOf (m : Pinned.Manifest) : Except String VerifiedCC.C.Std :=
+  match Driver.editionOf (some m.dialect.name) with
+  | some e => .ok e
+  | none => .error s!"the manifest's dialect '{m.dialect.name}' has no edition lean-cc implements (C99 and C17: the C99, C11, C17 and C18 dialects and their GNU forms)"
+
 /-- Is `pkg` a package name a namespace can carry: nonempty, without `@`
 (the namespace's separator) or a NUL byte (the tag hash's)? The compile
 and the check of its record both require it. -/
@@ -216,8 +225,9 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let unit ← FrozenIntake.intake what m i.record i.program
   let unitDocument ← roundTrip s!"{what}: the unit" unit
   let tag := tagOf ns root path
-  -- The one profile there is (as `CUnit.compileCSrc`).
-  let prof := VerifiedCC.C.Profile.base
+  -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
+  -- the edition of `-std=`).
+  let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
   let obj ← CUnit.compileProgram what tag prof s.pie unit
   let asm := obj.asm.print
   return { input := i, settings := s, unit, astDocument, unitDocument,

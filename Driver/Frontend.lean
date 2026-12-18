@@ -272,12 +272,44 @@ def pieMacros (level : Nat) : Array LeanCFrontend.MacroOption :=
   if level == 0 then #[] else
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
 
+/-- The edition of C (`VerifiedCC.C.Std`) the options `o` compile C input
+under (`editionOf` of `-std=`), or the refusal of the dialect when it is
+none (a C23 mode, `c23Std`; `dialectRefusal`). A dialect forwarded to the preprocessor
+(`-Wp,-std=…`, `-Xpreprocessor -std=…`) is refused unless it is a C99 or
+C17 mode too: the host's preprocessor of `-E`, `-M` and `-MM` reads it,
+and a compile refuses forwarding with C input (`frontendOptions`). Every
+path that reads C input asks it (`frontendOptions`, and through it the
+separate-link replay, `CUnit.replayOptions`; `planPreprocess`); assembly
+with preprocessing does not, and its preprocessor is the host's. -/
+def cEdition (o : Options) : Except String VerifiedCC.C.Std := do
+  -- The forwarded words as the preprocessor reads them, with their
+  -- operands (`parseCppForwarded`): in `-Wp,-MT,-std=c23` the dialect-like
+  -- word is `-MT`'s target, not a dialect.
+  -- The origin blamed is that of the parsed occurrence, found by its
+  -- position among the forwarded words (each `Arg` records the words it
+  -- read), not by its text: in `-Wp,-MT,-std=c23 -Xpreprocessor -std=c23`
+  -- the first `-std=c23` is `-MT`'s target and the second the dialect.
+  let mut i := 0
+  for a in (parseCppForwarded o.cppFwd.toList).toOption.getD [] do
+    if let some w := a.name? then
+      if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
+        let src := match o.cppFwd[i]? with
+          | some (w', s) => if w' == w then s else w
+          | none => w
+        throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
+    i := i + (match a with | .opt _ _ ws => ws.length | .operand _ => 1)
+  match editionOf o.std with
+  | some e => pure e
+  | none => throw (dialectRefusal (o.std.getD ""))
+
 def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
+  discard <| cEdition o
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
       | some d => pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
+      -- Every dialect with an edition is one the frontend parses.
+      | none => throw (dialectRefusal s)
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.
@@ -298,7 +330,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     throw (badUndef v)
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
-  -- C23's digit separators by the dialect (#187's twenty-seventh review).
+  -- C23's digit separators by the dialect (#187's twenty-seventh review;
+  -- no C23 mode reaches here today, `cEdition`).
   let c23 := match dialect.std with | .c23 => true | _ => false
   if let some v := (undefOperands o.cppArgs.toList).find? (openComment c23) then
     throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"

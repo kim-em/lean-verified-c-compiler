@@ -132,11 +132,11 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.cterm]; exact ⟨_, .trap⟩
   | wait hstk =>
     cases hs with
-    | extRet hal hops hof =>
+    | extRet hops hof =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .extRet hal hops hof⟩
+        | pending _ => exact ⟨_, .extRet hops hof⟩
     | @callIn _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
@@ -154,11 +154,11 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | pending _ => exact ⟨_, .envIdle⟩
-    | envStep hal hops =>
+    | envStep hops =>
       cases hstk with
       | cons hf _ =>
         cases hf with
-        | pending _ => exact ⟨_, .envStep hal hops⟩
+        | pending _ => exact ⟨_, .envStep hops⟩
     | envBad hv => exact ⟨_, .envBad ((envViolation_rel gs hstk _ _).mpr hv)⟩
   | wrong => cases hs
   | envWrong => cases hs

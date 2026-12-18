@@ -119,7 +119,9 @@ while keeping the unit well typed (#368).
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (an enumeration whose
-compatible type is a bit-field's), and, before its structural comparison
+compatible type is a bit-field's, which needs C23's fixed underlying type:
+since C23 is refused with C input, only a frozen input or the library
+reaches it), and, before its structural comparison
 (the derived `BEq`, which can take time exponential in the size of a
 type graph with shared parts, and linear in the tree of one without), a program
 with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;

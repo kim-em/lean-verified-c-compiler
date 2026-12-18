@@ -307,6 +307,21 @@ def boundSrc (extra : Nat) : String :=
     | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
     | .ok _ => false
   | .error _ => false
+-- The profile's edition is the manifest dialect's: C99 for `c99`, C17
+-- for `gnu11`; a C23 manifest has none lean-cc implements.
+def compileDialect (d : Dialect) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate { dialect := d } "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with dialect := d }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    Frozen.compile i { pie := 2 }
+  | .error _ => .error "not elaborated"
+#guard ((compileDialect ⟨.c99, false⟩).toOption.map (·.opts.profile.std)) == some .c99
+#guard ((compileDialect ⟨.c11, true⟩).toOption.map (·.opts.profile.std)) == some .c17
+#guard match compileDialect ⟨.c23, false⟩ with
+  | .error e => (e.splitOn "has no edition lean-cc implements").length == 2
+  | .ok _ => false
 -- A manifest target with the supported name but other facts is refused.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
   | .error e => (e.splitOn "must be for the target").length == 2

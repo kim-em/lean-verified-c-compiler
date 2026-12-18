@@ -306,6 +306,8 @@ theorem encB_leaLabel (R : Reg64) (l : Kraken.Label) : encB (leaLabel R l) = tru
       .mem (Mem.mk (some .rip) none (Value.sym l 0 (some .finish) none) none)] } ?_ (norm_leaLabel R l)
   low_tac
 
+theorem encB_alZero : encB alZero = true := by decide +kernel
+
 theorem encB_call (l : Kraken.Label) : encB (i64 (w := .W64) (.call (relTo l) false)) = true := by
   refine encB_of _ { mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } ?_ (norm_call l)
   low_simp
@@ -357,12 +359,12 @@ theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r
 
 theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
     Enc (callSeq c l args r) :=
-  ((enc_argMoves c args).append (Enc.one (encB_call l))).append (enc_callRet c r)
+  ((enc_argMoves c args).append (Enc.cons encB_alZero (Enc.one (encB_call l)))).append (enc_callRet c r)
 
 theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
     Enc (callIndSeq c f args r) :=
-  (((enc_argMoves c args).append (enc_ldV _ _ (by decide) _)).append (Enc.one (by decide +kernel))).append
-    (enc_callRet c r)
+  (((enc_argMoves c args).append (enc_ldV _ _ (by decide) _)).append
+    (Enc.cons encB_alZero (Enc.one (by decide +kernel)))).append (enc_callRet c r)
 
 /-! ### Instruction sequences -/
 

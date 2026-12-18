@@ -403,6 +403,7 @@ gate 'r["producer"]["executableSha256"]="A"*64' g16.json "version and a digest" 
 gate 'r["producer"]["executableSha256"]="g"*64' g17.json "version and a digest" "an executable digest of 64 characters, not hexadecimal"
 # The frozen replay's profile.
 gate 'r["config"]["profile"]["overflow"]="wrapping"' g18.json "profile is not one this lean-cc compiles under" "a frozen record with an unsupported profile"
+gate 'r["config"]["profile"]["std"]="c99"' g19.json "another edition of C than its manifest's dialect" "a frozen record whose profile's edition is not its manifest dialect's"
 # The object's note: none, two, and each field changed alone (the
 # record's object digest and size made the new object's).
 LC_ALL=C objcopy --dump-section .note.vcc.unit=note.bin a.o dump.o && [ -s note.bin ] || fail "check: cannot extract a.o's note"
