@@ -190,10 +190,14 @@ structure CallSpec where
   invocation's trace up to it. -/
   trap : CallEntry → List Event → Prop
 
-/-- **A call in at `fa` in `m` calls `sym`**: `sym` has one definition,
-in the units, which is a target at `fa` (`CallInTarget`: at least one
-live, shared block of its kind is at `fa`), and it is the only
-definition `CallInTarget` makes eligible there. It is a premise of
+/-- **A call in at `fa` from `m` with the operations `ops` calls `sym`**:
+`sym` has one definition, in the units, and in every outcome `m₁` of
+the operations (`Mem.EnvOps`; the `callIn` steps judge the target after
+them, #487, so a callback the operations' reads make callable is one)
+it is a target at `fa` (`CallInTarget`: at least one live, shared block
+of its kind is at `fa`), and the only definition `CallInTarget` makes
+eligible there. Operations with no outcome start no function; for them
+only the definition clause constrains. It is a premise of
 `CImplementsFrom`, not a step's check: `CallInTarget` selects the
 candidates, and `Step.callIn` starts one when its entry premises hold;
 its entry checks (coverage, the operations, decoding,
@@ -202,9 +206,10 @@ the contract) and their precedence are `Step.callIn`'s and
 callable block may be at `fa` too; then `fa` is not `sym`'s address.
 Several blocks of `sym`'s own at `fa`, or blocks there that are no call
 target (dead, unshared), do not matter. -/
-def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
-  ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ CallInTarget L m fa u d body ∧
-    ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
+def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) (fa : Nat) : Prop :=
+  ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ ∀ m₁, m.EnvOps E.imageArea ops m₁ →
+    CallInTarget L m₁ fa u d body ∧
+      ∀ u' d' body', CallInTarget L m₁ fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 
 /-- **The scalar admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
@@ -221,8 +226,9 @@ binds the
 whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
 body). It is vacuous at a target `u d body` unless that target is a
-`CallInTarget` at `fa` in `m`, `DefCovered` holds of it, the operations
-have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
+`CallInTarget` at `fa` in an outcome `m₁` of the operations
+(`Mem.EnvOps`; the target is judged after them, as the `callIn` steps
+judge it, #487), `DefCovered` holds of it, and the arguments decode in `m₁`
 (`OfAbiList`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). `m₁` is the
 memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in:
@@ -237,7 +243,7 @@ and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) receives no `Mem` argument for. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
-  ∀ u d body m₁ m₂ vs, CallInTarget L m fa u d body →
+  ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
     ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs
@@ -358,7 +364,8 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'
 
 /-- **The units implement `spec` for `sym` in `E`, relative to the
-invariant `Inv`**: every call in to `sym` (`SymAddr`) from a waiting
+invariant `Inv`**: every call in to `sym` (`SymAddr`, judged in every
+outcome of the call's operations, as `Step.callIn` judges the target) from a waiting
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after
 whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
@@ -374,7 +381,8 @@ a return has no step; every `MInv` memory has one, `snapOK_snapOf`).
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
-  ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
+  ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
+    SymAddr L E m ops sym fa →
     ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 

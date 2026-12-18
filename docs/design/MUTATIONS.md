@@ -6388,7 +6388,13 @@ admission condition makes the statement hold). `cs-admits-decode-before`
 decodes in the memory before the call's operations: `p_admits_alloc`
 takes the same call with an environment allocation of one byte at 65,
 after which `n`'s object is the next block, which has a placement (68
-is one), so the call binds there but not before it. `cs-admits-none` makes
+is one), so the call binds there but not before it. The target is
+judged after the operations too, in `CallAdmits` and in `SymAddr`, as
+the `callIn` steps judge it (#487): `cs-admits-target-before` by
+`rk_not_admits` (a call whose own read shares `p`'s block, after which
+`n` has no placement) and `cs-symaddr-before` by `after_reads_symAddr`
+(the same read makes `SemTestsCallInVis`' static `f` the only target).
+`cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
 (`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
@@ -6406,10 +6412,10 @@ invariant and a user-invariant test of `KeepsInv.yield`
 `bounded` clause, which no specification test needs on its own:
 `bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which imports only the
 definitions) takes a memory with a live block at its `next` that meets
-the other clauses. The 35
+the other clauses. The 37
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 35 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 35/35 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 37 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 37/37 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6452,6 +6458,8 @@ its own fixture and mutant in #519.
 | `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
 | `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-admits-decode-before` | C/CallSpec | CallAdmits: the arguments are decoded, and the parameters bound, from the memory before the call's operations | C/SemTestsCallSpec `p_admits_alloc` | not measured |
+| `cs-admits-target-before` | C/CallSpec | CallAdmits: the target is judged before the call's operations, so a call whose own read makes its callee callable is not constrained | C/SemTestsCallSpec `rk_not_admits` | not measured |
+| `cs-symaddr-before` | C/CallSpec | SymAddr: the target and its uniqueness are judged before the call's operations, so a callback the call's own read makes callable is not a call of the symbol | C/SemTestsCallSpec `after_reads_symAddr` | not measured |
 | `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-minv-bounded` | C/MInv | MInv: blocks need not be below `next`, so a memory whose next allocation would overwrite a live block is well formed | C/SemTestsMInv `bnd_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |

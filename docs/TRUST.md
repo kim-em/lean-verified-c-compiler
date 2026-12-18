@@ -885,7 +885,10 @@ are written to be read.
     and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
   - the call is the symbol's: `SymAddr` asks that the symbol have one
     definition, that it be a call-in target at the address
-    (`CallInTarget`), and that it be the only definition eligible there
+    (`CallInTarget`) in every outcome of the call's operations (the
+    `callIn` steps judge the target after them, #487), and that it be
+    the only
+    definition eligible there
     (in an arbitrary memory another function's callable block may be at
     the address too); it is a premise of `CImplementsFrom`, not a
     step's check (`CallInTarget` selects the candidates, and
