@@ -3308,8 +3308,9 @@ relocations against `.text`. These unwind tables are
   record's own assembly digest when the unit has a function within the
   limits: its replay now prints CFI, and the check fails with the
   record's message that its unit compiles to other assembly than the
-  record names. A new record given with the old object replays, but to a
-  hash other than the old note's, so it binds no note and the link is
+  record names. A new record given with the old object passes its own
+  assembly-digest check, and when its replay's assembly hashes
+  differently from the old note's it binds no note, so the link is
   refused all the same. Either way the unit must be compiled frozen
   again, its object and its AST record together. A unit with no such
   function prints the same assembly and gives the same note.
