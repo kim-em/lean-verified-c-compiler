@@ -281,7 +281,7 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 /-- Where the link placed the emitted code: executable indices (of
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
-of a function's label, and of the code just after the `call` instruction
+of a function's code (its first entry label), and of the code just after the `call` instruction
 of the call that is instruction `k`. That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
@@ -306,6 +306,13 @@ structure ECtx where
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
 
+/-- The symbol references of the `u`-th unit's functions (`emitUnit`'s `funcNames`),
+and `[]` when there is no `u`-th unit. -/
+def fnsOf (ms : List Mx.Unit) (u : Nat) : List SymRef := ((ms[u]?).map funcNames).getD []
+
+theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some un) : fnsOf ms u = funcNames un := by
+  simp [fnsOf, h]
+
 /-- The source semantics. -/
 def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL
 
@@ -314,6 +321,12 @@ def ECtx.tgt (E : ECtx) : LTS Open.OState C.Event := Open.lts E.I
 
 /-- The function's number in its unit (for its labels). -/
 def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
+
+/-- The symbol references of the `u`-th unit's functions (`fnsOf`). -/
+def ECtx.fns (E : ECtx) (u : Nat) : List SymRef := fnsOf E.P u
+
+theorem ECtx.fns_of {E : ECtx} {u : Nat} {un : Mx.Unit} (h : E.P[u]? = some un) : E.fns u = funcNames un :=
+  fnsOf_of h
 
 /-- The address of executable index `k`. -/
 def ECtx.addr (E : ECtx) (k : Nat) : Int64 := E.I.base.exe.addrOf k
@@ -378,7 +391,7 @@ def SavedAgree (sv : Saved) (ρ : Reg64 → BitVec 64) : Prop :=
 
 /-- Instruction `k` of block `l` of `c`'s function is a call with result
 `ret`, after which `is` and `t` remain. -/
-def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Mx.VReg)) (is : List Mx.Instr)
+def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Option Mx.VReg)) (is : List Mx.Instr)
     (t : Mx.Term) : Prop :=
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
@@ -419,7 +432,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k g sv ra w} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      (∀ p ∈ ret, w = some p.1.n) →
+      w = ret.map (·.1.n) →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext g sv ra (w.map .int) :: ctl)
 end
@@ -493,8 +506,8 @@ def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
     (ctl : List Open.Ctl) : Prop :=
   ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
-    (∀ w r, ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
-    (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ ret → p.2 ≠ v) →
+    (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
+    (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
@@ -810,7 +823,7 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
   a type compatible with its declaration's, `Typed.calleeCompat`). -/
   callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
-    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
+    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
     ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (fun a => .int a.w.n) ∧

@@ -16,7 +16,7 @@ the fixtures of `SemTestsVolatile`: an 8-byte block revealed at 16, the
 
 namespace VerifiedCC.C.SemTestsVolRMW
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 open VerifiedCC.C.SemTestsVolatile
 
 /-! ### The pending events: `Step.emitCons`, `Step.emitNil` -/
@@ -502,9 +502,20 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [NullptrRedex, vadd, addN] at hn
     | bitField _ hb _ => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hb
     | bitFieldAt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | volBitField ha =>
+      rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [bfAccessed, vadd, addN] at ha
+    | volVa ha =>
+      rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [vaAccessed, vadd, addN] at ha
+    | volAgg ha _ _ hc =>
+      rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [accessed, vadd, addN] at ha
+      obtain ⟨-, rfl, -⟩ := ha
+      cases hc
     | bfFcompoundBack => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | held => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | earlyRead hl hv =>
+      rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+      all_goals first | exact absurd hv (by decide) | simp_all [compoundLhs, RExpr.done]
+    | earlyVolObj hl hv =>
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       all_goals first | exact absurd hv (by decide) | simp_all [compoundLhs, RExpr.done]
     | enumFlt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
@@ -516,15 +527,21 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | fcompoundBack _ hv =>
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       exact absurd hv (by decide)
+    | volObj hacc hv =>
+      rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [accessed, vadd, addN] at hacc
+      obtain ⟨-, rfl, -⟩ := hacc
+      exact absurd hv (by decide)
+    | volCopy => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | litStoreUB => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | litStoreBFUB => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | exprAggUB hp _ hn _ _ =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     simp [AggNodeIn, addN] at hn
-  | exprConflictUB hp hk =>
+  | exprConflictUB hx =>
+    obtain ⟨_, _, _, _, _, hp, hk⟩ := hx
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk
-    have := List.mem_of_getElem? hi
+    have := List.mem_of_getElem? (unseqKids_getElem? hi)
     simp only [List.mem_cons, List.not_mem_nil, or_false] at this
     rcases this with rfl | rfl <;> simp [RExpr.touched] at hx
   | call _ hc =>
@@ -550,6 +567,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
+  | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
   | atomicUB hp har | atomicVolUB hp har =>
@@ -802,6 +821,7 @@ def wrConfAfter : RExpr := .op plusN intTy [.val (.int 7) [rd, wr], .val (.int 7
 
 theorem rds_no_conflict : ¬ ExprConflict (.op plusN intTy [.val (.int 7) [rd], .val (.int 7) [rd]]) := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, y, hy, -, hw⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     have hki := List.mem_of_getElem? hi
@@ -828,7 +848,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
 /-- **Then the write conflicts, and the expression is undefined.** -/
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
-  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
 
 /-! ### The lvalue is evaluated once: `*p++ += 3`
@@ -870,6 +890,7 @@ lvalue has touched anything. -/
 theorem onceE_no_conflict (l : RExpr) (hl : ∀ n ty kids r' e', Plug l (.op n ty kids) r' e' → ¬ KidsConflict kids) :
     ¬ ExprConflict (.op addN intTy [l, .val (.int 3) []]) := by
   rintro ⟨n, ty, kids, r', e', hp, hk⟩
+  replace hk := hk.of_unseq
   cases hp with
   | here => exact kids_nil_right rfl hk
   | kid hi hp' =>
@@ -1096,5 +1117,379 @@ theorem vol_ptr_rmw_private (r : RExpr) (hr : r = pinc ∨ r = padd) (evs : List
     | ptrCompound _ _ _ hl hrv ha _ hs _ hb =>
       exact private_volAbi (private_store (private_commitAdd (private_volAbi (private_reveal
         (private_load_ptr memP_private hl) hrv) ha) _ _) hs) hb
+
+/-! ### `p++` and `p += 1` on a pointer to a variable length array
+
+The frontend's `vmPtrIncDec` and `vmPtrCompoundAssign`: the element size
+is an operand evaluated at run time (here 12, `szE`, as if a saved bound
+3 times `sizeof(int)`: a row of `int x[2][n]`, a stride no fixed `int *`
+has), started once the other operands are values
+(`Red.vmCompoundStride`, `Red.vmIncDecStride`), then the update is one
+read-modify-write, as `ptrIncDec` and `ptrCompound` (`Red.vmPtrIncDec`,
+`Red.vmPtrCompound`), or, of a `volatile` pointer, one volatile
+read-modify-write with its two events (`VolRMW.vmPtrIncDec`,
+`VolRMW.vmPtrCompound`). Block 0 is `p` (`memR`), holding the pointer to
+block 1, `x`, two rows of 12 bytes (revealed at 32). -/
+
+def szE : Ast.Expr := .mk (.intConst 12) (.mk (.int .ulong) {} none) .rvalue default
+
+/-- `x`: `int x[2][3]`, 24 bytes. -/
+def blkX2 : Block := { blkX with size := 24 }
+
+def memR : Mem :=
+  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX2 else none, next := 2, clock := 1,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem memR_load : memR.Load .ptr 8 (.blk 0 0) 0 0 memR (.ptr (.blk 1 0)) :=
+  .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))
+
+theorem memR_volAbi : VolAbi T memR vptrTy.ty (.ptr (.blk 1 0)) memR (.mk 64 32) :=
+  .ptr (show memR.LivePtr (.blk 1 0) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl
+
+/-- `p`'s bytes after an update: those of a pointer to `x`'s row at `o`. -/
+def holdsRow (m : Mem) (o : Nat) : Prop :=
+  ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 8 = (List.range 8).map fun i => .frag (.blk 1 o) i
+def vmIncN (pre : Bool) (l : Ast.Expr) : ExprNode := .vmPtrIncDec pre true l szE
+def vmAddN (l : Ast.Expr) : ExprNode := .vmPtrCompoundAssign l (rv intTy) szE false
+
+def rdP : Touch := ⟨false, 0, 0, 8, false, false, false, .plain⟩
+def wrP : Touch := ⟨true, 0, 0, 8, false, false, false, .plain⟩
+
+/-- The element size is started after the operands. -/
+theorem vm_rmw_stride (X : Ctx) (m : Mem) :
+    Red X (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) []]) m
+        (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .src szE]) m ∧
+      Red X (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) []]) m
+        (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src szE]) m :=
+  ⟨.vmCompoundStride rfl rfl, .vmIncDecStride rfl⟩
+
+/-- **`p++` advances `p` by the run-time element size, 12, and its value
+is the pointer read; `++p`'s is the pointer stored.** `p` then holds the
+advanced pointer, to the next row. -/
+theorem vm_ptr_inc (a : Act) :
+    (∃ m', Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) memR
+        (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' ∧ holdsRow m' 12) ∧
+      ∃ m', Red ⟨L, a⟩ (.op (vmIncN true (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) memR
+        (.val (.ptr (.blk 1 12)) [rdP, wrP]) m' ∧ holdsRow m' 12 :=
+  ⟨⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+    _, rfl, by decide⟩,
+   _, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+    _, rfl, by decide⟩
+
+/-- **`p++`'s store may be deferred** (`Red.defer`, as `i++`'s): the
+node gives its value, the pointer read, with the store pending, a
+read-modify-write's (`rmwNode`, so `RExpr.rmwOpen` holds every call back
+until it is made, `Step.call`), and `p` still holds the pointer to `x`
+until the store is made (`Red.pendFire`), which leaves it at the next
+row, 12 bytes on. -/
+theorem vm_ptr_inc_defers (a : Act) :
+    ∃ st m₁, Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) memR
+        (.pend st (.val (.ptr (.blk 1 0)) [rdP, wrP])) m₁ ∧
+      st.rmw = true ∧ st.blk = 0 ∧ holdsRow m₁ 0 ∧
+      ∃ m₂, Red ⟨L, a⟩ (.pend st (.val (.ptr (.blk 1 0)) [rdP, wrP])) m₁ (.val (.ptr (.blk 1 0)) [rdP, wrP]) m₂ ∧
+        holdsRow m₂ 12 :=
+  ⟨_, _, .defer rfl (fun _ h => by cases h)
+      (.vmPtrIncDec (al := 8) (b := 0) (off := 0) (q' := .blk 1 12) rfl rfl memR_load
+        (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _))
+      rfl rfl rfl rfl rfl,
+    rfl, rfl, ⟨_, rfl, by decide⟩, _, .pendFire rfl rfl, _, rfl, by decide⟩
+
+/-- **`p += 2` advances `p` by two run-time elements,** to one past `x`'s
+end, and its value is the pointer stored, which `p` then holds. -/
+theorem vm_ptr_add (a : Act) :
+    ∃ m', Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 2) [], .val (.int 12) []]) memR
+      (.val (.ptr (.blk 1 24)) [rdP, wrP]) m' ∧ holdsRow m' 24 :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (q' := .blk 1 24) rfl rfl
+    (compoundNC_of (noConflict_reads _ (by decide))) memR_load
+    (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _),
+   _, rfl, by decide⟩
+
+/-- `p`'s bytes, as `memR` has them, are the pointer to `x`. -/
+theorem memR_whole : Mem.wholePtr (Mem.getBytes blkP 0 Chunk.ptr.size) = some (.blk 1 0) := by decide
+
+/-- **`p += 3` steps out of `x`** (three rows of 12 bytes past a 24-byte
+array, C17 6.5.6p8): no step (`Mem.PtrAdd`), so undefined
+(`Step.exprUB`: the node is of the slice, `vm_rmw_inSlice`). -/
+theorem vm_ptr_add_oob (a : Act) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []]) memR r' m' := by
+  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []])
+      memR r' m' → (∀ st e, r' ≠ .pend st e) → False by
+    intro h
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
+  intro r' m' h hnp
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vmPtrCompound _ hacc _ hl hn =>
+    rw [show accessOf L.target (lv ptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hn with
+          | blk hb₁ _ _ _ _ hhi =>
+            simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+/-- **`p += (p = q, 1)`-like: an index whose evaluation wrote `p`,
+unsettled,** conflicts with the update's read of `p` (C17 6.5p2,
+6.5.16.2p3: the read is unsequenced with the index's side effects), so
+no step (`CompoundNoConflict`), and undefined (`Step.exprUB`). -/
+theorem vm_ptr_add_conflict (a : Act) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [wrP], .val (.int 12) []]) memR r' m' := by
+  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [wrP], .val (.int 12) []])
+      memR r' m' → (∀ st e, r' ≠ .pend st e) → False by
+    intro h
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
+  intro r' m' h hnp
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vmPtrCompound _ hacc hnc hl =>
+    rw [show accessOf L.target (lv ptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP],
+          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP]⟩⟩, .inr rfl⟩
+
+/-- Of a `volatile` pointer, `p += 3` out of `x` has no volatile step
+(`VolRMW.vmPtrCompound`, `Mem.PtrAdd`) ... -/
+theorem vol_vm_ptr_add_oob_no_step :
+    ¬ ∃ evs r' m', VolRMW T (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []])
+      memR evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | vmPtrCompound _ hacc _ hl hrv hva hn =>
+    rw [show accessOf T (lv vptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hrv with
+          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkP] at ha
+          | known =>
+            cases hva with
+            | ptr _ hrp =>
+              cases hrp with
+              | blk hrv' =>
+                cases hrv' with
+                | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkX2, blkX] at ha
+                | known =>
+                  cases hn with
+                  | blk hb₁ _ _ _ _ hhi => simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+/-- ... so it is undefined once its read is made: the read's event, then
+`.wrong`, and no write (`Step.volRMWUB`). -/
+theorem vol_vm_ptr_add_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []])
+      .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
+    (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_add_oob_no_step
+
+/-- `int (*p)[9]`'s rows: 36 bytes, the element size as written. -/
+def szE36 : Ast.Expr := .mk (.intConst 36) (.mk (.int .ulong) {} none) .rvalue default
+
+/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (a
+synthetic fixture: `p` pointing to rows of 9 `int`s, its element size `szE36`; C17 6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
+`volatile` pointer, no volatile step either, so the read's event, then
+`.wrong`, and no write (`Step.volRMWUB`). -/
+theorem vm_ptr_inc_oob (a : Act) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv ptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []]) memR r' m' := by
+  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv ptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      memR r' m' → (∀ st e, r' ≠ .pend st e) → False by
+    intro h
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
+  intro r' m' h hnp
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | vmPtrIncDec _ hacc hl hn =>
+    rw [show accessOf L.target (lv ptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hn with
+          | blk hb₁ _ _ _ _ hhi =>
+            simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+theorem vol_vm_ptr_inc_oob_no_step :
+    ¬ ∃ evs r' m', VolRMW T (.op (.vmPtrIncDec false true (lv vptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      memR evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | vmPtrIncDec _ hacc hl hrv hva hn =>
+    rw [show accessOf T (lv vptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hrv with
+          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkP] at ha
+          | known =>
+            cases hva with
+            | ptr _ hrp =>
+              cases hrp with
+              | blk hrv' =>
+                cases hrv' with
+                | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkX2, blkX] at ha
+                | known =>
+                  cases hn with
+                  | blk hb₁ _ _ _ _ hhi => simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+theorem vol_vm_ptr_inc_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (.op (.vmPtrIncDec false true (lv vptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
+    (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_inc_oob_no_step
+
+/-- The update is a redex of the slice once its operands are values
+(`NodeInSlice`: a non-volatile pointer object), so with no step it is
+undefined (`Step.exprUB`). -/
+theorem vm_rmw_inSlice :
+    RedInSlice T (.op (vmAddN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []]) ∧
+      RedInSlice T (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) :=
+  ⟨⟨by simp [RExpr.done], ⟨rfl, rfl⟩⟩, ⟨by simp [RExpr.done], ⟨rfl, rfl⟩⟩⟩
+
+/-! #### The early read of `p += n` on a pointer to a VLA
+
+As for `ptrCompound` (`Red.compoundRead`), `p += n` may read `p` while
+`n` is being evaluated and hold the bytes; with `n` a value its element
+size is then started after the held read (`Red.vmCompoundStrideHeld`),
+and the update is the one on the held bytes (`Red.vmCompoundHeld`). A
+call ready in the element size gives the held read up
+(`Red.vmCompoundDrop`), as `compoundDrop` does. -/
+
+def vmSubN (l : Ast.Expr) : ExprNode := .vmPtrCompoundAssign l (rv intTy) szE true
+
+/-- The bytes of a pointer to `x`'s second row, read early. -/
+def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
+
+/-- `p -= n` reads `p` early, while `n` is still to be evaluated
+(`Red.compoundRead`), holding its bytes. -/
+theorem vm_rmw_early_read (a : Act) :
+    Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
+    (by decide)
+
+/-- The element size starts after the held read. -/
+theorem vm_rmw_held_stride (X : Ctx) (m : Mem) :
+    Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) []]) m
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .src szE]) m :=
+  .vmCompoundStrideHeld
+
+/-- **`p -= 1` with `p` read early, holding `x + 1` (the second row)**
+while the memory now holds `x`: the update is that of the held pointer,
+`x + 1 - 1`, so `x` (read now it would be `x - 1`, out of bounds), which
+`p` then holds. -/
+theorem vm_ptr_sub_held (a : Act) :
+    ∃ m', Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy
+        [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .val (.int 12) []]) memR
+      (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' ∧ holdsRow m' 0 :=
+  ⟨_, .vmCompoundHeld (c := .ptr) (al := 8) (b := 0) (off := 0) rfl
+    (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
+    (.vmPtrCompound (al := 8) (b := 0) (off := 0) (q := .blk 1 12) (q' := .blk 1 0) rfl rfl
+      (compoundNC_of (noConflict_reads _ (by decide)))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide)))
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
+   _, rfl, by decide⟩
+
+/-- A call with no operands, ready. -/
+def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true)) intTy []
+
+/-- A call ready in the element size gives the held read up. -/
+theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
+    Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
+  .vmCompoundDrop ⟨_, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+
+/-- The held read is a read-modify-write in progress, with its element
+size started too (`heldRead`): no call starts then. -/
+theorem vm_rmw_held_open :
+    RExpr.rmwOpen (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .src szE]) = true :=
+  rfl
+
+/-- **Of a `volatile` pointer, `p++` is one volatile read-modify-write**:
+the read's event and the write's (`x`'s address 32, then the next row's,
+44), consecutive, and the value is the pointer read; `p` then holds the
+next row's. -/
+theorem vol_vm_ptr_postinc_events :
+    ∃ m', VolRMW T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) memR
+      [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 44)] (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' ∧ holdsRow m' 12 :=
+  ⟨_, .vmPtrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 12) rfl rfl memR_load
+    (.known rfl rfl rfl) memR_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
+   _, rfl, by decide⟩
+
+/-- **`p += 1` likewise, by the run-time element size,** and its value
+is the stored pointer, which `p` then holds. -/
+theorem vol_vm_ptr_add_events :
+    ∃ m', VolRMW T (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) memR
+      [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 44)] (.val (.ptr (.blk 1 12)) [rdP, wrP]) m' ∧ holdsRow m' 12 :=
+  ⟨_, .vmPtrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 12) rfl rfl
+    (compoundNC_of (noConflict_reads _ (by decide))) memR_load
+    (.known rfl rfl rfl) memR_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
+   _, rfl, by decide⟩
+
+/-- The volatile forms are `VolRMWRedex`es once the element size is a
+value, so one with no step is undefined (`Step.volRMWUB`). -/
+theorem vol_vm_rmw_redex :
+    VolRMWRedex T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 12) []]) ∧
+      VolRMWRedex T (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) :=
+  ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
 
 end VerifiedCC.C.SemTestsVolRMW

@@ -30,7 +30,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 section
@@ -259,6 +259,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
         · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
           rintro ⟨r', m'', hr⟩
           cases hr with
+          | vmStride hk => simp [C.vmStride] at hk
           | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
@@ -292,6 +293,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
@@ -327,6 +329,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
@@ -487,6 +490,18 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
     exact .op ⟨cat, loc, hs⟩ fun k hk' => by
       obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
       exact .src (srcT_kids hs hk e he)
+  | vmUnfold hk => exact absurd (tr_src hr) (not_srcT_vm hk)
+  | @vmStride n _ _ _ _ _ _ _ hk =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    cases n <;> simp [C.vmStride] at hk <;> exact absurd hs (not_srcT_vm rfl)
+  | vmCompoundStride | vmIncDecStride | vmCompoundStrideHeld | vmCompoundDrop | vmCompoundHeld =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact absurd hs (not_srcT_vm rfl)
+  | vlaBoundL =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    exact absurd hs not_srcT_vlaBound
+  | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
+  | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     split
@@ -518,6 +533,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | defer => exact .pend (fun _ h => by cases h) .val
   | pendFire => cases hr with | pend _ h => exact h
@@ -551,7 +567,7 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
       rcases hx with rfl | rfl
       · exact .loc
       · exact .val)
-  | convEnumFlt => exact .val
+  | convEnumFlt | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- A redex step of a typed redex never leaves an unevaluated

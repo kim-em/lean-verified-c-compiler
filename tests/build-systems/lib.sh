@@ -77,8 +77,9 @@ resolve_path() {
 
 # safe_chain DIR: every directory from / to DIR (resolved) is owned by
 # this user or root, and is not writable by its group or others unless it
-# is sticky (the driver's rule for its staging directory), so that no other
-# user can replace an entry made in DIR (PR 50's sixth review).
+# is sticky (this harness's own rule for its fixtures; the driver checks
+# no directory for other users, docs/DRIVER.md), so that no other user can
+# replace an entry made in DIR (PR 50's sixth review).
 safe_chain() {
   local d=$1 p="" part m u me
   me=$(id -u)
@@ -176,6 +177,20 @@ intake_id='\[(slice|bounds|names|typed|scoped)\.[a-z0-9.-]*\]'
 # intake id nor a frontend's: a record with one is no clean rejection.
 intake_like='\[(slice|bounds|names|typed|scoped)[a-z0-9]*\.[a-z0-9.-]*\]'
 diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
+# An error diagnostic as the tools write it, from the start of its line,
+# so that an error: quoted in a message's text (after a warning: or a
+# note:) is not one: located, FILE:LINE:COL: error: or FILE:LINE: error:
+# (the file name as the presumed one is spelt, #line, C17 6.10.4p4, which
+# may be empty or hold colons and spaces, but not ": ", which ends the
+# prefix: a location quoted in a warning's or a note's text is past it),
+# or, with
+# no location, the frontend's lean-cfront: error:. The intake's
+# diagnostics of the whole unit, which have no location ([slice.string]),
+# start with error: alone (intake_error_line); a bare error: is no
+# frontend's.
+loc='([^:]|:[^ ])*:[0-9]+(:[0-9]+)?'
+error_line="^($loc|lean-cfront): error: .*"
+intake_error_line="^($loc: )?error: .*$intake_like\$"
 
 # record_problem REC MODE ALLOW: why the failing (status 1) record REC is
 # not a clean rejection in MODE build, if it is not; empty if it is. Each
@@ -187,13 +202,13 @@ record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
   if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
-  if grep -E ": error: .*$intake_like\$" "$err" | has -vE "$intake_id\$"; then
+  if grep -E "$intake_error_line" "$err" | has -vE "$intake_id\$"; then
     echo "a reason id lean-cc does not use: $(grep -oE "$intake_like\$" "$err" | grep -vE "^$intake_id\$" | head -1)"; return; fi
   want=$(grep -oE "outside the slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
-  have=$(grep -E ": error: .*$intake_id\$" "$err" | grep -c .)
+  have=$(grep -E "$intake_error_line" "$err" | grep -E "$intake_id\$" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }
   if grep -qE '^lean-cc: .+: rejected by lean-c-frontend$' "$err" \
-     && ! grep -E ": error: .*$diag_id" "$err" | has -vE "$intake_id\$"; then
+     && ! grep -E "$error_line.*$diag_id" "$err" | has -vE "$intake_id\$"; then
     echo "a frontend rejection without the frontend's error"; return; fi
   if [ -n "$allow" ] && grep -E "$rejection_line" "$err" | has -vE "$allow"; then
     echo "an unexpected rejection: $(grep -E "$rejection_line" "$err" | grep -vE "$allow" | head -1)"; return; fi
@@ -285,7 +300,7 @@ clean_failure() {
     | sed -e "s/^lean-cc: unsupported option '//" -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u | tr '\n' ' ')
   summary() { sort | uniq -c | sort -rn | awk '{printf "%s%s(%s)", (NR>1?" ":""), $2, $1}'; }
   ids=$(grep -oE "$intake_id" "$all" | summary)
-  feids=$(grep -E ": error: .*$diag_id" "$all" | grep -oE "$diag_id" | grep -vE "^$intake_id\$" | summary)
+  feids=$(grep -E "$error_line.*$diag_id" "$all" | grep -oE "$diag_id" | grep -vE "^$intake_id\$" | summary)
   pass "$name: fails cleanly ($CI_FAILED of $CI_TOTAL lean-cc invocations rejected: $units units outside the slice, $feunits rejected by lean-c-frontend${CF_REFUSED:+; options refused: $CF_REFUSED})"
   [ -z "$ids" ] || note "$name: the slice's reasons: $ids"
   [ -z "$feids" ] || note "$name: lean-c-frontend's errors: $feids"

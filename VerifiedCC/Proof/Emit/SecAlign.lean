@@ -39,7 +39,7 @@ theorem foldl_max_pow (f : Lc.Global → Nat) :
       · exact h3 g' hg'
 
 /-- **A defined object's padding divides its section's alignment.** -/
-theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array CFrontend.Ast.DataItem}
+theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
     (hg : g ∈ u.globals) (hi : g.init = some items) :
     2 ^ Nat.log2 g.align ∣ secAlign u (globalKind g items) := by
   obtain ⟨m', h1, -, h3⟩ := foldl_max_pow (fun g => Nat.log2 g.align)
@@ -58,7 +58,7 @@ theorem linked_global_aligned {cs : List Link.Component} {envRet : Kraken.Label}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     (hbase : ∀ (k : Nat) (s : ObjSection) (base : Nat), obj.sections[k]? = some s → bases[k]? = some base →
       base % s.align = 0)
-    {g : Lc.Global} {items : Array CFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
     (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧ ∃ pre post,
       p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::

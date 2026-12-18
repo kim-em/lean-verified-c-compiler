@@ -136,6 +136,12 @@ jobs:
       - name: Build
         run: lake build
 
+      # The manifest's dependency checkouts on disk, after the build: at
+      # their pins, clean, with origin configured as the manifest's URL
+      # (scripts/dep_pins.py).
+      - name: Check the dependency checkouts
+        run: python3 -I scripts/dep_pins.py
+
       # The Cerberus witness's Lean check (docs/design/CERBERUS-WITNESS.md,
       # *Lean check*), built explicitly so that it is elaborated whatever
       # VerifiedCC.lean imports. The nightly `cerberus` job has no Lean, so
@@ -163,7 +169,12 @@ jobs:
       # seccomp profile denies, so some runs fail at start-up
       # ("CHECK failed: msan_linux.cpp"), whatever the program. The
       # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
+      # About twice the step's normal time (23 minutes on 2026-12-17): a
+      # hung test fails the run instead of holding main's queue, whose
+      # runs are not cancelled, until the job's default limit of 360
+      # minutes (counted from the job's start, the build included).
       - name: Test suite
+        timeout-minutes: 60
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |

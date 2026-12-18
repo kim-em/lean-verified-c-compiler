@@ -351,6 +351,9 @@ Requirements:
   - Exception (decision 26, 2026-12-16): the order of the volatile
     accesses within a single volatile read-modify-write (`v += w`, `v++`,
     `v--`) is fixed to GCC's, recorded in `docs/C-SEMANTICS.md`.
+  - Direction principle (decision 72, 2026-12-17): `Allowed` must match
+    C17; σ_gcc must satisfy `Allowed`; no proof may rely on determinism
+    (docs/design/CHOICE-ORACLE.md).
   - NaN payloads are chosen at the producing operation, as
     `lean-x86-float`'s C view allows. They are then preserved exactly.
   - Payload freedom justifies reordering the operands of commutative
@@ -389,7 +392,7 @@ Requirements:
   The contract format is shared with the frontend interpreter's libc
   model.
 - **The reference interpreter is the frontend's.** The frontend provides
-  `CFrontend.Interp`, which has bounded all-orders exploration and UB
+  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
   - **Soundness.** Every termination or UB witness it reports is permitted
     by the relational semantics. `unsupported` and `out-of-fuel` are

@@ -177,7 +177,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1080 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch` and 120 with `+const,+loops,+switch`), and the lexical check to
+quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+voidptr,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -247,10 +247,15 @@ read through; and reads through a pointer to `int` converted to `const
 int *` (C17 6.3.2.3p2) as the argument of `dt_cread` and of `dt_csum`,
 whose parameters are `const int *restrict`, or by a cast. The lexical
 check admits the qualifiers only with `--allow const` (`difftest.py`
-passes it for `+const`). The quick mode runs the compiler under test on
-all six (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`,
-`+bits,+loops,+switch`, `+memcpy,+loops,+switch` and
-`+const,+loops,+switch`). `gen_slice.py --list-features` lists all
+passes it for `+const`). Feature `voidptr` reaches an `int` through
+`void *` and back, by casts, and, with nested declarations (the
+default), also implicitly through a `void *` local declared in a block
+of its own; with `-nested` only the cast forms are generated
+(`--allow voidptr`). The
+quick mode runs the compiler under test on all seven (`+loops`,
+`+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
+`+memcpy,+loops,+switch`, `+const,+loops,+switch` and
+`+voidptr,+loops,+switch`). `gen_slice.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -429,7 +434,7 @@ program complete on its own (no `rt.c`):
 - `--dir D`: every `.c` file under `D`;
 - `--frontend`: the frontend corpus, the files of lean-c-frontend's
   `tests/` listed in its `tests/MANIFEST` record (from
-  `.lake/packages/CFrontend`, present once lean-c-frontend is a
+  `.lake/packages/LeanCFrontend`, present once lean-c-frontend is a
   dependency; none from its `fail/` directories of rejection tests);
 - `--c-testsuite`: c-testsuite's `tests/single-exec`, fetched by
   `bench/fetch.sh c-testsuite` at the revision, checksum and licence
@@ -525,8 +530,11 @@ compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 PLAN.md requires comparison with the frontend's reference interpreter.
 Exact equality is required only where the interpreter shows the
 observation is unique; elsewhere the result must be in the permitted set.
-Until the interpreter exists, the hook is unused and the coverage is
-reported as pending (*One seed*). `--interp CMD` (or
+The pinned frontend has the interpreter (`LeanCFrontend.Interp`,
+`lean-cfront --run`), and the hook already runs any command that
+speaks the protocol below; what is missing is an adapter from
+`lean-cfront --run` to it (see the end of this section). Until a run
+passes one, the coverage is reported as pending (*One seed*). `--interp CMD` (or
 `$INTERP_UNDER_TEST`) names a command run as `CMD prog.c rt.c` (`CMD
 FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
@@ -551,8 +559,12 @@ on the interpreter, never a verdict about the program. The interpreter has to mo
 `rt.c`'s functions. `rt.c` is plain C, so an interpreter that takes
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
-interpreter's external-contract format. Writing that adapter is part of
-connecting the interpreter, once `CFrontend.Interp` exists.
+interpreter's external-contract format. That adapter, from
+`lean-cfront --run`'s output to the JSON object above, is still to be
+written; `--interp` takes it as `CMD` once it is. It gives `unique` or
+`set` only from a `complete` report whose entries are all normal exits
+and that has no `floating: free` result (the frontend's docs/INTERP.md,
+*The report*).
 
 ### Reproducers
 
@@ -565,7 +577,12 @@ hold:
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
   under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice;
+  program the compiler rightly rejects for being outside the slice (a
+  `+voidptr` case is reduced only under the real check: the lexical one
+  cannot tell an identity pointer cast from a permitted pointer
+  conversion, as it does not know the operand's type (for the
+  operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
+  `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted
@@ -985,12 +1002,15 @@ separate links*). The harness runs it again from the records alone
 host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
-The default is tried first, and must fail as an expected rejection; then
-the documented workaround is used:
+The defaults are tried first: Autoconf's configure must succeed or fail
+as an expected rejection, and the workaround is used if it failed;
+Meson's setup with its defaults must succeed, its build must succeed or
+fail on exactly the expected refusals, and the workaround tree is always
+set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Autoconf >= 2.70 | "checking whether we are cross compiling" runs a program with `FILE *` | a pointer to a structure is outside the slice | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which skips that one run | the structs slice |
+| Autoconf >= 2.70 | "checking whether we are cross compiling" compiles, links and runs a program that calls `fopen ("conftest.out", "w")`: lean-cc refuses it at compilation | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which neither compiles nor runs that probe | the strings slice |
 | Meson | `b_staticpic` compiles static libraries with `-fPIC`; the default `debug` build type passes `-g` | `-fPIC` arrives in milestone 6; the verified backend emits no debug information (milestone 11) | `-Db_staticpic=false -Ddebug=false` | milestones 6 and 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
@@ -1060,8 +1080,8 @@ lean-cc invocation; and every object must carry lean-cc's local `__vcc_`
 symbols. So a gcc object (even with `-fno-ident`), a copied object, a link
 to a gcc object, or an executable no recorded invocation made, fails. The
 negative configure-time probes (`mini_no_such_function`) must compile and
-be refused by the linker, not the compiler. Meson's default build must
-fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
+be refused by the linker, not the compiler. Meson's default build, if it
+fails, must fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
 uses is a private copy made with `cp -RL` that must contain no symbolic
 link, and nothing is written through the cache: each real project's
 cached record is first copied to a private snapshot, which is verified

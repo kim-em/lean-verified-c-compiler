@@ -20,10 +20,10 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`, the
   intake's blanket refusal of the pragma with floats, `Slice.fenvPragmas`);
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
-- what `Typed` at `false` admits at the flag (`SettingAt`'s docstring),
-  and `SettingAt true` lowers with `lowerAt true`;
+- what `Typed` at `false` admits and lowers at the flag, and
+  `SettingAt true` lowers with `lowerAt true`;
 - `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
-  which lowers at the flag only;
+  which lowers at the flag only, and to a `double` result;
 - an expression state is matched at the flag through `ExprAtAt.ms` and
   `StepOutAt`'s reach (`return 1.0;`, `FullMAt true`);
 - a suspended caller is matched at the flag (`StkRAt`, `FrameRAt`,
@@ -37,7 +37,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower.StepAtTests
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
 example : sourceCheckAt false = sourceCheck := sourceCheckAt_false
@@ -83,15 +83,21 @@ def fenvSrc : String := "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return 
 #guard lowersAt fenvSrc = some (false, false)
 #guard rejectsAt fenvSrc = some #["slice.fenv"]
 
+/- The case the blanket refusal is for: under `FENV_ACCESS ON`, an
+implicit truth test `if (x)` carries no `fenvAccess` flag. -/
+def fenvOnSrc : String := "#pragma STDC FENV_ACCESS ON\nint f(double x) { if (x) return 1; return 0; }"
+#guard unitLowersAt fenvOnSrc = some true
+#guard rejectsAt fenvOnSrc = some #["slice.fenv"]
+
 /-- Whether a source passes `Typed` without the flag and lowers at it. -/
 def typedFalseLowersAt (src : String) : Option (Bool × Bool) :=
   match parse src with
   | .ok p => some (Frontend.Typed.checkAt false p, (lowerAt true p).isOk)
   | .error _ => none
 
-/- What `Typed` at `false` (so `Progress.Units`) does not check: a
-floating object no expression uses, with a static initialiser, and a
-prototype the unit does not use (`SettingAt`'s docstring). -/
+/- What `Typed` at `false` (so `Progress.Units`) does not check, and
+lowers at the flag: a floating object no expression uses, with a static
+initialiser, and a prototype the unit does not use. -/
 #guard typedFalseLowersAt "double g = 1.0; int f(void) { return 0; }" = some (true, true)
 #guard typedFalseLowersAt "double ext(double); int f(void) { return 0; }" = some (true, true)
 
@@ -157,14 +163,26 @@ result. -/
 #guard unitLowersBoth "int f(double x) { return 0; }" = some (true, false)
 
 /-- **The results' fact applies to a function that lowers at the flag
-only**: `int f(double x)`, whose result is not floating, has its result
-type related (`RetTyR`) through `RetsOKAt true`, which a pin of its
-lowering at `false` could not give (`f` does not lower without the
-flag). -/
+only**: `int f(double x)` has its result type related (`RetTyRAt true`)
+through `RetsOKAt true`, which a pin of its lowering at `false` could
+not give (`f` does not lower without the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) (hr : d.type.ret.ty = .int .int) :
-    RetTyR Target.x86_64_linux d.type.ret fn.sig.ret :=
-  retsOKAt true [P] 0 P d body fn rfl hf (by rw [hr]; rfl)
+    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) :
+    RetTyRAt true Target.x86_64_linux d.type.ret fn.sig.ret :=
+  retsOKAt true [P] 0 P d body fn rfl hf
+
+/-- **And to a floating result**: a function that lowers at the flag with
+a `double` result returns its lowered floating type, the result type
+`RetsOKAt true` relates (`AbiTyRAt true`, of `styOf?` at the flag). -/
+example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) (hr : d.type.ret.ty = .float .double) :
+    fn.sig.ret = (C.fltFmt Target.x86_64_linux .double).map Sty.flt := by
+  rcases retsOKAt true [P] 0 P d body fn rfl hf with ⟨h, -⟩ | ⟨t, ht, hs, -⟩
+  · rw [hr] at h; cases h
+  · rw [ht, ← hs, hr]; rfl
+
+/- `double f(double x) { return x; }` lowers at the flag only. -/
+#guard unitLowersBoth "double f(double x) { return x; }" = some (true, false)
 
 /-- **An expression state is matched through `ExprAtAt` and `StepOutAt`
 at the flag**: `return 1.0;` at its start (`exprMatch_start`, `FullMAt

@@ -36,12 +36,12 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
   statement whose code has all run, followed by a statement starting
   with a call): C hands the same target state off to the statements
   (`Handoff`);
-* `codeOK`: the first statement of the code the match runs has a step
-  in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
+* `codeOK`: the first statement of the code the match runs, if any, is
+  `StOK` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
-lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
-`RetsOK`, `ObjsPos`) and link. `Reach` does not ask for the invariants (`Inv`) of
+lower, satisfy the first slice's facts (`Progress.UnitsAt`, `DefsOKAt`,
+`RetsOKAt`, `ObjsPos`) and link. `Reach` does not ask for the invariants (`Inv`) of
 the C state reached: the assembly gets them from their preservation by
 every C step.
 
@@ -50,7 +50,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-- **The objects of the units' definitions have positive sizes** (a fact
@@ -63,20 +63,14 @@ def ObjsPos (ps : List Program) : Prop :=
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
-its facts, and link. At `true` it still restricts the floats, until
-floats PR 3b-2h3 (`FLOATS.md`): the progress invariant's facts of the
-units (`Progress.Units`) ask `Typed` at `false`. In the function bodies
-it refuses every floating expression and floating store of a runtime
-initialisation step, and it refuses a floating parameter or result of
-the function type of a definition or of a declaration the unit uses. It
-admits a floating object no expression uses, with a static initialiser
-or none, and a prototype the unit does not use (`double g = 1.0;` and
-`double ext(double);` beside an `int` function both pass it and lower at
-`true`). `DefOK`'s `ParamOK` refuses a floating parameter of a
-definition. `RetsOKAt` holds at either flag (`retsOKAt`). -/
+its facts at the flag, and link: the progress invariant's facts of the
+units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
+(`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
+`true` a floating parameter lowers to its floating IR type), and the
+results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us
-  units : Progress.Units (srcL ps)
+  units : Progress.UnitsAt fl (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
@@ -263,9 +257,10 @@ structure ExprFacts where
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
-  /-- The first statement of the code an expression match runs has a
-  step in `Lc` (`CodeOK`: an `exit` leaves an enclosing construct, a
-  `scope`'s slots are declared), for the target's progress. -/
+  /-- The first statement of the code an expression match runs, if
+  any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
+  `scope`'s slots are declared), for the target's progress
+  (`rel_progress`). -/
   codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the

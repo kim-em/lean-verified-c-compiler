@@ -54,7 +54,7 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
 namespace VerifiedCC.C.SemTestsCharMember
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy ctxA plusNode)
 open VerifiedCC.C.SemTestsFloatFrontend (parse)
 
@@ -73,6 +73,7 @@ partial def accs (e : Ast.Expr) : List String :=
 def src : String :=
   "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
   "struct s { union u m; }; struct t { union u a[1]; }; unsigned x;\n" ++
+  "void *v; char *cp;\n" ++
   "void f(union u *p, unsigned char *q, int k) {\n" ++
   "  ((g.i = 2) != 0) + g.c;\n" ++
   "  ((g.i = 2) != 0) + g.b[1];\n" ++
@@ -120,6 +121,36 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(unsigned char *)g.b;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)g.b)[1];\n" ++
   "  ((x = 2) != 0) + ((union u *)(unsigned long)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(void *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(void *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(void *)g.b)[1];\n" ++
+  "  ((x = 2) != 0) + ((union u *)(void *)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(char *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(const void *)(const char *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(0, (void *)&g))->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(0, (void *)&g.c);\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(0, (void *)g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(0, (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(k ? (void *)&g : (void *)&g))->c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(k ? (void *)g.b : (void *)g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(v = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(cp = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(v = g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(v = &g))->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(v = &g.i);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&*(unsigned char *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)&*(unsigned char *)(void *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)&*(char *)(void *)g.b)[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)&*(char *)(void *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)((unsigned char *)&g.c + 0);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)((unsigned char *)&g + 0))->c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)((char *)g.b + 0))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)((char *)&g.i + 0);\n" ++
+  "  ((g.i = 2) != 0) + (q = g.b)[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)(&g - 0))->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -219,6 +250,75 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 45 ["w", "r*"]
   trivial
 
+/-- **Through `void *` and back** (the void-pointer intake, #221): a chain of
+pointer conversions is judged by the pointer it starts from
+(`ptrConvQualOnly`; C17 6.3.2.3p1, p7: the round trip compares equal to
+the original, and in this model it is the same pointer value,
+`Conv.ptrToPtr` and `Conv.castPtr` keeping it). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
+`((unsigned char *)(void *)g.b)[1]`, `((union u *)(char *)(void *)&g)->c`
+and `*(char *)(const void *)(const char *)&g.c` are member accesses, and
+so are these through a comma expression, whose value is its right
+operand's (6.5.17p2: `((union u *)(0, (void *)&g))->c`,
+`*(char *)(0, (void *)&g.c)`, `((unsigned char *)(0, (void *)g.b))[1]`),
+and through a conditional both of whose arms are such chains (6.5.15p4:
+`*(char *)(k ? (void *)&g.c : (void *)&g.c)`, and so for `&g` and
+`g.b`), and through an assignment, whose value is the pointer it stores
+(6.5.16p3: `*(char *)(v = &g.c)`, `*(cp = &g.c)`, and so for `g.b` and
+`&g`; `(q = g.b)[1]`, by `C.arrRepr`, with no conversion), and through
+`&*q`, which is `q` (6.5.3.2p3:
+`((union u *)&*(unsigned char *)(void *)&g)->c`,
+`*(char *)&*(unsigned char *)(void *)&g.c`,
+`((unsigned char *)&*(char *)(void *)g.b)[1]`), and through `q + 0`,
+which, when defined, is `q` (6.5.6p8, for `q` pointing into an object
+or one past it;
+the classifier looks through the literal 0 whatever `q` is:
+`*(char *)((unsigned char *)&g.c + 0)`,
+`((union u *)((unsigned char *)&g + 0))->c`,
+`((unsigned char *)((char *)g.b + 0))[1]`),
+as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
+`g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
+(and `*(unsigned char *)(0, (void *)&g.i)`, and
+`*(unsigned char *)(v = &g.i)`, and `*(unsigned char *)&*(char *)(void
+*)&g.i`, and `*(unsigned char *)((char *)&g.i + 0)`) is still a character view of `g.i`,
+`*(char *)(k ? (void *)&g.c : (void *)&g.i)` is flagged conservatively
+because one of its arms points into `g.i` (whichever arm is chosen; the
+intake refuses it, `Slice.checkCondArms`), and `((union u *)(void *)&x)->c`
+reaches a union through a pointer converted from another type (both
+flagged: `repr_byte_read_ub`). -/
+theorem void_roundtrip_lvalues : True := by
+  run_tac do
+    expectStmt 46 ["w", "r"]
+    expectStmt 47 ["w", "r*"]
+    expectStmt 48 ["w", "r"]
+    expectStmt 49 ["w", "r"]
+    expectStmt 50 ["w", "r*"]
+    expectStmt 51 ["w", "r"]
+    expectStmt 52 ["w", "r"]
+    expectStmt 53 ["w", "r"]
+    expectStmt 54 ["w", "r"]
+    expectStmt 55 ["w", "r"]
+    expectStmt 56 ["w", "r*"]
+    expectStmt 57 ["w", "r", "r"]
+    expectStmt 58 ["w", "r", "r*"]
+    expectStmt 59 ["w", "r", "r"]
+    expectStmt 60 ["w", "r", "r"]
+    expectStmt 61 ["w", "w", "r"]
+    expectStmt 62 ["w", "w", "r"]
+    expectStmt 63 ["w", "w", "r"]
+    expectStmt 64 ["w", "w", "r"]
+    expectStmt 65 ["w", "w", "r*"]
+    expectStmt 66 ["w", "r"]
+    expectStmt 67 ["w", "r"]
+    expectStmt 68 ["w", "r"]
+    expectStmt 69 ["w", "r*"]
+    expectStmt 70 ["w", "r"]
+    expectStmt 71 ["w", "r"]
+    expectStmt 72 ["w", "r"]
+    expectStmt 73 ["w", "r*"]
+    expectStmt 74 ["w", "w", "r"]
+    expectStmt 75 ["w", "r"]
+  trivial
+
 /-! ### Unsequenced accesses -/
 
 /-- The store of `g.i` (4 bytes at offset 0) and the read of `g.c` (the
@@ -278,6 +378,7 @@ theorem repr_byte_read_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, plusNode]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
@@ -290,6 +391,7 @@ theorem same_member_byte_ub (m : Mem) :
       .val (.int 2) [⟨false, 0, 0, 1, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, plusNode]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
@@ -325,6 +427,22 @@ representation. -/
 theorem load_deref_touch :
     Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte (by simp [WriteClash])
+
+/-- `*(char *)(void *)&g.c`, a round trip through `void *` (#221): the
+load records a member access, as for `g.c` (`load_member_touch`), so the
+unsequenced store to `g.i` in `((g.i = 2) != 0) + *(char *)(void *)&g.c`
+does not conflict with it (`member_byte_read_step`). -/
+def derefRoundTrip : Ast.Expr :=
+  let pc : QualType := .mk (.pointer charTy) {} none
+  let pv : QualType := .mk (.pointer (.mk .void {} none)) {} none
+  ex (.deref (.mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
+    (.mk (.addrOf gMemberC) pc .rvalue default) true false) pv .rvalue default) true false)
+    pc .rvalue default) false) charTy
+
+theorem load_roundtrip_touch :
+    Red X (.op (.conv .lvalue derefRoundTrip false false) charTy [.loc (.blk 0 0) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 
 /-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):
@@ -903,5 +1021,45 @@ theorem bf_init_wide_defined :
     ¬ Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
       [⟨false, 0, 0, 4, false, false, false, .plain⟩] := by
   decide
+
+/-! ### A VLA type name's bound, `vlaBoundExpr`
+
+The pinned frontend gives a cast to a pointer to a variable length array,
+`(char (*)[n])&g.c`, as `vlaBoundExpr x n rest` (`Red.vlaBoundL` saves the
+bound, `Red.vlaBoundR` gives `rest`'s value), where it gave a comma expression before. The
+classifications follow `rest` as they follow a comma's right operand. -/
+
+/-- `vlaBoundExpr "__vla.0" 1 e`, the bound a constant (its value does not
+matter to the classifications). -/
+def vlaB (e : Ast.Expr) : Ast.Expr := rv (.vlaBoundExpr "__vla.0" (rv (.intConst 1) intTy) e) e.ty
+
+/-- `&g.c` and `(unsigned char *)&g.c`. -/
+def addrGc : Ast.Expr := rv (.addrOf gMemberC) (ptrTo charTy)
+def castGc : Ast.Expr := rv (.conv .pointerToPointer addrGc true false) (ptrTo ucCharTy)
+/-- The decay of `g.b`. -/
+def decayGb : Ast.Expr :=
+  rv (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1) (.mk (.array charTy (.fixed 4)) {} none))
+    false false) (ptrTo charTy)
+
+/-- Through the bound: a pointer conversion is seen (`ptrCast`), `*&g.c`
+is a member access (`elemRepr`), a pointer into `g.b` points into the
+member array (`arrRepr`), and `*&g.c` is followed to `g.c`
+(`lvThrough`). -/
+theorem vla_bound_transparent :
+    ptrCast (vlaB castGc) = true ∧ elemRepr (vlaB addrGc) = false ∧ arrRepr (vlaB decayGb) = false ∧
+      lvThrough (fun _ => true) true (vlaB addrGc) = true := by
+  decide
+
+/-- The designator of `&g.c` through the bound is `g.c`, and so is the
+object of a copy from it. -/
+theorem vla_bound_addr : addrTarget (vlaB addrGc) = some gMemberC ∧ addrObj (vlaB addrGc) = some gMemberC :=
+  ⟨rfl, rfl⟩
+
+/-- The object a pointer designates (`ptrObj`) through the bound is the
+one `rest` designates. -/
+theorem vla_bound_ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) (x : String) (n e : Ast.Expr)
+    (ty : QualType) (c : ValueCat) (l : SrcPos) :
+    ptrObj X acc pd (.mk (.vlaBoundExpr x n e) ty c l) = ptrObj X acc pd e := by
+  simp [ptrObj]
 
 end VerifiedCC.C.SemTestsCharMember

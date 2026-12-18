@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -38,7 +38,7 @@ The frontend checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsBitfields
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 
 /-! ### The layout -/
@@ -120,7 +120,7 @@ def gccS1w : List Nat := [69, 6, 0, 0, 0, 0, 0, 0, 120, 1, 0, 0, 0, 0, 0, 0]
 /-! ### The frontend's layouts and startup bytes, against GCC -/
 
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -1413,6 +1413,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
     ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   have hnc : ¬ ExprConflict uAssign := by
     rintro ⟨n, ty, kids, r', e', hp, hk⟩
+    replace hk := hk.of_unseq
     have none : ∀ ks : List RExpr, (∀ k ∈ ks, k.touched = []) → ¬ KidsConflict ks := by
       rintro ks h ⟨_, _, ki, _, -, hi, -, x, hx, -⟩
       rw [h ki (List.mem_of_getElem? hi)] at hx; simp at hx

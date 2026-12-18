@@ -8,13 +8,16 @@ import VerifiedCCSpec.C.Step
 /-!
 # `Typed`: the typing facts the first slice's lowering uses
 
-`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: until the
-frontend's `WellTyped` judgement exists (lean-c-frontend milestones 5
-and 6), the totality of the lowering is proved from this decidable
-predicate on the AST, which states exactly the typing facts the lowering
-relies on; later `WellTyped p → Typed p` is proved, and `Typed`
-disappears from the premises. It is about the AST only, never about the
-lowering's result.
+`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: this decidable
+predicate on the AST states typing facts the lowering's proofs use, and
+is one of the premises of the lowering's totality
+(`Proof.Lower.total`; see it for the others). Against the frontend's
+`WellTyped` judgement, `WellTyped Target.x86_64_linux p → InSlice p →
+Typed p` is proved (`Proof.WellTyped.typed_of`), and
+`Main.TotalWTStatement` takes `WellTyped` where
+`Main.TotalIntakeStatement` takes `Typed` and `Scoped` (see the two
+statements). It is about the AST only,
+never about the lowering's result.
 
 The facts, all at the slice's types (`Slice.Ty`: the integer types of
 `Slice.intKindOk` and pointers; `QualType.slice?`):
@@ -31,18 +34,26 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   integer operators, performed in that type's signedness and width
   (`arithOk`, `cmpOk`), the same type for both operands but a shift's
   right one (`rightOk`), `int` for the result of a comparison and of
-  `!`, `&&`, `||`, pointers for pointer arithmetic and
-  comparison (with a positive element size), the left operand's type for an assignment's right operand
+  `!`, `&&`, `||`, pointer arithmetic and comparison as `node'` checks
+  them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
-  (`memcpyPtrOk`, `Slice.memcpyLen?`); a conversion to
-  `void *` is typed only as such an operand;
+  (`memcpyPtrOk`, `Slice.memcpyLen?`); `void *` and `const void *` are
+  pointer types of the slice (`.ptr .void`, typed by `qIsPtr` like the
+  others), and each operand must be both a `pointerToPointer` conversion
+  node and of an unqualified pointer type to `void`, whatever the
+  qualifiers of `void` (`qIsVoidPtr`; the frontend gives `void *` and
+  `const void *`): a bare operand already of the parameter's type, which
+  the frontend does not convert, has no such node and is refused (an
+  explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
+  another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
-  a designator (a variable or `*e`); a call is to a named function;
+  a designator (see `lvalue`); a call
+  is to a named function;
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
@@ -59,11 +70,12 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   `case` value of the `switch` is a value (`caseRanges`); every `break`
   is inside a loop or `switch` of the function, and every `continue`
   inside a loop (`jumps`; C17 6.8.6.3p1, 6.8.6.2p1);
-* each parameter and each local has an object type of the slice, and
-  their names are distinct; each local is an object of at most one
+* each parameter and each local has the types `func` checks (see it),
+  and their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
   once);
-* every global object has a type of positive size (C17 6.7.6.2p1:
+* every global object the unit defines, or declares and uses, has a
+  type of positive size (`checkAt`; C17 6.7.6.2p1:
   `int a[0]` is a constraint violation; the startup memory's blocks of
   the units' objects then have positive sizes).
 
@@ -72,7 +84,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Frontend.Typed
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy)
 
 /-- The context of a function body: the target, the unit, and the types
@@ -211,7 +223,7 @@ declaration's, so this holds of its output; it ties the signature the
 lowering gives a direct call (`sigOf?` of the call's type) to the
 signature of the unit's declaration (`sigOf?` of its type). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
@@ -387,8 +399,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e _ _, fl => expr X e fl && isScalar e && qIsPtr ty
-  -- To a pointer of the slice, or to `void *` or `const void *` (an
-  -- operand of `__builtin_memcpy`, the only use `Slice` admits).
+  -- To a pointer of the slice (`void *` and `const void *` included,
+  -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
+  -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty
@@ -448,14 +461,14 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
 /-- A designator the lowering takes the address of. -/
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
   | .mk (.var (.local x)) _ _ _, _ => (X.varTy x).isSome
-  | .mk (.var (.global s)) _ _ _, _ => (C.declLinkage X.P s).isSome
+  | .mk (.var (.global s none)) _ _ _, _ => (C.declLinkage X.P s).isSome
   | .mk (.deref e _) _ _ _, fl => expr X e fl && isPtr e
   | .mk (.member e c i) _ _ _, fl => lvalue X e fl && decide (e.cat = .lvalue) && memberOk X c i
   | _, _ => false
 
 /-- The callee of a call: a named function the unit declares. -/
 def callee (X : Ctx) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type (with
@@ -595,16 +608,18 @@ def exprLocals : Expr → List String
 
 def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
-  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprLocals e
+  | .atomicLoad e _ _ => exprLocals e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprLocals a ++ exprLocals b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
+  | .vmPtrCompoundAssign c t e _ =>
       exprLocals c ++ exprLocals t ++ exprLocals e
   | .call f args _ => exprLocals f ++ exprArrLocals args
   | .builtin _ args _ _ => exprArrLocals args
@@ -834,13 +849,13 @@ end VerifiedCC.Frontend.Typed
 namespace VerifiedCC.Frontend
 
 /-- The typing facts with or without the floats slice (`Typed.checkAt`). -/
-def TypedAt (floats : Bool) (p : CFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
+def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
 lowering (`Typed.check`), without the floats slice (`TypedAt false`):
 those of the language the compiler accepts. -/
-def Typed (p : CFrontend.Ast.Program) : Prop := Typed.check p = true
+def Typed (p : LeanCFrontend.Ast.Program) : Prop := Typed.check p = true
 
-instance (p : CFrontend.Ast.Program) : Decidable (Typed p) := inferInstanceAs (Decidable (_ = true))
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Typed p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

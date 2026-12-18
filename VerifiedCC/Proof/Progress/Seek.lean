@@ -19,36 +19,39 @@ Owner: lane B.
 
 namespace VerifiedCC.Proof.Progress
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
-variable {L : Linked} {P : Program} {a : Act}
+variable {L : Linked} {P : Program} {a : Act} {fl : Bool}
 
 /-- The frames of a path into a statement of the activation `a` with
 the names `B` in scope, and its target. -/
-def PathGood (P : Program) (a : Act) : List String → List PathFrame → Stmt → Prop
-  | B, [], t => GoodS P a B t
-  | B, .seq rest :: fs, t => (∀ s ∈ rest, GoodS P a B s) ∧ PathGood P a B fs t
+def PathGoodAt (fl : Bool) (P : Program) (a : Act) : List String → List PathFrame → Stmt → Prop
+  | B, [], t => GoodSAt fl P a B t
+  | B, .seq rest :: fs, t => (∀ s ∈ rest, GoodSAt fl P a B s) ∧ PathGoodAt fl P a B fs t
   | B, .block xs :: fs, t => (xs.Nodup ∧ ∀ x ∈ xs, x ∉ B) ∧ (∀ x ∈ xs, ((ctxOf P a).varTy x).isSome) ∧
-      PathGood P a (xs ++ B) fs t
-  | B, .loopWhile c b :: fs, t => GoodS P a B (.while c b) ∧ PathGood P a B fs t
-  | B, .loopDo b c :: fs, t => GoodS P a B (.doWhile b c) ∧ PathGood P a B fs t
-  | B, .loopFor c st b i :: fs, t => GoodS P a B (.for c st b i) ∧ PathGood P a B fs t
-  | B, .endSwitch :: fs, t => PathGood P a B fs t
+      PathGoodAt fl P a (xs ++ B) fs t
+  | B, .loopWhile c b :: fs, t => GoodSAt fl P a B (.while c b) ∧ PathGoodAt fl P a B fs t
+  | B, .loopDo b c :: fs, t => GoodSAt fl P a B (.doWhile b c) ∧ PathGoodAt fl P a B fs t
+  | B, .loopFor c st b i :: fs, t => GoodSAt fl P a B (.for c st b i) ∧ PathGoodAt fl P a B fs t
+  | B, .endSwitch :: fs, t => PathGoodAt fl P a B fs t
 
-theorem PathGood.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
-    ∀ {B : List String} {fs : List PathFrame} {t : Stmt}, PathGood P a B fs t → PathGood P a' B fs t
-  | _, [], _, h => GoodS.congr hb hf h
-  | _, .seq _ :: fs, _, h => ⟨fun s hs => (h.1 s hs).congr hb hf, PathGood.congr hb hf (fs := fs) h.2⟩
+/-- `PathGoodAt` without the floats slice. -/
+abbrev PathGood := PathGoodAt false
+
+theorem PathGoodAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
+    ∀ {B : List String} {fs : List PathFrame} {t : Stmt}, PathGoodAt fl P a B fs t → PathGoodAt fl P a' B fs t
+  | _, [], _, h => GoodSAt.congr hb hf h
+  | _, .seq _ :: fs, _, h => ⟨fun s hs => (h.1 s hs).congr hb hf, PathGoodAt.congr hb hf (fs := fs) h.2⟩
   | _, .block _ :: fs, _, h =>
-    ⟨h.1, by unfold ctxOf at *; rw [hb]; exact h.2.1, PathGood.congr hb hf (fs := fs) h.2.2⟩
+    ⟨h.1, by unfold ctxOf at *; rw [hb]; exact h.2.1, PathGoodAt.congr hb hf (fs := fs) h.2.2⟩
   | _, .loopWhile .. :: fs, _, h | _, .loopDo .. :: fs, _, h | _, .loopFor .. :: fs, _, h =>
-    ⟨h.1.congr hb hf, PathGood.congr hb hf (fs := fs) h.2⟩
-  | _, .endSwitch :: fs, _, h => PathGood.congr hb hf (fs := fs) h
+    ⟨h.1.congr hb hf, PathGoodAt.congr hb hf (fs := fs) h.2⟩
+  | _, .endSwitch :: fs, _, h => PathGoodAt.congr hb hf (fs := fs) h
 
 mutual
 /-- The path to a jump's target inside a statement satisfying `GoodS`. -/
 theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List PathFrame} {t : Stmt},
-    GoodS P a B s → seek J s = some (fs, t) → PathGood P a B fs t
+    GoodSAt fl P a B s → seek J s = some (fs, t) → PathGoodAt fl P a B fs t
   | _, _, .label _ s, _, _, hg, h => by
     simp only [seek] at h
     split at h
@@ -97,13 +100,13 @@ theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List Pat
       obtain ⟨⟨fs', t'⟩, h', he⟩ := h
       simp only [Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      exact (seek_good b hg.switch.2 h' : PathGood P a _ fs' t')
+      exact (seek_good b hg.switch.2 h' : PathGoodAt fl P a _ fs' t')
     · cases h
   | _, _, .expr _, _, _, _, h | _, _, .init _ _, _, _, _, h | _, _, .goto _, _, _, _, h | _, _, .break, _, _, _, h
   | _, _, .continue, _, _, _, h | _, _, .ret _, _, _, _, h | _, _, .null, _, _, _, h => by simp [seek] at h
 
 theorem seekList_good : ∀ {J : JumpTo} {B : List String} (ss : List Stmt) {fs : List PathFrame} {t : Stmt},
-    (∀ s ∈ ss, GoodS P a B s) → seekList J ss = some (fs, t) → PathGood P a B fs t
+    (∀ s ∈ ss, GoodSAt fl P a B s) → seekList J ss = some (fs, t) → PathGoodAt fl P a B fs t
   | _, _, [], _, _, _, h => by simp [seekList] at h
   | _, _, s :: ss, _, _, hg, h => by
     simp only [seekList] at h
@@ -116,7 +119,7 @@ end
 
 /-- The path a `switch` on `n` jumps along, in its body. -/
 theorem selectCase_good {B : List String} {n : Int} {body t : Stmt} {fs : List PathFrame}
-    (hg : GoodS P a B body) (h : selectCase n body = some (fs, t)) : PathGood P a B fs t := by
+    (hg : GoodSAt fl P a B body) (h : selectCase n body = some (fs, t)) : PathGoodAt fl P a B fs t := by
   unfold selectCase at h
   cases hc : seek (.case n) body with
   | some p => rw [hc] at h; cases h; exact seek_good body hg hc
@@ -124,7 +127,7 @@ theorem selectCase_good {B : List String} {n : Int} {body t : Stmt} {fs : List P
 
 /-- The blocks of a good path have objects that can be placed. -/
 theorem pathGood_sized {m : Mem} (hact : ActOK L a m) :
-    ∀ {B : List String} {fs : List PathFrame} {t : Stmt}, PathGood P a B fs t → PathSized L a fs
+    ∀ {B : List String} {fs : List PathFrame} {t : Stmt}, PathGoodAt fl P a B fs t → PathSized L a fs
   | _, [], _, _ => fun _ h => by cases h
   | _, .block ys :: fs, _, h => by
     intro xs hxs x hx
@@ -148,10 +151,10 @@ theorem pathGood_sized {m : Mem} (hact : ActOK L a m) :
 with the blocks entered among its scopes. -/
 theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Act} {m' : Mem} {k' : Cont}
     (h : Enter L a m fs k a' m' k') :
-    ∀ {B : List String} {t : Stmt} {stk : List Frame}, PathGood P a B fs t → GoodK P a B k →
-      MemOK L m k.scopes stk → ActOK L a m →
-      MemOK L m' k'.scopes stk ∧ ActOK L a' m' ∧ a'.unit = a.unit ∧ a'.body = a.body ∧ a'.fn = a.fn ∧
-        ∃ B', GoodS P a' B' t ∧ GoodK P a' B' k' := by
+    ∀ {B : List String} {t : Stmt} {stk : List Frame}, PathGoodAt fl P a B fs t → GoodKAt fl P a B k →
+      MemOKAt fl L m k.scopes stk → ActOK L a m →
+      MemOKAt fl L m' k'.scopes stk ∧ ActOK L a' m' ∧ a'.unit = a.unit ∧ a'.body = a.body ∧ a'.fn = a.fn ∧
+        ∃ B', GoodSAt fl P a' B' t ∧ GoodKAt fl P a' B' k' := by
   induction h with
   | nil => exact fun hp hk hm hact => ⟨hm, hact, rfl, rfl, rfl, _, hp, hk⟩
   | seq _ ih => exact fun hp hk hm hact => ih hp.2 ⟨hp.1, hk⟩ hm hact
@@ -160,10 +163,10 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
   | @block a m xs fs k a₁ m₁ bs a' m' k' hal _ ih =>
     intro B t stk hp hk hm hact
     have af := allocLocals_facts hal hm.1
-    have hm₁ : MemOK L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
+    have hm₁ : MemOKAt fl L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
     have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound,
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1)⟩
-    have hk₁ : GoodK P a₁ (xs ++ B) (.endBlock bs k) :=
+    have hk₁ : GoodKAt fl P a₁ (xs ++ B) (.endBlock bs k) :=
       ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hp.1.2 x h hx)⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁
     exact ⟨hm', hact', hu.trans af.unit, hb.trans af.body, hf.trans af.fn, rest⟩

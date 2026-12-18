@@ -19,7 +19,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep
 
 section
@@ -92,6 +92,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @cmpInt _ _ _ _ _ _ xi yi =>
     exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
@@ -112,6 +113,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpInt hck => simp [C.cmpIsInt] at hck
   | ptrEq hop _ he =>

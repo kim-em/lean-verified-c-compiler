@@ -74,7 +74,7 @@ checks that each test rejects its mutation (docs/design/MUTATIONS.md,
 
 namespace VerifiedCC.C.SemTestsCompoundCall
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 -- The trace before a step: the tests hold after any.
@@ -469,7 +469,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
 conflict. -/
 theorem noConflict_le1 (e : RExpr) (h : e.touched.length ≤ 1) : ¬ ExprConflict e := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
-  have h1 := touched_two_le kids i j ki kj hij hi hj
+  have h1 := touched_two_le kids i j ki kj hij (unseqKids_getElem? hi) (unseqKids_getElem? hj)
   have h2 := plug_touched_le hp
   have := List.length_pos_of_mem hx
   have := List.length_pos_of_mem hy
@@ -740,7 +740,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
       | defer _ _ hi => cases hi
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | compoundRead _ _ _ _ hcf =>
-        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode] at hcf
+        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode, vmKids] at hcf
     · cases hr
     · cases hr
     · unfold PlugRed at hp
@@ -760,6 +760,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
+  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
   | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call

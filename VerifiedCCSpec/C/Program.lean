@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
+import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.Profile
 
 /-!
@@ -27,7 +28,7 @@ static storage duration are initialised before program startup).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A linked set of translation units for one target. -/
 structure Linked where
@@ -77,6 +78,10 @@ def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) : EnumCmp where
   left := L.enumInt u₁
   right := L.enumInt u₂
 
+/-- The program of unit `u` (an empty one for a unit that does not
+exist). -/
+def Linked.prog (L : Linked) (u : Nat) : Program := (L.units[u]?).getD default
+
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
 6.2.2: the same identifier with internal linkage in two units denotes two
@@ -107,24 +112,28 @@ header is ignored): only the symbols a unit defines, and those its
 definitions refer to, are symbols of the linked program (`unitSyms`). -/
 
 mutual
-/-- The global symbols an expression refers to (`var (.global s)`),
+/-- The global symbols an expression refers to (`var (.global s _)`,
+through the symbol's own name or another C name of it: the symbol is the
+entity either way),
 including inside the subexpressions, initialisers and statements of
 every form the frontend has. -/
 def exprRefs : Ast.Expr → List String
   | .mk n _ _ _ => nodeRefs n
 
 def nodeRefs : ExprNode → List String
-  | .var (.global s) => [s]
+  | .var (.global s _) => [s]
   | .var (.local _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprRefs e
+  | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprRefs a ++ exprRefs b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
   | .call f args _ => exprRefs f ++ exprArrRefs args
   | .builtin _ args _ _ => exprArrRefs args
@@ -408,16 +417,25 @@ structure Linked.WF (L : Linked) : Prop where
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
   parameters, so `int f(int);` does not agree with it. A restriction: no
-  parameter of such a definition has an atomic type that the promotions
-  could change (`promoChanges`: of an integer type of rank below `int`,
-  `float` or an enumerated type), whatever the prototype, so `int
-  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
-  The frontend records the atomic type itself as the incoming type, not
-  a promoted type, and compilers differ on these (GCC 11 accepts `int
-  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
-  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
-  promote to themselves and are compared as recorded. The frontend's
-  profile has no atomics. -/
+  parameter of such a definition has a recorded incoming type that is
+  atomic and that the promotions could change (`promoChanges`: of an
+  integer type of rank below `int`, `float` or an enumerated type),
+  whatever the prototype. Since lean-c-frontend 1c6036c (#143) the
+  frontend records an atomic parameter's incoming type with its base
+  promoted (`_Atomic short` comes in as `_Atomic int`), so the guard does
+  not fire on what it gives for an integer or floating base. It still
+  fires for an `_Atomic enum E` whose compatible type the promotions keep
+  (`unsigned int`), which the frontend keeps as it is (its promotion would
+  only replace `E` by that type) and `promoChanges` counts as changed, so
+  such a definition agrees with no prototype, a matching one included. A
+  packed enumeration whose compatible type is `unsigned char` promotes,
+  and it comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
+  it. `int f(_Atomic int);` against `int f(x)
+  _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
+  and `int f(_Atomic short);` against it does not (the incoming `_Atomic
+  int` is not compatible with `_Atomic short`). Other atomic parameters
+  (`_Atomic int`, `_Atomic(int *)`) promote to themselves and are
+  compared as recorded. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
@@ -538,22 +556,29 @@ exposure and sharing (which `InitMem` constrains):
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`). -/
+Writability comes from the declared type (`objKind`), and so do the
+bytes of its volatile-qualified subobjects (`Block.volatile`,
+`volRanges`): of the definition's type, or for an object no unit
+defines, of every declaration's (compatible declarations have the same
+qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
+      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk
+      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
+      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
@@ -571,9 +596,18 @@ the units names (the private static object of a foreign component, say),
 reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
 owns, born at time 0, of positive size (C17 6.2.6.1p2: an object is one
-or more bytes), holding integer bytes it chose. -/
+or more bytes), holding integer bytes it chose, and with no volatile bytes:
+the semantics records an object's volatile bytes only from a type of a
+linked symbol, and this block has none. So one the foreign code defines
+`volatile`, or one a unit only declares (a declaration of `volatile int v`
+with external linkage that is no definition: not the file-scope `volatile
+int v;`, a tentative definition, C17 6.9.2p2) but reaches only through a
+pointer foreign code passes, so that it has no symbol in
+the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
+accesses*). -/
 def EnvStatic (blk : Block) : Prop :=
-  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
+    blk.volatile = []
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it

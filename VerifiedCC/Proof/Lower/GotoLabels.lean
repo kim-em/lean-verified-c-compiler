@@ -17,7 +17,7 @@ asks the body to define, is found by C's jump (`C.seek`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 mutual
 theorem nlabels_eq : ∀ s : Stmt, nlabels s = (labs s).length

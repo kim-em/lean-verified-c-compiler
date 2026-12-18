@@ -21,7 +21,9 @@ After this work:
 1. `Open.lts` is labelled by **machine events** (`X64Event`). A call leaving
    our code carries the target address, the argument registers, `%al`, `rsp`
    and the memory. A return carries `rax`, `rdx`, `xmm0` and `xmm1`. Every data
-   access by our code carries its address and bytes.
+   access by our code carries its address and width, and its bytes when they
+   are determined (not, for example, after a fault following a granted write,
+   or when a step writes a byte twice).
 2. **One trusted relation**, `Abi.EvMatch`, built on `Abi.AbiMatch : C.Event →
    X64Event → Prop`, says how C events appear on the machine: the psABI
    classification (the shared classifier `X86Asm.Call.classify`), the `%al`
@@ -52,8 +54,8 @@ structure RetState where
   xmm0 xmm1 : BitVec 128
 
 inductive Access where
-  | read  (addr : Nat) (bytes : List (BitVec 8))   -- the bytes this access read, when it was made
-  | write (addr : Nat) (bytes : List (BitVec 8))   -- the bytes this access wrote
+  | read  (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access read, when it was made
+  | write (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access wrote
 
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
@@ -71,6 +73,23 @@ memory before or after the whole instruction (§3, `exec`). The same holds
 for accesses made before a fault. (The implementation carries
 `MachineData`, registers and data memory, in place of `ArgState`/`RetState`.)
 
+**When an access's bytes are not determined (coordinator's ruling, PR C).**
+The lifting reconstructs each access's bytes from the step's memories
+before and after, so they are an `Option`. They are `none` exactly when
+(1) the step faults after a granted write, so no after-memory records
+what was written, or (2) the step writes some byte twice (a `rep` string
+operation wrapping the address space), so the after-memory holds only
+the last write. The reconstruction is a small trusted function in
+`Lift.lean` with its own mutants, and a lemma shows it is `some` for
+every `.next` step that writes no byte twice. `AccsMatch.vol` requires
+`some` (§4), with `width` bytes; `skip` requires only that the access
+touches no static volatile range, which its address and width decide,
+so the width is kept apart from the bytes. Recording the bytes
+in the instruction semantics itself (Kraken) would make them always
+determined; that change is deferred and filed nowhere for now (Kraken's
+repository takes no issues and its parent is third-party), and its
+draft is kept outside the tree.
+
 The memory snapshot `ArgState.mem` is a machine fact. It is what lets
 `AbiMatch` read stack arguments and a `va_list` that is not on the stack.
 The audit's "bounded stack window" is the restriction of this snapshot to
@@ -86,7 +105,8 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   access is made, not from the memory before or after the whole
   instruction. A `rep movsb` from `a` to `a + 1` reads at `a + 1` the byte
   its first iteration wrote. So the lifting (`Lift.lean`) records, with
-  each granted access, the bytes it read or wrote, including the accesses
+  each granted access, its address and width and, when they are
+  determined (§2), the bytes it read or wrote, including the accesses
   made before a later fault (Codex's first review of PR #230). `Ordinary`, `NoVolTouch`, `FaultOk`,
   `VolMatch`, `Image.vol` and `Step.vol` are deleted.
 - The fault rules (`guard`, `trap`, `hwFault`, `unimpl`) carry the accesses
@@ -339,8 +359,9 @@ inductive EvMatch (X : Ctx) : X64Event → List C.Event → Prop
 inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as vs} : ¬ Touches X.volRanges a → AccsMatch X as vs → AccsMatch X (a :: as) vs
-  | vol {a as vs w addr v} : a.isWrite = w → a.addr = addr → a.bytes.length * 8 = v.width →
-      leValue a.bytes = v.bits → AccsMatch X as vs → AccsMatch X (a :: as) (.vol w addr v :: vs)
+  | vol {a as vs w addr v bs} : a.isWrite = w → a.addr = addr → a.bytes = some bs → v.isUnread = false →
+      a.width * 8 = v.width → bs.length = a.width → leValue bs = v.bits → AccsMatch X as vs →
+      AccsMatch X (a :: as) (.vol w addr v :: vs)
   | forbidden {a as} : Touches X.volRanges a → AccsMatch X (a :: as) [.forbidden]
 ```
 
@@ -469,6 +490,13 @@ Notes:
   - **TRUST.md.** TRUST.md gets a line for it, since it extends the trusted
     `AbiMatch` text. PR C's "Statement change (needs Kim)" section
     describes it.
+  Met in PR C1: `Step.abiEvents` and `openLTS_abiEvents`
+  (`Proof/CStep/AbiEvents.lean`) show that no reachable C step's label is
+  `forbidden` or carries an `unread` value in an `extCall`'s arguments, a
+  `retOut`'s result, a volatile access or an `asm` input (a C value,
+  `Val`, has no `unread` at all, so none is stored); an `unread`
+  argument that the callee reads fails `OfAbiList`, so it is
+  `EnvViolation.callIn`; TRUST.md's *Calls in* list has the line.
   `extCall`s of uncovered types are outside the domain, through the
   compiler, not the C semantics. The C semantics can emit an `extCall`
   with a fixed aggregate argument or result. `noAbiTy` only checks
@@ -482,6 +510,28 @@ Notes:
   `AbiMatch` widens them in the same PR.
 
 **Open for PR C** (settled against the code in PR C's review):
+
+- **Call-ins at non-exported entries (blocking follow-up on #248).**
+  Until C2 the target's labels are C events compared with `Eq`, and the
+  trusted `Open.entriesOf` lists static functions as entries, so the
+  machine may call in at a static function's address with register
+  arguments. The C semantics has no callee there unless the environment
+  saw the address (`CallInTarget` fails), so §3's canonical payload
+  would leave such a call no source event. PR C1 therefore keeps main's
+  rule: where `CallInTarget` fails, a call in with any arguments is the
+  environment's violation (`CallInShape`'s no-target arm, named in
+  `EnvViolation`'s docstring "call-in at a non-exported entry; removed
+  by C2 via AbiMatch"). It is excused, but explicit in the violation
+  list. The lower languages do the same where no function is, and call
+  in at any function of the units. C2 must turn this violation back
+  into a real guarantee. §3's canonical `callIn fa [] ops` does not do
+  that by itself: it is still the environment's violation, which excuses
+  the rest of the trace. So C2's design must say how a machine call in at
+  a static function's address is matched, for example by the target
+  model offering no entry there. This item stays open until it does.
+  Narrowing `Open.entriesOf` to exported functions instead was
+  ruled out: it shrinks the trusted target model, so the theorem would
+  quantify over fewer environments without the statement showing it.
 
 - how the target lets the callee change its stack-argument area, and only
   that, without signatures (above);
@@ -657,7 +707,7 @@ label is a `mem` event".
 >   On calls *in* it keeps the ABI's signature-independent entry guards
 >   (stack alignment, a clear direction flag). On calls out, `AbiMatch`
 >   checks them, so a misaligned call out is an unmatched machine event. Every data access the compiled code makes is a target event with its
->   address and bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
+>   address and, when determined, its bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
 >   volatile access to be matched, in order, by a target access with the same
 >   kind, address and bytes. A target access matched by no source event must
 >   not touch an object defined volatile with static storage duration, whose
@@ -866,15 +916,18 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 |---|---|---|---|
 | A | `Sem/Match.lean`: the trusted definitions that state refinement (`Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`), and the untrusted proof machinery `LblBy` and `BSimBy`, which the guarantee does not assume (sound by `BSimBy.refines`). `Sem/MatchSim.lean`: `BSimBy.refines` and the composition lemmas; direct tests in `Sem/MatchTests.lean` (with `Beh.improvesBy_single_iff`). Nothing uses them yet. | defs yes | no |
 | B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction, `DefCovered`), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). So does `ArgsInAt`: without `unread` a call in's arguments are `ArgsAt`'s, a stack slot lying wholly below `top`, and the readable/unreadable split arrives with `unread`. | yes | no |
-| C | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, `callInUncovered`, the canonical `callIn`, `SigCovered`'s direction and `DefCovered` (the call-in gate), `top`, and the shape rule in the trusted `EnvViolation`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the cuts of §3, `DefCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
-| C′ | If they are large, the inner chain's environment-rule preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11), stacked on C so that Kim's review of C is not buried in proof churn. C and C′ are split for review only and land together: C alone breaks those proofs (Codex's ninth review of PR #230). | no | no |
+| C1 | **The C side.** `AbiVal.unread`, `C.Event.callInUncovered` and `C.Event.forbidden`; the shape rule (`AbiShape`, `AbiVal.shape`, `tyShape`, `CallInShape`, `RetShape`), under which a response of the wrong shape is impossible rather than the environment's violation; `DefCovered` as the call-in gate (`EnvViolation.callInUncovered`, and a premise of `Step.callIn`, `callInVol` and `callInUB`, which loses its aggregate and enum premises, now vacuous). `ArgsReadable` is gone: the shape rule takes the argument count and `OfAbiList` the values. `Proof/CStep/AbiEvents` proves that no C step produces `forbidden` or an `unread` value, and that a `callInUncovered` step goes to `envWrong`. Tests in `C/SemTestsAbiShape` and the slices' tests, with mutants. Done (this section's first PR). | yes | no |
+| C1′ | The inner chain's environment rules (Lc, Cfg, Mx) and their preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11). C1 alone breaks them; C1 and C1′ land together. | no | no |
+| C2 | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, the canonical `callIn`, `SigCovered`'s direction, `top`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, `Lift`'s `Option` bytes (§2), the cuts of §3, the boundary, the `xchg` tag (§7), the `AbiMatch` cases for `callInUncovered`, `unread` (`ArgsInAt`) and `AccsMatch.forbidden`, Correctness via `RefinesBy`, the closed model, the compiler refusing calls out that are not `SigCovered .outbound`, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. It must compose with CHOICE-ORACLE.md §6, which threads the choice oracle through the same statements; whichever lands second rebases. | yes | **yes** |
+| C2′ | The emitter setting `%al` before every call (`AlOk` is checked on every call from C2 on; Codex's fifth review of PR #230) with its proof, the emission-proof migration and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230). | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
 A and B can be reviewed while C is in progress. D, E and F are independent
 of each other after C. Hello world with `printf` needs A, B, C and D. PR C is
-L; the others are S or M.
+L, and lands as C1 and C1′ (the C side, with the inner chain), then C2 and
+C2′ (the switch, with the emission proofs); the others are S or M.
 
 ## 11. Proofs that break (PR C)
 

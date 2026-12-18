@@ -49,7 +49,9 @@ Derived too (lane E5):
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
-  link (`Link.LinkError.readOnlyObject`), the allocations because
+  link (`link_writable_not_readOnly`: the `.rodata` hull by
+  `Link.LinkError.readOnlyObject`, the kept `PT_GNU_RELRO` ranges by
+  `Link.Linked.relroKept`), the allocations because
   `Open.Ops.alloc` allocates no read-only byte;
 * `ShapeStep` (`shapeStep_of`, `Proof/Emit/ShapeStep.lean`, lane E6):
   Kraken's step keeps the mapped bytes (`X64.keeps_step`), the
@@ -233,15 +235,6 @@ def ExtDecl (E : ECtx) : Prop :=
     Mx.findDef E.P ⟨none, d.name.name⟩ = none → d.sig.params.length ≤ 6 →
     E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => .int (Mx.width t).n), d.sig.ret.map (fun t => .int (Mx.width t).n)⟩
 
-theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
-    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
-  intro u un f hu hf heq
-  have hmem : (u, f) ∈ Mx.funcsOf P := by
-    simp only [Mx.funcsOf, List.mem_flatMap, List.mem_map]
-    exact ⟨(un, u), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hu), f, hf, rfl⟩
-  have := List.find?_eq_none.mp h _ hmem
-  simp [heq] at this
-
 /-- The function symbol at an address is declared by a unit when no unit
 defines it. -/
 theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym : C.Sym}
@@ -273,7 +266,7 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
       Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
       Mx.declFits E.P sym.name args ret = true →
-      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ r = ret.map (·.1.n) ∧
         args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
   intro u g args ret x sym hc hsym hfd hun hfits
   have hal : args.length ≤ 6 := hArgs u g args ret hc
@@ -295,13 +288,11 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     have := congrArg List.length hps; simp at this; omega
   have hext := hD u' un d hu hd hint (by rw [hnm]; exact hfd) hlen
   rw [hnm] at hext
-  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, fun p hp => ?_, hal, hAddr nm x hadr⟩
-  · rw [hext]
-    have := congrArg (List.map Open.AbiSlot.int) hps
-    simp only [List.map_map, Function.comp_def] at this
-    simp only [Option.map_map, Function.comp_def, this]
-  rw [Option.mem_def] at hp; subst hp
-  simpa using hrs
+  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, hrs, hal, hAddr nm x hadr⟩
+  rw [hext]
+  have := congrArg (List.map Open.AbiSlot.int) hps
+  simp only [List.map_map, Function.comp_def] at this
+  simp only [Option.map_map, Function.comp_def, this]
 
 /-! ## From the link -/
 

@@ -221,10 +221,33 @@ theorem notPending' {stk stk'} (h : StackR stk stk')
   cases h with
   | cons hf _ => cases hf; exact hn _ _ _ _ _ _ _ _ rfl
 
+theorem retShape {stk stk'} (hs : StackR stk stk') {r : Option AbiVal} :
+    Cfg.RetShape stk r ↔ Lc.RetShape stk' r := by
+  match r with
+  | some (.unread ..) => cases hs <;> exact Iff.rfl
+  | none | some (.mk ..) | some (.sse ..) | some (.agg ..) =>
+    cases hs with
+    | nil => exact Iff.rfl
+    | cons hf _ => cases hf <;> exact Iff.rfl
+
+theorem callInShape {m : Mem} {fa : Nat} {args : List AbiVal} :
+    Cfg.CallInShape (us.map linearise) m fa args ↔ Lc.CallInShape us m fa args := by
+  unfold Cfg.CallInShape Lc.CallInShape
+  constructor
+  · rintro (hn | ⟨u, fn, h1, h2⟩)
+    · exact .inl fun ⟨u, lf, h'⟩ => hn ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩
+    · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
+      exact .inr ⟨u, lf, h1', h2⟩
+  · rintro (hn | ⟨u, lf, h1, h2⟩)
+    · exact .inl fun ⟨u, fn, h'⟩ => by obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact hn ⟨u, lf, h''⟩
+    · exact .inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h2⟩
+
 theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Cfg.EnvViolation (us.map linearise) E lg stk m ev) : Lc.EnvViolation us E lg stk' m ev := by
   cases ev with
   | extRet r ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨(retShape hs).1 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, rfl, h2⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending hs h)⟩
@@ -234,6 +257,8 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨callInShape.1 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨u, fn, h1, h3⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
@@ -256,14 +281,19 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim
+  | callInUncovered => exact h.elim
+  | forbidden => exact h.elim
 
 theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Lc.EnvViolation us E lg stk' m ev) : Cfg.EnvViolation (us.map linearise) E lg stk m ev := by
   cases ev with
   | extRet r ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨(retShape hs).2 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, k, a, stk₀, rfl, h2⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending' hs h)⟩
@@ -273,6 +303,8 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨callInShape.2 hsh, ?_⟩
     rcases h with h | ⟨m₁, hm, h | h | ⟨u, lf, h1, h3⟩⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
@@ -295,9 +327,12 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim
+  | callInUncovered => exact h.elim
+  | forbidden => exact h.elim
 
 /-! ### Calls -/
 

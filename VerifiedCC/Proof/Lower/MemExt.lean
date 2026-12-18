@@ -25,7 +25,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.C.Mem
 
-open CFrontend
+open LeanCFrontend
 
 /-- The memory `m` with the external definitions `d`. -/
 def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem := { m with extDefs := d }
@@ -62,8 +62,8 @@ theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.
 variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
-theorem alloc_ext (m : Mem) (n al k o) :
-    ((m.alloc n al k o).1.withExt d, (m.alloc n al k o).2) = (m.withExt d).alloc n al k o := rfl
+theorem alloc_ext (m : Mem) (n al v k o) :
+    ((m.alloc n al v k o).1.withExt d, (m.alloc n al v k o).2) = (m.withExt d).alloc n al v k o := rfl
 theorem free_ext (m : Mem) (b blk) : (m.free b blk).withExt d = (m.withExt d).free b blk := rfl
 theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := rfl
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
@@ -191,9 +191,9 @@ namespace VerifiedCC.C
 
 open VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
-theorem OfAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
+theorem OfAbi.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
     OfAbi T cs es (m.withExt d) t a (m'.withExt d) v := by
   induction h with
   | int h1 h2 h3 => exact .int h1 h2 h3
@@ -205,7 +205,7 @@ theorem OfAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi
   | agg h1 => exact .agg h1
   | enum h1 hc _ ih => exact .enum h1 hc ih
 
-theorem OfAbiList.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) :
+theorem OfAbiList.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) :
     OfAbiList T cs es (m.withExt d) ts as (m'.withExt d) vs := by
   induction h with
   | nil => exact .nil
@@ -216,7 +216,7 @@ theorem AbiBytes.ext {m : Mem} {bs vs} (h : AbiBytes m bs vs) : AbiBytes (m.with
   | nil => exact .nil
   | cons h1 _ ih => exact .cons h1 ih
 
-theorem ToAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
+theorem ToAbi.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
     ToAbi T cs es (m.withExt d) t v (m'.withExt d) a := by
   induction h with
   | int h1 => exact .int h1
@@ -226,7 +226,7 @@ theorem ToAbi.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi
   | agg hn h0 h1 h2 => exact .agg hn h0 (h1.ext d) (h2.ext d)
   | enum h1 hc _ ih => exact .enum h1 hc ih
 
-theorem ToAbiList.ext {T : CFrontend.Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) :
+theorem ToAbiList.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) :
     ToAbiList T cs es (m.withExt d) vs (m'.withExt d) as := by
   induction h with
   | nil => exact .nil
@@ -238,7 +238,7 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
 theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAbi (m.withExt d) t a (m'.withExt d) v := by
   cases h with

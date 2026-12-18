@@ -37,7 +37,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
@@ -197,12 +197,12 @@ theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode] at hn
+  simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode] at hc
   cases hw with
   | deref hC hok hx =>
     obtain ⟨hcat, hxc, -, hm⟩ := hok
-    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn.2 hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
     refine Res.lv hcat ?_ ho
     simp only [Typed.lvalue, Bool.and_eq_true]
     refine ⟨hxe, isPtr_of hxv ?_⟩
@@ -233,12 +233,12 @@ theorem res_member (_hS : Setting Γ X) {x : Expr} {cc i : Nat} {ty : QualType} 
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode] at hn
+  simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | member hC hok hx =>
     obtain ⟨hcat, hxt, -⟩ := hok
-    have hr := ih hx (hs.child hn hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
+    have hr := ih hx (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
     cases c with
     | rvalue =>
       obtain ⟨-, hxv⟩ := hr.1 hcat.symm
@@ -430,7 +430,7 @@ theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
   simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | comma hC hok ha hb =>
-    obtain ⟨hcat, hbc, hTe⟩ := hok
+    obtain ⟨hcat, _hac, hbc, hTe⟩ := hok
     have hae := iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h])) (discarded_rvalue hn.1.1)
     obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
     refine Res.rv hcat ?_ hv
@@ -492,6 +492,9 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
   case pointer =>
     simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; decide
+  case void =>
+    simp only [ptrElemSize, QualType.ty, Option.some.injEq] at hs
+    subst hs; decide
   all_goals simp_all [Slice.QualType.slice?, Slice.CType.slice?]
 
 theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat}
@@ -538,7 +541,7 @@ theorem res_ptrAdd (hS : Setting Γ X) {p i : Expr} {sz : Nat} {sub : Bool} {ty 
   cases hw with
   | ptrAdd hC hok hp hi =>
     obtain ⟨hcat, hpc, hic, -, -, hTe, hii, -, hsz⟩ := hok
-    obtain ⟨hpe, hpv⟩ := (ihp hp (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hpc
+    obtain ⟨hpe, hpv⟩ := (ihp hp (hs.child hn.1.2 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hpc
     obtain ⟨hie, hiv⟩ := (ihi hi (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hic
     refine Res.rv hcat ?_ hv
     rw [hS.target, hS.prog] at hsz
@@ -563,7 +566,7 @@ theorem res_ptrCompoundAssign (hS : Setting Γ X) {l i : Expr} {sz : Nat} {sub :
   cases hw with
   | ptrCompoundAssign hC hok hconst hl hi =>
     obtain ⟨hcat, ⟨hlc, -, -⟩, hic, hii, -, hsz, -, hTe⟩ := hok
-    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1.2 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
     obtain ⟨hie, hiv⟩ := (ihi hi (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hic
     refine Res.rv hcat ?_ hv
     rw [hS.target, hS.prog] at hsz
@@ -582,12 +585,12 @@ theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode] at hn
+  simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | ptrIncDec hC hok hconst hl =>
     obtain ⟨hcat, ⟨hlc, -, -⟩, hsz, -, hTe⟩ := hok
-    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
     refine Res.rv hcat ?_ hv
     have hpp := isPointerTy_of_elemSize hsz
     obtain ⟨h1, hsome⟩ := store_slice hv hlo hTe
@@ -653,7 +656,7 @@ theorem res_compoundAssign (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {l
   | compoundAssign hC hok hconst hl hr =>
     obtain ⟨hcat, ⟨hlc, -, -⟩, hrc, -, hTe, hm⟩ := hok
     rw [intKind_complexOf hkk] at hm
-    obtain ⟨hlr, -, -, hak, hsh, -⟩ := hm
+    obtain ⟨hlr, -, -, hak, -, -, hsh, -⟩ := hm
     obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
     obtain ⟨hre, hrv⟩ := (ihr hr (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hrc
     refine Res.rv hcat ?_ hv
@@ -716,7 +719,8 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
   have hc := hs.comp
   have hn' : (Slice.checkConv loc k x.ty ty).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
-    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn; exact hn)
+    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn
+                 first | exact hn | exact ⟨hn.1.2, hn.2⟩)
   simp only [compExpr, compNode] at hc
   obtain ⟨hk, hxs⟩ := hn'
   have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv k x fc fe) ty c loc) := by
@@ -826,6 +830,11 @@ theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = t
     simp only [Slice.CType.slice?] at h
     split at h
     · exact ⟨‹_›, .inr (.inr ⟨c, rfl⟩)⟩
+    · cases h
+  case void =>
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · exact ⟨‹_›, .inl rfl⟩
     · cases h
   all_goals
     simp only [Slice.CType.slice?, Option.isSome_map] at h
@@ -1162,7 +1171,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType}
   split at h
   · simp only [rej_append, isEmpty_append] at h
     exact ⟨_, _, _, _, _, _, _, _, _, rfl, h.2⟩
-  · simp [reject_ne] at h
+  all_goals simp [reject_ne] at h
 
 theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
   obtain ⟨⟩ := f; rfl
@@ -1586,7 +1595,9 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _
   | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
   | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?])
+  | .atomicSignalFence _, _, _, _, _ | .var (.global _ (some _)), _, _, _, _
+  | .vlaBoundExpr .., _, _, _, _ | .vmPtrCompoundAssign .., _, _, _, _
+  | .vmPtrIncDec .., _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?]; try (split <;> simp))
 
 theorem res_list (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ExprWT Γ a → SOk X a → Res X a
   | [], _, h => by cases h

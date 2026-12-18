@@ -59,11 +59,13 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
-  (0), the last given; none (the host gcc's default,
-  `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
-  only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
-  position-independent at every level. -/
+  /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2) or `-fno-pie`,
+  `-fno-PIE`, `-fno-pic`, `-fno-PIC` (0), the last given; `none` if none
+  is. The effective level is `Options.pieLevel` (this one, else the host
+  gcc's default, `hostPieLevel`). The effective level seeds the
+  predefined PIE macros (`Driver.pieMacros`), before the preprocessing
+  options apply, and selects the code model (`CUnit.codeModelOf`), whose
+  code is the same at every level for one elaborated unit. -/
   pie : Option Nat := none
   visibility : Visibility := .default
   functionSections : Bool := false
@@ -305,12 +307,12 @@ def classifyF (a body : String) : Verdict :=
     else if body.startsWith "lto" || body.startsWith "use-ld=" || body.startsWith "use-linker-plugin"
         || body == "no-use-linker-plugin" then
       Verdict.other  -- link-line flags, handled by the parser
-    -- Diagnostic formats that write a file (`json-file`, `sarif-file`,
-    -- GCC 15's added outputs): the file is named after the input, which
-    -- the overwrite check (`Driver/Build.lean`) cannot see in gcc's plan.
+    -- Diagnostic output selectors (`=…-file`, GCC 15's added and set
+    -- outputs), refused as a family: `json-file` and `sarif-file` write a
+    -- file named after the input, outside the driver's plan.
     else if (body.startsWith "diagnostics-format=" && body.endsWith "-file")
         || body.startsWith "diagnostics-add-output" || body.startsWith "diagnostics-set-output" then
-      rej "a diagnostic format that writes a file beside the input is not supported (its file is not in gcc's plan, so it could overwrite an input)"
+      rej "a diagnostic output selector is not supported (json-file and sarif-file write a file named after the input, outside the driver's plan)"
     else if isDiagnosticF body then acc id
     else if isTuning body then acc fun c => { c with tuning := c.tuning.push a }
     else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"

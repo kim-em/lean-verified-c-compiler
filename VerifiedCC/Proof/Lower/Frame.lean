@@ -24,7 +24,7 @@ relates them:
   environment's step lemmas do not depend on how expressions in
   mid-evaluation are matched (`MatchExpr.lean`, `MatchFull.lean`);
 * a pending external call has the same function, arguments and history
-  in both, and C's result type lowers to `Lc`'s (`RetTyR`), with the
+  in both, and C's result type lowers to `Lc`'s (`RetTyRAt fl`), with the
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
 The stack relation `StkR` is pointwise. Related stacks have the same
@@ -37,19 +37,52 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-! ### Types at the ABI boundary -/
 
 /-- The C type `c` of a value crossing the ABI boundary lowers to the IR
-type `t`, and is not a pointer to a function (the first slice has no
-function pointers; `C.OfAbi.funPtr` reads one differently from `Lc`). -/
-def AbiTyR (T : Target) (c : CType) (t : Sty) : Prop :=
-  styOf? T c = some t ∧ ∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f
+type `t` at the flag `fl` of the floats slice (`styOf?`: at `true`, a
+floating type with a format lowers to its floating IR type), is not a
+pointer to a function (the first slice has no function pointers;
+`C.OfAbi.funPtr` reads one differently from `Lc`), and is not excluded
+from the ABI boundary (`C.noAbiTy`: `long double`, which `styOf?` lowers
+by its storage format on a target where it has the format of a
+`double`, has no ABI format, `C.abiFmt`). -/
+def AbiTyRAt (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
+  styOf? T c fl = some t ∧ (∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f) ∧ C.noAbiTy T c = false
 
-/-- A call's result type in C lowers to its result type in `Lc`. -/
-def RetTyR (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
-  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyR T rt.ty t
+/-- `AbiTyRAt` without the floats slice. -/
+abbrev AbiTyR := AbiTyRAt false
+
+/-- A type the lowering gives a scalar type without the floats slice is
+not excluded from the ABI boundary. -/
+theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
+  cases c <;> first | rfl | simp [styOf?] at h
+
+/-- On x86-64, at either flag, nor is one the lowering gives a scalar
+type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
+theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :
+    C.noAbiTy Target.x86_64_linux c = false := by
+  cases fl with
+  | false => exact noAbiTy_of_styOf h
+  | true =>
+    cases c with
+    | float k =>
+      cases k
+      · rfl
+      · rfl
+      · obtain ⟨a, ha, -⟩ := by simpa [styOf?] using h
+        rw [show C.fltFmt Target.x86_64_linux .longDouble = none from rfl] at ha; cases ha
+    | _ => first | rfl | simp [styOf?] at h
+
+/-- A call's result type in C lowers to its result type in `Lc`, at the
+flag `fl`. -/
+def RetTyRAt (fl : Bool) (T : Target) (rt : QualType) (rt' : Option Sty) : Prop :=
+  (rt.ty = .void ∧ rt' = none) ∨ ∃ t, rt' = some t ∧ AbiTyRAt fl T rt.ty t
+
+/-- `RetTyRAt` without the floats slice. -/
+abbrev RetTyR := RetTyRAt false
 
 theorem bitsOf_n {x : Nat} {w : Bits} (h : bitsOf x = some w) : w.n = x := by
   unfold bitsOf at h
@@ -105,7 +138,7 @@ theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q,
   · exact ⟨_, rfl⟩
   · cases h
 
-variable {tb : Array CFrontend.Ast.Composite} {te : Array CFrontend.Ast.EnumInfo}
+variable {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
 
 theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
     (hb : k.isBits = false) (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
@@ -132,7 +165,7 @@ which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
 bits 1 to 7 zero, so the environment broke its contract). -/
 theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : Cfg.OfAbi m t a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int w s bv =>
     cases c with
@@ -161,7 +194,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m t a m' v := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int k n bv hk _ hsz =>
     cases t with
@@ -244,7 +277,7 @@ theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {r
     | void => exact .void
     | val h => cases h
   · cases h with
-    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (ofAbi_c ht h)
 
 /-- A value read from the ABI needs no conversion at entry: a parameter
@@ -355,7 +388,7 @@ theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.
     | missingFlt => exact (styOf_flt ht.1).elim
     | @missing _ a _ =>
       have hv : C.isVoid t₀ = false := by
-        cases t₀ <;> first | rfl | (simp [AbiTyR, styOf?, QualType.ty] at ht)
+        cases t₀ <;> first | rfl | (simp [AbiTyRAt, styOf?, QualType.ty] at ht)
       exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
 
 theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
@@ -368,14 +401,14 @@ theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x
     | val h => cases h
     | missing hv => cases hv
   · cases h with
-    | void => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (toAbi_c ht h)
     | missing hv hw =>
       rename_i a
       rw [abiWidth_of ht] at hw; cases hw
       exact lc_toAbiRet_missing (styOf?_isFlt ht.1) a rfl
-    | missingFlt => simp [AbiTyR, styOf?, QualType.ty] at ht
-    | missingAgg | missingEnum => simp [AbiTyR, styOf?, QualType.ty] at ht
+    | missingFlt => simp [AbiTyRAt, styOf?, QualType.ty] at ht
+    | missingAgg | missingEnum => simp [AbiTyRAt, styOf?, QualType.ty] at ht
 
 /-! ### Frames -/
 
@@ -463,13 +496,12 @@ def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) 
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- Call-stack frames, at the flag `fl`. A pending call's result type is
-related by `RetTyR`, of the scalar types without the floats slice, so
-at `true` no pending call of a floating result is related until floats
-PR 3b-2h3 (`FLOATS.md`). -/
+related by `RetTyRAt fl`: at `true`, a floating result type with a
+format lowers to its floating IR type. -/
 inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
   | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
   | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
-      RetTyR Target.x86_64_linux rt rt' →
+      RetTyRAt fl Target.x86_64_linux rt rt' →
       FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
 
 /-- Call stacks, frame by frame. -/
@@ -509,7 +541,7 @@ stack. -/
 theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
     (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
     ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
-      RetTyR Target.x86_64_linux rt rt' ∧ StkRAt EM ps us fl stk₀ stk' := by
+      RetTyRAt fl Target.x86_64_linux rt rt' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
