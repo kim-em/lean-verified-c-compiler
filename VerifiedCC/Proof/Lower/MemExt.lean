@@ -69,10 +69,10 @@ theorem bumpAmb_ext (m : Mem) : m.bumpAmb.withExt d = (m.withExt d).bumpAmb := r
 theorem commit_ext (m : Mem) (p s) : (m.commit p s).withExt d = (m.withExt d).commit p s := by
   unfold commit; split
   · rename_i i
-    by_cases hc : m.ambChoice i = none
-    · have : (m.withExt d).ambChoice i = none := hc
+    by_cases hc : m.choiceOf i = none
+    · have : (m.withExt d).choiceOf i = none := hc
       simp only [hc, this, ↓reduceIte]; rfl
-    · have : (m.withExt d).ambChoice i ≠ none := hc
+    · have : (m.withExt d).choiceOf i ≠ none := hc
       simp only [hc, this, ↓reduceIte]
   · rfl
 
@@ -85,6 +85,9 @@ theorem freeAll_ext : ∀ (bs : List BlockId) (m : Mem), (m.freeAll bs).withExt 
     · exact freeAll_ext bs m
 
 theorem norm_ext (m : Mem) (p : Ptr) : (m.withExt d).norm p = m.norm p := rfl
+
+/-- A snapshot of the memory does not depend on `extDefs`. -/
+theorem SnapOK.ext {m : Mem} {s : Snapshot} (h : m.SnapOK s) : (m.withExt d).SnapOK s := h
 
 theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt d) b (m'.withExt d) a := by
   cases h with

@@ -1135,7 +1135,10 @@ def RetShape : List Frame → Option AbiVal → Prop
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
-it, an ill-formed value, no such function to call). No such function
+it, an ill-formed value, no such function to call). A call in's target
+and shapes are judged in the memory after its operations, whose reads
+may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
+memory before them. No such function
 includes a call in at a non-exported entry, the address of a function
 the environment cannot call (a static one it never saw), with any
 arguments: a call-in at a non-exported entry; removed by C2 via
@@ -1162,21 +1165,28 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK L E log stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
           ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))
-  | .callIn f args ops => CallInShape L m f args ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
-      (¬ ContractOK L E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
-        ∃ u d body, CallInTarget L m f u d body ∧
-          ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
-            (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs))
+  | .callIn f args ops => (CallInShape L m f args ∧ m.EnvBadOps E.imageArea ops) ∨
+      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧
+        (¬ ContractOK L E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨
+          ∃ u d body, CallInTarget L m₁ f u d body ∧
+            ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
+              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
   | .callInUncovered f ops =>
-    (∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
-      (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁)
+    ((∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
+      m.EnvBadOps E.imageArea ops) ∨
+    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+      ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK L E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK L E log stk (.envStep ops))
   | _ => False
 
-/-- **A premise of `Step.envPlaceUB`** (issue #309). -/
+/-- **A premise of `Step.envPlaceUB`** (issue #309). A call in's target
+and arguments are judged in `m`, the memory before the response's
+operations: the rule applies when those operations fail at placement
+(`Mem.EnvPlaceFail`) and have no result (no `Mem.EnvOps`), so there is no
+memory after them (issue #487). -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -1905,10 +1915,14 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
-  environment can reach is shared (the spike's `retTop` and `retOut`). -/
-  | retOut {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  environment can reach is shared (the spike's `retTop` and `retOut`).
+  The event carries the memory at the return, as bytes (`Mem.SnapOK`:
+  every byte of a live shared object is mapped, to its value wherever
+  `intByte` defines one; #36's snapshot part). -/
+  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
+      m₃.SnapOK s →
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r s)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
   `long double` to it is outside the domain (no ABI value, as for
@@ -1938,7 +1952,7 @@ inductive Step : State → Option Event → State → Prop
   relation's domain (`DefCovered`): a call in to one that is not is the
   environment's violation (`EnvViolation`, `Event.callInUncovered`). -/
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
@@ -1947,7 +1961,7 @@ inductive Step : State → Option Event → State → Prop
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
   | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
@@ -1962,7 +1976,7 @@ inductive Step : State → Option Event → State → Prop
   *The correctness theorems*: the target may deviate only after a trace
   prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK L E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →

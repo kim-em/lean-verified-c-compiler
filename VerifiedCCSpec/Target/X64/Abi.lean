@@ -30,8 +30,10 @@ relation is used by no statement:
   operations, or, for a definition the C semantics may call in to
   (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
-* a return is `extRet v ops` or `retOut v` with the result in the
-  registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`);
+* a return is `extRet v ops` or `retOut v mem` with the result in the
+  registers the psABI returns it in (`%rax`, then `%rdx`, or `%xmm0`),
+  and a return out's snapshot `mem` is the target's data memory
+  (`X64.byte`);
 * `envStep`, `exit` and `abort` carry the same operations and status;
 * one instruction's data accesses are the volatile accesses `vol` it
   performs, in order, each of the same kind, address and bytes (an
@@ -248,7 +250,9 @@ address the link gives `f`, with the arguments where the psABI puts
 them, `%al` set, the direction flag clear and the stack aligned (`rsp + 8`
 a multiple of 16 at the callee's entry). A call in is at `fa`, with its
 arguments where the psABI puts them. A return has its result in the
-psABI's registers. The environment's operations and an exit status are
+psABI's registers, and a return to the environment carries the data
+memory at the return, byte by byte (#36's snapshot part). The
+environment's operations and an exit status are
 equal. The closed model's return from `main` is the C call `exit(status)`.
 
 A call in with an argument the environment did not pass
@@ -269,7 +273,7 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
-  | .retOut v, .retOut d => RetAt v d
+  | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'
   | .exit s ops, .exit s' ops' => s = s' ∧ ops = ops'
   | .abort ops, .abort ops' => ops = ops'

@@ -20,7 +20,10 @@ After this work:
 
 1. `Open.lts` is labelled by **machine events** (`X64Event`). A call leaving
    our code carries the target address, the argument registers, `%al`, `rsp`
-   and the memory. A return carries `rax`, `rdx`, `xmm0` and `xmm1`. Every data
+   and the memory. A return (`extRet`, `retOut`) carries `rax`, `rdx`,
+   `xmm0`, `xmm1` and the data memory; only for `retOut` does the relation
+   compare that memory, with the source's snapshot (#36; IMAGE-CHECK.md,
+   PR 1). Every data
    access by our code carries its address and width, and its bytes when they
    are determined (not, for example, after a fault following a granted write,
    or when a step writes a byte twice).
@@ -52,6 +55,7 @@ structure ArgState where
 structure RetState where
   rax rdx : BitVec 64
   xmm0 xmm1 : BitVec 128
+  dmem : DataMem            -- the data memory at the return (the snapshot, #36; IMAGE-CHECK.md, PR 1)
 
 inductive Access where
   | read  (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access read, when it was made
@@ -176,7 +180,9 @@ The audit's "bounded stack window" is the restriction of this snapshot to
     Codex's seventh, ninth and tenth reviews of PR #260):
     `callInUncovered fa ops`;
   - otherwise, `callIn fa vs ops` with the callee's shapes.
-- `retOut`: as now, labelled `.retOut (retState s)`.
+- `retOut`: in the C2 form, labelled `.retOut (retState s)`, the state
+  including the data memory (today's `Open.lts` labels it with C events,
+  `.retOut (retVal w s.data) (byte s.data.dmem)`).
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
 
 **Removed from the trusted base:** `AbiSlot`, `AbiSig`, `AbiSig.fitsRegs`, `Entry`,
@@ -375,7 +381,8 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .callIn fa vs ops, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
-  | .retOut v,         .retOut r         => RetAt v r
+  | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
+                                            -- the snapshot (#36; IMAGE-CHECK.md, PR 1)
   | .envStep ops,      .envStep ops'     => ops = ops'
   | .exit s ops,       .exit s' ops'     => s = s' ∧ ops = ops'
   | .abort ops,        .abort ops'       => ops = ops'

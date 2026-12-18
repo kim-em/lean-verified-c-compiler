@@ -30,10 +30,14 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   `PtrDiff`), which the spike did not have.
 * **The environment** may allocate and free objects of its own
   (`EnvOps`), besides reading and writing shared memory.
+* **Classes of ambiguities** (#440): an ambiguity follows the choice
+  recorded for its representative (`ambRep`, `choiceOf`), so a relation
+  of two distinct ambiguities can link them (`link`) and later uses pick
+  alike (`SameObj`).
 
 Everything else (lazy revelation of addresses, exposure, the
-user-disambiguation ambiguity, the placement constraints of unspecified
-comparisons, the sharing closure of ledger decision 7a, the
+user-disambiguation ambiguity (one choice per identifier there), the
+placement constraints of unspecified comparisons, the sharing closure of ledger decision 7a, the
 uninitialised-read rule) is the spike's, transcribed.
 -/
 
@@ -236,6 +240,11 @@ structure Mem where
   next : BlockId
   clock : Nat
   ambChoice : Nat → Option Bool := fun _ => none
+  /-- The identifier whose recorded choice an ambiguity follows (`choiceOf`):
+  itself, until `SameObj.ambLink` links two distinct ambiguities with the
+  same candidates, so that every later use of either picks alike (TS 6010
+  user disambiguation: one interpretation for both). -/
+  ambRep : Nat → Nat
   ambNext : Nat := 0
   constraints : List PlaceCon := []
   /-- The definition of each external function, once a call has fixed
@@ -267,7 +276,8 @@ structure Mem where
 
 namespace Mem
 
-def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def empty : Mem :=
+  { blocks := fun _ => none, next := 0, clock := 0, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
@@ -308,12 +318,22 @@ def aliveB (m : Mem) (b : BlockId) : Bool :=
   | some blk => blk.alive
   | none => false
 
+/-- The choice ambiguity `i` follows: the one recorded for its
+representative (`ambRep`). -/
+def choiceOf (m : Mem) (i : Nat) : Option Bool := m.ambChoice (m.ambRep i)
+
+/-- Make `j`, and every identifier linked to it, follow `i`'s choice
+(`SameObj.ambLink`). -/
+def link (m : Mem) (i j : Nat) : Mem :=
+  { m with ambRep := fun k => if m.ambRep k = m.ambRep j then m.ambRep i else m.ambRep k }
+
 /-- A pointer value as memory currently interprets it (the spike's
 `Spike.Mem.norm`): a resolved ambiguous pointer is the pointer it was
-resolved to; an unresolved one with a dead candidate is the pointer to
-the live one. -/
+resolved to; an unresolved one with exactly one live candidate is the
+pointer to that one; with both dead it is one past the lower, whose block
+is dead, so every use that asks a live block rejects it (6.2.4p2). -/
 def norm (m : Mem) : Ptr → Ptr
-  | .amb b₁ b₂ i => match m.ambChoice i with
+  | .amb b₁ b₂ i => match m.choiceOf i with
     | some false => .blk b₁ (m.blockSize b₁)
     | some true => .blk b₂ 0
     | none => if m.aliveB b₂ then (if m.aliveB b₁ then .amb b₁ b₂ i else .blk b₂ 0)
@@ -321,11 +341,12 @@ def norm (m : Mem) : Ptr → Ptr
   | p => p
 
 /-- Record that a use of `p` picked the second block (`second = true`)
-or the first. -/
+or the first, for `p`'s identifier and every one linked to it, if its
+class has no recorded choice yet; otherwise the earlier choice stays. -/
 def commit (m : Mem) (p : Ptr) (second : Bool) : Mem :=
   match p with
-  | .amb _ _ i => if m.ambChoice i = none then
-      { m with ambChoice := fun j => if j = i then some second else m.ambChoice j } else m
+  | .amb _ _ i => if m.choiceOf i = none then
+      { m with ambChoice := fun j => if j = m.ambRep i then some second else m.ambChoice j } else m
   | _ => m
 
 /-- Pointer arithmetic by `k` picks the second block if `k > 0`, the
@@ -562,7 +583,32 @@ defined only within one object, one past its end included (C11 6.5.8p5,
 pointer into `b₁` is one past the end of `b₁`, with one into `b₂` the
 start of `b₂`: the use tells the candidates apart, and `commit` records
 the pick (TS 6010 user disambiguation). Two copies of one ambiguous value
-are equal whichever is picked. Any other pair is undefined. -/
+are equal whichever is picked. Two distinct unresolved ambiguities with
+the same candidates, normalised with both candidates live, compare alike
+under either interpretation, so neither is picked, and `link` makes later
+uses of either pick alike (`ambLink`; the rule itself asks only that the
+upper candidate be a live object block (`isLiveObject`: it exists, is
+live, and is an object, not a function), since normalisation has already turned an
+ambiguity with a dead candidate into a block pointer);
+two that share exactly one candidate `b`, the upper of one and the lower
+of the other, with distinct representatives and neither with a recorded
+choice, are both in `b`, and both record it (`ambUpLow`, `ambLowUp`;
+with one representative the offsets would require opposite choices for
+one class, and `commit` keeps the first, so the second operand would
+contradict the reported witness: no rule applies). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
+`Red.ptrDiff`, `Red.vmPtrDiff`), so an ambiguity with a recorded choice is
+a block pointer there (as by `InstrStep.ptrRel`, for the `.ptrCmp`
+instruction, and `InstrStep.ptrDiff`). In an execution
+reached from the initial memory, the identifiers it meets are ones a
+decode or conversion issued (below `ambNext`). The premises that neither
+has a choice keep a link or a commit from contradicting a choice already
+made; they do not make an identifier not yet issued safe to link: the
+rules, `Red.ptrRel` and `InstrStep.ptrRel` included, accept such inputs
+when a fixture supplies them, and a later reconstruction can then inherit
+the link, when the identifier it issues is already in the linked class;
+no reachable execution has them. The
+common block is at the model's block granularity, as for block
+pointers. Any other pair is undefined. -/
 inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat → Prop
   | blk {b o₁ o₂} : m.isLiveObject b → SameObj m (.blk b o₁) (.blk b o₂) m b o₁ o₂
   | ambFirst {b₁ b₂ i o} : m.isLiveObject b₁ →
@@ -574,6 +620,14 @@ inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat �
   | secondAmb {b₁ b₂ i o} : m.isLiveObject b₂ →
       SameObj m (.blk b₂ o) (.amb b₁ b₂ i) (m.commit (.amb b₁ b₂ i) true) b₂ o 0
   | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0
+  | ambLink {b₁ b₂ i j} : i ≠ j → m.choiceOf i = none → m.choiceOf j = none → m.isLiveObject b₂ →
+      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) (m.link i j) b₂ 0 0
+  | ambUpLow {a b c i j} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
+      m.isLiveObject b →
+      SameObj m (.amb a b i) (.amb b c j) ((m.commit (.amb a b i) true).commit (.amb b c j) false) b 0 (m.blockSize b)
+  | ambLowUp {a b c i j} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →
+      m.isLiveObject b →
+      SameObj m (.amb b c j) (.amb a b i) ((m.commit (.amb b c j) false).commit (.amb a b i) true) b (m.blockSize b) 0
 
 /-! ### Alignment and resolution of accesses -/
 
@@ -842,6 +896,20 @@ def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) (m' : Mem) : Prop :=
   ∃ b blk base m₁, SharedAt m a b blk base ∧ ExposeFrags m [blk.contents (a - base)] m₁ ∧
     (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) ∧
     ExposeClosure [] m₁ m'
+
+/-- **The snapshot `s` agrees with the memory `m`** at a return to the
+environment (#36's snapshot part, decision 61:a): every byte of a live
+object shared with the environment (`SharedAt`) is mapped in `s`, to
+the byte's integer value where that is defined (`intByte`). An
+indeterminate byte, or a fragment of a pointer with no address, may be
+any byte; an address that no shared object holds may be anything,
+mapped or not. Taking the snapshot changes no block's address,
+exposure or sharing (unlike a read, `ReadOK`): it is a condition on the
+memory, not a step of it, though the bytes it carries are in the trace,
+where a contract may read them. -/
+def SnapOK (m : Mem) (s : Nat → Option (BitVec 8)) : Prop :=
+  ∀ a b blk base, SharedAt m a b blk base →
+    ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w
 
 end Mem
 
