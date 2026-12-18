@@ -138,8 +138,8 @@ theorem f32_notDbl : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := b
     decide
 
 /-- The argument types of a call's match. -/
-theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty ty kf ks n code r n'}
-    (h : MRAt X G ρ m fl (.op (.call fn args fty) ty (kf :: ks)) n code r n') :
+theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty gen ty kf ks n code r n'}
+    (h : MRAt X G ρ m fl (.op (.call fn args fty gen) ty (kf :: ks)) n code r n') :
     ∃ pre dst callee sig vs, code = pre ++ [.instr (.call dst callee sig vs)] ∧ ArgsTy fl args.toList vs := by
   cases h with
   | callVoid _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
@@ -147,8 +147,8 @@ theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn
 
 /-- With the flag, no call of a `double` argument matches code passing a
 binary32 value: both call constructors ask for `ArgsTy true`. -/
-example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty ty kf ks n pre dst callee sig r n'}
-    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty) ty (kf :: ks)) n
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty gen ty kf ks n pre dst callee sig r n'}
+    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty gen) ty (kf :: ks)) n
       (pre ++ [.instr (.call dst callee sig [⟨.flt .f32, .temp ⟨0⟩⟩])]) r n') : False := by
   obtain ⟨pre', dst', callee', sig', vs, hc, hty⟩ := call_argsTy h
   have hl := congrArg List.getLast? hc

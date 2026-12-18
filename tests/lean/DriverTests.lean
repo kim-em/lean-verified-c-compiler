@@ -13,6 +13,7 @@ import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import Lean.Data.Json
+import LeanCFrontend.Elaborate
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -1231,8 +1232,8 @@ theorem placement_attrs_opaque_args : True := by
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
 def firstPass (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
-  let (tu, _, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
-  (LeanCFrontend.Elab.elaborate fo sys tu).2
+  let (tu, pds, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  pds ++ (LeanCFrontend.Elab.elaborate fo sys tu).2
 
 /-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
 2 incomplete (an error the first pass did not report). -/
@@ -1257,26 +1258,69 @@ theorem overflow_anywhere : True := by
 /-- Strict C17. -/
 def strictC17 : LeanCFrontend.Options := { dialect := { std := .c17, gnu := false } }
 
-/-- `sizeof (void)` and an overflow in a header marked as a system header. -/
+/-- `sizeof (void)` and an overflow in `sysh.h`, entered as a user header
+(its entering marker has no flag 3, so a later marker's flag 3 does not
+make it a system header). -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- `sizeof (void)` in a header entered as a system header (`1 3`). -/
+def realSysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- A `void` function returning a `void` expression, in a header entered
+as a system header. -/
+def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
+
+/-- `sizeof` of a function type in a real system header. -/
+def sysFnSizeSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint fsz = sizeof(void(void));\n# 2 \"m.c\" 2\nint main(void) { return fsz - 1; }\n"
+
+/-- A nonempty static initialiser of a flexible array member in a real
+system header. -/
+def sysFlexSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nstruct S { int n; int a[]; };\nstruct S s = {1, {2}};\n# 2 \"m.c\" 2\nint main(void) { return s.n - 1; }\n"
+
+/-- `sizeof (void)` and an overflow, both in a real system header: the
+second pass finds both, and reports the overflow. -/
+def sysVoidOvfSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint x = 2147483647 + 1;\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
 /-- `sizeof (void)` and an overflow in user code. -/
 def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
 
 /-- PR #53, review 4: the check fails closed. An error of the second pass
 that the first did not report (here, given no first-pass diagnostics) makes
-the check incomplete; one the first pass reported does not. The pinned
-frontend's first pass has no leniency with system headers that the second
-lacks under strict C17 (it refuses `sizeof (void)` in a header marked as a
-system header too; its only system-header exemptions are those of profile
-classes the driver does not reject), so a real unit no longer reaches the
-incomplete case, and the check is kept as a guard. -/
+the check incomplete; one the first pass reported does not. A real unit
+reaches the incomplete case: under strict C17 the pinned frontend's first
+pass allows, in a system header, GNU extensions that ISO C makes
+constraint violations (`gnuOk`), which the second pass, with no system
+headers, refuses, when only the system header allows them (no
+`__extension__` region). Four of them: `sizeof (void)` (C17 6.5.3.4p1;
+`expr.sizeof-incomplete`) and a `void` function's `return g();` with a
+`void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`),
+`sizeof` of a function type (`expr.sizeof-function`) and a nonempty static
+initialiser of a flexible array member (`init.flexible-member`). The first
+pass parses and elaborates each with no error. An overflow the second pass
+also finds is reported first (`sysVoidOvfSrc`: `.overflow`, not
+`.incomplete`). In a user header (`sysVoidSrc`) the first pass refuses
+`sizeof (void)` too. -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
   run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
     | .incomplete _ => true | _ => false) true
   run_tac expectEq (ovf strictC17 userVoidSrc) 0
+  run_tac expectEq ((firstPass strictC17 realSysVoidSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" realSysVoidSrc (firstPass strictC17 realSysVoidSrc) with
+    | .incomplete d => d.id == "expr.sizeof-incomplete" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidRetSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPass strictC17 sysVoidRetSrc) with
+    | .incomplete d => d.id == "stmt.return-value" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFnSizeSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFnSizeSrc (firstPass strictC17 sysFnSizeSrc) with
+    | .incomplete d => d.id == "expr.sizeof-function" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysFlexSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysFlexSrc (firstPass strictC17 sysFlexSrc) with
+    | .incomplete d => d.id == "init.flexible-member" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidOvfSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidOvfSrc (firstPass strictC17 sysVoidOvfSrc) with
+    | .overflow d => d.id == "const.overflow" | _ => false) true
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -2580,6 +2624,38 @@ def sampleMap : String := "\n".intercalate [
   " .text          0x0000000000401144        0xb dir with space/b.o",
   " .bss           0x0000000000404040 0x123456789a big.o", ""]
 
+/-- A map with unit records' input sections, as GNU ld 2.41 prints them:
+one discarded, one a linker script placed in `".note.vcc.unit backup"`,
+two of one file (a thin archive's member also given directly) in
+`.note.vcc.unit`, and a foreign `.note.vcc.unit backup` input section. -/
+def noteMap : String := "\n".intercalate [
+  "Discarded input sections", "", " .note.vcc.unit",
+  "                0x0000000000000000       0xa8 d.o", "",
+  "Memory Configuration", "",
+  "Linker script and memory map", "", "LOAD a.o",
+  ".note.vcc.unit backup",
+  "                0x0000000000000000       0xac",
+  " *(.note.vcc.unit)",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac t.o",
+  ".note.vcc.unit  0x0000000000000000      0x158",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac a.o",
+  " .note.vcc.unit",
+  "                0x00000000000000ac       0xac a.o",
+  " .note.vcc.unit backup",
+  "                0x0000000000000158       0x18 f.o",
+  " .note.vcc.unit ",
+  "                0x0000000000000170       0x18 s.o",
+  ".note.vcc.unit ",
+  "                0x0000000000000000       0x18",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0x18 o.o", ""]
+
+/-- `noteMap` with the size of a.o's second row out of its column. -/
+def noteMapBad : String :=
+  noteMap.replace "                0x00000000000000ac       0xac a.o" "                0x00000000000000ac      0xac a.o"
+
 /-- The message of an error, or empty. -/
 def errOf {α : Type} : Except String α → String
   | .error e => e
@@ -2615,6 +2691,18 @@ theorem unit_record_readers : True := by
   -- column), and a map without input sections, cannot be read.
   run_tac expectEq ((UnitRecord.mapOwners (sampleMap ++ " .text          0x0000000000401106 0x1d x.o\n")).toOption) none
   run_tac expectEq ((UnitRecord.mapOwners "LOAD a.o\n").toOption) none
+  -- The unit records' input sections, each one (#467's tenth review): a
+  -- discarded one, one in an output section named with a space, one under
+  -- `.note.vcc.unit` (twice, of one file), and one of a longer name that
+  -- only starts with it. A long name keeps its trailing space (#467's
+  -- eleventh review): an input section `".note.vcc.unit "` is none of
+  -- them, and an output section of that name is not the records'.
+  run_tac (expectEq (UnitRecord.mapNoteRows noteMap).toOption (some #[
+    { owner := "d.o", out := none }, { owner := "t.o", out := some ".note.vcc.unit backup" },
+    { owner := "a.o", out := some ".note.vcc.unit" }, { owner := "a.o", out := some ".note.vcc.unit" },
+    { owner := "o.o", out := some ".note.vcc.unit " }]))
+  -- A row of them not as ld prints one is an error, not skipped.
+  run_tac expectEq ((UnitRecord.mapNoteRows noteMapBad).toOption) none
   -- Libraries ld cannot link are told from their bytes.
   run_tac expectEq (UnitRecord.elfForTarget (elfWithNote "x" false)) true
   run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 18 3)) false
@@ -3273,6 +3361,29 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5,\"pic\":0}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The record's identity takes its AST component from `unit.document`'s
+-- encoding, alongside the selected compilation options (`identity`,
+-- `checkWith`), so it names one program only if the codec is lossless on
+-- the program (#480, item 1). The pinned codec keeps the width of a
+-- `bits` integer kind outside the type table (lean-c-frontend#276): the
+-- reproduction from #293's review, an enumeration whose compatible type
+-- is a 40-bit bit-field's (C23's fixed underlying type), reads back as
+-- itself, compared structurally, and not as `unsigned long`, whose
+-- program has another encoding.
+def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate { dialect := (LeanCFrontend.Dialect.parse? "gnu23").getD default }
+    "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nextern enum E x;\nint f(void) { return 7; }\n"
+    "bits.c").toOption.map (·.program)
+#guard (bitsEnumProg.map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
+#guard (bitsEnumProg.bind fun p => (do
+    let d ← LeanCFrontend.Ast.JsonCodec.encodeChecked p
+    let q ← (LeanCFrontend.Ast.JsonCodec.decodeString d).mapError (·.msg)
+    return (q == p, q.enums.toList.map (·.compatible)) : Except String _).toOption)
+  == some (true, [.bits false 40])
+#guard (bitsEnumProg.bind fun p => (do
+    let q := { p with enums := p.enums.map fun e => { e with compatible := .ulong } }
+    return (← LeanCFrontend.Ast.JsonCodec.encodeChecked p) != (← LeanCFrontend.Ast.JsonCodec.encodeChecked q)
+      : Except String _).toOption) == some true
 -- A record's writer refuses a code model other than its PIE and PIC
 -- levels' (`AstRecord.toJson`), and takes theirs.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
@@ -3622,6 +3733,83 @@ theorem external_threads : True := by
   run_tac do expectEq (← externalThreads ⟨.c99, false⟩ false) "unknown"
   run_tac do expectEq (← externalThreads ⟨.c17, false⟩ false) "probe"
   run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"
+  trivial
+
+/-- The intake's built-in preprocessor host (`intakeCppHost`) keeps the
+directory of the frontend's own headers off the disk, as the frontend's
+`runEnvIO` does (`Env.onDiskIO`, lean-c-frontend#243). In a materialised
+directory holding a placed file, neither the placed file nor a bundled
+header is read from the disk, by the directory's own name or through a
+symbolic link, `./` or `..`. The bundled header is still answered by its
+own name, from memory (its bundled bytes, with the file on the disk changed), and a file outside the directory is read.
+Without the guard, every one of these disk spellings is read. The
+result lists the spellings the host gets wrong. -/
+def intakeHostDiskGuard : IO (List String) := do
+  let base ← IO.FS.createTempDir
+  try
+    let dir := base / "include"
+    let .ok _ ← LeanCFrontend.Headers.materialiseIn dir | return ["materialise"]
+    IO.FS.writeFile (dir / "site-length.h") "int placed;\n"
+    IO.FS.writeFile (base / "other.h") "int other;\n"
+    IO.FS.createDirAll (base / "x")
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir.toString, (base / "alias").toString] }
+    if ln.exitCode != 0 then return ["ln -s"]
+    let env : LeanCFrontend.Env := { frontendIncludeDir := dir.toString }
+    let host := intakeCppHost env
+    let mut bad : List String := []
+    -- The bundled bytes, not the disk's, by the directory's own name: the
+    -- file on the disk is changed after the materialisation.
+    let some bundled := LeanCFrontend.Headers.headers.lookup "stddef.h" | return ["no bundled stddef.h"]
+    IO.FS.writeFile (dir / "stddef.h") "#define CHANGED 1\n"
+    if ((← host.readFile (dir / "stddef.h").toString).map (·.data)) != some bundled.toUTF8.data then
+      bad := bad ++ ["stddef.h not the bundled bytes"]
+    for d in [dir.toString, (base / "alias").toString, (base / "." / "include").toString,
+        (base / "x" / ".." / "include").toString] do
+      for h in ["site-length.h", "stddef.h"] do
+        let p := s!"{d}/{h}"
+        -- The bundled header by the directory's own name is the lookup's.
+        unless d == dir.toString && h == "stddef.h" do
+          if (← host.readFile p).isSome || (← host.fileExists p) then bad := bad ++ [p]
+    if (← host.readFile (dir / "stddef.h").toString).isNone then bad := bad ++ ["bundled stddef.h lost"]
+    if (← host.readFile (base / "other.h").toString).isNone then bad := bad ++ ["other.h not read"]
+    return bad
+  finally
+    IO.FS.removeDirAll base
+
+theorem intake_host_disk_guard : True := by
+  run_tac do expectEq (← intakeHostDiskGuard) []
+  trivial
+
+/-- `frontendSliceFull` uses the guarded host: through a symbolic link to
+the probed header cache, `__has_include` of the bundled `<stddef.h>` is
+false, and by the cache's own name it is true. Each unit has an `#error`
+on the wrong answer, so both are accepted. With the unguarded host the
+link's file is found on the disk and the first is refused. The result is
+(by the link, by the own name), each whether the unit is accepted. The
+cache directory must be absolute (an absolute `XDG_CACHE_HOME` or
+`HOME`). -/
+def intakeSliceDiskGuard : IO (Option (Bool × Bool)) := do
+  let fo : LeanCFrontend.Options := {}
+  let .ok checked ← LeanCFrontend.ExternalCpp.probeChecked fo | return none
+  -- The cache's spelling on the search list (`InternalCpp.envOf`).
+  let dir := (← LeanCFrontend.InternalCpp.envOf checked.env fo).frontendIncludeDir
+  if dir.isEmpty then return none
+  unless dir.startsWith "/" do throw (IO.userError s!"the cache directory '{dir}' is not absolute")
+  let d ← scratchDir "cachealias"
+  try
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir, d ++ "/alias"] }
+    if ln.exitCode != 0 then return none
+    let accepted (h : String) (found : Bool) : IO Bool := do
+      let f := d ++ "/m.c"
+      let cond := if found then "!" else ""
+      IO.FS.writeFile f s!"#if {cond}__has_include(\"{h}\")\n#error wrong answer\n#endif\nint main(void) \{ return 0; }\n"
+      return (← frontendSliceFull fo f (fun _ => pure none)) matches .ok _
+    return some (← accepted (d ++ "/alias/stddef.h") false, ← accepted (dir ++ "/stddef.h") true)
+  finally
+    IO.FS.removeDirAll d
+
+theorem intake_slice_disk_guard : True := by
+  run_tac do expectEq (← intakeSliceDiskGuard) (some (true, true))
   trivial
 
 -- Through the options of each accepted spelling (`frontendOptions`), and

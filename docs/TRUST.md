@@ -120,11 +120,35 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
-  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
-  headers: the frontend rewrites each bundled header whose text differs
-  from its own on every run (`Headers.materialiseIn`), but it does not
-  remove other files there, which its include search finds, at a compile
-  and at the linked-image check's replay alike;
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  in both preprocessor modes, the probe writes the directory: it
+  rewrites each bundled header whose text differs
+  (`Headers.materialiseIn`) and refuses the run if any other entry is
+  there, naming it (`strangers`; an extra `site-length.h` is an error,
+  not an include). The built-in preprocessor, the default, then answers a
+  lookup by the directory's own name from its bundled headers in memory,
+  and reads no header or resource in the directory from the disk under
+  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
+  `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
+  bytes it reads from the directory are the bundled ones, whatever the
+  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
+  displaces its own spelling, and the host's headers then stand in for
+  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
+  describes: a path that names one cache is outside the guard of another.
+  The external one searches the directory as a system directory and checks
+  it before the host compiler runs and, when the run returns a captured
+  result, again before that result is used (`Headers.validate`,
+  `ExternalCpp.run`; an I/O error of the run is `cpp.failed` at once).
+  What is trusted, for the external preprocessor only, is that nothing
+  changes the directory between those checks and the host compiler's
+  reads. `lean-cc` never selects the external preprocessor
+  (`frontendOptions` keeps the frontend's default, the built-in one), at
+  a compile and at the linked-image check's replay
+  (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
+  built-in guard apply;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -661,9 +685,11 @@ refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
 `for` loop's first or third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
-more forms the judgement admits and `Typed` does not (a compound
-assignment's conversion kinds, a byte swap's result type, `return e;`
-with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+more forms that `Typed` does not cover (a compound assignment's
+conversion kinds and a byte swap's result type, which the judgement
+admits, and, defensively, `return e;` with a `void` `e`, which the
+judgement refuses too, `StmtWT.retSome`, and the frontend does not give
+from source; docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
@@ -1450,11 +1476,17 @@ its boundary assumes of the other code in the process:
   of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
-  volatile read returns the object's bytes in the modelled memory: the
-  last value stored there by the units, or by the environment's
-  modelled writes (`EnvOp.write` to a shared object, during an external
-  call, or in the operations of a top-level call in, `exit` or
-  `abort`). Changes outside the modelled steps (C17 6.7.3p7: a
+  volatile read decodes the object's current bytes in the modelled
+  memory, each the last one written there, by the units or by the
+  environment's modelled byte writes (`EnvOp.write` to a shared object during an external
+  call, or in the operations of a top-level call in, `exit` or `abort`;
+  and, during an `asm` block, a write in the block's own `asmStep` or
+  `asmRet` to memory the block may write, which includes its memory
+  output operands, shared or not, `C.Mem.AsmOps`: the block's callbacks,
+  `exit` and `abort` carry input and output only); bytes an `asm`
+  block's start made indeterminate stay so until written (`C.asmKill`: bytes of a
+  write-only memory output that no memory input or read-write memory
+  output covers). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
@@ -1641,7 +1673,7 @@ The proof does not check it.
 | `codeSep` (`:397`) | `[codeLo, codeHi)` and `[guardLo, top)` are disjoint | no | no instruction is fetched from the guard or the stack, and no fault is excused at an address mapped as code |
 | `order` (`:398`) | `guardLo ≤ stackLo ≤ top` | no | without it an inverted range could satisfy `codeSep` with code inside the declared guard (fourth spike review) |
 | `boundary` (`:399`) | `Boundary I` (`X64.lean:297`): no instruction directive at an intercepted address (an external's or `envRet`'s, `Intercepted`); an intercepted address lies inside the code `[codeLo, codeHi)` (`inCode`; with `codeSep`, so outside the guard and the stack, `Loaded.offStack`); every external has at most six arguments (`arity`); two externals at one address are the same; no external at `envRet`'s address; no exported function at an intercepted address; every external has an address (`extAddr`); `envRet` has one if a function is exported (`envAddr`); every exported function's label is at an address whose directives may be fetched (`entryFetch`) | no; for an image of a compiled unit it is a theorem (`boundary_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range) | the `Image` invariant that externals have stubs of their own, holding no code of the unit. Without it an image could mark an exported function as external, and the environment's `callIn f` would be followed at once by `extCall f` without one instruction of the unit; `tinyMis_not_loaded` (`Spike/CodegenProof/Example.lean`) checks that such an image is not `Loaded` (twentieth review). The boundary's labels must also resolve (twenty-first review): otherwise an external with no label, an exported function with no `envRet` (no `callIn` step), or an exported label at no instruction (stuck right after `callIn`) was loaded; `extNoAddr_not_boundary`, `envNoAddr_not_boundary`, `entryNoInstr_not_boundary` (`Spike/TargetTests.lean`). Twenty-second review: an external (or `envRet`) at an address in the guard or the stack, where no instruction is, was loaded, and `extCall` (`retOut`) would intercept a jump there with no guard check; and an external of seven or more arguments was loaded, at whose address the machine has no step (`extCall` passes six registers); `extGuard_not_boundary`, `extSeven_not_boundary`. For a compiled unit both are part of `boundary_of_compile`, which uses `externs_le` (code generation rejects calls with more than six arguments). Twenty-third review: requiring only `offStack` still let an image put `envRet` (or an external) in mapped non-executable data outside the guard and the stack, where `retOut` (`extCall`) would intercept a jump with no fetch check; now `inCode` (`envData_not_boundary`). The stubs are in the code, so `boundary_of_compile` no longer takes `codeSep` |
-| `extent` (`:400`) | the executable's start address is at least `codeLo`, and the start address plus the sum of its directives' sizes is at most `2^47` | no; for an image of a compiled unit it is a theorem (`extent_of_compile`, `Spike/CodegenProof/Compile.lean`, from the layout's code range `hcode` and `codeHi ≤ 2^47`) | no directive's address wraps round the address space. The executable may run past `codeHi`: a linked program's executable is its code followed by its data sections' labels and data directives, never fetched (`Fetch` asks for the code range). PR 10's first review: the bound was `codeHi`, which no linked program with data meets, so `LinkLoaded` was vacuous for them; `fixture_loaded` (`Target/LinkTests.lean`). Twenty-fourth review: an oversized directive could wrap a later instruction onto an external's stub, where `Boundary.stub` cannot see it (Kraken's `directivesAtAddress` returns only the first group of directives at an address); `wrapStub_not_loaded` (`Spike/TargetTests.lean`) |
+| `extent` (`X64/Machine.lean:405`) | the executable's start address plus the sum of its directives' sizes is at most `2^47` | no; for an image of a compiled unit it is a theorem (`extent_of_compile`, `Spike/CodegenProof/Compile.lean:433`, from the layout's code range `hcode` and `codeHi ≤ 2^47`) | no directive's address wraps round the address space. The executable may run past the code range on either side: a linked program's executable is its pieces in address order (`Link.Linked.exe`), and of its data sections' labels and data directives none does work when fetched: only an instruction does (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). Issue #244: the premise is now only this no-wrap bound. Until then it also asked that the start address be at least `codeLo`. lld places `.rodata` below `.text`, so a linked program's executable starts at its `.rodata` piece, below `codeLo`, and `LinkLoaded` was vacuous for every lld link in that layout (its lowest piece, read-only data, below `codeLo`; lld's default). Nothing relied on that conjunct: `Fetch` and `Boundary` bound what may be fetched by the code range itself. It was produced by the helpers `extent_of_compile` (`Spike/CodegenProof/Compile.lean:433`) and `fix_extent` (`Spike/CodegenProof/Fixtures.lean`) and decided directly in the fixture proofs `Target/LinkTests.lean` `fixture_loaded` and `CompiledLoadedTests.cc_link_loaded`. `fixture_loaded` (`Target/LinkLowTests.lean`) is a `LinkLoaded` witness with `.rodata` below the code; the mutant `x64-extent-code-start` restores the conjunct and is killed by it. PR 10's first review: the bound was `codeHi`, which no linked program with data meets, so `LinkLoaded` was vacuous for them; `fixture_loaded` (`Target/LinkTests.lean`). Twenty-fourth review: an oversized directive could wrap a later instruction onto an external's stub, where `Boundary.stub` cannot see it (Kraken's `directivesAtAddress` returns only the first group of directives at an address); `wrapStub_not_loaded` (`Spike/TargetTests.lean`) |
 | `labels` (`:402`) | `LabelsResolve I` (`X64.lean:338`): every label any directive of the executable references (Kraken's `Directive.usedLabels`: a `jcc`/`jrcxz` target, a label in a relative `jmp`/`call` target, an immediate, a displacement or a data `word`) has an address | no; for an image of a compiled unit it is a theorem (`labels_of_compile`, `Spike/CodegenProof/Compile.lean`: every label the code references is an `ite`/`loop` label of the same statement, a function of the unit or an external with a stub, `compiles_labels`, `labels_mem_of_compile`) | Kraken evaluates an unresolved label to its opaque `unresolvedLabel`, so without this a taken `jcc` to a missing internal label passed `Fetch` and `Step.exec` continued at an address the model does not determine. Twenty-fifth review: `Boundary` required only the boundary's labels to resolve; `missJcc_not_loaded` (`Spike/TargetTests.lean`) |
 | `canonical` (`:403`) | `Canonical I s₀.data.dmem` (`X64.lean:352`): `codeHi ≤ 2^47`, `top ≤ 2^47` (so the guard too) and no byte at or above `2^47` is mapped | no; for the compiled fixtures it is checked directly (their addresses are below `0x20000`) | x86-64 in 48-bit mode raises `#GP` on an access or fetch at a non-canonical address, which Kraken's flat 64-bit address space does not model. User space is the lower canonical half `[0, 2^47)`. With it (and no step mapping a byte, `Loaded.canonical_star`, `Target/Loaded.lean`) every access touching a non-canonical byte is refused, so it faults (`failHw`, or the permitted `fault` only if its first unmapped byte is in the guard) and never completes, and a `pc` at or above `2^47` fails `Fetch` and is stuck: the model never continues where the hardware faults. Twenty-fifth review; `highCode_not_loaded` (`Spike/TargetTests.lean`). The model remains a flat address space below `2^47`: it does not distinguish the `#GP` the hardware raises from the other failures (`failHw`, stuck), all of which the compiler must rule out |
 | `readOnly` (`:407`) | every range of `Image.readOnly` ends at most at `2^47` (as `canonical` asks of every mapped byte; `2^64` until PR 10's first review, `roHigh_not_loaded`) and lies outside `[guardLo, top)` | no (every image of the spike has `readOnly = []`, a hypothesis `hro` of `compile_correct` and `spike_correct`) | the loader maps a linked program's `.rodata` without write permission, and `Image.perms` refuses a write of it (`rodata_write_refused`, `Target/LinkTests.lean`); read-only data on the stack would make the frames unwritable (`roStack_not_loaded`). Added in milestone 3 |
@@ -2348,6 +2380,77 @@ the cases above:
   not covered; a static glibc, which sets TLS up itself, stays outside
   the check's scope as before.
 
+### lld's `.relro_padding` (issue #244)
+
+lld appends a zero-filled, writable `SHT_NOBITS` section,
+`.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
+boundary of lld's effective common page size (`-z common-page-size`,
+bounded by the maximum page size). `rawSections` loads and
+puts in the section view only nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never in the section view, as
+no empty section is (its header and name are still decoded). A nonempty one it
+leaves out of the
+section view (`RawImage.sections`), as it leaves out the read-only notes
+and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
+(`Target/Elf.lean`): its name, `SHT_NOBITS` and `SHF_WRITE` in its own
+header, no symbol of the symbol table or the dynamic symbol table in it
+(by an ordinary section index naming it, or by a raw `st_value` in its
+half-open range, whatever the symbol's section, absolute constants
+included, but for a thread-local symbol, whose value is an offset in the
+TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
+nonempty one is first read as any section: its segment must load it and grant its flags
+(`rawSection`), it may not overlap another nonempty allocated section in
+image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
+is kept when its segment is executable, so that an image the rest of
+the reader accepts is refused by the writable-and-executable check
+(which `--loader-only` reports; the full check may refuse it earlier,
+while building the model: by its layout, where it is a `.text` piece,
+or for a missing environment return label).
+
+Left out, it is no piece of the model: nothing of ours is placed there.
+Its bytes are still mapped writable memory until something makes the
+pages of `PT_GNU_RELRO` read-only. With a dynamic loader, that is the
+pages its rounding to the system page covers, which can be none of the
+padding (with `-z common-page-size` below the system page). A supported
+static `ET_EXEC` (no `PT_INTERP`) relies on the premise of *The dynamic
+loader* above: its startup code is trusted not to apply RELRO
+(`relroRanges` gives none for it). An `ET_DYN` file without
+`PT_INTERP` is refused by `toRawImage` when it has `DF_1_PIE` (a static
+PIE, or any PIE linked without a program interpreter, with or without
+`DT_NEEDED`) or no dynamic linking information; any other is read as a
+shared object, to which `ld.so` applies RELRO when it loads it, so
+`relroRanges` gives its ranges. What is trusted is that the section is
+lld's padding: no part of the program, which no code of the link
+addresses. A section failing any condition is left to the reader's
+ordinary rules; as lld writes it, a writable, non-executable
+`SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
+it when a nonempty writable file-backed section (`.data`) follows it (a
+writable and executable one is refused too: by the
+writable-and-executable check, once the rest of the reader accepts the
+image, or earlier, while the full check builds the model, by the layout
+or for a missing environment return label). A symbol that is not
+thread-local and whose raw `st_value` lands in the padding keeps it
+whatever it names (the index rule holds for every symbol type, a
+thread-local one too): with `--emit-relocs`, the local `STT_SECTION`
+symbol of a `.tbss` that starts where the padding starts keeps the
+padding, and the layout then refuses the image when a nonempty writable
+file-backed section (`.data`) follows it. `Target/ElfTests.lean` tests the section
+reader (`rawSections`) on constructed files: which keep the padding in
+the section view and which the reader refuses (`relro_padding_out`,
+`relro_padding_kept`, `relro_padding_read_first`). It also tests
+`toRawImage` on modified parsed records of one executable (the added
+section and headers are not encoded in its bytes): the padding omitted
+and kept, ending with `PT_GNU_RELRO` off a page boundary, in a segment
+running past it, and in lld's order between `.got` and `.data`
+(`relro_padding_whole`). Decoding the section and segment headers from
+bytes is the parser's, tested elsewhere in the file. docs/design/MUTATIONS.md lists mutants that
+drop each condition and each of its separate checks: the name, the type,
+writability, the address check, the index check, the dynamic symbol
+table, and the RELRO end and segment type, plus the thread-local
+exception, the ordinary-index rule (`SHN_ABS` names no section) and
+the executable-segment rule.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):
@@ -2365,11 +2468,34 @@ where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
 
+A recorded unit a `--gc-sections` link discarded whole is no unit of the
+checked program: once the discard is established (with a retained local
+anchor as the witness that the image's local anchors were not all
+stripped, `-x`; a link that strips only some local symbols is not
+excluded by it, docs/DRIVER.md), it is named on standard
+output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
+docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
+of is refused (the units established as discarded are still listed). A
+link whose recorded units all seem discarded, or some with no witness,
+is refused too (whatever `-fvcc-require-image-check` says), and that
+refusal names the units on standard error and none on standard
+output. The classification is not a
+premise of any theorem: a unit it calls discarded has no claim made
+about it, and any of its bytes still in the image would be foreign: code
+the model never runs, or data whose contents the model leaves open
+(foreign data, which our units read only as the interface's premises
+allow).
+
 PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.
 The driver (`Driver/Main.lean`, `Driver/Build.lean`) runs it, mandatory,
-after every link of C compiled in the same invocation (`CheckImage.postLink`,
-against the units compiled for the link, the foreign functions their
+after every link of C compiled in the same invocation (the post-link
+gate in `Driver/Main.lean`, which reads the map and the records, replays
+them, lists the discards and may refuse first, then the image comparison
+`CheckImage.postLink`,
+against the units compiled for the link that it kept (a unit a
+`--gc-sections` link discarded whole is listed instead; docs/DRIVER.md,
+*Units the link discarded*), the foreign functions their
 prototyped declarations name, `CUnit.foreignOf`, and their source
 interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
@@ -2471,8 +2597,11 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source,
-and checks the image against those units. The records are never trusted
-for soundness: a unit is recompiled and the image must match it, and a
+and checks the image against those of them the link kept (a unit a
+`--gc-sections` link discarded whole is listed and not compared; *Units
+the link discarded* in docs/DRIVER.md). The records are never trusted
+for soundness: a unit is recompiled, and the image must match each one
+the link kept, and a
 record that the link put into the image but the pre-scan did not find
 fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;

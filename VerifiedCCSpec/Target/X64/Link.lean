@@ -40,12 +40,16 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   `Linked.toImage` is the process image `X64.Image` the target semantics
   runs, with the text range as the code, the `.rodata` range and the
   `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`) read-only, and the
-  stack of the loader (`Stack`). The executable runs past the
-  code: after `.text` come the labels and data directives of `.rodata`,
-  `.data` and `.bss`, which give the data labels their addresses and are
-  never fetched (`X64.Fetch` asks for the code range); their bytes are
-  data memory (`InitMem`). `X64.Loaded.extent` bounds the executable by
-  the canonical lower half, not by the code's end (PR 10's first review:
+  stack of the loader (`Stack`). The executable is the pieces in
+  address order, so it may extend past the code on either side: the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses; only an instruction does work when
+  fetched (`X64.Fetch` asks, of the group of directives at `pc`, for an
+  instruction of positive size, every instruction of positive size, every
+  other directive inert, and every directive's extent inside the code
+  range); their bytes are data memory (`InitMem`).
+  `X64.Loaded.extent` bounds the executable only by the canonical lower
+  half, not by the code's range (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, and
   `fixture_loaded` in `Target/LinkTests.lean` now shows one is).
 * `LinkLoaded` is the loader assumption for a linked program: the linked
@@ -72,16 +76,21 @@ namespace VerifiedCC.Target.Link
 
 open VerifiedCC.Target.X64
 
-/-- The output sections of a non-PIC static link, in address order. TLS
-(`.tdata`, `.tbss`), the GOT and the PLT come with later milestones. -/
+/-- The model's four kinds of piece, which `SecKind.rank` orders (`.text`
+and `.rodata` share a rank). They are kinds, not ELF output sections:
+the image check reads, say, a foreign `.init` or `.plt` as a `.text`
+piece and a `.got` as a `.data` piece (`LinkCheck`). -/
 inductive SecKind where
   | text | rodata | data | bss
   deriving DecidableEq, Repr, Inhabited
 
-/-- The place of each output section in the address space: `.text`, then
-`.rodata`, `.data`, `.bss`. -/
+/-- The place of each kind of piece in the address space: `.text` and
+`.rodata` share the first rank, so their pieces may come in any order,
+interleaved too (by default lld places `.rodata` before `.text`, GNU ld
+after it; issue #244), then `.data`, then `.bss`. The image check still
+refuses any non-executable section meeting the code range. -/
 def SecKind.rank : SecKind → Nat
-  | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
+  | .text => 0 | .rodata => 0 | .data => 1 | .bss => 2
 
 /-- A laid-out directive: Kraken's directive with its size. -/
 abbrev SDir := Kraken.Sized Directive
@@ -232,8 +241,12 @@ inductive LinkError where
   symbols of different units must have distinct names; the compiler
   qualifies them per unit). -/
   | duplicateLabel (name : Label)
-  /-- The piece at `base` overlaps the previous one, or is out of section
-  order (`.text`, `.rodata`, `.data`, `.bss`). -/
+  /-- The piece at `base` comes after one (the previous in the list)
+  whose exclusive end exceeds `base` (an overlap, a decreasing address,
+  or an empty piece inside the previous one: every piece, empty or not,
+  must start at or after the previous one's end), or whose kind's rank
+  exceeds its own (`SecKind.rank`:
+  `.text` and `.rodata`, then `.data`, `.bss`). -/
   | layout (base : Nat)
   /-- A piece does not end in the canonical lower half (at most
   `2 ^ 47`, as `X64.Canonical` and `X64.Loaded.extent` ask). -/
@@ -568,8 +581,11 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
   | .instr _ => none
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
-formed): the pieces are in address order and do not overlap, the output
-sections come in the order `.text`, `.rodata`, `.data`, `.bss`, each
+formed): of each two consecutive pieces, the first ends at or before
+the second's base (address order, no overlap) and its kind's
+`SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
+rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
+sections: a foreign `.init` or `.plt` gives `.text` pieces), each
 piece ends in the canonical lower half (at most `2 ^ 47`), no label is defined
 twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no

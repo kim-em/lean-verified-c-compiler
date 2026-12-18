@@ -70,10 +70,12 @@ holds either way).
   `CallInTotal.total`);
 * a trap and a process end the specification rules out are rejected:
   `t_trap_rejected` (`__builtin_trap();`: `CallInTotal.trap`),
-  `x_halt_rejected` (the environment exits during an `asm` block, and
-  the specification allows every outcome but that: `CallInTotal.halt`),
-  both stated of `CallInTotal` at the configuration their runs start
-  from.
+  `x_halt_rejected` (the environment exits during an `asm` block; the
+  specification rejects every process end: `CallInTotal.halt`),
+  `x_abort_rejected` (the abort trace rejected by `noAbortSpec`),
+  `x_trap_rejected` (the `asm` block's trap after its `.asm` event:
+  `CallInTotal.trap`), each stated of `CallInTotal` at the configuration
+  its run starts from.
 
 Callbacks, executions with environment turns, specifications that
 observe the prior trace, the memory after a return and the invocation's
@@ -864,8 +866,10 @@ theorem h_share_ub_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (
 
 /-! ### The clauses of the placement exception
 
-`EnvPlaceStep` as a classifier, clause by clause: each judgment below is
-false once its clause is dropped, and the companion fact shows why. -/
+`EnvPlaceStep` as a classifier, clause by clause: each negative
+theorem below becomes false once its clause is dropped (the
+`EnvPlaceStep` judgment it denies then holds), and the companion fact
+shows why. -/
 
 /-- In `hMem`, no shared object holds 128. -/
 theorem hMem_not_shared {b blk base} : ¬ Mem.SharedAt hMem 128 b blk base := fun ⟨hb, _, ho, _⟩ => by
@@ -908,6 +912,24 @@ theorem envPlace_own_ops : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []) (s
   cases h0; cases hl
   simp only [envRespOps, Option.some.injEq] at hr; subst hr
   exact hn ⟨_, .nil⟩
+
+/-- **A step from a computing state is no environment placement failure**
+(`EnvPlaceStep`'s waiting-state clause), even with an environment label
+whose operations fail for want of a placement (`mFr_read_fails`): the
+units' own fallbacks are not excused. -/
+theorem envPlace_needs_wait :
+    ¬ EnvPlaceStep {} (.stmt .null .stop hAct [] SemTestsDeep.mFr, [])
+      (some (.callIn 64 [] [.read (Mem.addrBound - 8) 0])) := by
+  rintro ⟨stk, m, ev, ops, h0, -⟩
+  cases h0
+
+/-- **A silent step is no environment placement failure**
+(`EnvPlaceStep`'s label clause), even from a waiting memory in which a
+read fails for want of a placement (`mFr_read_fails`): the failing
+operations must be the step's own label's. -/
+theorem envPlace_needs_label : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []) none := by
+  rintro ⟨stk, m, ev, ops, -, hl, -⟩
+  cases hl
 
 /-- A shared integer byte 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
@@ -1328,6 +1350,49 @@ theorem pU_callInUB (log : List Event) :
     Step LP EnvSpec.any log (.wait [] pUMem) (some (.callIn 64 [.mk 32 7] [])) .wrong :=
   .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil pU_decode pU_no_bind
 
+/-- `void pv(void *n)`. -/
+def vpTy : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def pvP : Param := ⟨{ name := "n", type := vpTy, align := 8, loc := default }, vpTy, false, none⟩
+def pvBody : FunctionBody := { params := #[pvP], locals := #[], knr := false, body := .ret none }
+def pvF : FunctionDecl := { fd "pv" .external .external (some pvBody) with type := .mk (.mk .void {} none) [vpTy] false true }
+def LPV : Linked := { LH with units := [{ unitH with functions := #[pvF] }] }
+
+/-- `pv`'s block at 64, and a recorded comparison that puts the next
+block (1) at 65. -/
+def pvMem : Mem := { fnMem "pv" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
+
+/-- A null argument decodes as the null pointer (no object is at 0),
+and the decoding bumps the ambiguity counter (`OfAbi.ptr`): it changes
+the memory. -/
+theorem pv_decode : OfAbiList LPV.target (LPV.comps 0) (LPV.enums 0) pvMem
+    (pvBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 64 0] pvMem.bumpAmb [.ptr (.addr 0)] :=
+  .cons (OfAbi.ptr (fun _ h => nomatch h) (.none fun b blk _ ⟨hb, _, ho, _⟩ => by
+    obtain ⟨rfl, rfl⟩ := fnMem_block hb; exact absurd ho (by decide))) .nil
+
+/-- After the decoding, `n`'s object (block 1, alignment 8) cannot be
+placed at 65. -/
+theorem pv_no_bind {vs} :
+    ¬ ∃ a' m₃ bs, BindParams LPV (Act.start 0 pvF pvBody) pvMem.bumpAmb pvBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, ¬ Mem.Consistent (pvMem.bumpAmb.alloc n pvP.var.align vr k).1 pl := by
+    intro n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem, fnMem, mem1]; rfl)).1
+    have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem])
+    simp [Mem.locOf, pvP] at h1 h2
+    omega
+  cases hb with
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+
+/-- **`CallAdmits` binds after a decoding that changes the memory**: a
+null argument to `pv` decodes (`pv_decode`, bumping the ambiguity
+counter), and its parameter cannot be placed (`pv_no_bind`), so the call
+is not admitted. Asked only of decodings that leave the memory alone, it
+would hold. -/
+theorem pv_not_admits : ¬ CallAdmits LPV EnvSpec.any pvMem 64 [.mk 64 0] [] := fun h => pv_no_bind
+  (h 0 pvF pvBody pvMem _ _ ⟨0, _, "pv", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil pv_decode)
+
 /-- **Binding is from the memory after the operations** (`CallAdmits`
 decodes in `m₁`): in `pUMem`, the environment's allocation of one byte
 at 65 takes block 1 there, so `n`'s object is block 2, which can be
@@ -1501,7 +1566,8 @@ theorem hN_unsafe : ¬ CImplements LN EnvSpec.any hSym (retSpec seven) := by
 
 /-! ### `int g() { while (1); }` -/
 
-/-- A specification every terminating call meets. -/
+/-- A specification that accepts every returned result, process end and
+trap (a call can still fail `CallInTotal`'s other fields). -/
 def anySpec : CallSpec where
   pre _ := True
   post _ _ _ _ := True
@@ -1543,8 +1609,8 @@ def gLoop : InfExec (openLTS LGd EnvSpec.any) (gSt 0, [.callIn 64 [] []]) where
     · exact Step.nullWhile
 
 /-- **A diverging call is rejected**: `g` loops for ever, with no
-waiting state, so the environment makes progress and `g` does not meet
-even the specification every terminating call meets
+waiting state, so the environment makes progress, and `g` fails `total`
+although every outcome predicate of `anySpec` is `True`
 (`CallInTotal.total`). -/
 theorem g_diverges : ¬ CImplements LGd EnvSpec.any gSym anySpec := by
   intro hI
@@ -1639,6 +1705,99 @@ theorem after_reads_symAddr : SymAddr SemTestsCallInVis.LF EnvSpec.any m₀ [.re
     rcases u with _ | u
     · exact ⟨rfl, hd, hbody⟩
     · simp [Linked.funDefIn, SemTestsCallInVis.LF] at hdef
+
+/-! ### Uniqueness after the operations, unit and declaration identity -/
+
+open SemTestsCallInVis in
+/-- `static void f(void) {}` and `int h()` in one unit. -/
+def LFH : Linked := { SemTestsCallInVis.LF with units := [{ SemTestsCallInVis.unitF with functions := #[fDecl, hF] }] }
+
+open SemTestsCallInVis in
+/-- `SemTestsCallInVis`'s private `f` at 64 and buffer at 128 (a pointer
+to `f` in fragments), with `h` shared at 64 too (block 2). -/
+def fhMem (f : Block) : Mem :=
+  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk
+      else if b = 2 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
+    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+open SemTestsCallInVis in
+/-- Reading the buffer's first byte shares `f`, as in `read_shares`. -/
+theorem fh_read : Mem.ReadOK (fhMem fBlk) 128 64 (fhMem { fBlk with exposed := true, shared := true }) := by
+  refine ⟨1, bufBlk, 128, (fhMem fBlk).update 0 { fBlk with exposed := true },
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl rfl, ?_⟩
+  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)) .nil
+  · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+    have hm : ((fhMem fBlk).update 0 { fBlk with exposed := true }).update 0
+        { fBlk with exposed := true, shared := true } = fhMem { fBlk with exposed := true, shared := true } := by
+      simp only [fhMem, Mem.update, Mem.mk.injEq, and_true]
+      funext b; by_cases h0 : b = 0 <;> simp [h0]
+    rw [hm]
+    refine .done fun b blk _ hb => ?_
+    by_cases h0 : b = 0
+    · subst h0; simp only [fhMem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+    · by_cases h1 : b = 1
+      · subst h1; simp only [fhMem, h0, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+      · by_cases h2 : b = 2
+        · subst h2; simp only [fhMem, h0, h1, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+        · simp [fhMem, h0, h1, h2] at hb
+
+open SemTestsCallInVis in
+/-- **`SymAddr`'s uniqueness is judged after the operations**: before
+the read only `h` is a target at 64 (`f` is private), but the read
+shares `f`, at 64 too, so a call in at 64 with that read may start `f`,
+and is no call of `h`. -/
+theorem fh_not_symAddr : ¬ SymAddr LFH EnvSpec.any (fhMem fBlk) [.read 128 64] hSym 64 := by
+  rintro ⟨u, d, body, hdefs, hT⟩
+  have hd : LFH.funDefs hSym = [(0, hF, hBody)] := rfl
+  rw [hd] at hdefs
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdefs
+  obtain ⟨rfl, rfl, rfl⟩ := hdefs
+  obtain ⟨-, hfd, -⟩ := (hT _ (.read fh_read .nil)).2 0 fDecl fBody ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  simp [fDecl, hF, fd] at hfd
+
+/-- A static `h`, with `h`'s body. -/
+def hS : FunctionDecl := { hF with linkage := .internal }
+
+/-- Two units, each with the static `h`: the same declaration and body. -/
+def LS2 : Linked := { LH with units := [{ unitH with functions := #[hS] }, { unitH with functions := #[hS] }] }
+
+/-- Blocks of kinds `k₀` and `k₁`, both shared at 64 (an arbitrary memory). -/
+def at64 (k₀ k₁ : BlockKind) : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (blk0 1 1 k₀ .unit (some 64) true)
+      else if b = 1 then some (blk0 1 1 k₁ .unit (some 64) true) else none,
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **`SymAddr` tells units apart**: unit 0's static `h` has one
+definition, but at 64 in `at64` a call in may start unit 1's static `h`
+(C17 6.2.2p3: another function), with the same declaration and body. -/
+theorem s2_not_symAddr :
+    ¬ SymAddr LS2 EnvSpec.any (at64 (.function (some 0) "h") (.function (some 1) "h")) [] ⟨some 0, "h"⟩ 64 := by
+  rintro ⟨u, d, body, hdefs, hT⟩
+  have hd : LS2.funDefs ⟨some 0, "h"⟩ = [(0, hS, hBody)] := rfl
+  rw [hd] at hdefs
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdefs
+  obtain ⟨rfl, rfl, rfl⟩ := hdefs
+  obtain ⟨hu, -⟩ := (hT _ .nil).2 1 hS hBody ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  cases hu
+
+/-- `h2`, a second function with `h`'s body. -/
+def hF2 : FunctionDecl := { hF with name := "h2", symbol := "h2" }
+
+/-- `h` and `h2` in one unit. -/
+def LH2 : Linked := { LH with units := [{ unitH with functions := #[hF, hF2] }] }
+
+/-- **`SymAddr` tells declarations apart**: at 64 in `at64` a call in may
+start `h2`, in `h`'s unit and with `h`'s body. -/
+theorem h2_not_symAddr :
+    ¬ SymAddr LH2 EnvSpec.any (at64 (.function (some 0) "h") (.function (some 0) "h2")) [] hSym 64 := by
+  rintro ⟨u, d, body, hdefs, hT⟩
+  have hd : LH2.funDefs hSym = [(0, hF, hBody)] := rfl
+  rw [hd] at hdefs
+  simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdefs
+  obtain ⟨rfl, rfl, rfl⟩ := hdefs
+  obtain ⟨-, hd2, -⟩ := (hT _ .nil).2 0 hF2 hBody ⟨1, _, "h2", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  simp [hF2, hF, fd] at hd2
 
 /-! ### Two outcomes of one read
 
@@ -1856,11 +2015,83 @@ theorem o5_not_admits : ¬ CallAdmits LP EnvSpec.any (oMemOf oBlk cs5 (fun _ => 
   fun h => o5_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
     (.read o5_read68 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
 
+/-- A recorded comparison putting block 2, the next block, at 65. -/
+def cs6 : List PlaceCon := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩]
+
+/-- `fuMem` with `cs6`: the read reveals `p` at 64 or at 320 as before. -/
+def fucMem : Mem := { fuMem with constraints := cs6 }
+
+/-- After the read revealed `p` at `a`, exposed and shared it, with `cs6`. -/
+def fucAt (a : Nat) : Mem := { fuAt a with constraints := cs6 }
+
+/-- 64 is valid for `p`'s block in `fucMem`, with block 2 at 65. -/
+theorem fuc_valid64 : Mem.ValidAddr fucMem 0 fuBlk 64 := by
+  refine ⟨by simp [fuBlk, SemTestsCallInVis.fBlk, Nat.mod_one], by decide,
+    by simp [fuBlk, SemTestsCallInVis.fBlk, Mem.addrBound],
+    fun b' blk' a' hne hb' ha' _ => ?_, fun b => if b = 0 then 64 else if b = 1 then 128 else 65,
+    ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩, fun _ b blk hb => ?_⟩, by simp⟩
+  · rcases cv_mem_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · simp [SemTestsCallInVis.bufBlk] at ha'; subst ha'
+      simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]
+  · rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [fuBlk, SemTestsCallInVis.fBlk, Block.Fits, Mem.addrBound]
+    · simp [SemTestsCallInVis.bufBlk, Block.Fits, Mem.addrBound]
+  · rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases cv_mem_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]
+    · simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]
+    · exact absurd rfl hne
+  · simp [fucMem, cs6] at hc; subst hc; simp [Mem.locOf]
+  · rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [fuBlk, SemTestsCallInVis.fBlk, Mem.addrBound]
+    · simp [SemTestsCallInVis.bufBlk, Mem.addrBound]
+
+/-- The read can reveal `p` at 64 in `fucMem`. -/
+theorem fuc_read64 : Mem.ReadOK fucMem 128 64 (fucAt 64) := by
+  refine ⟨1, SemTestsCallInVis.bufBlk, 128,
+    (fucMem.update 0 { fuBlk with addr := some 64 }).update 0 { fuBlk with addr := some 64, exposed := true },
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl (by decide), ?_⟩
+  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl fuc_valid64) rfl)) .nil
+  · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+    have hm : ((fucMem.update 0 { fuBlk with addr := some 64 }).update 0 { fuBlk with addr := some 64, exposed := true }).update 0
+        { fuBlk with addr := some 64, exposed := true, shared := true } = fucAt 64 := by
+      simp only [fucAt, fuAt, fucMem, fuMem, SemTestsCallInVis.mem, Mem.update, Mem.mk.injEq, and_true]
+      funext b; by_cases h0 : b = 0 <;> simp [h0]
+    rw [hm]
+    refine .done fun b blk _ hb => ?_
+    rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- In the outcome at 64, `n`'s object, block 2, must be at 65 (`cs6`),
+which its alignment 4 rules out: no binding of `p`'s parameter. -/
+theorem fuc_no_bind {vs} :
+    ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) (fucAt 64) pBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, ¬ Mem.Consistent ((fucAt 64).alloc n pN.var.align vr k).1 pl := by
+    intro n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, fucAt, fuAt, SemTestsCallInVis.mem]; rfl)).1
+    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, fucAt, cs6])
+    simp [Mem.locOf, pN] at h1 h2
+    omega
+  cases hb with
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+
+/-- **`CallAdmits` constrains a target callable in only some outcomes**:
+the read reveals `p` at 64 (`fuc_read64`), where it cannot bind
+(`fuc_no_bind`), or at 320, where nothing is at 64; the condition fails
+for the call. Asked only of targets callable in every outcome it would
+hold. -/
+theorem fuc_not_admits : ¬ CallAdmits LP EnvSpec.any fucMem 64 [.mk 32 7] [.read 128 64] :=
+  fun h => fuc_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
+    (.read fuc_read64 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+
 /-- An invariant of the user's: block 2, whenever it exists, is at 68
 (it holds of a memory with no block 2). -/
 def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
 
-/-- A specification whose precondition checks the entry's three
+/-- A specification whose precondition checks three of the entry's
 fields: the argument 7, the operations `[.read 128 68]` and the
 environment view of `oMemOf oBlk [] _` (any history with these meets
 it). The address, 64, is fixed by `SymAddr` in `CImplementsFrom`, not
@@ -1875,9 +2106,9 @@ def oSpec : CallSpec where
 theorem eq_envView_extDefs (m : Mem) : m = { m.envView with extDefs := m.extDefs } := by cases m; rfl
 
 /-- **The invariant must hold in every outcome of the operations**
-(`CImplementsFrom`): the only call `oSpec` admits reads the buffer, which
-may reveal `o` at 324, where `AtSixtyEight` fails, so no call is
-admitted and the statement holds. Were one outcome satisfying the
+(`CImplementsFrom`): every attempt meeting `oSpec.pre` reads the buffer,
+which may reveal `o` at 324, where `AtSixtyEight` fails, so none meets
+all of `CImplementsFrom`'s premises and the statement holds. Were one outcome satisfying the
 invariant enough (the reveal at 68), the call would be admitted, and
 `p`'s return after the reveal at 324 would break the invariant
 (`KeepsInv.ret`). -/
@@ -1893,6 +2124,126 @@ theorem o_inv_used : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym oSpec := b
   simp at h
 
 end TwoOutcomes
+
+/-! ### Two targets, and two parameters -/
+
+/-- The old-style `void k(c) char c; { }`: its parameter is passed as
+`int` (C17 6.5.2.2p6) and converted to `char` (6.9.1p10). -/
+def kP : Param := ⟨{ name := "c", type := .mk (.int .char) {} none, align := 1, loc := default }, intTy, false, none⟩
+
+def kBody : FunctionBody := { params := #[kP], locals := #[], knr := true, body := .ret none }
+
+def kF : FunctionDecl := { fd "k" .external .external (some kBody) with type := .mk (.mk .void {} none) [] false false }
+
+/-- `p` and `k` in one unit. -/
+def LPK : Linked := { LH with units := [{ unitH with functions := #[pF, kF] }] }
+
+/-- `k`'s block (one byte) and `p`'s (zero bytes, so that the two can be
+placed together) both shared at 64, and a recorded comparison putting
+block 2, the next block, at 65 (an arbitrary memory). -/
+def pkMem : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "k") .unit (some 64) true)
+      else if b = 1 then some (blk0 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
+    next := 2, clock := 1, constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
+    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "k") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 0 1 (.function (some 0) "p") .unit (some 64) true) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [pkMem] at h; exact .inl ⟨rfl, h.symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [pkMem] at h; exact .inr ⟨rfl, h.symm⟩
+    · simp [pkMem, h0, h1] at h
+
+/-- In `pkMem`, `n`'s object (block 2, alignment 4) cannot be placed at
+65, so no binding of `p`'s parameter exists. -/
+theorem pk_p_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LPK (Act.start 0 pF pBody) pkMem pBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, ¬ Mem.Consistent (pkMem.alloc n pN.var.align vr k).1 pl := by
+    intro n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, pkMem]; rfl)).1
+    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pkMem])
+    simp [Mem.locOf, pN] at h1 h2
+    omega
+  cases hb with
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+
+/-- `k`'s `c`, one byte with alignment 1, can be placed at 65: the
+argument 7 binds it. -/
+theorem pk_k_binds : ∃ a' m₃ bs, BindParams LPK (Act.start 0 kF kBody) pkMem kBody.params.toList [.int 7] a' m₃ bs := by
+  have hc : Mem.Consistent (pkMem.alloc 1 1 [] (localKind kP.var.type)).1
+      (fun b => if b = 2 then 65 else 64) := by
+    refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
+    · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pkMem] at hb <;> subst hb <;>
+        simp [blk0, Block.Fits, Mem.addrBound]
+    · rcases b with _ | _ | _ | b <;> simp [Mem.alloc, Mem.update, pkMem] at hb <;> subst hb <;>
+        rcases b' with _ | _ | _ | b' <;> simp [Mem.alloc, Mem.update, pkMem] at hb' <;> subst hb' <;>
+        simp_all [blk0]
+    · simp [Mem.alloc, Mem.update, pkMem] at hc; subst hc; simp [Mem.locOf]
+  exact ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨_, hc⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+
+/-- **`CallAdmits` constrains every target**: at 64 in `pkMem` a call in
+with the argument 7 has two candidates: `k`, whose parameter binds
+(`pk_k_binds`), so it can start, and `p`, whose parameter does not
+(`pk_p_no_bind`), so it fails at entry (`Step.callInUB`); the condition
+fails.
+With one target that binds sufficing it would hold. -/
+theorem pk_not_admits : ¬ CallAdmits LPK EnvSpec.any pkMem 64 [.mk 32 7] [] := fun h => pk_p_no_bind
+  (h 0 pF pBody pkMem pkMem [.int 7] ⟨1, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+
+/-- `void q2(int a, int b)`. -/
+def qA : Param := ⟨{ name := "a", type := intTy, align := 4, loc := default }, intTy, false, none⟩
+def qB : Param := ⟨{ name := "b", type := intTy, align := 4, loc := default }, intTy, false, none⟩
+
+def q2Body : FunctionBody := { params := #[qA, qB], locals := #[], knr := false, body := .ret none }
+
+def q2F : FunctionDecl :=
+  { fd "q2" .external .external (some q2Body) with type := .mk (.mk .void {} none) [intTy, intTy] false true }
+
+def LQ2 : Linked := { LH with units := [{ unitH with functions := #[q2F] }] }
+
+/-- `q2`'s block at 64, and a recorded comparison putting block 2 at 65:
+`a`'s object, block 1, can be placed, but `b`'s, block 2, cannot. -/
+def q2Mem : Mem := { fnMem "q2" with constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩] }
+
+/-- No binding of both of `q2`'s parameters exists in `q2Mem`. -/
+theorem q2_no_bind {vs} :
+    ¬ ∃ a' m₃ bs, BindParams LQ2 (Act.start 0 q2F q2Body) q2Mem q2Body.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ m' : Mem, m'.next = 2 → m'.constraints = q2Mem.constraints →
+      ∀ n vr k pl, ¬ Mem.Consistent (m'.alloc n qB.var.align vr k).1 pl := by
+    intro m' hn hcs n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 2 _ (by simp [Mem.alloc, Mem.update, hn]; rfl)).1
+    have h2 := hk ⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, hcs, q2Mem])
+    simp [Mem.locOf, qB, hn] at h1 h2
+    omega
+  have rest : ∀ a m₂ vs a' m₃ bs, m₂.next = 2 → m₂.constraints = q2Mem.constraints →
+      ¬ BindParams LQ2 a m₂ [qB] vs a' m₃ bs := by
+    intro a m₂ vs a' m₃ bs hn hcs hb
+    cases hb with
+    | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
+    | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
+    | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ hn hcs _ _ _ pl hc
+  have hl : q2Body.params.toList = [qA, qB] := rfl
+  rw [hl] at hb
+  cases hb with
+  | cons _ _ _ hi hr => cases hi; refine rest _ _ _ _ _ _ ?_ ?_ hr <;> rfl
+  | consFlt _ _ _ _ _ _ _ _ _ hi hr => cases hi; refine rest _ _ _ _ _ _ ?_ ?_ hr <;> rfl
+  | consAgg _ _ _ _ _ _ hi hr => cases hi; refine rest _ _ _ _ _ _ ?_ ?_ hr <;> rfl
+
+/-- **`CallAdmits` binds the whole parameter list**: `q2`'s first
+parameter can be placed, its second cannot (`q2_no_bind`), so a call in
+at 64 with the arguments 7 and 8 is not admitted. With the first
+parameter alone it would be. -/
+theorem q2_not_admits : ¬ CallAdmits LQ2 EnvSpec.any q2Mem 64 [.mk 32 7, .mk 32 8] [] := fun h => q2_no_bind
+  (h 0 q2F q2Body q2Mem q2Mem [.int 7, .int 8] ⟨0, _, "q2", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl)
+      (.cons (OfAbi.int (k := .int) (n := 4) (v := 8) (by decide) rfl rfl) .nil)))
 
 /-- Two units that both define an external `h`: no `Linked.WF`, which
 `CImplementsFrom` does not assume. -/
@@ -2041,11 +2392,84 @@ def noHaltSpec : CallSpec where
 /-- **A process end the specification rules out is rejected**
 (`CallInTotal.halt`): during `x`'s block, the environment exits. Stated
 at the configuration `x_runs` starts from, where `noHaltSpec` allows
-every other outcome (in another memory, one with a live block that has
+every return and trap and rejects every process end, the exit here and
+the abort of `x_runs_abort` alike (in another memory, one with a live block that has
 no placement, the block would be the units' fallback
 `Step.asmS0PlaceUB` instead). -/
 theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
   hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
+
+theorem x_runs_trap :
+    Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo []]
+      (.trapped, [hCall, .asm xInfo []]) := by
+  have h1 : (openLTS LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  have h2 : (openLTS LX EnvSpec.any).step
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"),
+        [hCall, .asm xInfo []]) := by
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
+    · have : asmMemory xInfo = false := by decide
+      exact this ▸ .none
+  have h3 : (openLTS LX EnvSpec.any).step
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"), [hCall, .asm xInfo []])
+      none (.trapped, [hCall, .asm xInfo []]) :=
+    ⟨Step.asmTrap trivial, by simp⟩
+  simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
+
+/-- A specification that allows every outcome of `x` but a trap. -/
+def noTrapSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ _ := True
+  trap _ _ := False
+
+/-- **A trap after a visible event is rejected** too (`CallInTotal.trap`
+asks of every trace of the invocation, not only an empty one): the
+block's contract (`EnvSpec.any`) permits it to trap, after its `.asm`
+event. -/
+theorem x_trap_rejected : ¬ CallInTotal LX EnvSpec.any noTrapSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
+  hT.trap [.asm xInfo []] _ x_runs_trap (by simp [InCall, invDepth]) rfl
+
+theorem x_runs_abort :
+    Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo [], .abort []]
+      (.halted, [hCall, .asm xInfo [], .abort []]) := by
+  have h1 : (openLTS LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  have h2 : (openLTS LX EnvSpec.any).step
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"),
+        [hCall, .asm xInfo []]) := by
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
+    · have : asmMemory xInfo = false := by decide
+      exact this ▸ .none
+  have h3 : (openLTS LX EnvSpec.any).step
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"), [hCall, .asm xInfo []])
+      (some (.abort [])) (.halted, [hCall, .asm xInfo [], .abort []]) :=
+    ⟨Step.abort ⟨trivial, by simp [asmRespOK]⟩ .nil, rfl⟩
+  simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
+
+/-- A specification that rejects exactly the trace `[.asm xInfo [], .abort []]`
+in `ends` (an abort right after the block's event; an `exit`, or a
+longer trace, meets it). -/
+def noAbortSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ t := t ≠ [.asm xInfo [], .abort []]
+  trap _ _ := True
+
+/-- **An abort the specification rules out is rejected** too
+(`CallInTotal.halt` covers every process end, C17 7.22.4.1 as well as
+7.22.4.4): during `x`'s block, the environment aborts. With only `exit`
+checked, `noAbortSpec` would be met. -/
+theorem x_abort_rejected : ¬ CallInTotal LX EnvSpec.any noAbortSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
+  hT.halt [.asm xInfo [], .abort []] _ x_runs_abort (by simp [InCall, invDepth]) rfl rfl
 
 /-! ### A yield
 

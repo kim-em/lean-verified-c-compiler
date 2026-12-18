@@ -200,7 +200,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [scN, Bool.and_eq_true]
     exact ⟨⟨scE_of x (fun y h => hl y (.inl (.inl h))) hc.1.1, scE_of a (fun y h => hl y (.inl (.inr h))) hc.1.2⟩,
       scE_of b (fun y h => hl y (.inr h)) hc.2⟩
-  | .call fn ⟨args⟩ fty, _, _, loc, _, hl, hc => by
+  | .call fn ⟨args⟩ fty _, _, _, loc, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append, Slice.checkArgs] at hc
     simp only [Typed.nodeLocals, Typed.exprArrLocals, List.mem_append] at hl
     simp only [scN, scArgs, Bool.and_eq_true, scList_iff]

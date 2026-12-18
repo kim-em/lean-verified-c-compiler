@@ -28,8 +28,10 @@ checks (docs/design/MUTATIONS.md, *The ABI relation's C side*). Like
 * the call-in steps need a covered definition: `callIn_uncovered_no_step`;
 * the shape rule for a return (`RetShape`): `extRet_void_violation` (a
   `void` call returns no value), `extRet_missing_impossible` (a value
-  call returns one), `extRet_no_pending_violation` (with no pending call,
-  any return is a violation), `extRet_atomic_result` (an atomic result
+  call returns one), `extRet_no_pending_violation` (with the empty stack,
+  an `extRet` whose result, if any, is not `unread` and whose operations
+  `Mem.EnvOps` permits is a violation; by `RetShape` and `EnvViolation`
+  so is one with an `asm` block at the head), `extRet_atomic_result` (an atomic result
   has its non-atomic type's shape), `extRet_agg_violation` (a structure
   result has its size's shape), `extRet_incomplete_enum` (an incomplete
   enumerated type has none), `extRet_packed_enum` (a complete one has
@@ -217,8 +219,11 @@ theorem extRet_missing_impossible (L : Linked) (E : EnvSpec) {f args hist rt e c
   cases hrt
   exact fun h => h.1
 
-/-- **With no pending call, any return is a violation**, whatever it
-carries, but an `unread` result (`extRet_unread_impossible`). -/
+/-- **With nothing pending, an `extRet` whose operations `Mem.EnvOps`
+permits is a violation**, whatever it carries, but an `unread` result
+(`extRet_unread_impossible`). The same holds with an `asm` block at the
+head of the stack, even above a suspended external call (`RetShape`,
+`EnvViolation`); this test takes the empty stack. -/
 theorem extRet_no_pending_violation (L : Linked) (E : EnvSpec) {m m₁ ops} (r : Option AbiVal)
     (hr : ∀ v ∈ r.toList, v.isUnread = false) (hops : m.EnvOps E.imageArea ops m₁) :
     EnvViolation L E log [] m (.extRet r ops) := by
@@ -306,7 +311,9 @@ theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f ar
 /-! ### Only a call in's arguments may be unread -/
 
 /-- **A result is never unread**: it comes in registers, so a return with
-an `unread` result is impossible, with or without a pending call. -/
+an `unread` result is impossible, whatever the stack: with or without a
+pending call, and with an `asm` block at the head, also above a
+suspended external call (`RetShape` rejects it first). -/
 theorem extRet_unread_impossible (L : Linked) (E : EnvSpec) {stk m ops} (isSse : Bool) (w : Nat) :
     ¬ EnvViolation L E log stk m (.extRet (some (.unread isSse w)) ops) := by
   rintro ⟨h, -⟩
