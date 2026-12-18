@@ -10687,7 +10687,7 @@ justified*):
    refuses every pointer subtraction; `slice.vla` for variably modified
    pointees); the integer-to-pointer refusal of `slice.conv`
    (`(int *)n`, `Slice.checkConv`) and `slice.ptr-bytes` (member accesses
-   in unions holding pointers and guarded copies to or from
+   in unions of two or more members holding a pointer at some depth and guarded copies to or from
    pointer-bearing objects, ([`[slice.ptr-bytes]`](#the-decision-72-refusals))) stay until #440 PR 3.
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
@@ -11142,7 +11142,7 @@ out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate, which the semantics now
 defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
-refuses member accesses in unions holding pointers and guarded copies to
+refuses member accesses in unions of two or more members holding a pointer at some depth and guarded copies to
 or from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
 integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
 PR 3 lifts those refusals (`slice.pun` and the other `slice.conv`
@@ -11153,15 +11153,17 @@ environment, has no such refusal.
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
   provenance, which can be ambiguous. So does a pointer an external call
-  returns (`OfAbi.ptr` resolves it from its address, with a fresh
-  ambiguity each time: with exported arrays `a` and `b`, `a` ending where
+  returns (`OfAbi.ptr` resolves it from its address and advances the
+  identifier counter on each object-pointer return, so each return that
+  `IntToPtr.two` resolves is a fresh ambiguity: with exported arrays `a` and `b`, `a` ending where
   `b` starts and both live and exposed at both returns, two calls of a
   foreign `start()` returning `&b[0]` give pointers whose `p < q` is
   false, as in C17, by `Mem.SameObj.ambLink`;
   VerifiedCC/C/SemTestsPtrBytesRed.lean `abi_returns`; with no live,
   exposed object ending where `b` starts (`b` placed before `a`, say),
   both returns are `&b[0]` itself and the comparison is the block
-  rule's). Exported arrays live as long as the program; for heap objects
+  rule's). Exported arrays of static storage duration live as long as the program
+  (6.2.4p3); for heap objects
   the environment allocated and then frees after such a comparison
   (`Mem.EnvOps.free`, 6.2.4p2), the linked pointers of an unchosen class
   fall to the surviving candidate, and those of a class committed to the
@@ -11249,7 +11251,9 @@ environment, has no such refusal.
   interpretation of TS 6010's user disambiguation, which the comparison
   does not tell apart, so it picks neither and links the two identifiers
   (`Mem.link`, `Mem.choiceOf`), so that later uses of either pick alike
-  (the steps: VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel`; the
+  (the steps: VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on
+  the operand values with empty footprints, `boundary_rel_reads` with a
+  read of `p`'s slot in each operand's footprint; the
   loads and the memory premise: `boundary_two_loads_ints`,
   `boundary_load_every_ints`, `sameObj_distinct_amb`, `link_picks_alike`). The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
@@ -11298,7 +11302,7 @@ environment, has no such refusal.
   reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses
-  member accesses in unions holding pointers and guarded copies to or
+  member accesses in unions of two or more members holding a pointer at some depth and guarded copies to or
   from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
   integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
   PR 3 (the inline type-changing views are `slice.pun`'s and the other

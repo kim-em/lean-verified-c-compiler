@@ -548,8 +548,10 @@ uses of either pick alike (`ambLink`; the rule itself asks only that the
 upper candidate be live, since normalisation has already turned an
 ambiguity with a dead candidate into a block pointer);
 two that share exactly one candidate `b`, the upper of one and the lower
-of the other, are both in `b`, and both record it (`ambUpLow`,
-`ambLowUp`). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
+of the other, with distinct representatives and neither with a recorded
+choice, are both in `b`, and both record it (`ambUpLow`, `ambLowUp`;
+with one representative the two commits would record opposite choices
+for one class, so no rule applies). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
 `Red.ptrDiff`), so an ambiguity with a recorded choice is a block pointer
 there (as by `InstrStep`'s `ptrCmp` and `ptrDiff`). In an execution
 reached from the initial memory, the identifiers it meets are ones a

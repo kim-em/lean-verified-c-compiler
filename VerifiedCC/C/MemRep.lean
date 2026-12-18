@@ -16,7 +16,8 @@ memory gives that (`InitMem.ambRepId`), `link` keeps it (`link_repIdem`),
 and `commit` leaves it as it was (`commit_ambRep`). Linking two
 identifiers already linked changes nothing (`link_same`), and a link leaves
 an identifier outside `j`'s class as it was (`link_other`); in
-particular one that is its own representative keeps it (`link_fresh`),
+particular one outside `j`'s class that is its own representative keeps
+it (`link_fresh`; `j` itself, its own representative, takes `i`'s),
 though a link into its class can add members to it. Idempotence alone does not say an identifier is
 fresh: `ambRep 2 = 0`, with every other identifier its own
 representative, is idempotent.

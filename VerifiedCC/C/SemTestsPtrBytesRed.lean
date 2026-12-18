@@ -16,7 +16,8 @@ about the step itself, with every result where it says *every*.
 * At the boundary of `y` (block 2) and `x` (block 0), two distinct
   ambiguities with the same candidates (`qm true 2 c`, identifiers 0 and
   1): `<` is 0 and `<=` is 1, `-` is 0, each linking them, in every step
-  (`boundary_rel`, `boundary_diff`); `==` is 1 in every step and links
+  (`boundary_rel`, `boundary_diff`; on operand values with empty
+  footprints, and with a read of `p`'s slot in each, `boundary_rel_reads`); `==` is 1 in every step and links
   nothing (`boundary_eq_no_link`); with the operands' evaluations writing
   and reading `p`'s slot unsequenced, neither `<` nor `-` has a step
   (`boundary_conflict_none`, 6.5p2).
@@ -172,6 +173,32 @@ def rP : Touch := { wP with write := false }
 
 theorem conflict_wr : ¬ NoConflict [[wP], [rP]] := fun h =>
   h 0 1 _ _ (by decide) rfl rfl ⟨wP, by simp, rP, by simp, by simp [Touch.Same, wP, rP], by simp [wP]⟩
+
+theorem noConflict_rr : NoConflict [[rP], [rP]] := by
+  have hf : ∀ (k : Nat) (f : Footprint), ([[rP], [rP]] : List Footprint)[k]? = some f → f = [rP] := by
+    rintro (_ | _ | k) f h <;> simp at h <;> exact h.symm
+  rintro i j f g - hi hj ⟨x, hx, y, hy, -, hw⟩
+  rw [hf i f hi, List.mem_singleton] at hx
+  subst hx
+  rcases hw with hw | hw
+  · simp [rP, wP] at hw
+  · have := hf j g hj
+    subst this
+    rw [List.mem_singleton] at hy
+    subst hy
+    simp [rP, wP] at hw
+
+/-- **Two reads of the slot are no conflict** (6.5p2): with each operand's
+footprint a read of `p`'s slot (`rP`, standing for the read each reload
+of `*slot < *slot` or `p <= p` appends through `Red.load`), `<` is still
+0 and `<=` 1, the footprints kept, and the pair linked. -/
+theorem boundary_rel_reads (c : Nat → AByte) :
+    Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 0) [rP, rP]) ((M2 c).link 0 1) ∧
+      Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 1) [rP, rP])
+        ((M2 c).link 0 1) := by
+  have hs := (sameObj_distinct_amb (M2 c) 2 0 0 1 (by decide) rfl rfl (x_live _ rfl)).1
+  exact ⟨.ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_rr hs,
+    .ptrRel (o₁ := 0) (o₂ := 0) (Or.inr (Or.inr (Or.inl rfl))) noConflict_rr hs⟩
 
 /-- **Unsequenced accesses still make it undefined** (6.5p2): with the
 operands' evaluations writing and reading `p`'s slot, unsequenced, the
@@ -406,8 +433,9 @@ theorem shared_diff_zero_scale (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
 
 /-- **A shared choice through an alias**: the class of one past `x`
 (representative 1) committed to `x`, so its alias `.amb 0 3 3` normalises
-to `x + 1`; `<` against the unresolved start of `x` is 1 in this order
-and 0 in the other, each committing the other class to `x`. -/
+to `x + 1`; the unresolved start of `x` `<` the alias is 1, and the
+alias `<` the unresolved start is 0, each committing the start's class to
+`x`. -/
 theorem alias_shared_choice :
     Red ctxA (cmpR .lt (.amb 2 0 2) (.amb 0 3 3)) (tmL fun k => if k = 1 then some false else none)
         (.val (.int 1) []) ((tmL fun k => if k = 1 then some false else none).commit (.amb 2 0 2) true) ∧
@@ -597,8 +625,10 @@ theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem
         simp at hb
         subst hb; exact absurd ha (by decide)
 
-/-- **The free keeps the class and its choice** (`Mem.EnvOps.free`
-changes only the blocks): after freeing `x`, identifier 1 is still in 0's
+/-- **The free keeps the class and its choice**: `Mem.free` (the
+operation `Mem.EnvOps.free` applies, whose witnesses are in `free_upper`
+and `free_other_branches`) records `x`'s death and advances the clock,
+and leaves `ambRep` and `ambChoice` as they were: after freeing `x`, identifier 1 is still in 0's
 class with no choice; committed to `x` first, the class keeps that choice,
 and both aliases normalise to `&x`, which is dead. -/
 theorem free_keeps_class (c : Nat → AByte) :
