@@ -358,7 +358,10 @@ user.
    `--c-unit`, `objdump` reads the file again, so the consumer keeps the
    file unchanged while the check runs), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
-   are the consumer's theorem inputs, in the same order (with the image's
+   are the consumer's theorem inputs, in the same order: with `--c-unit`,
+   the order of those arguments; with the image's records, the order of
+   their first occurrence among the image's notes, identical records
+   counted once, then the discarded units removed (with the image's
    records, no `--c-unit`, the units a `--gc-sections` link discarded
    whole are not among them: the check lists each by its record on
    standard output, and such a record certifies nothing, so the

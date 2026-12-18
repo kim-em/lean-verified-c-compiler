@@ -2509,7 +2509,17 @@ def noteMap : String := "\n".intercalate [
   " .note.vcc.unit",
   "                0x00000000000000ac       0xac a.o",
   " .note.vcc.unit backup",
-  "                0x0000000000000158       0x18 f.o", ""]
+  "                0x0000000000000158       0x18 f.o",
+  " .note.vcc.unit ",
+  "                0x0000000000000170       0x18 s.o",
+  ".note.vcc.unit ",
+  "                0x0000000000000000       0x18",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0x18 o.o", ""]
+
+/-- `noteMap` with the size of a.o's second row out of its column. -/
+def noteMapBad : String :=
+  noteMap.replace "                0x00000000000000ac       0xac a.o" "                0x00000000000000ac      0xac a.o"
 
 /-- The message of an error, or empty. -/
 def errOf {α : Type} : Except String α → String
@@ -2549,10 +2559,15 @@ theorem unit_record_readers : True := by
   -- The unit records' input sections, each one (#467's tenth review): a
   -- discarded one, one in an output section named with a space, one under
   -- `.note.vcc.unit` (twice, of one file), and one of a longer name that
-  -- only starts with it.
+  -- only starts with it. A long name keeps its trailing space (#467's
+  -- eleventh review): an input section `".note.vcc.unit "` is none of
+  -- them, and an output section of that name is not the records'.
   run_tac (expectEq (UnitRecord.mapNoteRows noteMap).toOption (some #[
     { owner := "d.o", out := none }, { owner := "t.o", out := some ".note.vcc.unit backup" },
-    { owner := "a.o", out := some ".note.vcc.unit" }, { owner := "a.o", out := some ".note.vcc.unit" }]))
+    { owner := "a.o", out := some ".note.vcc.unit" }, { owner := "a.o", out := some ".note.vcc.unit" },
+    { owner := "o.o", out := some ".note.vcc.unit " }]))
+  -- A row of them not as ld prints one is an error, not skipped.
+  run_tac expectEq ((UnitRecord.mapNoteRows noteMapBad).toOption) none
   -- Libraries ld cannot link are told from their bytes.
   run_tac expectEq (UnitRecord.elfForTarget (elfWithNote "x" false)) true
   run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 18 3)) false

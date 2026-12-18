@@ -968,7 +968,8 @@ text from column 1 to its address at column 16, or the line before it
 alone when the name is long; an output section's name, in the memory
 map, is the text from column 0 to its address at column 16, or its line
 alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
-linker script) is read whole. A row that cannot be read with confidence
+linker script) is read whole, and a long name keeps its trailing spaces
+(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
 (`mapRowOwner`) is an error, as in `mapOwners`. -/
 def mapNoteRows (text : String) : Except String (Array NoteRow) := do
   let ls := (text.splitOn "\n").toArray
@@ -988,14 +989,19 @@ def mapNoteRows (text : String) : Except String (Array NoteRow) := do
     if l == "Linker script and memory map" then discarded := false; started := true; continue
     if !started || l.isEmpty then continue
     if !l.startsWith " " then
-      current := if addressAt16 l then field l 0 16 else l.trimAsciiEnd.toString
+      -- A long name alone on its line is the whole line, trailing
+      -- spaces included (#467's eleventh review: `".note.vcc.unit "` is
+      -- another section).
+      current := if addressAt16 l then field l 0 16 else l
       continue
     match mapRowOwner l with
     | .error _ => throw s!"its line '{l}' cannot be read with confidence"
     | .ok none => pure ()
     | .ok (some owner) =>
       let short := field l 1 16
-      let name := if !short.isEmpty then short else if i > 0 then ls[i - 1]!.trimAscii.toString else ""
+      -- A long input name is its line but for the map's one-space indent,
+      -- trailing spaces included (#467's eleventh review).
+      let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
       if name == sectionName then
         out := out.push { owner, out := if discarded then none else some current }
   return out

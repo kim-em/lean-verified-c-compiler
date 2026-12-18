@@ -640,12 +640,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- Only the shape the reader understands is accepted (#467's
           -- checkpoint ruling): every input section of that name, of any
           -- file, placed in the output section of that name.
+          let rs := recsOf.getD row.owner []
+          -- Why the shape is refused: a lost unit only for a file with
+          -- records (#467's eleventh review).
+          let why := if rs.isEmpty then
+              s!"{row.owner} carries no lean-cc unit record, but the check reads only maps where every input section of that name is in the output section of that name"
+            else "so a lean-cc unit would not be checked"
           match row.out with
-          | none => die s!"lean-cc: {out}: the linker's map lists an input section {UnitRecord.sectionName} of {row.owner} among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
+          | none => die s!"lean-cc: {out}: the linker's map lists an input section {UnitRecord.sectionName} of {row.owner} among its discarded input sections (a linker script discarded it?); {why}; not supported"
           | some o =>
             if o != UnitRecord.sectionName then
-              die s!"lean-cc: {out}: the linker's map shows an input section {UnitRecord.sectionName} of {row.owner} placed in another output section ({o}; a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
-          let rs := recsOf.getD row.owner []
+              die s!"lean-cc: {out}: the linker's map shows an input section {UnitRecord.sectionName} of {row.owner} placed in another output section ({o}; a linker script moved it?), where it would not be read; {why}; not supported"
           if rs.isEmpty then continue
           placed := placed.insert row.owner
           for r in rs do
@@ -667,7 +672,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let what := match UnitRecord.decode r with
               | .ok d => d.path
               | .error e => e
-            die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one?), so a unit would not be checked; not supported"
+            die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one? or a partial link, ld -r, left one object more than one input section {UnitRecord.sectionName}, each counted as a copy of the object: not supported), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
         -- of the image: one with records is refused, as when it is named

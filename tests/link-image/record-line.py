@@ -4,10 +4,13 @@
 # file's .note.vcc.unit (an object, or the image, which carries every
 # unit's): python3 -I record-line.py FILE IMAGE SRC. The record is the
 # first whose path is SRC; its canonical path must be SRC resolved
-# (os.path.realpath), or this exits 1.
+# (os.path.realpath) against the record's own directory (a relative SRC
+# was compiled there), or this exits 1. With --once, the image must hold
+# exactly one record of SRC.
 import os, struct, sys
 
-obj, image, src = sys.argv[1:4]
+once = sys.argv[1:2] == ["--once"]
+obj, image, src = sys.argv[1 + once:4 + once]
 b = open(obj, "rb").read()
 shoff, = struct.unpack_from("<Q", b, 0x28)
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 0x3A)
@@ -31,9 +34,12 @@ fields = [d.split("\0") for d in descs]
 f = next((f for f in fields if f[1] == src), None)
 if f is None:
     sys.exit(f"{obj}: no record of {src!r} in .note.vcc.unit")
+if once and sum(1 for g in fields if g[1] == src) != 1:
+    sys.exit(f"{obj}: more than one record of {src!r} in .note.vcc.unit")
 path, canonical, cwd, tag, hsh = f[1], f[2], f[3], f[4], f[5]
-if canonical != os.path.realpath(src):
-    sys.exit(f"{obj}: record canonical {canonical!r}; expected {os.path.realpath(src)!r}")
+want = os.path.realpath(os.path.join(cwd, src))
+if canonical != want:
+    sys.exit(f"{obj}: record canonical {canonical!r}; expected {want!r}")
 def one(s):
     return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
 print(f"lean-cc: {one(image)}: discarded unit {one(path)} (canonical {one(canonical)}, tag {tag}, "

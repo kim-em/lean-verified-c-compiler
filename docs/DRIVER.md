@@ -1187,11 +1187,12 @@ taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
 the intake refuses a definition without a prototype, so a bare `int
 main() { ... }` is refused there. One with a prototype `int main(void);`
-before it is taken (its type is then the composite, with the prototype,
-6.2.7p3-4), and so is one with the prototype only after it: C17 gives
-the definition the composite type only from that later declaration on
-(6.2.1p7), but the intake reads the frontend's merged entry for the
-function, after elaboration. `int main(void) { ... }` is taken; C23's
+before it is taken (the definition's declarator then has the composite
+type, with the prototype, 6.2.7p3-4). So is one with the prototype only
+after it. There C17 does not change the definition's type: the
+identifier at the later declaration has the composite type
+(6.2.7p3-4), but the intake reads the frontend's merged entry for the
+function, after elaboration, which has the prototype. `int main(void) { ... }` is taken; C23's
 `int main()` is a prototype. That `main` has this type is the
 driver's startup contract for a freestanding link (C17 5.1.2.1p1: there
 the entry point is implementation-defined). Then two units with one tag are refused, and the
@@ -1296,7 +1297,11 @@ script's `/DISCARD/` of it) or placed in an output section other than
 is refused, whatever file it came from, as is a map line the reader
 cannot parse (docs/COMPLETENESS.md); each one kept counts its file's
 records once, and the image must carry each record at least as many
-times; an input section of another name is foreign and not read;
+times; an input section of another name is foreign and not read,
+the name read whole, trailing spaces included (`".note.vcc.unit "` is
+another name); an object with records and more than one input section
+`.note.vcc.unit` (a partial link that kept them apart) is refused, as
+its rows cannot be told from copies of it (docs/COMPLETENESS.md);
 `--no-print-map-discarded`, which would leave the discarded input
 sections out of the map, is refused with a checked
 link; the standalone check has only the image's notes and cannot tell),
@@ -1306,8 +1311,10 @@ check, the image's symbol tables are read against each recorded unit
 
 The symbols read are the symbol table's defined ones (`.symtab`, of any
 binding, but for section, file and thread-local symbols and the
-TLS boundary symbols that `Elf.File.tlsBound` accepts (the linker's
-markers at a `PT_TLS` segment's start or end), `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
+TLS boundary markers `Elf.File.tlsBound` recognizes (the linker's
+markers at the start or end of a TLS section or of the `PT_TLS`
+segment, which may lie inside the segment, at the end of `.tdata`
+before `.tbss`), `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
 (`.dynsym`); an undefined symbol (a weak reference, say) is a reference,
 not evidence. The anchors and the local labels are looked for in the
 symbol table alone, the names the unit defines in both.
@@ -1353,7 +1360,10 @@ symbol table alone, the names the unit defines in both.
   and not none (some copies, or parts of them, kept and others discarded,
   which cannot be told apart; `copiesProblem`), or no anchor but another of
   the unit's symbols (whether the unit was discarded cannot be told: an
-  image whose local symbols were stripped, `ld -x`, is one). The units
+  image whose local symbols were stripped, `ld -x`, is one). A unit
+  classified as kept is still placed and compared: every copy kept with
+  its anchors repeated (`copies2`) is refused at placement, which needs
+  each anchor to name one symbol. The units
   established as discarded are still listed before the refusal.
 
 Two distinct records with one tag (one source compiled twice, with
@@ -1435,8 +1445,9 @@ is.
 * the link put a unit into the output that the pre-scan did not find,
   or included a recorded input whose record is not in the output, or
   inputs that carry a record more times than the output does, or its map
-  lists a unit record among the discarded input sections or places one
-  in another output section, or the link leaves the discarded input
+  lists an input section named `.note.vcc.unit` among the discarded input
+  sections or places one in another output section (a foreign one too),
+  or the link leaves the discarded input
   sections out of its map (`--no-print-map-discarded`; all as in *Units
   the link discarded*), or a
   member of a name that two members of a recorded archive have, or a
@@ -1543,7 +1554,7 @@ then runs it (`execute`), or prints it for `-###`.
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
+| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the

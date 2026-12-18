@@ -418,9 +418,11 @@ def auxThree : CompiledUnit :=
   { ImageUnits.aux with
     pieces := ImageUnits.aux.pieces ++ [{ kind := .rodata, dirs := [⟨.byteArray ⟨#[1]⟩, 1⟩] }] }
 
-/-- A unit with a piece that starts with no label is kept here, for
-`place` to refuse (`noAnchor`), even when its other anchors are gone;
-and a unit with no pieces (declarations alone) is kept. -/
+/-- A unit with a piece that starts with no label is kept here, even
+when its other anchors are gone, so that placement refuses it (with the
+first problem it reaches: `anchorMissing` for an earlier piece whose
+anchor is gone, `noAnchor` otherwise); and a unit with no pieces
+(declarations alone) is kept. -/
 theorem discard_no_anchor : True := by
   run_tac expectEq (unitDiscarded (SymIndex.of [] []) auxNoTextAnchor).toOption (some false)
   run_tac expectEq (unitDiscarded (SymIndex.of [] []) { ImageUnits.aux with pieces := [] }).toOption (some false)
@@ -498,7 +500,8 @@ theorem discards_copies : True := by
       symAt "aux" 0x401030, symLocal "aux_data" 0x403020] [] [ImageUnits.aux, bux] [2, 1] with
     | ([false, false], []) => true | _ => false) true
   -- A unit with a piece that has no anchor, carried twice, is left to
-  -- `place` (`noAnchor`), not refused as kept in part.
+  -- placement (which refuses it: `noAnchor`, or `anchorMissing` for an
+  -- earlier piece whose anchor is gone), not refused as kept in part.
   run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000] [] [auxNoTextAnchor, bux] [2, 1] with
     | ([false, false], []) => true | _ => false) true
   run_tac expectEq (match discardsOf true [symAt "aux" 0x401020, symLocal "bux_t" 0x401000] [] [auxThree, bux] [2, 1] with
