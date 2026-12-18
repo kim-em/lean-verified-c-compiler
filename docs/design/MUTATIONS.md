@@ -847,7 +847,7 @@ violation now holds), and `callIn_internal_no_step` with the violation
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
+| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address is bounded (no sum of its directives' sizes), so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (restoring the wrapped-directive failure review 24 addressed; before review 24 not even the start address was bounded) | TargetTests `wrapStub_not_loaded` | CodegenProof |
 | `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
 | `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |
 
@@ -951,7 +951,7 @@ directives run past `.text`), so the fixture is not loaded; the two
 
 | Mutation | File | Change | Killed by |
 |---|---|---|---|
-| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review) | LinkTests `fixture_loaded` |
+| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review), so a linked program whose executable runs past `codeHi` is not loaded | LinkTests `fixture_loaded` |
 | `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
 | `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
 | `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
@@ -6427,6 +6427,26 @@ executable segment.
 | `elf-relro-pad-abs-index` | Elf | File.relroPadding: a reserved section index (SHN_ABS) is compared with the section's index, so an absolute symbol keeps a padding section that extended numbering gives that number | ElfTests `relro_padding_out` | not measured |
 | `elf-relro-pad-tls` | Elf | File.relroPadding: a thread-local symbol's value, an offset in the TLS block, is read as an address, so it keeps the padding | ElfTests `relro_padding_out` | not measured |
 | `elf-relro-pad-exec` | Elf | rawSections: the padding is left out even in an executable segment, so the writable-and-executable check does not see it | ElfTests `relro_padding_kept` | not measured |
+
+## Issue #244: `.text` and `.rodata` share a rank
+
+`SecKind.rank` gives `.text` and `.rodata` one rank (ledger 86), so lld's
+layout, read-only data below the code, links; writable data still
+follows, and `.bss` after `.data`. `X64.Loaded.extent` is only the
+no-wrap bound, so such a link can be loaded (`LinkLowTests.fixture_loaded`).
+That an image's code range holds no
+read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
+`check_code_mapped_ro`) has no mutant: weakening it breaks the proof of
+`LinkCheck.check_code_unmapped` first.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extent-ceiling` | X64/Machine | Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past the canonical lower half is loaded | TargetTests `edge_not_loaded` | not measured |
+| `x64-extent-exclusive` | X64/Machine | Loaded.extent: the bound is strict, so an executable ending exactly at 2^47 (its last byte the last of the canonical lower half) is not loaded | TargetTests `edge_loaded` | not measured |
+| `x64-extent-code-start` | X64/Machine | Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded | LinkLowTests `fixture_loaded` | not measured |
+| `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
+| `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
+| `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
 
 ## The switch to machine events (decision 50, PR C2c)
 

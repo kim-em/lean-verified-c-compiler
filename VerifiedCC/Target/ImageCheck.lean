@@ -570,15 +570,15 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
 `Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
 `sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
-overlap or are out of the section order `.text`, `.rodata`, `.data`,
-`.bss`. -/
+overlap or are out of the section order (`SecKind.rank`: `.text` and
+`.rodata`, in any order, then `.data`, then `.bss`). -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
     if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
-    else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order .text, .rodata, .data, .bss")
+    else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order (.text and .rodata, then .data, then .bss)")
 
 /-- `linkProblems` from the failing pairs `bad` not yet used. -/
 def linkProblemsGo : List (Nat × String) → List LinkError → List Problem

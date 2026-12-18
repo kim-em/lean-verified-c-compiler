@@ -373,8 +373,8 @@ def placedComps (objs : List Backend.X64.Object) (bases : List (List Nat)) : Lis
 
 /-- Two placed pieces, `p` before `q` in the link's order, are apart:
 the one the linker places first ends before the other starts, and is of
-the same section or an earlier one in the order `.text`, `.rodata`,
-`.data`, `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
+a section of the same rank or an earlier one: `.text` and `.rodata` (one
+rank, in either order), then `.data`, then `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
 stably (`Link.sortBy`), so at equal bases `p` comes first. -/
 def Apart (p q : Link.Piece) : Prop :=
   (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧

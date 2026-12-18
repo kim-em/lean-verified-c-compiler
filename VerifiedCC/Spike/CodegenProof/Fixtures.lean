@@ -119,13 +119,12 @@ theorem fix_boundary {P : Prog} {ga : String → Option Nat} {out : Output} (hc 
   boundary_of_compile hc rfl (fun _ => rfl) (fun _ => Iff.rfl) rfl
     ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega, by simp only [fixImage]; omega⟩
 
-/-- The executable's extent starts in the code and lies in the canonical
-lower half, in the image of a compiled fixture (`extent_of_compile`). -/
+/-- The executable's extent lies in the canonical lower half, in the
+image of a compiled fixture (`extent_of_compile`). -/
 theorem fix_extent {P : Prog} {out : Output} [l : WellFormedLayout out.code]
     (hstart : l.start.toBitVec.toNat = 0x1000) (hsize : Kraken.Program.size out.code ≤ 0x7000) :
-    (fixImage P out).codeLo ≤ (fixImage P out).exe.startAddr.toBitVec.toNat ∧
-      (fixImage P out).exe.startAddr.toBitVec.toNat + ((fixImage P out).exe.program.map (·.size)).sum ≤
-        2 ^ 47 :=
+    (fixImage P out).exe.startAddr.toBitVec.toNat + ((fixImage P out).exe.program.map (·.size)).sum ≤
+      2 ^ 47 :=
   extent_of_compile rfl ⟨by rw [hstart]; simp only [fixImage]; omega, by rw [hstart]; simp only [fixImage]; omega⟩
     (by simp only [fixImage]; omega)
 

@@ -998,8 +998,30 @@ extern_lib libfx pkg := do
 Lake then links the archive into the package's executables itself
 (the toolchain's `clang` with `lld`); `lean-cc` does not take part in
 that link, so the linked-image check does not run on it. `lean-cc
---check-image=FILE` checks a supported GNU `ld` link (*Checking separate
-links*); checking Lake's `lld`-linked image is #244's.
+--check-image=FILE` checks an image from its records afterwards
+(*Checking separate links*), GNU `ld`'s or `lld`'s, for a link of C
+alone with eager binding (lazy binding is refused). A recorded unit
+whose sections `--gc-sections` discards whole is no unit of the checked
+link: the check lists it by its record and checks the units the link
+kept; one it discards in part is refused (*Units the link discarded*).
+`tests/link-image.sh` checks `lld` links of lean-cc's objects: host links (PIE and non-PIE, `-z now`), and links
+with the repository's Lean toolchain's (`lean-toolchain`, found by
+`lean --print-prefix`) `clang`, its sysroot and its `ld.lld` and
+`--gc-sections`, the layout flags of Lake's link of plain C (not its
+full link line: the toolchain's own `-l:ld.so` group and
+`-lpthread_nonshared`, say, are not given), with `-z now` added: once with the
+toolchain's default, a PIE (as Lake links), and once with `-no-pie`;
+and a PIE of those links with a recorded unit `--gc-sections` discards
+whole, listed. Lake's link of a Lean executable is not yet checked, even with `moreLinkArgs :=
+#["-Wl,-z,now"]`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
+(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt), for example:
+
+```
+the candidate range [0x3fa000, 0x413000) a header describes (PT_GNU_RELRO) meets our pieces, code or an object
+```
+
+Accepting such foreign RELRO objects is issue #244's next step.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and
