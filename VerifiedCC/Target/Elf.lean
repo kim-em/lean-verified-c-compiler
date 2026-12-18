@@ -1469,14 +1469,15 @@ def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :
   if r.type != 1 then none else selves[r.sym]?
 
 /-- **The bias relocations of a PIE**, `(r_offset, v)`: those whose
-8-byte field the loader writes as `β + v`, by the value alone and with
-no symbol lookup (trusted, docs/TRUST.md, *The dynamic loader*). Every
-`R_X86_64_RELATIVE` (`v = r_addend`; the field is the loader's `β + v`,
-whatever `v` points at) and, in a PIE that is not a shared
+8-byte field the loader writes as `β + v` (trusted, docs/TRUST.md, *The
+dynamic loader*). Every `R_X86_64_RELATIVE` (`v = r_addend`, no symbol
+lookup, whatever `v` points at) and, in a PIE that is not a shared
 object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
 definition of the executable's (a global object, by section, version
 and lookup; a weak one such as `environ` stays symbolic;
-`v = st_value + r_addend`; `selfObjects`). None in an
+`v = st_value + r_addend`: glibc looks the symbol up, and the
+executable's own definition winning that lookup is the trusted fact;
+`selfObjects`). None in an
 `ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=
   if !f.isPie then [] else
@@ -2417,17 +2418,14 @@ view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
 holds at `a`, with three exceptions: the field of each bias relocation
 `(o, v)` (`File.biasRelocs`) holds the 8 little-endian bytes of `β + v`,
 whatever the file has there; the fields of the other (symbolic) dynamic
-relocations hold what the loader's lookup bound, not the file's bytes;
-and `.dynamic`, whose address entries the loader adjusts in place,
-holds the loader's values. The last two are foreign data, which the
+relocations hold the bytes those relocations write, not the file's;
+and `.dynamic`, some of whose address entries the loader adjusts in
+place, holds the loader's values. The last two are foreign data, which the
 model leaves open.
 For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
 and `R.codeByte`. That the code bytes are unwritten by any relocation is
-the full image check's (`ImageCheck.dynamicProblems`), not the reader's:
-the reader alone admits a relocation in a writable section of an
-executable segment (`codeByteAt`). The fields of the other dynamic relocations, and the
-loader's metadata it adjusts in place (`.dynamic`), are foreign data
-(`ImageCheck.dynamicProblems`), whose contents the model leaves open. -/
+the image check's (its relocation-field and writable-or-executable
+checks), not the reader's alone. -/
 
 /-- The data the loader maps at `a`, the file loaded at bias `β` with the
 bias relocations `rel`. -/

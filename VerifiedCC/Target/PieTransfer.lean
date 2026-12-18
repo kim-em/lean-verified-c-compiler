@@ -19,8 +19,8 @@ read-only, non-executable metadata such as an ordinary `.dynsym` is not
 in it), in the state after relocation and before any initialiser runs,
 the loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt`, except in
 the fields of the symbolic dynamic relocations (a `JUMP_SLOT` or
-`GLOB_DAT` the loader fills) and in `.dynamic` (whose address entries
-the loader adjusts in place), both foreign data whose contents `AtBias`
+`GLOB_DAT` the loader fills) and in `.dynamic` (some of whose address
+entries the loader adjusts in place), both foreign data whose contents `AtBias`
 does not state (trusted,
 docs/TRUST.md, *Position-independent executables* and *Shared
 objects*), and the linked

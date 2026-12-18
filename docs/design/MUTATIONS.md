@@ -4462,9 +4462,10 @@ uses it. tests/link-image.sh links and
 loads shared objects with GCC's toolchain. Its real files cover the
 unprotected slot (`-z norelro`), the initialiser and finaliser targets
 (`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
-and `.fini_array` entry), the `R_X86_64_64` address word and the
-defined slot (`callplt`). The writable loader metadata, `.dynamic` and
-tables, the `R_X86_64_COPY`, the repeated tags, a missing size tag and
+and `.fini_array` entry), the `R_X86_64_64` address word, the
+defined slot (`callplt`) and, under `--loader-only`, an unprotected
+`.dynamic` (`norelro`). The writable lookup and version tables, the
+`R_X86_64_COPY`, the repeated tags, a missing size tag and
 an unrelocated entry are covered by the Lean tests alone.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -4505,6 +4506,7 @@ an unrelocated entry are covered by the Lean tests alone.
 | `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser table is loader metadata too | Target/ImageTests `shared_meta` | |
 | `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-code-alloc` | Target/ImageCheck | initFiniProblems: an executable section need not be allocated to hold a target | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-empty-load` | Target/ImageCheck | sharedLoadProblems: an empty writable load maps no page, even at an unaligned address | Target/ImageTests `shared_meta` | |
 | `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
 | `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
 

@@ -982,9 +982,10 @@ theorem zeroPieceProblems_nil {L : Linked} (h : zeroPieceProblems L = []) : ∀ 
 
 /-- The loadable segments' pages (`Elf.Segment.pages`) cover `[lo, hi)`:
 sweeping them in order of their starts, the covered prefix `[lo, c)`
-reaches `hi`. A segment with `p_memsz = 0` maps nothing (Linux maps no
-page for it), though `pages` rounds its address out to one, so it covers
-nothing (PR 21's seventh review). -/
+reaches `hi`. A segment with `p_memsz = 0` counts as covering nothing,
+though `pages` rounds an unaligned address out to one page: the
+conservative choice, whether or not the loader maps that page (PR 21's
+seventh review). -/
 def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
   let c := (Link.sortBy (·.1) ((f.loads.filter (·.memsz > 0)).map (·.pages))).foldl
     (fun c (a, b) => if a ≤ c then max c b else c) lo
@@ -1041,7 +1042,8 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   script can still leave a slot outside `PT_GNU_RELRO`;
   docs/COMPLETENESS.md).
 * The loader metadata, the checker's protection policy, each lie in no writable
-  loadable segment's pages (`Elf.Segment.pages`, of a nonempty segment)
+  loadable segment's pages (`Elf.Segment.pages`, of every writable load,
+  an empty one at an unaligned address included)
   or wholly on the protected pages. A range in an initially read-only
   segment needs no `PT_GNU_RELRO`. These ranges are:
   - the lookup tables: `.dynsym`, its string table, the hash tables and
@@ -1089,7 +1091,9 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
     match f.tag t, f.tag tsz with
     | some a, some n => if n > 0 then some (nm, a, a + n) else none
     | _, _ => none
-  let writable := (f.loads.filter fun g => g.write && g.memsz > 0).map (·.pages)
+  -- Every writable load's pages, an empty one's included: glibc maps
+  -- the page of an unaligned `p_vaddr` even when `p_memsz` is 0.
+  let writable := (f.loads.filter (·.write)).map (·.pages)
   slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>
     if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none
 

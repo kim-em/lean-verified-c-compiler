@@ -1,8 +1,8 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10), its PRs 2 (#304), 3 and 4a implemented (PIC PR 4a reads
-and checks a shared object, section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304), 3, 4a and 4b implemented (PIC PRs 4a
+and 4b read and check a shared object, section 10).** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -985,7 +985,8 @@ names another, and that PR may refine, merge or replace them.
   run time, which the `JUMP_SLOT` rule does not cover. The tables and
   the whole `.dynamic` section (glibc reads `DT_INIT` and the
   `DT_INIT_ARRAY` pair when it initialises the library, before `dlopen`
-  returns, and `DT_FINI_ARRAY`, its size and `DT_FINI` when it closes
+  returns, and `DT_FINI_ARRAY`, its size and `DT_FINI` at unload or
+  normal process exit, when it finalises
   it)
   must lie on pages the loader actually protects, within the image's
   single `PT_GNU_RELRO` range (`relroRanges`' page rounding), so that no foreign constructor can change a
@@ -1726,8 +1727,9 @@ Each PR is reported before it starts.
    definition they name, the library's own included) only with their
    fields outside our pieces.
    
-   Eager binding carries over from the PIE check. The driver links with
-   `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`,
+   Eager binding carries over from the PIE check. The driver is to link
+   with `-Wl,-z,now` (PR 6; today `lean-cc -shared` is refused), and the
+   check requires `DF_BIND_NOW` (or `DF_1_NOW`,
    or a `DT_BIND_NOW` tag),
    which makes `ld.so` bind the library's slots when it loads it, even
    under `dlopen`'s `RTLD_LAZY`. docs/TRUST.md's loader-environment

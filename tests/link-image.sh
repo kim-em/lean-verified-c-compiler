@@ -1068,6 +1068,12 @@ acceptso() {
   if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"
   else fail "shared object: $1 must pass: $(head -3 "$so/err")"; fi
 }
+# `acceptedso WHAT SO UNIT ARGS...`: acceptso, failing (status 1) when the
+# check refuses, so that a loaded run is gated on a passing check.
+acceptedso() {
+  if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"; return 0
+  else fail "shared object: $1 must pass: $(head -3 "$so/err")"; return 1; fi
+}
 # readelf's headings and labels, which the premises parse, in English.
 readelf() { LC_ALL=C command readelf "$@"; }
 # A fixture's premise (what the linker made of it), or a failure: never a
@@ -1137,8 +1143,7 @@ outside_loads() {  # e_entry of SO.so is 0x12345678 and in no PT_LOAD
 }
 entry_ok=0 ptr_ok=0
 if solink lib entry $B -Wl,-e,0x12345678 && premise "entry.so: e_entry 0x12345678 outside every PT_LOAD" outside_loads entry; then
-  entry_ok=1
-  acceptso "e_entry outside every loadable segment is not validated as a startup address" entry lib
+  acceptedso "e_entry outside every loadable segment is not validated as a startup address" entry lib && entry_ok=1
 fi
 if solink lib hide $B -Wl,--version-script="$so/hide.map" && sosyms hide --dyn-syms "$so/hide.dyn" \
   && premise "hide.so: twice not in .dynsym" absent twice "$so/hide.dyn" \
@@ -1228,8 +1233,7 @@ relative_at() {  # a R_X86_64_RELATIVE at p whose addend is c's address
   return 1
 }
 if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p holding &c" relative_at ptr; then
-  ptr_ok=1
-  acceptso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr
+  acceptedso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr && ptr_ok=1
   # The loader writes the bias plus the addend: the file's word is not
   # read (0 there passes), and another addend is refused.
   pn=$(ptrname ptr p)
@@ -1340,12 +1344,6 @@ fi
 # lookup metadata, a repeated initialiser tag, a missing size tag and an
 # unrelocated table entry are the Lean tests' (ImageTests.shared_meta,
 # shared_init_fini; ElfTests.shared_relocs).
-# `acceptedso WHAT SO UNIT ARGS...`: acceptso, failing (status 1) when the
-# check refuses, so that a loaded run is gated on a passing check.
-acceptedso() {
-  if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"; return 0
-  else fail "shared object: $1 must pass: $(head -3 "$so/err")"; return 1; fi
-}
 # `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
 # dynamic tag readelf names (NAME); fails on a failed read or an absent tag.
 dyntagval() {
@@ -1530,11 +1528,11 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
       else fail "shared object: loaded run of nodeplazy.so must load: $got"; fi
     fi
   else fail "shared object: fixture usedep: $(head -3 "$so/link-err")"; fi
-  if [ "$ptr_ok" = 1 ] && acceptedso "ptr.so, before its loaded run" ptr ptr; then
+  if [ "$ptr_ok" = 1 ]; then
     if got=$(runso ptr bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relocated R_X86_64_RELATIVE word (bump, bump)"
     else fail "shared object: loaded run of ptr.so: want 1 and 2, got: $got"; fi
   fi
-  if [ "$entry_ok" = 1 ] && acceptedso "entry.so, before its loaded run" entry lib; then
+  if [ "$entry_ok" = 1 ]; then
     if got=$(runso entry twice i5 1 2>&1) && [ "$got" = 10 ]; then pass "shared object: loaded run with e_entry outside every PT_LOAD (twice)"
     else fail "shared object: loaded run of entry.so: want 10, got: $got"; fi
   fi

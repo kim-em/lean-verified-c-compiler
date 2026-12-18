@@ -1411,8 +1411,9 @@ another object's thread-local storage). It reads a shared object
   profile (PIC PRs 4a and 4b; docs/TRUST.md, *Shared objects*), which
   the standalone `lean-cc --check-image` checks; the driver's `-shared`
   delivery path is PIC PR 6's. A PIE or shared object given
-  to `lean-cc --check-image` is checked at its link addresses and the
-  result carried to every load bias (`PieTransfer.checkFile_nil_at`,
+  to `lean-cc --check-image` is checked at its link addresses; a
+  passing full check (not `--loader-only`) gives the `AtBias` facts at
+  every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's
   scope, the driver's post-link check reads either kind, a PIE
   included; a link outside it (`Driver.uncheckedReason`: lazy binding,

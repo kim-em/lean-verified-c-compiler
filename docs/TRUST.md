@@ -2375,7 +2375,9 @@ None of them is used by `spike_correct`:
   primitives;
 - the remaining linker and loader facts: TLS (but another object's
   `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
-  lazy binding and shared objects (milestone 3 models static non-PIC
+  lazy binding, and the shared-object correctness statement and
+  driver delivery (PIC PRs 5 and 6; what the standalone shared-object
+  check already relies on is under *Shared objects* above) (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);

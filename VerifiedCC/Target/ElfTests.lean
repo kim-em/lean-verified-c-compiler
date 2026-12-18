@@ -1522,8 +1522,8 @@ theorem pie_reader : True := by
 
 docs/design/CODE-MODELS.md, section 10: `pieF` without its program
 interpreter and its `PT_PHDR`, and without `DF_1_PIE`; its dynamic
-relocation a relative one (`rel8`), since a shared object has no
-`R_X86_64_COPY` (PIC PR 4b). -/
+relocation a relative one (`rel8`), since the checker's shared-object
+profile refuses `R_X86_64_COPY` (PIC PR 4b). -/
 
 /-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/
 def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
@@ -2257,6 +2257,19 @@ entries its 72 bytes hold. -/
 def twinSlotSyms : List Elf.Symbol :=
   dynSyms.map fun d => if d.index == 2 then { d with name := "labs", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
 
+/-- `dynSyms` with its third entry a defined `twice`, which a second
+`R_X86_64_JUMP_SLOT` names (`laterSlotRelocs`). -/
+def laterSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 2 then { d with name := "twice", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
+
+/-- `sharedF`'s relocations with a second slot, for `twice`. -/
+def laterSlotRelocs : List Elf.RelocSection :=
+  [{ index := 7, name := ".rela.plt", target := 3, relocs := [plt7, { plt7 with offset := 0x400108, sym := 2 }] },
+   { index := 8, name := ".rela.dyn", target := 0, relocs := [rel8] }]
+
+/-- An `R_X86_64_GLOB_DAT` for `environ`, which `dynSyms` defines. -/
+def glob6 : Elf.Reloc := { offset := 0x400180, type := 6, sym := 2, addend := 0 }
+
 /-- **A shared object's relocations**: an `R_X86_64_64` naming an object
 the library defines is not a bias relocation (the executable's object
 can preempt it), where in a PIE naming `pieG`'s qualifying global it is; an `R_X86_64_COPY` is refused,
@@ -2279,6 +2292,19 @@ theorem shared_relocs : True := by
   run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
   run_tac expectEq (dynErr { pieF with dynsyms := defSlotSyms }) none
+  -- A later slot is checked too: the first (`labs`) is allowed, the
+  -- second names `twice`, which the library defines.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs })
+    (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  -- A weak, and a hidden, definition of the name count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  -- An `R_X86_64_GLOB_DAT` naming a definition of the library passes,
+  -- its field symbolic.
+  run_tac expectEq (dynErr (sharedF (dynRel := glob6))) none
+  run_tac expectEq ((sharedF (dynRel := glob6)).symbolicTargets.contains (0x400180, 0x400188)) true
   -- Name-wide: another entry of `.dynsym` defining the slot's name.
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
