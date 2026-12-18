@@ -109,7 +109,9 @@ preprocessing, which can differ from the frontend's). The dependency file
 of compiled C is written from the files the frontend's own preprocessor
 read (`Driver/DepFile.lean`, issue #540), not by a host pass. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
-glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
+glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`): its
+system `gcc`, not the GCC 14 (`gcc14-gcc`) and Clang 20 (`clang-20`)
+installed there as the benchmark baselines (protocol version 5). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
 runs on `ubuntu-latest` in a container of the official Docker Hub
 `ubuntu:24.04` image, pinned by its index digest

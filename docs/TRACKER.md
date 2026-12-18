@@ -100,10 +100,12 @@ the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23); so does the host compiler that builds the
 `linux-lib` row's CRC table generator (`gen-crc32table.sh`).
 Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
-11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
+11 reference for compile times, not the protocol's pinned baseline GCC 14.2.1;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
-any; without one the clang columns are empty and the page says so),
+any; without one the collection has no clang measurements, and the page says that clang was
+unavailable during collection; the benchmark ratios against clang come from the `--bench` files,
+`bench/results` on the published site, not from the collector),
 `--levels`, `--only a,b`.
 
 A unit is *refused* when lean-cc exits with status 1, the last line of

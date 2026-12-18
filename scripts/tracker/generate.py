@@ -1316,7 +1316,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     if clang_ok:
         tool.append(f"<li>clang: {esc(comps['clang'].get('version'))}</li>")
     else:
-        tool.append("<li>clang: not available; the clang columns are empty ("
+        tool.append("<li>clang: unavailable during collection, so no clang compile times or host runtimes ("
                     f"{esc(comps.get('clang', {}).get('note', 'not recorded'))})</li>")
     host = results.get("host", {})
     tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
