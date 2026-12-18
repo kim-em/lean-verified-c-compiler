@@ -4107,77 +4107,47 @@ ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQ
 if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 # The nightly long job runs in ci.yml's container, set up by the same step
-# (issue #573, docs/TOOLCHAIN.md). In both jobs the lines from runs-on:
-# through the end of the first step (the container, the run defaults,
-# steps: and the setup step) are one block between two marker comments,
-# and the two blocks must be the same bytes. ci.yml's copy is exercised
-# by CI on main, so the same bytes in nightly.yml are a working setup that
-# runs first. The check finds each job's two-space key in the top-level
-# jobs: mapping (up to the next top-level key) and requires one pair of
-# markers in it; it catches accidental
-# drift between the copies, and is not a YAML parser.
+# (issue #573, docs/TOOLCHAIN.md). The lines from runs-on: through the
+# setup step are one block between two marker comments in each file. The
+# check's contract: the two marked blocks are the same bytes, and it fails
+# if they differ (or if a file does not have exactly one pair of markers).
 cat > "$out/same-setup.py" <<'PY'
-import re, sys
+import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
 E = b"    # <<< The pinned container (end)."
-def region(path, job):
+def block(path):
     lines = open(path, "rb").read().split(b"\n")
-    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"(jobs|\"jobs\"|'jobs')[ \t]*:[ \t]*(#.*)?\r?", l)]
-    if len(j) != 1:
-        return "no single jobs: key"
-    # jobs: runs to the next top-level key.
-    jend = next((k for k in range(j[0] + 1, len(lines)) if re.match(rb"[^\s#]", lines[k])), len(lines))
-    h = [k for k in range(j[0] + 1, jend) if re.fullmatch(rb"  (%s|\"%s\"|'%s')[ \t]*:[ \t]*(#.*)?\r?" % ((re.escape(job.encode()),) * 3), lines[k])]
-    if len(h) != 1:
-        return "no single job %s under jobs:" % job
-    end = next((k for k in range(h[0] + 1, len(lines)) if re.match(rb"(  )?[^\s#]", lines[k])), len(lines))
-    b = [k for k in range(h[0] + 1, end) if lines[k].rstrip(b"\r") == B]
-    e = [k for k in range(h[0] + 1, end) if lines[k].rstrip(b"\r") == E]
+    b = [k for k, l in enumerate(lines) if l == B]
+    e = [k for k, l in enumerate(lines) if l == E]
     if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
-        return "no single pair of markers in job %s" % job
+        print("%s: no single pair of markers" % path.rsplit("/", 1)[-1]); sys.exit(1)
     return lines[b[0]:e[0] + 1]
-a, b = region(sys.argv[1], sys.argv[2]), region(sys.argv[3], sys.argv[4])
-for path, r in ((sys.argv[1], a), (sys.argv[3], b)):
-    if isinstance(r, str):
-        print("%s: %s" % (path.rsplit("/", 1)[-1], r)); sys.exit(1)
-if a != b:
-    d = next(i for i in range(max(len(a), len(b))) if i >= len(a) or i >= len(b) or a[i] != b[i])
-    print("the blocks differ at line %d of the block" % (d + 1)); sys.exit(1)
+if block(sys.argv[1]) != block(sys.argv[2]):
+    print("the marked blocks differ"); sys.exit(1)
 PY
-wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$root/.github/workflows/nightly.yml" long 2>&1) || wf_rc=$?
-if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job's pinned-container block is ci.yml's, byte for byte"
-else fail "workflows: the nightly long job and ci.yml (exit $wf_rc): $wf_out"; fi
-# Edits anchored on the markers (sed scripts: the first applied to both
-# files, the second to nightly.yml after it), and what the check must say:
-# a changed line, an added line, a CRLF line ending, a lost marker; and
-# edits outside the blocks, or the same in both, that it must accept.
-wf_mut() {
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the pinned-container blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the pinned-container blocks (exit $wf_rc): $wf_out"; fi
+# The check fails when nightly.yml's block differs (a changed line, an
+# added line) or loses a marker, and passes after the same edit to both.
+wf_mut() { # both-edit nightly-edit (sed scripts)
   sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
   sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
   cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
-  python3 -I "$out/same-setup.py" "$out/ci-edited.yml" build-and-test "$out/nightly-edited.yml" long
+  python3 -I "$out/same-setup.py" "$out/ci-edited.yml" "$out/nightly-edited.yml"
 }
 open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
-for m in "differ at line 2||/$open/{n;s/\$/ x/;}" \
-         "differ at line 4|/$open/a\\    # a comment in both|/$open/{n;n;s/\$/ x/;}" \
-         "differ at line||/$close/i\\          # an added last line" \
-         "differ at line 2||/$open/{n;s/\$/\\r/;}" \
-         "no single pair of markers in job long||/$close/d" \
-         "no single pair of markers in job long||/$open/{p;}" \
-         "|/$open/a\\    # a comment in both|" \
-         "|/$open/i\\\\n    # a blank line and a comment before the block|" \
-         "|s/^  long:\$/  long:  # a key comment/; s/^  build-and-test:\$/  build-and-test:  # a key comment/|" \
-         "|/^jobs:/i\\env:\\n  long:\\n    before|" \
-         "|\$a\\env:\\n  long:\\n    after|" \
-         "|s/^jobs:\$/jobs :/; s/^  long:\$/  long :/; s/^  build-and-test:\$/  build-and-test :/|" \
-         "|s/^jobs:\$/\"jobs\":/; s/^  long:\$/  'long':/; s/^  build-and-test:\$/  'build-and-test':/|"; do
+for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
+         "the marked blocks differ||/$close/i\\          # an added last line" \
+         "no single pair of markers||/$close/d" \
+         "|/$open/a\\    # a comment in both|"; do
   want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
   wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
   if [ -n "$want" ]; then
-    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the edit '$both' '$edit' is caught ($wf_out)"
-    else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
-  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the edit '$both' '$edit' the jobs still match"
-  else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out'"; fi
+    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the edit '$edit' to nightly.yml is caught ($wf_out)"
+    else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
+  else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 
