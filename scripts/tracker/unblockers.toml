@@ -30,7 +30,8 @@
 # one the collector synthesizes for an uncoded line: driver.option (the
 # driver's refusal of an option) or driver.refusal (its other rejections).
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
-#              with that prefix; or "*" for any code
+#              with that prefix; or "*" for any code; or a list of these
+#              (an `also` rule lists its codes exactly)
 #   match      optional regex (Python syntax), searched in the message
 #   quoted     optional regex, searched in each quoted part of the message
 #              ('pointer to const char'), not in the text around them
@@ -41,9 +42,9 @@
 # specific rules come before the catch-all of their code. Every `also` rule
 # that fits adds its unblocker as well: a diagnostic whose quoted type
 # names two restricted features (a 'pointer to volatile __int128') needs
-# both unblockers, so neither is its program's only blocker. tests/tracker_test.py checks that
-# every intake code in the Lean sources has a rule without `match` or
-# `quoted`.
+# both unblockers, so neither is its program's only blocker.
+# tests/tracker_test.py checks that every intake code in the Lean sources
+# has a rule without `also`, `match` or `quoted`.
 #
 # When a PR merges or a new one opens, update `prs` here.
 
@@ -426,42 +427,68 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 # --- Rules ------------------------------------------------------------------
 
 # The restricted features a quoted type can name, each an unblocker of its
-# own whatever the first match: a diagnostic of the intake (slice.*) whose
-# quoted type names one needs its unblocker too.
+# own whatever the first match: a diagnostic of the intake whose quoted
+# type names one needs its unblocker too. Only the four codes whose
+# messages quote types (QualType.show in Slice.lean) take these rules;
+# others quote pragma text or names. A quoted name never matches: each
+# pattern is a keyword or a phrase bounded by \b ('my_Complex_log' has no
+# word boundary before '_Complex'). long double _Complex is unsupported,
+# not complex (PLAN.md, Language scope); the floating and complex
+# patterns leave it, and double _Complex, to their own rules.
 [[rule]]
-code = "slice.*"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 quoted = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 also = true
 
 [[rule]]
-code = "slice.*"
-quoted = "_Complex"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
 
 [[rule]]
-code = "slice.*"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 quoted = "\\bvolatile\\b"
 unblocker = "volatile"
 also = true
 
 [[rule]]
-code = "slice.*"
-quoted = "enumerated type|\\benum\\b"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 also = true
 
 [[rule]]
-code = "slice.*"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 quoted = "\\baligned\\("
 unblocker = "attributes"
 also = true
 
 [[rule]]
-code = "slice.*"
-quoted = "_Atomic"
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "\\b_Atomic\\b"
 unblocker = "atomics"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "\\ba function type\\b"
+unblocker = "fn-ptr"
+also = true
+
+# An array of arrays or a pointer to an array, whatever its element: the
+# intake takes only one-dimensional arrays.
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+quoted = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+unblocker = "aggregates"
 also = true
 
 [[rule]]
@@ -491,12 +518,12 @@ unblocker = "volatile"
 
 [[rule]]
 code = "slice.type"
-quoted = "_Complex"
+quoted = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.type"
-quoted = "_Atomic"
+quoted = "\\b_Atomic\\b"
 unblocker = "atomics"
 
 [[rule]]
@@ -585,7 +612,7 @@ unblocker = "attributes"
 # double' would be floats), then enumerated types.
 [[rule]]
 code = "slice.conv"
-quoted = "_Complex"
+quoted = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
@@ -598,15 +625,20 @@ code = "slice.conv"
 quoted = "enumerated type"
 unblocker = "enums-abi"
 
-# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
-# in a form the slice does not take (an explicitly aligned array type:
-# attributes; an array of incomplete type, such as an external array of
-# unknown size, or a flexible array member: arrays as objects, aggregates).
+# A conversion from or to an array of arrays or a pointer to an array
+# (passing a row of a two-dimensional array to memcpy): the intake takes
+# only one-dimensional arrays, before the pointer rule below, which the
+# same conversion to 'void *' would otherwise match.
 [[rule]]
 code = "slice.conv"
-match = "array-to-pointer decay of '[^']*\\baligned\\("
-unblocker = "attributes"
+quoted = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+unblocker = "aggregates"
 
+# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
+# in a form the slice does not take (an explicitly aligned array type is
+# attributes, by the aligned rule above; an array of incomplete type, such
+# as an external array of unknown size, or a flexible array member: arrays
+# as objects, aggregates).
 [[rule]]
 code = "slice.conv"
 match = "array-to-pointer decay"
@@ -676,7 +708,7 @@ unblocker = "builtins"
 # would match.
 [[rule]]
 code = "slice.expr"
-quoted = "_Complex"
+quoted = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]

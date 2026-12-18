@@ -104,7 +104,13 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
         if "also" in r and r["also"] is not True:
             raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
-        rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
+        code = r.get("code")
+        codes = code if isinstance(code, list) else [code]
+        if not codes or not all(isinstance(c, str) and c for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
+        if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
+        rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
                           unblocker=r["unblocker"], also=r.get("also") is True))
     if "unclassified" not in ubs:
@@ -112,10 +118,14 @@ def load_unblockers(path):
     return ubs, rules
 
 
+def rule_codes(r):
+    """The codes rule R names: its code, or each of its list."""
+    return tuple(r["code"]) if isinstance(r["code"], list) else (r["code"],)
+
+
 def fits(r, code, message):
     """Whether rule R fits the diagnostic CODE/MESSAGE."""
-    c = r["code"]
-    if not (c == "*" or c == code or (c.endswith(".*") and code.startswith(c[:-1]))):
+    if not any(c == "*" or c == code or (c.endswith(".*") and code.startswith(c[:-1])) for c in rule_codes(r)):
         return False
     if r["match"] is not None and not r["match"].search(message):
         return False
@@ -1144,7 +1154,9 @@ def program_html(p, results, bench, ubs, rs, repo):
 
     # Reasons.
     if rs:
-        total = p.get("diagnostics_total", sum(len(v) for g in rs.values() for v in g.values()))
+        # One diagnostic can be under two unblockers (classify_all): the
+        # total counts the row's diagnostics, not their placements.
+        total = p.get("diagnostics_total", sum(d.get("repeats", 1) for d in p.get("diagnostics", [])))
         out.append(f"<h2>Why lean-cc refuses it</h2><p>{esc(total)} diagnostics at -O1, by unblocker.</p>")
         for u in sorted(rs, key=lambda u: ub_order(ubs, u)):
             ub = ubs[u]

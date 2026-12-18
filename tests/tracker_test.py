@@ -55,8 +55,9 @@ DEMOS = {
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
-# The demos that are not strict C17 (-std=c17 -pedantic-errors), their
-# construct being GNU C's.
+# The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
+# skips, their construct being GNU C's (some, such as hooks and barrier,
+# happen to pass it too).
 NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
@@ -312,7 +313,8 @@ check("classify: long double, __int128 and enumerated types, their objects and c
                        rules) == "complex"
       and gen.classify("slice.conv", "an array-to-pointer decay of 'array of int' is outside the slice",
                        rules) == "aggregates"
-      # Only a quoted type, not the slice's own list in its message.
+      # Only a quoted type, not the slice's own list in its message (a
+      # synthetic control: the intake admits this conversion).
       and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
                        "other than __int128)", rules) == "aggregates")
 # Codex #642 round 1: nested and qualified unsupported types; a
@@ -350,9 +352,11 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
 check("classify_all: a quoted type naming two restricted features needs both unblockers",
-      ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["complex", "unsupported"]
+      ca_("slice.type", ty_.format("pointer to double _Complex volatile")) == ["volatile", "complex"]
+      and ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["unsupported"]
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to long double _Complex' to "
-              "'pointer to char' is outside the slice") == ["complex", "unsupported"]
+              "'pointer to char' is outside the slice") == ["unsupported"]
+      and ca_("slice.expr", cmp_.format("long double _Complex")) == ["unsupported"]
       and ca_("slice.type", ty_.format("pointer to volatile __int128")) == ["volatile", "unsupported"]
       and ca_("slice.type", ty_.format("volatile an enumerated type")) == ["volatile", "enums-abi"]
       and ca_("slice.type", ty_.format("aligned(16) array of pointer to void")) == ["attributes"]
@@ -362,6 +366,36 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.function", "function 'volatile_x' is variadic; varargs are a later slice") == ["varargs-calls"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
+# Codex #642 round 3, the messages lean-cc gives (checked by hand at the
+# pinned compiler): an array shape, a floating type or a function type
+# beside another restricted feature counts too; pragma text and names
+# (quoted, but not types) add nothing.
+check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
+      ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
+      and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
+      # Codex #653 round 1: a row of a two-dimensional array passed to
+      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
+              "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
+              "included)") == ["aggregates"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of unsigned char' is outside the slice")
+      == ["aggregates"]
+      and ca_("slice.conv", "a integer promotion from 'an enumerated type' to 'int' is outside the slice")
+      == ["enums-abi"]
+      and ca_("slice.type", ty_.format("pointer to double _Complex")) == ["complex"]
+      and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
+              "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
+      and ca_("slice.function", "function 'my_Complex_log' is variadic; varargs are a later slice")
+      == ["varargs-calls"]
+      and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
+              "relation's domain, outside the slice") == ["varargs-defs"])
 p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
              diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
                                file="a.c", line=1, col=1)])
@@ -600,12 +634,13 @@ for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
             text_ = f.read()
             codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', text_))
             codes |= set(re.findall(r'\[((?:slice|bounds|names)\.[a-z0-9-]+)\]', text_))
-catch_all = {r["code"] for r in rules if r["match"] is None and r["quoted"] is None}
+catch_all = {c for r in rules if not r["also"] and r["match"] is None and r["quoted"] is None for c in gen.rule_codes(r)}
 uncovered = sorted(c for c in codes
                    if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
 check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
       + (f" (missing: {', '.join(uncovered)})" if uncovered else ""), len(codes) > 20 and not uncovered)
-check("unblockers.toml: a final '*' rule", rules[-1]["code"] == "*" and rules[-1]["match"] is None)
+check("unblockers.toml: a final '*' rule", gen.rule_codes(rules[-1]) == ("*",) and not rules[-1]["also"]
+      and rules[-1]["match"] is None and rules[-1]["quoted"] is None)
 work = tempfile.mkdtemp(prefix="vcc-tracker-test-")
 try:
     bad = os.path.join(work, "bad.toml")
@@ -1992,6 +2027,16 @@ try:
                    results={"gcc": {"-O1": dict(status="ok", run="unstable",
                                                 runtime=dict(median=None, samples=[], failed="crashed"))}}),
               dict(results, levels=["-O1"]), {}, ubs, {}, "https://github.com/x/y"))
+    # Codex #642 round 3: one diagnostic under two unblockers counts once
+    # in a row without diagnostics_total (its repeats counted).
+    vrow_ = dict(name="v", title="V", kind="classic", record="repo", units=[], other_errors=[],
+                 results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                 diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                                   file="a.c", line=1, col=1, repeats=3)])
+    vhtml_ = gen.program_html(vrow_, dict(results, levels=["-O1"]), {}, ubs, gen.reasons(vrow_, rules),
+                              "https://github.com/x/y")
+    check("generate: a diagnostic under two unblockers counts once in the fallback total",
+          "3 diagnostics at -O1" in vhtml_ and "6 diagnostics" not in vhtml_ and "2 diagnostics" not in vhtml_)
     check("generate: a run's verdict shown at a level other than -O1 (lean-cc -O0 differs)",
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num">300 ms</td>',
                     text["p/fib.html"]) is not None)

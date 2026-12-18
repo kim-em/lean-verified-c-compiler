@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/heapsort.c: heap sort of (key, serial) records
- * by key, then a check that equal keys keep no particular order but every
- * record survives (software tracker, docs/TRACKER.md).
+ * by key, then a check that equal keys keep no particular order, with a
+ * fingerprint (the serial sum) of the records that survive (software tracker, docs/TRACKER.md).
  *
  * The aggregates demo: its only construct outside lean-cc's intake is a
  * structure used as a value (a record copied by assignment, C17 6.5.16.1),
