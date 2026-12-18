@@ -125,7 +125,8 @@ continuation and stack, up to the return's value (`stepRetN`,
 `stepSrcN`, `stepValN`: each has one step, to the next state), and the
 return of that value to the environment (`stepOutN`: from a stack with
 no internal frame on top, in a link for the x86-64 target, from a
-function that returns `int` and is not `_Noreturn`). -/
+function that returns `int` and is not `_Noreturn`, given that the
+sharing closure has an outcome). -/
 
 /-- A state with no step: undefined behaviour, a contract violation, the
 end of the process or a trap. -/
@@ -997,9 +998,9 @@ theorem pq_keeps_ret : ∀ t r sn c stk' m',
       obtain ⟨rfl, -⟩ := List.append_inj' hr' rfl
       simp [T4, invDepth, aEv, cEv] at hd
 
-/-- **The invocation keeps `DZero`** (`KeepsInv`): only the yields while
-it is open (a nested callback's included) and its return are asked
-about. -/
+/-- **The invocation keeps `DZero`** (`KeepsInv`): the yields while it
+is open and its return are asked about, not a later invocation's yield
+(`pq_later_breaks`). -/
 theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps := ⟨pq_keeps_yield, pq_keeps_ret⟩
 
 /-- The memory after the environment writes 1 at 96. -/
@@ -1217,7 +1218,8 @@ theorem ep_step (log : List Event) :
 
 abbrev SEP := openLTS LPQ EnvSpec.any
 
-/-- Before the call in, the environment only idles (`Step.envIdle`). -/
+/-- A silent prefix from the fixture's starting state only idles
+(`Step.envIdle`). -/
 theorem ep_silent {log t c} (h : Star SEP (.wait [gPend] epMem, log) t c) (ht : t = []) :
     c.1 = .wait [gPend] epMem := by
   generalize hc : ((.wait [gPend] epMem, log) : State × List Event) = c₀ at h
@@ -1300,8 +1302,8 @@ excused** (`CallInTotal.safe`'s `EnvPlaceStep`): the invocation is a
 callback during `g` (the stack `[gPend]`), whose call in takes
 `ep_step`, undefined behaviour of the environment's. A later excused
 step, inside the invoked call, is not exercised (a known limit): at an
-`asm` turn every block is already placed (`Step.asmS0`), so it would
-need the callee's own external call. -/
+`asm` turn every live block is already placed (`Step.asmS0`), so it
+would need the callee's own external call. -/
 theorem ep_nested : CallInTotal LPQ EnvSpec.any anySpec [gPend] epMem [] 64 [] epOps :=
   ⟨ep_safe, ep_noStuck, fun _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial,
     ep_no_div⟩
@@ -1566,8 +1568,10 @@ def gCb : InfExec (openLTS LPG EnvSpec.any) (.wait [pFr []] pgMem, [.callIn 64 [
       · exact Step.nullWhile
 
 /-- **A callback looping in the units is not excused**: after the
-callback starts, the environment takes no turn, so it makes progress, and
-`CallInTotal.total` rules this execution out (the units' divergence). -/
+callback starts, the environment takes no turn, so this execution, which
+starts at the block's turn (after the entry and `aEv`), makes progress.
+`CallInTotal.total` would rule out the execution from the entry that
+ends with it (the units' divergence). -/
 theorem g_cb_progress : gCb.Progress (·.1.depth) (·.1.IsWait) := fun i D _ =>
   ⟨1, fun k hk ⟨hw, _⟩ => by
     match k, hk with

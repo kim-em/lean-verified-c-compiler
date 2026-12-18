@@ -6482,8 +6482,7 @@ every named test be reached. Its tests are:
 * an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
   (`pq_keeps`), while in a later top-level call of `p` the environment
   writes the byte with the call's entry and `p` then yields
-  (`pq_later_breaks`): only yields while the invocation is open (a
-  nested callback's included) count;
+  (`pq_later_breaks`): a yield of a later invocation does not count;
 * undefined behaviour at entry (an unplaceable parameter) and inside the
   callback (a `_Noreturn` `q`);
 * the environment's placement failure during an external call
