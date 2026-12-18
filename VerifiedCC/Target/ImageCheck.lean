@@ -12,7 +12,8 @@ import VerifiedAsm.Program.Check
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
 
 `checkFile` runs the linked-image check `LinkCheck.check` on an ELF
-executable produced by `ld`, against the model built from our compiled
+executable or shared object produced by `ld` (the file kinds
+`Elf.File.toRawImage` reads), against the model built from our compiled
 units and the declared foreign components:
 
 1. the file is read (`Elf.parse`) and turned into the loader's view
@@ -32,7 +33,8 @@ units and the declared foreign components:
 3. **the foreign components** are the rest of the image: every byte of
    an allocated section that is not one of our pieces is an opaque foreign
    piece of the section's kind (`foreignPieces`), with the image's global
-   and weak symbols in it as its definitions (symbols the linker defines
+   and weak symbols in it (and a shared object's local definitions the
+   reader keeps, `Elf.File.rawSymbols`) as its definitions (symbols the linker defines
    past the end of a section, such as `_end`, label no byte and are left
    out) and, for the foreign functions
    the declarations name (`ForeignFn`: the name and the number of integer
@@ -64,7 +66,8 @@ units and the declared foreign components:
    a writable segment, have their own checks, `relroMapProblems` and
    `dynamicProblems`); in an executable, the entry point is executable,
    outside our pieces, and the startup symbol's (`entryProblems`; a
-   shared object's is not read, and it has no startup symbol,
+   shared object's is not validated as a startup address, and it has no
+   startup symbol,
    `entryProblemsOf`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
@@ -515,7 +518,8 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   let inOurs (v : Nat) := ourPieces.any fun p => p.base ≤ v && v < p.hi
   let strongOurs := units.flatMap fun u => (u.defs.filter (!·.weak)).map (·.name)
   let weakOurs := units.flatMap fun u => (u.defs.filter (·.weak)).map (·.name)
-  -- The image's global and weak symbols in foreign code or data.
+  -- The image's global and weak symbols in foreign code or data (and a
+  -- shared object's local definitions the reader keeps, `rawSymbols`).
   -- Linker-defined symbols past the end of a section (`_end`, ...) label
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
@@ -1674,11 +1678,20 @@ def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
   value outside our pieces at bias 0 could fall in them at another bias
   (GNU ld's version node of a named version script is one, and is
   refused);
-* every other one whose value is inside our pieces, whatever its binding
-  or type, is an export: an `STT_FUNC` (an object of ours, or any other
+* a defined, non-absolute one outside our pieces whose name is one of
+  our units' definitions and whose binding and type glibc's lookup takes
+  (global, weak or GNU unique; `lookupCandidate`) has the address the
+  model gives that name (`addr`): a dynamic entry disagreeing with
+  `.symtab`, which `rawSymbols` reads, could otherwise send `dlsym`
+  elsewhere;
+* every other defined, non-absolute one whose value is inside our pieces,
+  whatever its binding or type, is an export (an absolute one is the
+  rule above's alone: glibc does not take a local one, and the others are
+  refused): an `STT_FUNC` (an object of ours, or any other
   symbol there, is refused), an external function definition of our
-  units (with C units, an entry the call-in boundary admits,
-  `Open.Iface.entries`), under its own name, at the address the model
+  units (when an interface is supplied, `iface`, an entry the call-in
+  boundary admits, `Open.Iface.entries`; the driver supplies it for C
+  units alone, and a mix of `--unit` and `--c-unit` has none), under its own name, at the address the model
   checked for it (`addr`, `Linked.addr` in `checkFile_nil`), inside one
   of our `.text` pieces (the address is tested; its section index is an
   ordinary one, as the reader requires, but which section it names is
@@ -1708,6 +1721,7 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
     | none => 1
   let defs : Std.HashSet Label := Std.HashSet.ofList
     ((units.flatMap (·.defs)).filterMap fun d => if d.func && !d.weak then some d.name else none)
+  let names : Std.HashSet Label := Std.HashSet.ofList ((units.flatMap (·.defs)).map (·.name))
   let admitted : Option (Std.HashSet Label) := iface.map fun F => Std.HashSet.ofList (F.entries.map (·.label))
   let isEntry (n : Label) : Bool := defs.contains n && (admitted.map (·.contains n)).getD true
   let t := f.lookupTable
@@ -1733,7 +1747,16 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
       if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then
         some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)")
       else none
-    else if !inOurs d.value then none
+    else if !inOurs d.value then
+      -- Outside our pieces, a name of our definitions glibc's lookup
+      -- takes (global, weak or unique, of a type it returns) is where the
+      -- model has that name: else `dlsym` could return another address
+      -- for it than the one the check gave (a dynamic entry that
+      -- disagrees with `.symtab`'s, which `rawSymbols` reads).
+      if names.contains d.name && (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d &&
+          (addr d.name).map (·.toBitVec.toNat) != some d.value then
+        some (.sharedExport d.name "a name of our definitions, outside our pieces and not where the model has it")
+      else none
     else
       let why : Option String :=
         if d.type != Elf.STT_FUNC then some "in our pieces but not a function (only our external function definitions are exported)"

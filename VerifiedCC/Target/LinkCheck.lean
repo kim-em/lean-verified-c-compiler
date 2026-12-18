@@ -76,7 +76,9 @@ structure RawSection where
   /-- The section's bytes (`size` of them unless `nobits`). -/
   bytes : ByteArray := .empty
 
-/-- A global or weak symbol of the produced image's symbol table. -/
+/-- A global or weak symbol of the produced image's symbol table, or a
+shared object's local definition the reader keeps
+(`Elf.File.rawSymbols`, `weak` false). -/
 structure RawSym where
   name : String
   value : Nat

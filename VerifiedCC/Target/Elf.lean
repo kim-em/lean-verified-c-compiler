@@ -235,7 +235,8 @@ def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
 /-- GNU's unique binding, which glibc's lookup considers (with its own
-path: the namespace's first definition of the name is returned). -/
+path: the first definition of the name a lookup records in the
+namespace's unique-symbol table is returned thereafter). -/
 def STB_GNU_UNIQUE := 10
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
@@ -1184,7 +1185,8 @@ predicate) and which the reader then accepts: `dynamicErrors` and
 `DF_1_PIE` (with it, the file is a static PIE, refused). It is read as a PIE is,
 at bias 0, with the same bias relocations: `ld.so` maps it at one
 page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
-What differs: no program interpreter and no `PT_PHDR` first, `e_entry`
+What differs: no program interpreter and no requirement of a
+`PT_PHDR` first (one, when present, is validated as for a PIE), `e_entry`
 (decoded with the header) not validated as a startup address
 (`toRawImage`, `ImageCheck.entryProblemsOf`), `DT_SONAME`
 accepted, each loadable segment's `p_align` a positive multiple of the
@@ -2162,7 +2164,8 @@ def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
     | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
     | none => false
 
-/-- The global and weak symbols the check sees. -/
+/-- The global and weak symbols the check sees, and a shared object's
+local definitions (the localised ones, below). -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
   let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s
@@ -2270,10 +2273,12 @@ def pieLayoutErrors : R Unit := do
 
 /-- **A shared object's segments** (docs/design/CODE-MODELS.md,
 section 10): each loadable segment's `p_align` is a positive multiple of
-the page (4096), as glibc 2.34's `_dl_map_object_from_fd` requires of a
-shared object before it maps one (`p_align` 1 is refused there; 0,
-with which glibc requires `p_vaddr` and `p_offset` equal, is refused
-here too, conservatively). -/
+the page (4096), as upstream glibc 2.34's `_dl_map_object_from_fd`
+requires of a shared object before it maps one (`p_align` 1 is refused
+there; 0, with which it requires `p_vaddr` and `p_offset` equal, is
+refused here too, conservatively). A distribution build may check page
+congruence alone (this host's `glibc-2.34-231.amzn2023` does): the rule
+is then the checker's own, conservative. -/
 def sharedLayoutErrors : R Unit := do
   if f.isShared then
     for g in f.loads do
@@ -2328,7 +2333,8 @@ def toRawImage : R RawImage := do
   let sections := secs.zipIdx.map fun (s, k) => s.withBias (bySec.getD k [])
   let R : RawImage := { sections, symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code. A
-  -- shared object's `e_entry` is not read (`ld.so` does not start it;
+  -- shared object's `e_entry`, decoded with the header, is not validated
+  -- as a startup address (`ld.so` does not start it;
   -- docs/design/CODE-MODELS.md, section 10).
   if !f.isShared && (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R

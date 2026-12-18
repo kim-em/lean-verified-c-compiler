@@ -91,9 +91,10 @@ def defaultStart : String := "_start"
 `crti.o`'s `_fini`, foreign code of the ordinary GCC link with its start
 files (`-nostartfiles` leaves it out; `--env-ret` then names a foreign
 code label the image has).
-The check of an executable needs some foreign code label
-(`ImageCheck.model`, `Link.link`); nothing a shared object's guarantee
-says reads it, since each call in has its own return address
+The check needs some foreign code label (`ImageCheck.model`,
+`Link.link`, and `BoundaryAddrs.extRet`, which it checks for a shared
+object as for an executable); the guarantee a shared object will have
+(PR 5's) does not read it, since each call in has its own return address
 (docs/design/CODE-MODELS.md, section 10, *The environment's return
 label*). -/
 def sharedEnvRet : String := "_fini"
@@ -159,7 +160,8 @@ def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) :
   envRetOf (VerifiedCC.Target.Elf.parse b) envRet start
 
 /-- **The startup symbol** of the image parsed as `p` (`Elf.parse`'s
-result, which the callers share with `envRetOf` and the check), from the
+result: `checkPath` shares it with `envRetOf`, and `checkFile` parses the
+bytes again; `--loader-only` shares it with the check), from the
 `--start` option `opt` (`none`: no `--start`; `some none`: `--start=`, no
 startup contract; `some (some l)`: `--start=l`). Without the option, an
 executable's is `_start` (`defaultStart`), and a shared object, which has

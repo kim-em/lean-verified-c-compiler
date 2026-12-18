@@ -4313,7 +4313,7 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-relative-sym` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE may name a symbol | Target/ElfTests `pie_reader` | |
 | `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
 | `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
-| `m6-static-pie` | Target/Elf | toRawImage: a static PIE (DF_1_PIE, no program interpreter) passes its own early refusal (dynamicErrors' DF_1_PIE rule still refuses it, with another diagnostic) | Target/ElfTests `pie_static` | |
+| `m6-static-pie` | Target/Elf | toRawImage: a static PIE (DF_1_PIE, no program interpreter) passes its own early refusal (the test's file is then refused by pieLayoutErrors: the test asserts the early diagnostic's precedence) | Target/ElfTests `pie_static` | |
 | `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
 | `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
 | `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
@@ -4355,9 +4355,9 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
 | `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
 | `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
-| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment biasAlign does not divide (above loadAlign in a PIE, the page in a shared object) | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
-| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment biasAlign does not divide | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
-| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment biasAlign does not divide | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment that does not divide biasAlign (one above loadAlign in a PIE, above the page in a shared object) | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
@@ -4370,7 +4370,7 @@ All 57, and those four, were run once locally: 61 KILLED.
 
 The rules that let the check read a shared object
 (`docs/design/CODE-MODELS.md`, section 10): the reader's shared-object
-rules (no interpreter and no `PT_PHDR` first, `DF_1_PIE` telling a static
+rules (no interpreter and no requirement of a `PT_PHDR` first, `DF_1_PIE` telling a static
 PIE, `DT_SONAME`, `p_align`, the local definitions) in `Target/Elf`, and
 the exports, the entry point, the startup symbol (`--loader-only` too),
 the bias alignment of the page, the piece ranges the exports are bisected
@@ -4388,6 +4388,9 @@ tell it from a walk per export; it is not tested.
 |---|---|---|---|---|
 | `so-interp` | Target/Elf | dynamicErrors: a file without a program interpreter needs none, whatever its type | Target/ElfTests `shared_reader` | |
 | `so-df1-pie` | Target/Elf | dynamicErrors: a shared object needs DF_1_PIE, as a PIE does | Target/ElfTests `shared_reader` | |
+| `so-interp-count` | Target/Elf | dynamicErrors: a second PT_INTERP passes | Target/ElfTests `shared_phdr_counts` | |
+| `so-dyn-count` | Target/Elf | dynamicErrors: a second PT_DYNAMIC passes | Target/ElfTests `shared_phdr_counts` | |
+| `so-soname-utf8` | Target/Elf | dynamicErrors: DT_SONAME's string need not be UTF-8 | Target/ElfTests `shared_soname` | |
 | `so-soname-exec` | Target/Elf | dynamicErrors: DT_SONAME is accepted in an executable too | Target/ElfTests `shared_reader` | |
 | `so-soname-once` | Target/Elf | dynamicErrors: DT_SONAME may occur twice | Target/ElfTests `shared_reader` | |
 | `so-soname-string` | Target/Elf | dynamicErrors: DT_SONAME's offset need name no string | Target/ElfTests `shared_reader` | |
@@ -4408,6 +4411,9 @@ tell it from a walk per export; it is not tested.
 | `so-locals-taken` | Target/Elf | rawSymbols: a local of a name a global or dynamic symbol has is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-undef` | Target/Elf | rawSymbols: a local of a name only an undefined global has (an import) is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-dyn` | Target/Elf | rawSymbols: a local of a name only .dynsym has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-dyn-local` | Target/Elf | rawSymbols: a local of a name only a local .dynsym entry has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-unique-blocker` | Target/Elf | rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept | Target/ElfTests `shared_locals` | |
+| `so-locals-meta` | Target/Elf | rawSymbols: a file or section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
 | `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
 | `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |
@@ -4419,6 +4425,8 @@ tell it from a walk per export; it is not tested.
 | `so-abs` | Target/ImageCheck | sharedExportProblems: an absolute dynamic symbol, global, weak or unique and of a type glibc's lookup returns, is not refused (found by a lookup or not) | Target/ImageTests `shared_exports` | |
 | `so-abs-unique` | Target/ImageCheck | sharedExportProblems: a GNU-unique absolute dynamic symbol passes | Target/ImageTests `shared_exports` | |
 | `so-abs-local` | Target/ImageCheck | sharedExportProblems: a local absolute dynamic symbol is refused too | Target/ImageTests `shared_exports` | |
+| `so-our-name` | Target/ImageCheck | sharedExportProblems: a dynamic entry of our definition's name outside our pieces need not be where the model has it | Target/ImageTests `shared_exports_name` | |
+| `so-our-name-unique` | Target/ImageCheck | sharedExportProblems: a GNU-unique dynamic entry of our definition's name outside our pieces passes | Target/ImageTests `shared_exports_name` | |
 | `so-in-ours` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces is passed over | Target/ImageTests `shared_exports` | |
 | `so-notfn` | Target/ImageCheck | sharedExportProblems: an object of ours, or a symbol of no type, in .dynsym passes the function rules | Target/ImageTests `shared_exports` | |
 | `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | |

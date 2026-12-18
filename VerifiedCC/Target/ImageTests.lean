@@ -1363,9 +1363,9 @@ def soPieLoads : List Elf.Segment :=
 
 def soSym0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
 
-def soSym (name : String) (value : Nat) (bind : Nat := 1) (type : Nat := 2) (shndx : Nat := 1) (other : Nat := 0) :
-    Elf.Symbol :=
-  { index := 1, name, value, size := 0, bind, type, shndx, other }
+def soSym (name : String) (value : Nat) (bind : Nat := 1) (type : Nat := 2) (shndx : Nat := 1) (other : Nat := 0)
+    (index : Nat := 1) : Elf.Symbol :=
+  { index, name, value, size := 0, bind, type, shndx, other }
 
 def soUnits : List CompiledUnit := [{ name := "a", pieces := [], defs := unitA.defs }]
 
@@ -1448,6 +1448,8 @@ theorem shared_exports : True := by
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 10) (type := 1))) (soMsg "abs" soAbs)
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 2) (type := 1))) (soMsg "abs" soAbs)
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 0))) []
+  -- A local absolute one at an export's address: glibc does not take it.
+  run_tac expectEq (soWhy (soSym "main" 0x401000 (shndx := Elf.SHN_ABS) (bind := 0))) []
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1))) (soMsg "counter" soNotFn)
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1) (bind := 0))) (soMsg "counter" soNotFn)
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1) (bind := 10))) (soMsg "counter" soNotFn)
@@ -1500,6 +1502,43 @@ theorem shared_exports_hashed : True := by
   run_tac expectEq (soWhyH (soSym "main" 0x401000 (other := 2))) (soMsg "main" "not of default visibility")
   run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 2)) (soMsg "main" soVer)
   run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 0x8001)) (soMsg "main" soVer)
+  -- Its type alone: no type, or an object.
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (type := 0))) (soMsg "main" soNotFn)
+  run_tac expectEq (soWhyH (soSym "main" 0x401000 (type := 1))) (soMsg "main" soNotFn)
+  trivial
+
+/-- `soF` with dynamic symbols 1 and 2 and a `DT_HASH` table whose one
+chain is 1, then 2. -/
+def soWhy2 (d1 d2 : Elf.Symbol) (units : List CompiledUnit := soUnits) : List String :=
+  let words : List Nat := [1, 3, 1, 0, 2, 0]
+  let hb : List UInt8 := words.flatMap fun x => [(x % 256).toUInt8, 0, 0, 0]
+  (sharedExportProblems fixtureL.addr
+    (soF [soSym0, d1, d2] (sections := [{ soHashSec with size := 24 }]) (bytes := ⟨hb.toArray⟩) (dynamic := [(4, 0x100)]))
+    fixtureL units none).map toString
+
+/-- **glibc's lookup finds the export's own entry**: a local `main`
+earlier on the chain ends the walk (glibc ignores the local binding and
+looks no further in this object), so the global `main` after it is not
+found; in the other order the global one is found and the local one is
+refused for its binding. -/
+theorem shared_exports_chain : True := by
+  run_tac (expectEq (soWhy2 (soSym "main" 0x401000 (bind := 0)) (soSym "main" 0x401000 (index := 2)))
+    (soMsg "main" soBind ++ soMsg "main" soLookup))
+  run_tac (expectEq (soWhy2 (soSym "main" 0x401000) (soSym "main" 0x401000 (bind := 0) (index := 2)))
+    (soMsg "main" soBind))
+  trivial
+
+/-- **A name of ours outside our pieces** is where the model has it: a
+global, weak or GNU-unique `main` at foreign code (`0x401010`) is
+refused; a local one there is not taken by glibc's lookup, nor is a
+foreign name (`helper`) checked. -/
+theorem shared_exports_name : True := by
+  run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 10))) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
+  run_tac expectEq (soWhy (soSym "main" 0x401010)) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
+  run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 2))) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
+  run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 0))) []
+  run_tac expectEq (soWhy (soSym "helper" 0x401010 (bind := 10))) []
+  run_tac expectEq (soWhy (soSym "main" 0x401010) (shared := false)) []
   trivial
 
 /-- A shared object's dynamic symbols in our pieces are
@@ -1555,8 +1594,10 @@ theorem shared_entry : True := by
 /-- A shared object's bias is a multiple of the page only
 (`Elf.File.biasAlign`): a piece aligned to 8192 is refused there, and in
 a PIE whose loadable segments ask for 2 MiB it is not. -/
-def soAligned : List CompiledUnit :=
-  [{ name := "big", pieces := [{ kind := .data, dirs := [], align := 8192 }], defs := [] }]
+def soAlignedAt (al : Nat) : List CompiledUnit :=
+  [{ name := "big", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }]
+
+def soAligned : List CompiledUnit := soAlignedAt 8192
 
 def soObjIface : Open.Iface := { ext := [], entries := [], objs := [("big", 8, 8192)] }
 def soObjAlignIface : Open.Iface := { ext := [], entries := [], objAligns := [("big", 8192, 8)] }
@@ -1568,6 +1609,14 @@ theorem shared_bias_align : True := by
   run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) [] (some soObjAlignIface)).map toString)
     ["PIE or shared object: the declared object big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"])
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) [] (some soObjIface)).map toString) []
+  -- The boundaries: the page passes, 0 is refused, for each of the three.
+  run_tac do
+    for (al, want) in [(4096, 0), (0, 1)] do
+      expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) (soAlignedAt al) none).length) want
+      expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
+        (some { ext := [], entries := [], objs := [("big", 8, al)] })).length) want
+      expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
+        (some { ext := [], entries := [], objAligns := [("big", al, 8)] })).length) want
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) [] (some soObjAlignIface)).map toString) []
   run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) soAligned none).map toString)
     ["PIE or shared object: a piece of unit big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"])

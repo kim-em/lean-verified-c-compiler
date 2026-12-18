@@ -794,9 +794,12 @@ names another, and that PR may refine, merge or replace them.
   which comes from `PT_LOAD`'s `p_align` and is 2 MiB in an ordinary
   GNU ld link with a 2 MiB maximum page size); since PIC PR 4a it is
   stated over `Elf.File.biasAlign`, the page for a shared object. Upstream glibc 2.34
-  guarantees no more than a page for a shared object, though this
-  host's 2.34 build, with a backport, honoured a 2 MiB `p_align` in a
-  `dlopen` probe. So the library check does not rely on `loadAlign`.
+  guarantees no more than a page for a shared object. A `dlopen` probe on
+  this host's 2.34 build once returned a 2 MiB-aligned address, but one
+  such address is consistent with page-only alignment, and the build now
+  installed (`glibc-2.34-231.amzn2023.0.8`) maps `PT_LOAD` with page
+  alignment and checks page congruence without reading `p_align`; the
+  probe established nothing beyond the page. So the library check does not rely on `loadAlign`.
   It checks directly that every alignment a compiled piece requires
   (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
   and the transfer uses that fact with a page-aligned bias. A fixture
@@ -806,8 +809,10 @@ names another, and that PR may refine, merge or replace them.
   `_Alignas(8192)` would not reach the check, since `Slice.checkAlign`
   refuses it first. Separately,
   the check requires each `PT_LOAD`'s `p_align` to be a positive
-  multiple of the page size, as glibc 2.34's `dl-load.c` does before it
-  maps a shared object. `Elf.parseSegment` allows `p_align = 1`, and 0,
+  multiple of the page size, as upstream glibc 2.34's `dl-load.c` does
+  before it maps a shared object (a distribution build may check page
+  congruence alone, as this host's does; the rule is then the checker's
+  own). `Elf.parseSegment` allows `p_align = 1`, and 0,
   when the address and offset are page-congruent. glibc refuses
   `p_align = 1` in a shared object. It does not refuse 0 outright: it
   masks the difference of address and offset with `p_align - 1`, so a

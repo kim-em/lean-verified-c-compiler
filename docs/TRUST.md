@@ -1889,8 +1889,9 @@ facts it trusts, are recorded here for that statement.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   same bias relocations (`Elf.File.isPie` holds of it), and with these
-  differences: no program interpreter, no `PT_PHDR` first (`ld.so`
-  takes a shared object's bias from its own mapping), `e_entry`
+  differences: no program interpreter, no requirement of a `PT_PHDR`
+  first (`ld.so` takes a shared object's bias from its own mapping; a
+  `PT_PHDR`, when present, is validated as for a PIE), `e_entry`
   (decoded with the header) not validated as a startup address
   (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
   start a shared object, and a library with an `e_entry` outside every
@@ -1902,9 +1903,12 @@ facts it trusts, are recorded here for that statement.
   reads, is the checker's restriction, not ELF's), and each loadable
   segment's `p_align` a positive multiple of the page
   (`Elf.File.sharedLayoutErrors`, as glibc 2.34's
-  `_dl_map_object_from_fd` requires of a shared object; 0, with which
-  glibc requires `p_vaddr` and `p_offset` equal, is the checker's own
-  refusal). The bias rule asks every alignment of our pieces and of the
+  `_dl_map_object_from_fd` requires of a shared object in upstream
+  glibc 2.34; 0, with which upstream requires `p_vaddr` and `p_offset`
+  equal, is the checker's own refusal. A distribution build may differ:
+  this host's `glibc-2.34-231.amzn2023`, for one, checks page
+  congruence without reading `p_align`, so the rule is conservative
+  there). The bias rule asks every alignment of our pieces and of the
   objects our units declare to divide the page (`Elf.File.biasAlign`),
   not `loadAlign`.
 - **Exports** (`ImageCheck.sharedExportProblems`), over every entry of
@@ -1917,10 +1921,18 @@ facts it trusts, are recorded here for that statement.
     visibility or place in the hash table, whether or not a lookup
     would find it (glibc does not add the load bias to one; GNU ld's
     version node of a named version script is one);
-  - any other one whose value is in our pieces, whatever its binding or
-    type, is an export: `STT_FUNC` (an object of ours there, or any
+  - a defined, non-absolute one outside our pieces whose name is one of
+    our units' definitions, global, weak or GNU unique and of a type
+    glibc's lookup returns, is at the address the model gives that name
+    (a `.dynsym` entry disagreeing with `.symtab`, which the reader
+    reads, could otherwise send `dlsym` elsewhere);
+  - any other defined, non-absolute one whose value is in our pieces,
+    whatever its binding or type, is an export (an absolute one is the
+    previous rule's alone; glibc's lookup does not take a local one): `STT_FUNC` (an object of ours there, or any
     other symbol, is refused), an external function definition of our
-    units (with C units, an entry of `Open.Iface.entries`), under its
+    units (when an interface is supplied, an entry of
+    `Open.Iface.entries`; the driver supplies it for C units alone, and
+    a mix of `--unit` and `--c-unit` has none), under its
     own name, at the address the model checked for it, that address in
     our `.text` (its section index is an ordinary one, as the reader
     requires of every symbol, but which section it names is not
@@ -1962,10 +1974,14 @@ facts it trusts, are recorded here for that statement.
     default version) finds an export where the hash walk the check
     models finds it, `STB_GLOBAL` and of a type glibc looks up, as for
     a PIE's own objects (*The dynamic loader*).
-  - **The environment's return label** of the check (`_fini`, when the
-    image defines no `__vcc_env_ret`; `CheckImage.sharedEnvRet`) is a
-    placeholder: the check's model needs a foreign code label, and no
-    guarantee about a shared object reads it.
+  - **The environment's return label** of the check (`--env-ret`'s
+    label if given, else `__vcc_env_ret` if the image defines it, else
+    `_fini`, `CheckImage.sharedEnvRet`) is a placeholder for the
+    guarantee: the check uses it as it does an executable's (`Link.link`
+    places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
+    foreign function's address fails), but no guarantee about a shared
+    object will read it, since each call in has its own return
+    address.
 - **Premises, not yet stated; PR 5's D4 statement takes them**
   (docs/design/CODE-MODELS.md, section 10):
   - the library profile's return label: each call in returns to its own
