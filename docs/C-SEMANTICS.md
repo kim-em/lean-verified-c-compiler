@@ -4052,9 +4052,11 @@ GNU labels as values (lean-c-frontend#283: `ExprNode.labelAddr`, `&&L`;
 `GlobalVar.labelOwner` in a static initialiser) have no rule: `kidsOf`
 does not unfold `labelAddr` and it is not in `NodeInSlice`, no rule steps
 `computedGoto`, and `initItemBytes` gives a label address no bytes. The
-intake refuses all four (`slice.label-address`, `slice.computed-goto`;
+intake refuses each where its walk reaches it in the definitions it
+checks (`slice.label-address`, `slice.computed-goto`;
 tests/intake/reject/label-address.c, computed-goto.c,
-label-address-static.c), until #565.
+label-address-static.c), until #565: `goto *&&L` gets only
+`slice.computed-goto`.
 
 ## Variable length arrays and `alloca` (`Vla.lean`, `Step.lean`, milestone 9)
 

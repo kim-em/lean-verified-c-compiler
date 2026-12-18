@@ -6453,14 +6453,16 @@ GCC's static flexible-member initialiser (#214).
 ## The lean-c-frontend 92db4912 bump (GNU labels as values)
 
 The intake's refusals of lean-c-frontend#283's labels as values: the
-node, the statement, the owner and the flattened item.
+node, the statement, the owner and the flattened item; and `prune`
+keeping the function whose label a kept object takes.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `s1-label-addr` | Frontend/Slice | Slice.ExprNode.forbidden?: the address of a label loses its slice.label-address refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-label-addr` | Frontend/Slice | Slice.ExprNode.forbidden?: the address of a label loses its early slice.label-address refusal (checkNode's remains) | tests/lean/IntakeTests `label_values_rejected` | not measured |
 | `s1-computed-goto` | Frontend/Slice | Slice.checkStmt: a computed goto loses its slice.computed-goto refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
 | `s1-label-owner` | Frontend/Slice | Slice.checkGlobal: an object that records the function whose label its initialiser takes loses its slice.label-address refusal | tests/lean/IntakeTests `label_values_rejected` | not measured |
 | `s1-label-data` | Frontend/Slice | Slice.checkGlobal: a label address in a flattened initialiser loses its slice.label-address refusal (DataItem.inSlice keeps slice.init) | tests/lean/IntakeTests `label_values_rejected` | not measured |
+| `s1-prune-label-owner` | Frontend/Slice | Slice.prune: an object's labelOwner does not keep the function, so a folded label address (a _Bool) loses it | tests/lean/IntakeTests `prune_keeps_label_owner` | not measured |
 
 ## Issue #244: `.text` and `.rodata` share a rank
 
