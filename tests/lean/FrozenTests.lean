@@ -79,6 +79,29 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- the classification cannot tell, so it is user.
 #guard sys #[find "lone.h" true (some "sys/sub/") "sys/sub/lone.h"] == #[]
 
+-- Quoted siblings of a system header that include each other: every
+-- includer they can have is system, so both are (no user origin).
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "one.h" true (some "sys/") "sys/one.h",
+             find "two.h" true (some "sys/") "sys/two.h"] == #["sys/one.h", "sys/two.h", "sys/wrap.h"]
+-- ... and with a user entry into one of them (its identity reached
+-- through the user root `usr`): it and the sibling it may include are
+-- user, the system header stays system.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "one.h" true (some "sys/") "sys/one.h",
+             .identity "sys/one.h" "sys/one.h", find "two.h" true (some "sys/") "sys/two.h",
+             find "one.h" false none "usr/one.h", .identity "usr/one.h" "sys/one.h"] == #["sys/wrap.h"]
+
+/-- The roots of `manifest` with a system root `hid` off the search list
+before `sys`. -/
+def manifestHid : Pinned.Manifest :=
+  { manifest with roots := #[manifest.roots[0]!, manifest.roots[1]!,
+      { name := "hid", system := true, search := false, kind := .package "hid" }] ++ manifest.roots.extract 2 }
+
+-- A root off the search list gives no search hit, and `start` indexes
+-- the search list (where `sys` is the third entry).
+#guard FrozenIntake.roleOf manifestHid "h.h" none 0 "hid/h.h" == .user
+#guard FrozenIntake.roleOf manifestHid "h.h" none 2 "sys/h.h" == .entry true
+#guard FrozenIntake.roleOf manifestHid "h.h" none 3 "sys/h.h" == .user
+
 -- A quoted child of a system header that is later vetoed (also reached
 -- as a user file) is not left system: the fixed point is recomputed
 -- without the vetoed includer (Codex round 1 on #483).
@@ -121,6 +144,10 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "n/m.c"
 #guard (Frozen.tagOf "p@d" "src" "m.c").startsWith "m_"
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "lib" "m.c"
+-- A stem `__vcc` (or one sanitized to it) gives no tag with the reserved
+-- prefix `__vcc_` (`Opts.TagOk`).
+#guard (Frozen.tagOf "p@d" "src" "__vcc.c").startsWith "u___vcc_"
+#guard !(Frozen.tagOf "p@d" "src" "?_vcc.c").startsWith "__vcc_" && !(Frozen.tagOf "p@d" "src" "__vcc.c").startsWith "__vcc_"
 
 -- The primary file in the pinned frontend's normal form only.
 #guard (Frozen.rootAndPath manifest "src/m.c").toOption == some ("src", "m.c")

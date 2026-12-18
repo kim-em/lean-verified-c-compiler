@@ -1384,15 +1384,21 @@ environment without its source (docs/LVCC-COMPILE.md, *Frozen units*;
 docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
 program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
-formats), `--package=NAME` (nonempty, without `@`), `-o OBJ` and
-`-fvcc-ast-record=FILE`, all required, the PIE level (`-fno-pie`,
+formats), `--package=NAME` (nonempty, without `@`), `-o OBJ` (or `-oOBJ`; the
+last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
+required, the PIE level (`-fno-pie`,
 `-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
 required, since there is no host compile whose default it would follow),
 and optionally `-O…`, `-f[no-]function-sections`,
 `-f[no-]data-sections` (as the driver takes them: provenance) and
 `-fvisibility=default`; any other argument is refused. The object and
 the record are written as for `-fvcc-ast-record=` with `-c` (*How each
-step is carried out*): the object, assembled by the host `gcc` in a
+step is carried out*), and neither may be one of the inputs or the
+other output: the same regular file by device and inode, also through
+a descriptor (`/dev/stdin`, `/proc/self/fd/N`, of a file since
+unlinked); an input that is a regular file whose device and inode
+cannot be found is refused, and a stream (a pipe) aliases no output.
+The object, assembled by the host `gcc` in a
 private directory, after the compile succeeded, then the record. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
 link by lean-cc and `--check-image` without explicit units (`--unit=`,

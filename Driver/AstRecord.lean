@@ -205,8 +205,7 @@ of. -/
 structure FrozenSource where
   version : String
   executableSha256 : String
-  input : Frozen.Input
-  settings : Frozen.Settings
+  /-- The compile, with its inputs and settings (`Frozen.Output`). -/
   out : Frozen.Output
   /-- The object's bytes. -/
   object : ByteArray
@@ -220,16 +219,16 @@ def frozenToJson (s : FrozenSource) : Json :=
   let o := s.out
   .obj (head s.version s.executableSha256 "frozen-ast" o.astDocument ++ #[
     ("intakeInputs", .obj #[("kind", .str pinnedRecordKind),
-                            ("manifest", .str (FrozenIntake.manifestText s.input.manifest)),
-                            ("record", .str s.input.record.render)]),
+                            ("manifest", .str (FrozenIntake.manifestText o.input.manifest)),
+                            ("record", .str o.input.record.render)]),
     ("unit", .obj #[("sha256", .str (Sha256.hashString o.unitDocument)), ("document", .str o.unitDocument)]),
     ("config", .obj #[("unitTag", .obj #[("tag", .str o.note.tag), ("namespace", .str o.note.ns),
                                           ("root", .str o.note.root), ("path", .str o.note.path)]),
                       ("profile", profileJson o.opts.profile),
-                      ("codegen", codegenJson s.settings.codegen s.settings.pie)]),
+                      ("codegen", codegenJson o.settings.codegen o.note.pie)]),
     ("object", objectJson s.object o.asm),
     ("frozen", .obj #[("noteFormat", .str UnitRecord.frozenVersion),
-                      ("manifest", .str s.input.record.manifest), ("main", .str s.input.record.main)])])
+                      ("manifest", .str o.input.record.manifest), ("main", .str o.input.record.main)])])
 
 /-- The text of a frozen unit's record: its JSON, then a newline. -/
 def frozenEncode (s : FrozenSource) : String := (frozenToJson s).render ++ "\n"

@@ -346,8 +346,9 @@ the record's text published as for `-c` (docs/DRIVER.md, *Frozen units*).
 `namespace` is `NAME@DIGEST`, the package name with the manifest's
 digest (`Manifest.digest`); `root` and `path` are the logical primary
 file's root (the manifest's source root) and its path in it. The tag is
-the path's stem, sanitized as for `-c`, then `_` and the hash of the
-three (`Frozen.tagOf`). It names no disk path, so another checkout of
+the path's stem, then `_` and the hash of the three, sanitized as for
+`-c` as a whole, so that it never starts with the reserved `__vcc_`
+(`Frozen.tagOf`). It names no disk path, so another checkout of
 the package gives the same tag. It gives the same record and object too
 when the frozen inputs, the settings, the `lean-cc` executable and the
 host assembler are the same (as *Determinism* says for `-c`). Two units of
@@ -397,15 +398,19 @@ files only. An included file is a system file when:
 
 - every inclusion of it found it through a search entry of a root with
   `system`, or beside its includer (a quoted include in the includer's
-  directory) where at least one other included file of that directory is
-  a system file, and all of them are (the record does not name the
-  includer; the least fixed point of this rule);
+  directory) where that directory has at least one other included file
+  and none of them may be a user file (the record does not name the
+  includer). The files that may be user files are the least fixed point
+  of: a file with an inclusion this rule does not make system, and a
+  file found beside one. So every chain of inclusions that reaches a
+  system file starts at a system entry, and quoted siblings of a system
+  header that include one another are system files;
 - and no included file with its canonical identity (the record's
   `identity` observations) is a user file, the primary file
   included, and its bytes are not the primary
   file's (the record keeps their digests). A file this rule makes a user
-  file is no evidence for the files beside it: the fixed point is
-  recomputed without it, until no file changes.
+  file may be the includer of the files beside it: the fixed point is
+  recomputed with it a user file, until no file changes.
 
 Every other location's file is a user file: a file found through a user
 root's entry, the primary file, a file with conflicting roles, a found
@@ -414,10 +419,12 @@ search found (a `#line` name). **Where the classification cannot tell,
 the definition is kept**: `Slice.prune` decides by the location of each
 prunable entry of the AST (an unused internal function or object,
 `Slice.funPrunable`, `globalPrunable`), so a user file's location is never
-pruned, and the uncertain cases only prune less, never more. An entry
-has one location: an object with internal linkage declared in a system
-header and again in a user file (`static int x;` in both, C17 6.2.2p3,
-6.9.2p2) is one entry at the header's location, and the other C names of
+pruned, and the uncertain cases only prune less, never more.
+`Slice.prune` reads one location of an entry, its representative
+`loc.file` (the frontend keeps the others in `declLocs`): an object with
+internal linkage declared in a system header and again in a user file
+(`static int x;` in both, C17 6.2.2p3, 6.9.2p2) is one entry whose
+`loc` is the header's, and the other C names of
 a symbol (`__asm__` labels, `sharedGlobals`, `sharedFunctions`) go with
 their symbol's entry, an inline body in a user file included. A `#line` in a user
 file that names a system file's lookup path makes its definitions that
@@ -439,9 +446,11 @@ as above; then:
    gives exactly `unit.document`;
 6. the unit tag's `root` and `path` are the primary file's, its
    `namespace` is a package name with the manifest's digest, and `tag`
-   is `Frozen.tagOf` of the three; `visibility` is `"default"`; and
-   compiling the unit as above prints assembly whose digest is
-   `object.asmSha256`;
+   is `Frozen.tagOf` of the three; `config.codegen.pie` is a PIE level
+   (as in check 6 above), the informational settings are present and of
+   their types as check 7 above requires, and `visibility` is
+   `"default"`; and compiling the unit as above prints assembly whose
+   digest is `object.asmSha256`;
 7. the object carries exactly one unit record note, a frozen one, whose
    tag, assembly hash, PIE level, namespace, root and path are the
    replay's.

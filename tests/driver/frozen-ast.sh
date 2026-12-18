@@ -172,12 +172,26 @@ cp fa.record.json st.record.json; ln -f st.record.json st.record.link
   -o st.record.link -fvcc-ast-record=st.rec -fPIE < st.record.json > r8.log 2>&1 && fail "refuse: an output aliasing a redirected stdin input accepted" \
   || { has "names one of the inputs" < r8.log && cmp -s st.record.json fa.record.json && cmp -s st.record.link fa.record.json \
        && pass "refuse: an output that is a hard link of a redirected stdin input, which is kept" || fail "refuse: stdin alias: $(tail -1 r8.log)"; }
+# An input given as a descriptor of a file since unlinked, whose other
+# hard link is the output: no path names the input, but its device and
+# inode do, so it is refused.
+cp fa.ast.json ul.ast.json; ln -f ul.ast.json ul.o
+exec 3< ul.ast.json; rm -f ul.ast.json
+"$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o ul.o -fvcc-ast-record=ul.rec -fPIE > r10.log 2>&1; ul=$?
+exec 3<&-
+[ "$ul" -ne 0 ] && has "names one of the inputs" < r10.log && cmp -s ul.o fa.ast.json \
+  && pass "refuse: an output that is a hard link of an input given by the descriptor of an unlinked file, which is kept" \
+  || fail "refuse: unlinked descriptor input: $(tail -1 r10.log)"
 # A streamed input (a pipe) aliases no output: a rebuild over existing
-# outputs from a piped AST is accepted.
-cp a.o p.o; cp a.o.vcc.json p.o.vcc.json
-cat fa.ast.json | "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-  -o p.o -fvcc-ast-record=p.o.vcc.json -fPIE > r9.log 2>&1 && cmp -s p.o a.o \
-  && pass "compile: a piped AST over existing outputs" || fail "compile: piped AST: $(tail -1 r9.log)"
+# outputs (another valid pair, of PIE level 0) from a piped AST replaces
+# both, and the result replays.
+cp s0.o p.o; cp s0.o.vcc.json p.o.vcc.json
+! cmp -s p.o a.o && ! cmp -s p.o.vcc.json a.o.vcc.json \
+  && cat fa.ast.json | "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o p.o -fvcc-ast-record=p.o.vcc.json -fPIE > r9.log 2>&1 && cmp -s p.o a.o && cmp -s p.o.vcc.json a.o.vcc.json \
+  && "$cc" --check-ast-record=p.o.vcc.json p.o >> r9.log 2>&1 \
+  && pass "compile: a piped AST over existing outputs replaces both, and the pair replays" || fail "compile: piped AST: $(tail -1 r9.log)"
 cp a.o.vcc.json old.rec; ln -f old.rec old.link
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o old.link -fvcc-ast-record=old.rec -fPIE > r7.log 2>&1 && fail "refuse: hard-linked outputs accepted" \
@@ -191,9 +205,12 @@ frozen a fa 'p@q' r4.o -fPIE > r4.log 2>&1 && fail "refuse: a package name with 
 tamper() { py 'import json,sys
 r=json.load(open(sys.argv[1])); exec(sys.argv[2])
 open(sys.argv[3],"w").write(json.dumps(r,separators=(",",":"))+"\n")' a.o.vcc.json "$1" "$2"; }
-tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"found\":\"sys/./h.h\"","\"found\":\"src/h.h\"")' t1.json
+# g.h's identity made the primary file's: the replay keeps ghelp (in the
+# slice) and still prunes unused_ld, so only the comparison with
+# unit.document refuses it.
+tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"canonical\":\"sys/g.h\"","\"canonical\":\"src/m.c\"")' t1.json
 "$cc" --check-ast-record=t1.json a.o > t1.log 2>&1 && fail "check: a tampered pinned record accepted" \
-  || { [ -s t1.json ] && grep -Eq "not the intake of its AST|outside the slice" t1.log && pass "check: a tampered pinned record is refused by the intake's replay" \
+  || { [ -s t1.json ] && ! cmp -s t1.json a.o.vcc.json && has "not the intake of its AST" < t1.log && pass "check: a tampered pinned record is refused by the intake's replay" \
        || fail "check: tampered pinned record: $(tail -1 t1.log)"; }
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \
@@ -208,6 +225,16 @@ tamper 'r["config"]["codegen"]["pie"]=1' t5.json
 "$cc" --check-ast-record=t5.json a.o > t5.log 2>&1 && fail "check: another PIE level accepted" \
   || { has "names another tag, assembly, PIE level" < t5.log && pass "check: a PIE level of the same code model as the note's but not the note's is refused" \
        || fail "check: PIE: $(tail -1 t5.log)"; }
+# Each frozen-only gate of the check: the canonical texts of the
+# manifest and the pinned record, the frozen member, the visibility.
+gate() { tamper "$1" "$2"; "$cc" --check-ast-record="$2" a.o > "$2.log" 2>&1 && fail "check: $4 accepted" \
+  || { [ -s "$2" ] && has "$3" < "$2.log" && pass "check: $4 is refused" || fail "check: $4: $(tail -1 "$2.log")"; }; }
+gate 'r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace(",",", ",1)' g1.json "manifest is not in its canonical form" "a manifest not in its canonical text"
+gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace(",",", ",1)' g2.json "pinned record is not in its canonical form" "a pinned record not in its canonical text"
+gate 'r["frozen"]["noteFormat"]="vcc-unit-frozen-2"' g3.json "frozen member names another" "another frozen.noteFormat"
+gate 'r["frozen"]["manifest"]="0"*64' g4.json "frozen member names another" "another frozen.manifest"
+gate 'r["frozen"]["main"]="src/x.c"' g5.json "frozen member names another" "another frozen.main"
+gate 'r["config"]["codegen"]["visibility"]="hidden"' g6.json "visibility is not the default" "a frozen record with visibility hidden"
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \
@@ -238,6 +265,17 @@ if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -o gcclinked 2>/dev/nul
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
     || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
 else fail "check-image: gcc cannot link the fixture"; fi
+# A partial link replays no note: it neither checks nor refuses the
+# frozen one, which it keeps.
+"$cc" -r a.o -o part.o > l3.log 2>&1 && LC_ALL=C readelf -x .note.vcc.unit part.o 2>/dev/null | has "vcc-unit-frozen" \
+  && pass "link: a partial link (-r) keeps a frozen object's note" || fail "link: -r: $(tail -1 l3.log)"
+# An unchecked final link (no record among its inputs) still reads the
+# output's notes, and refuses the frozen one a linker script brought in.
+printf 'INPUT(%s)\n' "$PWD/a.o" > in.ld
+"$cc" main.o in.ld -o scripted > l4.log 2>&1 && fail "link: a frozen note from a linker script accepted" \
+  || { has "did not find in its inputs before the link" < l4.log && has "frozen-AST unit" < l4.log && [ ! -e scripted ] \
+       && pass "link: an unchecked final link refuses a frozen note a linker script brought in, publishing nothing" \
+       || fail "link: linker script: $(tail -1 l4.log)"; }
 
 echo "frozen-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

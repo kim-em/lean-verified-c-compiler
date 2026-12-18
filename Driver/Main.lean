@@ -454,25 +454,42 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
     throw "lean-cc: --compile-frozen: the PIE level must be given (-fno-pie, -fpie or -fPIE): a frozen compile has no host compile whose default it would follow"
   return a
 
+/-- The device and inode of the regular file `p` names in this process,
+or `none` if it names none (absent, as an output not made yet, or not a
+regular file: a pipe, a terminal, a device, which no write truncates).
+The type is that of the file opened through the name, in this process
+(`System.FilePath.metadata`). The identity is `stat`'s, in a child, of a
+name that means the same there: the real path (`IO.FS.realPath`), or,
+for a file with none (one unlinked after it was opened), the name with
+this process's descriptors spelled by its process ID (`/proc/self/`,
+`/dev/fd/`, `/dev/stdin` as `/proc/PID/...`). A regular file whose
+identity cannot be found is refused, not skipped. -/
+def frozenFileId (p : String) : IO (Option String) := do
+  let some md ← (try pure (some (← System.FilePath.metadata p)) catch _ => pure none) | return none
+  unless md.type == .file do return none
+  let pid ← IO.Process.getPID
+  let own : Option String :=
+    if let some r := p.dropPrefix? "/proc/self/" then some s!"/proc/{pid}/{r.toString}"
+    else if let some r := p.dropPrefix? "/dev/fd/" then some s!"/proc/{pid}/fd/{r.toString}"
+    else match p with
+      | "/dev/stdin" => some s!"/proc/{pid}/fd/0"
+      | "/dev/stdout" => some s!"/proc/{pid}/fd/1"
+      | "/dev/stderr" => some s!"/proc/{pid}/fd/2"
+      | _ => none
+  let name ← try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure own
+  let unknown := s!"lean-cc: --compile-frozen: {p}: a regular file whose device and inode cannot be found, so it cannot be told apart from the outputs; refused"
+  let some n := name | throw (IO.userError unknown)
+  let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", n] }
+  unless r.exitCode == 0 do throw (IO.userError unknown)
+  return some r.stdout.trimAscii.toString
+
 /-- Is the existing output `out` one of the files `others`, the inputs or
-the other output? Each name is resolved in this process (`IO.FS.realPath`,
-so that `/dev/stdin` or `/proc/self/fd/N` names this process's file), and
-the resolved paths are compared, then their device and inode (`stat` of
-the resolved paths, which mean the same in a child: two hard links). A
-name that does not resolve (an output not made yet, an input on a pipe)
-names no regular file the output's write could truncate, and is skipped. -/
+the other output, by device and inode (`frozenFileId`): the same file
+under two names, two hard links, or a descriptor of this process? -/
 def frozenSameFile (out : String) (others : List String) : IO Bool := do
-  let real (p : String) : IO (Option String) := do
-    try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure none
-  let some o ← real out | return false
-  let rs ← others.filterMapM real
-  if rs.contains o then return true
-  let ident (p : String) : IO (Option String) := do
-    let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", p] }
-    return if r.exitCode == 0 then some r.stdout.trimAscii.toString else none
-  let some oi ← ident o | return false
-  for r in rs do
-    if (← ident r) == some oi then return true
+  let some o ← frozenFileId out | return false
+  for r in others do
+    if (← frozenFileId r) == some o then return true
   return false
 
 /-- `lean-cc --compile-frozen ...` (docs/DRIVER.md, *Frozen units*): the
@@ -539,7 +556,7 @@ def frozenMain (args : List String) : IO UInt32 := do
       CUnit.writeFileChecked a.output bytes
       let exe ← AstRecord.executableSha256
       publishAstRecord a.astRecord (AstRecord.frozenEncode
-        { version := versionString, executableSha256 := exe, input, settings, out, object := bytes })
+        { version := versionString, executableSha256 := exe, out, object := bytes })
     finally
       IO.FS.removeDirAll dir
     return 0

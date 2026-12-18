@@ -33,9 +33,12 @@ of the manifest and the record alone, so it replays exactly
 * the role of an included file is that of the search entry it was found
   through: system for a root with `system`, user otherwise;
 * a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if at least one other included file of that directory
-  is, and all of them are (the record does not name the
-  includer), by a least fixed point; otherwise user;
+  directory) is system only if that directory has at least one other
+  included file and none of them may be user (the record does not name
+  the includer). The files that may be user are a least fixed point:
+  those with a user role, and those found beside one; the rest are
+  system, so that quoted siblings of a system header that include one
+  another (or are included by it alone) are system;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
   not show (a `#line` name, a file found by no recorded search), is user;
@@ -44,14 +47,16 @@ of the manifest and the record alone, so it replays exactly
   its canonical identity is, and no file with the primary file's
   identity, or its bytes (the record keeps its digest), is. A file these
   rules make user is no includer's system evidence: the fixed point is
-  recomputed without it until no rule removes another.
+  recomputed with it user until no rule removes another.
 
 User is the conservative answer: `Slice.prune` decides by the location
 of each prunable entry, so an entry at a user file's location is never
 pruned, and where the classification cannot tell, the definition is
-kept and the intake only prunes less. (An entry has one location: an
-internal object declared in a system header and again in a user file is
-one entry, at the header's; a symbol's other C names go with its entry.)
+kept and the intake only prunes less. (`Slice.prune` reads an entry's
+representative location, `loc.file`; the frontend keeps the others in
+`declLocs`: an internal object declared in a system header and again in
+a user file is one entry whose `loc` is the header's; a symbol's other C
+names go with its entry.)
 -/
 
 namespace Driver.FrozenIntake
@@ -140,29 +145,36 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   let rd := reads r
   let mainId := idOf r.main
   let mainSha := rd.get? r.main
-  -- The least fixed point, among the paths `allowed`, of: every role of
-  -- the path is a system entry, or beside includers that are all (and at
-  -- least one) system already.
-  let lfp (allowed : Std.HashSet String) : Std.HashSet String := Id.run do
-    let mut sys : Std.HashSet String := {}
+  -- The paths that may have been included as user ones, a least fixed
+  -- point: a path not `allowed`, one with no role, a user role or a user
+  -- entry, or found beside an includer that may be user (one of the
+  -- other files of its directory, `siblings`) or that the record does not
+  -- show (none). The system paths are the rest: every inclusion of one
+  -- comes through a system entry, or from an includer beside it that is
+  -- itself one, so every chain of inclusions reaching it starts at a
+  -- system entry (the record names each hit, not its includer).
+  let systemOf (allowed : Std.HashSet String) : Std.HashSet String := Id.run do
+    let mut user : Std.HashSet String := Std.HashSet.ofArray <| paths.filter fun p =>
+      let ps := rs.getD p #[]
+      !allowed.contains p || ps.isEmpty || ps.any fun
+        | .entry b => !b
+        | .beside d => (siblings d p).isEmpty
+        | .user => true
     for _ in [0:paths.size + 1] do
       let next := paths.filter fun p =>
-        let ps := rs.getD p #[]
-        allowed.contains p && !ps.isEmpty && ps.all fun
-          | .entry b => b
-          | .beside d => let sib := siblings d p; !sib.isEmpty && sib.all sys.contains
-          | .user => false
-      let nextSet := Std.HashSet.ofArray next
-      if nextSet.size == sys.size then break
-      sys := nextSet
-    return sys
+        !user.contains p && (rs.getD p #[]).any fun
+          | .beside d => (siblings d p).any user.contains
+          | _ => false
+      if next.isEmpty then break
+      user := next.foldl (·.insert ·) user
+    return Std.HashSet.ofArray (paths.filter (!user.contains ·))
   -- The vetoes, through the identities: a canonical identity is system
   -- only if every path of it is, and it is not the primary file's (its
   -- identity, or its bytes). A vetoed path is removed from `allowed` and
   -- the fixed point recomputed, so that a file it alone made system (a
   -- quoted child) is not left system; each pass removes a path or stops.
   let mut allowed : Std.HashSet String := Std.HashSet.ofArray paths
-  let mut sys := lfp allowed
+  let mut sys := systemOf allowed
   for _ in [0:paths.size + 1] do
     let s := sys
     let userIds : Std.HashSet String :=
@@ -174,7 +186,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
          | _, _ => false))
     if vetoed.isEmpty then break
     allowed := vetoed.foldl (·.erase ·) allowed
-    sys := lfp allowed
+    sys := systemOf allowed
   let out := paths.filter sys.contains
   return out.qsort (· < ·)
 

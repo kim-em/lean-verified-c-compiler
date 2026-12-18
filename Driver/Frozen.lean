@@ -34,14 +34,16 @@ open LeanCFrontend VerifiedCC
 digest of its manifest (`Manifest.digest`), `NAME@DIGEST`. -/
 def namespaceOf (package digest : String) : String := package ++ "@" ++ digest
 
-/-- **The tag of a frozen unit**: the file name's stem, sanitized
-(`CUnit.sanitizeTag`), then `_` and the hash of the namespace, the
-logical root and the path in it (NUL-separated), in hexadecimal. As
-`CUnit.tagOf` derives a C file's from its resolved path, but from names
-that do not depend on where the package is checked out. -/
+/-- **The tag of a frozen unit**: the file name's stem, then `_` and the
+hash of the namespace, the logical root and the path in it
+(NUL-separated), in hexadecimal, the whole sanitized
+(`CUnit.sanitizeTag`), so that no stem gives a tag with the compiler's
+reserved prefix (`__vcc` gives `u___vcc_...`). As `CUnit.tagOf` derives
+a C file's from its resolved path, but from names that do not depend on
+where the package is checked out. -/
 def tagOf (ns root path : String) : String :=
-  CUnit.sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++
-    String.ofList (Nat.toDigits 16 (hash (ns ++ "\x00" ++ root ++ "\x00" ++ path)).toNat)
+  CUnit.sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit" ++ "_" ++
+    String.ofList (Nat.toDigits 16 (hash (ns ++ "\x00" ++ root ++ "\x00" ++ path)).toNat))
 
 /-- The largest number of nodes the tree of a type of a program may have
 for the round-trip comparison (`roundTrip`): the derived `BEq` of
@@ -133,8 +135,13 @@ structure Input where
   manifest : Pinned.Manifest
   package : String
 
-/-- What a frozen compile gives. -/
+/-- What a frozen compile gives: with what it was given, so that a record
+of it (`AstRecord.frozenToJson`) names the inputs and settings of this
+compile and no other. -/
 structure Output where
+  /-- The inputs and the settings of the compile. -/
+  input : Input
+  settings : Settings
   /-- The post-intake unit (`FrozenIntake.intake`), and the canonical
   encodings of the program and of the unit (`roundTrip`). -/
   unit : Ast.Program
@@ -153,7 +160,9 @@ structure Output where
 /-- The logical root and the path in it of the primary file `main` of
 the manifest `m` (`m.source/path`), or why it is not one: the path in the
 normal form `Pinned.run` gives it (nonempty components, none `.` or `..`),
-so that one file has one spelling and one tag. -/
+so that each logical path has one normalized spelling, and so one tag
+(two logical paths of one physical file, through a symlink, are two
+paths and get two tags). -/
 def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String × String) := do
   let some path := (main.dropPrefix? (m.source ++ "/")).map (·.toString)
     | throw s!"the record's primary file '{main}' is not in the manifest's source root '{m.source}'"
@@ -186,7 +195,7 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let prof := VerifiedCC.C.Profile.base
   let obj ← CUnit.compileProgram what tag prof s.pie unit
   let asm := obj.asm.print
-  return { unit, astDocument, unitDocument, obj, asm,
+  return { input := i, settings := s, unit, astDocument, unitDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie },
            note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, ns, root, path } }
 
