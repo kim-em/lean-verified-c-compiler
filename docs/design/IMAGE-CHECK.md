@@ -103,10 +103,11 @@ the one for that history: for example, an `atexit` registered earlier,
 or a nested callback's pending operation. A proof stated from an
 abstracted context applies only through a proved abstraction (#236).
 The forms take #236's source configuration `cfg`. `toImage` and the
-handoff require its default (default visibility, no attribute
-overrides), which the slice's refusal of symbol attributes discharges
-today (see `Frontend.Slice.checkAttrs`), until visibility (#245) makes
-it an input.
+handoff have an explicit hypothesis that the proof's `cfg` is the
+default (default visibility, no attribute overrides), until visibility
+(#245) makes it an input. The slice's refusal of symbol attributes (see
+`Frontend.Slice.checkAttrs`) establishes the units' side of that
+restriction, not the proof's `cfg`.
 
 ## 4. `ImageGuarantee` and `toImage` (#239's `ImageGuarantee`, #240)
 
@@ -116,8 +117,10 @@ covers every call to `sym` reached from a matching startup
 environment, where the call's entry state is related to the source
 call's by the boundary relation (`Abi.EvMatch`, decision 50). For such a
 call, with no progress premise, every finite prefix of the image's trace
-is matched by a source prefix that has no undefined behaviour, as
-`SafeAt` states. Under the environment-progress premise, the image
+up to the first matched contract violation by the environment
+(`envBad`), if there is one, is matched by a source prefix that has no
+undefined behaviour, as `SafeAt` states. After that violation the
+source stops (`.envWrong`), and nothing is promised. Under the environment-progress premise, the image
 also does one of four things:
 - returns as specified;
 - ends the process as the specification permits;
@@ -163,8 +166,9 @@ full lift, of which `toImage` needs only the snapshot part.
 
 **Premises.** The link premises `SafeStatement` takes:
 - `LinkedFrom`, which the image check establishes (section 6);
-- footprint coverage: the loaded footprint, the runtime stack and
-  relocated addresses included, lies in `E.imageArea`. A file check
+- footprint coverage, exactly as `SafeStatement` states it:
+  `∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x` (see
+  `Open.footprint`, which includes the 16 bytes below `stackLo`). A file check
   cannot establish it for an arbitrary `E`, so it stays an explicit
   premise, discharged by constructing `E.imageArea` from the loaded
   layout and proving coverage separately;
@@ -175,11 +179,17 @@ full lift, of which `toImage` needs only the snapshot part.
   it together with `LinkedFrom`;
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
 
-The guarantee is about the target semantics `Open.lts`, so it carries
-the assumptions of `docs/TRUST.md`, *What the open target semantics
-assumes of the environment*, which stay trusted. In particular, foreign
-code returns control only at an entry or at the innermost return
-address: it does not `longjmp` past a compiled activation.
+The guarantee is about the target semantics `Open.lts` as decision 50's
+switchover delivers it (`docs/design/ABI-MATCH.md`, section 3,
+`callIn`), so it carries that model's assumptions of the environment
+(`docs/TRUST.md`, *What the open target semantics assumes of the
+environment*), and they stay trusted. A call in at an address that is
+not a callable definition's (the middle of a function, say) is
+modelled there: it is a matched violation (`EnvViolation`), so entry
+coverage counts it as an `envBad`. What stays unmodelled stays outside
+the guarantee: a jump into foreign code other than at an external's
+label or the innermost return address, and `longjmp` past a compiled
+activation.
 
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
@@ -199,16 +209,18 @@ has two parts:
   `E` admits a call through `EnvSpec.topLevel` with no external call
   pending, and as a callback while something is pending, through every
   `ContractOK` path: a pending external call's `Contract.allowed`, and a
-  pending inline-assembly block that may touch memory (`asmMemory`),
-  whose `AsmContract` admits callbacks through `asmRespOK`. The premise
+  pending inline-assembly block for which `asmMemory` holds, the only
+  kind that `asmRespOK` lets call back. The premise
   is that every contract that permits a callback into a proved symbol
   requires that proof's precondition, and that none permits a callback
   into an unproved one. Until both milestone 9's inline-assembly
   lowering has its boundary cases and #237 extends `AsmContract.allowed`
-  with the shared state (today it sees the trace, operands and proposed
-  event, not the memory after the callback's operations, so it cannot
-  enforce a precondition on those bytes), `toImage` rejects bound units
-  with such blocks (a hypothesis that the units have none); the scalar
+  with the shared state, `toImage` rejects bound units with a block for
+  which `asmMemory` holds (a hypothesis that the units have none).
+  Today `allowed` sees the trace, the operands and the proposed event,
+  but not the current shared memory, which the block's earlier `asmStep`s
+  can have changed (a callback's own operations are I/O only, by
+  `asmRespOK`). So it cannot enforce a precondition on those bytes. The scalar
   exit does not wait for either.
 
 Machine-stack headroom is a separate condition (above).
@@ -256,9 +268,11 @@ side.
 `StartupEstablishes` and every admitted entry's preservation of the
 common `Inv` (top-level and nested entries alike). It also needs #236's
 yield condition on `CImplementsFrom`: each proof establishes `Inv` at
-every point where it lets control pass to the environment with a
-callback admissible, so a nested entry starts from `Inv` even while an
-outer call has it broken. And it needs either a
+every external call and every memory-touching assembly block it makes
+(#236, *the first exit*). This holds whether or not a callback is
+admissible at once, so a callback that the contract admits only later
+in the same foreign turn also starts from `Inv`, even while an outer
+call has it broken. And it needs either a
 proof that `Inv` is determined by a private-state projection that
 environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an
@@ -278,13 +292,14 @@ deriving `SafeAt` needs preservation over every enabled source
 environment step: if #236's C-level `envStep` lands before the full
 lift, a top-level source `envStep` is such a step even though the
 target bundles it, so the premise covers it then. Preservation alone
-is not enough then. The target's `callIn` carries the bundled
+does not match the traces. The target's `callIn` carries the bundled
 operations, while the source has an `envStep` followed by a `callIn`
 with other operations and a longer trace, and the boundary relation's
-`callIn` case compares operation lists. So the theorem then also needs
-a correspondence between the two forms, with `E`'s contracts giving
-both the same verdict, and PR 3 proves it. The snapshot-only target
-guarantee does not wait for the full FOLLOWUP-7 lift.
+`callIn` case compares operation lists. So, until the full lift
+relates the two, both snapshot-only forms (`toImage` and the
+invariant-relative form) have a hypothesis that `E` admits no separate
+top-level source `envStep`. The snapshot-only target guarantee does
+not wait for the full FOLLOWUP-7 lift.
 
 `toImage` is sequential (the compiler's sequential target).
 
@@ -345,9 +360,11 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   limitation is `#line`: a user file can give a definition a system
   header's presumed name, and it is then classified as system: pruned if
   unused (it is then in neither the proved units nor the image, so a
-  caller that expects it fails to link), and given the system-header
-  profile exemptions (which select what the intake accepts, each
-  compiled by the verified backend). Both change which program is
+  caller that expects it fails to link). That is the classification's
+  only effect: it selects `Slice.prune`'s removals (see
+  `Frontend.Slice.prune` for its candidates), and grants no other
+  system-header leniency: frontend leniency is applied before the
+  freeze, and replay does not rerun elaboration. This changes which program is
   proved, not the guarantee about it, and the consumer proves about the
   post-intake unit it can inspect. The documented limitation is removed
   by the origins below. This is a scoped exception, owned here, to
@@ -368,7 +385,12 @@ replay, each at the stage the source path runs it (before or after
 pruning). The others need source text, tokens or the preprocessor (GNU
 case ranges are refused from the preprocessed text). They protect the
 correspondence between source and AST, which for a frozen unit is
-outside the theorem; until the frontend's pinned elaboration records the
+outside the theorem. Some of them also enforce the documented
+GCC-compatible profile of the source path, which the theorem about the
+AST also does not need: for example the volatile-designator refusal and
+the pre-elaboration refusal of a folded `__atomic_is_lock_free` (see
+`docs/C-SEMANTICS.md`). So a frozen acceptance is no evidence that
+those guards passed; until the frontend's pinned elaboration records the
 source facts they need (lcf#200's `elaboratePinned`), the frozen path
 does not run them, so it can accept a unit the source path refuses.
 That gap affects only the parity exit (#236), not this guarantee.
@@ -515,7 +537,9 @@ is sound.
 
 Only then does it run the image check on the replayed objects, and its
 placement result with the successful replays gives `LinkedFrom` for
-exactly that list.
+exactly that list. As today's record replay does (`CUnit.hasCheckedBytes`), it
+refuses a list, empty or declaration-only, with no unit that has
+checked bytes, so a success always compares compiled bytes.
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
@@ -534,9 +558,13 @@ the consumer chooses. `docs/TRUST.md`'s loader assumption still applies
 loads). The certificate reader and the AST codec are trusted too. The
 comparison is of canonical encodings (`Ast.JsonCodec.encodeChecked`),
 so a consumer's proof is about the compared program only if its
-`Ast.Program` encodes to the certificate's text. That stays trusted
-tooling unless a round-trip lemma is proved, and PR 6 states which
-holds.
+`Ast.Program` encodes to the certificate's text. Replay's check that
+`encode (decode doc) = doc` gives canonicality only. Linking the
+document to the proof's program also needs `decode (encode p) = p` on
+the supported domain, or injectivity of the encoding. That stays
+trusted unless it is proved, and PR 6 states which holds. Even with it,
+the reader's extraction of the programs from the right theorem stays
+trusted until it is proved separately.
 
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
@@ -577,9 +605,9 @@ placement facts come from the executed checker, as section 6's trust
 boundary states, not a kernel proof of the concrete link premise. It
 links through `lean-cc`'s checked link path, which `Driver/Main.lean`
 selects today only for C input or a recognised unit note, so PR 6
-makes the driver recognise frozen records (an object with a
-`vcc-ast-record` sidecar selects the checked profile: retained
-relocations, the startup object, eager binding) and hand the result to
+makes the driver recognise frozen units (an object's frozen unit note,
+section 5, selects checking, and the chosen profile supplies its own
+flags and startup evidence) and hand the result to
 AST replay; a plain successful link is not the checked delivery
 path.
 
@@ -684,3 +712,19 @@ settles it.
 - PR 2 (round 8): it always lands `ImageGuarantee`, with #239's
   statements or after them.
 - Docs (round 8): "milestone 14" means milestone 14 as #236 proposes it.
+- PR 6 (round 9): the order rejection needs a replay order independent
+  of the certificate (the image's inventory, in its order). The order
+  test changes only the certificate. Until then, the claim is limited
+  to what placement and the inventory detect, as for tags. The
+  semantic-profile comparison is tested through a test seam, because
+  `profileOf?` knows only `C.Profile.base`. A test removes
+  `ast.document` from an otherwise valid record, with the source
+  available, and asserts the missing-AST refusal.
+- PR 5 (round 9): a sibling quoted from a header after `#pragma GCC
+  system_header` inherits a role the manifest does not show, and
+  virtual frontend headers (`frontend/./stddef.h`) have no disk-style
+  identity observation. In both cases, keep the definitions or
+  normalise in the known virtual root, and add both cases to the role
+  fixture.
+- PR 7 (round 9): a frozen note selects checking. The chosen profile
+  (freestanding or hosted) supplies its own flags and startup evidence.
