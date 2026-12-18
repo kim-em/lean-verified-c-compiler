@@ -19,6 +19,10 @@
 #   issues     open issues (numbers) about it
 #   frontend_issues  lean-c-frontend issues (numbers) about it
 #   note       optional, one line shown on the page
+#   no_demo    why no only-blocker demo can be written for this
+#              unblocker; every other unblocker has an only-blocker demo
+#              (programs.toml `witness`), which tests/tracker_test.py runs
+#              through lean-cc
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
 # error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
@@ -26,39 +30,32 @@
 # one the collector synthesizes for an uncoded line: driver.option (the
 # driver's refusal of an option) or driver.refusal (its other rejections).
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
-#              with that prefix; or "*" for any code
+#              with that prefix; or "*" for any code; or a list of these
+#              (an `also` rule lists its codes exactly)
 #   match      optional regex (Python syntax), searched in the message
-#   quoted     optional regex, searched in each quoted part of the message
-#              ('pointer to const char'), not in the text around them
+#   quoted     optional regex, searched in each quoted part of the message,
+#              not in the text around it
+#   type       optional regex, searched in each type the intake's message
+#              quotes ("has type 'pointer to const char'", "from 'T' to
+#              'U'"), not in the names it quotes ("'x' in 'f'")
 #   unblocker  the [[unblocker]] id
-# The first rule whose code, match and quoted fit wins, so specific rules come
-# before the catch-all of their code. tests/tracker_test.py checks that
-# every intake code in the Lean sources has a rule without `match` or
-# `quoted`.
+#   also       optional, true: an additional unblocker, not a candidate
+#              for the first match (below)
+#   alone      optional, true, on a rule without `also`: a refusal that
+#              names its own cause (an alignment, a size, provenance), whose
+#              first match takes no `also` unblocker beside it
+# The first rule without `also` whose code, match, quoted and type fit
+# wins, so specific rules come before the catch-all of their code. Unless
+# that rule is marked `alone`, every `also` rule that fits adds its
+# unblocker as well: a diagnostic whose quoted type
+# names two restricted features (a 'pointer to volatile __int128') needs
+# both unblockers, so neither is its program's only blocker.
+# tests/tracker_test.py checks that every intake code in the Lean sources
+# has a rule without `also`, `match`, `quoted` or `type`.
 #
 # When a PR merges or a new one opens, update `prs` here.
 
 # --- Intake PRs in flight ---------------------------------------------------
-
-[[unblocker]]
-id = "const"
-title = "const-qualified types in the intake"
-order = 10
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = [222]
-issues = []
-note = "const and restrict are in with #222; a type quoting const is refused for its other part (volatile, void, float), so no rule maps to this"
-
-[[unblocker]]
-id = "string-init"
-title = "Arrays initialised from string literals (char buf[] = \"ok\")"
-order = 11
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = [226]
-issues = []
-note = "#226 takes arrays initialised from string literals only; a string literal as an expression is the strings unblocker"
 
 [[unblocker]]
 id = "strings"
@@ -76,8 +73,17 @@ title = "Conversions to and from void * (and other pointer conversions)"
 order = 12
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [221]
+prs = []
 issues = []
+
+[[unblocker]]
+id = "ptr-diff"
+title = "Pointer subtraction (p - q, of type ptrdiff_t)"
+order = 16
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = [366]
 
 [[unblocker]]
 id = "provenance"
@@ -155,7 +161,7 @@ issues = []
 
 [[unblocker]]
 id = "jumps"
-title = "goto into and out of blocks with initialised objects"
+title = "goto into and out of blocks with initialised objects, and back over uninitialised ones"
 order = 23
 plan = "milestones"
 milestone = "4 (switch/goto)"
@@ -182,7 +188,7 @@ issues = []
 
 [[unblocker]]
 id = "enums-abi"
-title = "Enumerated types at the ABI boundary"
+title = "Enumerated types (objects of them and conversions from and to them)"
 order = 26
 plan = "milestones"
 milestone = "4 (language slices)"
@@ -286,7 +292,7 @@ issues = []
 
 [[unblocker]]
 id = "codegen-settings"
-title = "Code-generation settings the verified backend does not implement yet (frame pointer, unwind tables, -fexceptions, -fno-plt)"
+title = "Code-generation settings the verified backend does not implement yet (frame pointer, -fno-plt; unwind tables and -fexceptions until #247)"
 order = 41
 plan = "the-compiler"
 milestone = ""
@@ -432,12 +438,80 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct"
 
 # --- Rules ------------------------------------------------------------------
 
+# The restricted features a quoted type can name, each an unblocker of its
+# own whatever the first match: a diagnostic of the intake whose quoted
+# type names one needs its unblocker too. Only the four codes whose
+# messages quote types (QualType.show in Slice.lean) take these rules, and
+# they read only the types those messages quote (`type`), not the names
+# (a local 'x́__int128' or 'cache$__int128') or pragma text they also
+# quote. long double _Complex is unsupported,
+# not complex (PLAN.md, Language scope); the floating and complex
+# patterns leave it, and double _Complex, to their own rules.
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "(?<!long )\\b(float|double) _Complex\\b"
+unblocker = "complex"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\ban enumerated type\\b"
+unblocker = "enums-abi"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\baligned\\("
+unblocker = "attributes"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\b_Atomic\\b"
+unblocker = "atomics"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+also = true
+
+# An array of arrays or a pointer to an array, whatever its element: the
+# intake takes only one-dimensional arrays. (A one-dimensional array's
+# printed type names no length, so a zero-length or incomplete array of a
+# restricted element is credited to that element alone: #666.)
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+unblocker = "aggregates"
+also = true
+
 [[rule]]
 code = "slice.function"
-match = "variadic"
+match = "\\bis variadic\\b"
 unblocker = "varargs-calls"
 
 [[rule]]
@@ -448,39 +522,56 @@ unblocker = "functions"
 code = "slice.string"
 unblocker = "strings"
 
+# An explicitly aligned type ('aligned(32) array of int'), first: the
+# alignment is what the slice refuses, whatever the element type.
 [[rule]]
 code = "slice.type"
-quoted = "\\bvolatile\\b"
+type = "\\baligned\\("
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.type"
+type = "\\bvolatile\\b"
 unblocker = "volatile"
 
 [[rule]]
 code = "slice.type"
-quoted = "_Complex"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.type"
-quoted = "_Atomic"
+type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
 [[rule]]
 code = "slice.type"
-quoted = "function type"
+type = "function type"
 unblocker = "fn-ptr"
+
+# long double (PLAN.md, Language scope: not supported) and __int128 (the
+# intake's integer kinds) wherever they appear in the type, qualified,
+# pointed to or as an element, before the floating rule that 'long
+# double' would match.
+[[rule]]
+code = "slice.type"
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\b(float|double)\\b"
+type = "\\b(float|double)\\b"
 unblocker = "floats"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\bvoid\\b"
+type = "\\bvoid\\b"
 unblocker = "void-ptr"
 
+# The intake names an enumerated type 'an enumerated type'.
 [[rule]]
 code = "slice.type"
-quoted = "\\benum\\b"
+type = "\\benum\\b|enumerated type"
 unblocker = "enums-abi"
 
 [[rule]]
@@ -511,20 +602,68 @@ unblocker = "d72-sequencing"
 code = "slice.pun"
 unblocker = "provenance"
 
+# A conversion the intake refuses for a reason it names (provenance, a
+# larger pointee, a stricter alignment), whatever its operand types: these
+# come first, as a separate diagnostic from the conversion's own.
 [[rule]]
 code = "slice.conv"
 match = "until subobject provenance"
 unblocker = "provenance"
+alone = true
 
 [[rule]]
 code = "slice.conv"
 match = "to a pointee the intake's size check takes as larger"
 unblocker = "bounds"
+alone = true
 
 [[rule]]
 code = "slice.conv"
 match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
+alone = true
+
+[[rule]]
+code = "slice.conv"
+type = "\\baligned\\("
+unblocker = "attributes"
+
+# A conversion from or to a type of its own unblocker: complex first
+# (its 'double' would be floats), then the unsupported types ('long
+# double' would be floats), then enumerated types.
+[[rule]]
+code = "slice.conv"
+type = "(?<!long )\\b(float|double) _Complex\\b"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.conv"
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.conv"
+type = "enumerated type"
+unblocker = "enums-abi"
+
+# A conversion from or to an array of arrays or a pointer to an array
+# (passing a row of a two-dimensional array to memcpy): the intake takes
+# only one-dimensional arrays, before the pointer rule below, which the
+# same conversion to 'void *' would otherwise match.
+[[rule]]
+code = "slice.conv"
+type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
+unblocker = "aggregates"
+
+# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
+# in a form the slice does not take (an explicitly aligned array type is
+# attributes, by the aligned rule above; an array of incomplete type, such
+# as an external array of unknown size, or a flexible array member: arrays
+# as objects, aggregates).
+[[rule]]
+code = "slice.conv"
+match = "array-to-pointer decay"
+unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
@@ -535,6 +674,16 @@ unblocker = "provenance"
 code = "slice.expr"
 match = "arithmetic on a 'void \\*'"
 unblocker = "gnu-ext"
+
+# A conversion between pointer types to or from a float or double
+# pointee (Lua's, glibc-libm's and sqlite3-shell's 'pointer to double' to
+# 'pointer to void'): the check takes conversions between pointer types of
+# the slice, 'void *' included (C17 6.3.2.3p1, p7), so it is the pointee
+# that is refused: floats, not the pointer rule below.
+[[rule]]
+code = "slice.conv"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
 
 [[rule]]
 code = "slice.conv"
@@ -590,8 +739,18 @@ unblocker = "builtins"
 # would match.
 [[rule]]
 code = "slice.expr"
-quoted = "_Complex"
+type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
+
+[[rule]]
+code = "slice.expr"
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.expr"
+type = "enumerated type"
+unblocker = "enums-abi"
 
 [[rule]]
 code = "slice.expr"
@@ -602,6 +761,15 @@ unblocker = "floats"
 code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
+
+# The subtraction of two pointers (C17 6.5.6p9), which the intake refuses
+# whatever its operands (Slice.lean, ExprNode.forbidden?); its variably
+# modified form is slice.vla. Before the catch-all, whose aggregates it
+# is not.
+[[rule]]
+code = "slice.expr"
+match = "^pointer subtraction \\(of type ptrdiff_t\\) is outside the slice$"
+unblocker = "ptr-diff"
 
 [[rule]]
 code = "slice.expr"
@@ -618,16 +786,63 @@ unblocker = "aggregates"
 code = "slice.init"
 match = "flexible array member elements"
 unblocker = "flexible-init"
+alone = true
 
 [[rule]]
 code = "slice.init"
-match = "string initialisers"
-unblocker = "string-init"
+match = "a volatile array, or one inside a volatile object"
+unblocker = "volatile"
+alone = true
+
+[[rule]]
+code = "slice.init"
+type = "\\baligned\\("
+unblocker = "attributes"
 
 [[rule]]
 code = "slice.init"
 match = "floating"
 unblocker = "floats"
+
+# An initialiser of a subobject whose type is refused for its own reason
+# (linux-lib's sort.c, "an initialiser of a subobject of type 'pointer to
+# a function type'"): that type's unblocker, not the catch-all below.
+# Complex comes before floats ('double _Complex' names 'double'); the
+# floats rule's (?<!long ) leaves 'long double' to unsupported.
+[[rule]]
+code = "slice.init"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double) _Complex\\b"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.init"
+type = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double)\\b"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.init"
+type = "\\ban enumerated type\\b"
+unblocker = "enums-abi"
+
+[[rule]]
+code = "slice.init"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.init"
+type = "\\b_Atomic\\b"
+unblocker = "atomics"
 
 [[rule]]
 code = "slice.init"
@@ -805,8 +1020,9 @@ unblocker = "hardening-debug"
 
 # The verified backend's other refusals (Driver/Build.lean,
 # verifiedRefusal; docs/DRIVER.md, Code-generation settings): planned
-# work, not refusals by design. A visibility other than default matters
-# for shared objects, milestone 6.
+# work, not refusals by design. A visibility other than default or hidden
+# (protected, internal; hidden is honoured, #245) matters for shared
+# objects, milestone 6.
 [[rule]]
 code = "driver.option"
 match = "^'-fvisibility=[^']*' is not supported: the verified backend that compiles "
@@ -834,6 +1050,14 @@ unblocker = "tls"
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"
+
+# A string literal's label (the frontend's '.str.N', for the static array
+# of C17 6.4.5p6): the literal is what the slice refuses, not a name of
+# the program's.
+[[rule]]
+code = "names.symbol"
+match = "^the symbol '\\.str\\.[0-9]+' "
+unblocker = "strings"
 
 [[rule]]
 code = "names.*"
@@ -872,6 +1096,11 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "profile.long-double"
+unblocker = "unsupported"
+
+# The frontend's own code for long double _Complex values.
+[[rule]]
+code = "unsupported.long-double"
 unblocker = "unsupported"
 
 [[rule]]

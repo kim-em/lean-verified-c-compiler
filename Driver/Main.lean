@@ -149,8 +149,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p) with
     | .ok (obj, asm) =>
+      -- A hidden library or reserved name is refused (issue #245).
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
@@ -208,6 +210,18 @@ modification time), if there is one: whether a link wrote it. -/
 def fileStamp (path : String) : IO (Option String) := do
   let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i:%s:%y", "--", path] }
   return if out.exitCode == 0 then some out.stdout else none
+
+/-- Why `-fvcc-frozen-record=FILE` cannot be given with the options `o`,
+if it cannot: the records are of the frozen units a final link includes,
+which its linked-image check replays (docs/DRIVER.md, *Frozen units*),
+so it needs a final link (not `-c`, `-S`, `-E` or `-r`), and a file name. -/
+def frozenRecordRefusal? (o : Options) : Option String := do
+  let f ← o.frozenRecords[0]?
+  let no (f why : String) : Option String := some s!"lean-cc: -fvcc-frozen-record={f}: {why}"
+  if let some g := o.frozenRecords.find? (fun g => g.isEmpty || g == "-") then no g "the record needs a file name" else
+  if o.mode != .link || isPartialLink o then
+    no f "only in a final link (the records are of the frozen units the link includes, replayed by its linked-image check)" else
+  none
 
 /-- Why `-fvcc-ast-record=FILE` cannot be given with the options `o`, if
 it cannot: it records one unit compiled to an object, so it needs `-c`
@@ -409,7 +423,8 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
+                                         hiddenDefault := o.codegen.hidden },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
@@ -833,23 +848,19 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let extra := outRecs.filter fun r => !here.any (·.record == r)
         if let some r := extra.find? fun r => !scannedRecs.contains r then
           unless staged do IO.FS.removeFile path
-          -- A frozen note by a short label: this link would not replay
-          -- it in any case, and a frozen unit has no .c source to link.
+          -- A frozen note by a short label: a frozen unit has no .c
+          -- source to link here.
           match UnitRecord.decodeFrozen r with
           | .ok n =>
             -- Named on the command line, it is found by the pre-scan: a
-            -- hosted link outside the check's scope then takes it; a
-            -- checked one refuses it (no replay of frozen units yet), and a
-            -- freestanding one (`-nostdlib`) is checked once it has a
-            -- recorded unit, whatever `-z lazy` or `-static` says.
+            -- hosted link outside the check's scope then takes it, and a
+            -- checked one replays it from its AST record
+            -- (`-fvcc-frozen-record=`).
             let remedy := if unchecked.isSome && !isFreestanding o then "name the object or archive that holds it on the command line"
-              else if isFreestanding o then "a freestanding link (-nostdlib) of a frozen unit is checked, and that is not supported yet (docs/design/IMAGE-CHECK.md, section 9, PR 6): link with the host's gcc, with your own startup code, and check the object itself with lean-cc --check-ast-record"
-              else "a checked link of a frozen unit is not supported yet (docs/design/IMAGE-CHECK.md, section 9, PR 6): name its object or archive on the command line of a link outside the check's scope (-Wl,-z,lazy), or link with the host's gcc, and check the object itself with lean-cc --check-ast-record"
+              else "name the object or archive that holds it on the command line, with its AST record (-fvcc-frozen-record=), from which the linked-image check replays it"
             die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; {remedy}"
           | .error _ =>
-            let what := match UnitRecord.decode r with
-              | .ok d => d.path
-              | .error e => e
+            let what := UnitRecord.recordName r
             die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
         if !exe then return
         -- A link outside the check's scope replays and checks nothing
@@ -909,18 +920,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         for (n, rs) in ownerRecs do
           for r in rs do
             unless outRecs.contains r do
-              let what := match UnitRecord.decode r with
-                | .ok d => d.path
-                | .error e => e
+              let what := UnitRecord.recordName r
               die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
           unless rs.isEmpty || placed.contains n do
             die s!"lean-cc: {out}: the link included {n}, which has unit records, but the linker's map shows no input section {UnitRecord.sectionName} of it placed in the output, so how many times the image must carry them is not known; not supported"
         let outCounts : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, k) => m.insert r k) {}
         for (r, (k, n)) in expected.toList do
           if outCounts.getD r 0 < k then
-            let what := match UnitRecord.decode r with
-              | .ok d => d.path
-              | .error e => e
+            let what := UnitRecord.recordName r
             die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one? or a partial link, ld -r, left one object more than one input section {UnitRecord.sectionName}, each counted as a copy of the object: not supported), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
@@ -941,7 +948,32 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
+        -- The frozen units' AST records (`-fvcc-frozen-record=`), each
+        -- replayed once (never from source: `CheckImage.sidecarOf`), read
+        -- only when the image carries a frozen note.
+        let frozenNote (r : String) := r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00")
+        let mut sidecars : Array CheckImage.Sidecar := #[]
+        if extra.any frozenNote then
+          for f in o.frozenRecords do
+            let text ← try IO.FS.readFile f catch e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
+            match ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.sidecarOf versionString f text) with
+            | .ok sc =>
+              if let some p := sidecars.find? (·.note == sc.note) then
+                die s!"lean-cc: -fvcc-frozen-record={f}: the AST record of the frozen unit {sc.replay.name} is given twice (also {p.file})"
+              sidecars := sidecars.push sc
+            | .error e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
         for (r, _) in CheckImage.recordCounts extra do
+          -- A frozen unit's note: bound to the AST record whose replay
+          -- gives exactly it, as `--check-image --ast-record=` binds it.
+          if frozenNote r then
+            let fz ← match UnitRecord.decodeFrozen r with
+              | .ok fz => pure fz
+              | .error e => die s!"lean-cc: {out}: {e}"
+            let some sc := sidecars.find? (·.note == fz)
+              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level): give its AST record with -fvcc-frozen-record="
+            replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
+                                        pie := fz.pie, pic := 0, profile := sc.replay.profile }
+            continue
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
@@ -990,9 +1022,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let mut lines : Array String := #[]
         for (u, gone) in us.zip ds do
           if gone then
-            match UnitRecord.decode u.record with
-            | .ok d => lines := lines ++ (List.replicate (copies.getD u.record 1) (CheckImage.discardedLine out d ++ "\n")).toArray
-            | .error e => die s!"lean-cc: {out}: {e}"
+            let line ← match UnitRecord.decodeFrozen u.record, UnitRecord.decode u.record with
+              | .ok fz, _ => pure (CheckImage.discardedFrozenLine out fz)
+              | _, .ok d => pure (CheckImage.discardedLine out d)
+              | _, .error e => die s!"lean-cc: {out}: {e}"
+            lines := lines ++ (List.replicate (copies.getD u.record 1) (line ++ "\n")).toArray
         -- Written and flushed before the diagnostics of the checks that
         -- follow, and before the output
         -- is published (#467's fifth review).
@@ -1058,7 +1092,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf versionString args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     -- `--compile-frozen ...` (`frozenMain`), likewise.
@@ -1067,6 +1101,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
+      if let some e := frozenRecordRefusal? o then IO.eprintln e; return 1
       if let some f := o.astRecord then
         -- The executable's digest is read through /proc/self (Linux): without
         -- it, refused before the compile, not after the object is written.

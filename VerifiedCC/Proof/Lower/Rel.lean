@@ -58,7 +58,7 @@ objects (`StateObjs`, `ScopeObjs.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`).
 
-`Rel.step` turns a step lemma's result (`Matched`: C takes a step with
+`RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
 matching state with the invariants) into the step clause of `Sem.BSim`.
 
@@ -201,18 +201,26 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
 /-- `MSAt` without the floats slice. -/
 abbrev MS := MSAt EM ps us false
 
-/-- **The overall relation.** The trace logs are equal, and C has gone
-wrong, or silently reaches a matching state with the invariants. -/
-def Rel (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
+/-- **The overall relation**, at the flag `fl` of the lowering. The
+trace logs are equal, and C silently reaches undefined behaviour or an
+environment contract violation (`SilentBad`), or silently reaches a
+matching state with the invariants. -/
+def RelAt (fl : Bool) (E : C.EnvSpec) (i : Nat) (t : Lc.State × List C.Event) (s : C.State × List C.Event) : Prop :=
   t.2 = s.2 ∧ (SilentBad (C.openLTS (srcL ps) E) s ∨
-    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MS EM ps us i t.1 s₁ ∧ Inv ps s₁)
+    ∃ s₁, Star (C.openLTS (srcL ps) E) s [] (s₁, s.2) ∧ MSAt EM ps us fl i t.1 s₁ ∧ InvAt fl ps s₁)
+
+/-- `RelAt` without the floats slice. -/
+abbrev Rel := RelAt EM ps us false
 
 /-- What a step lemma gives for the target's step to `t'` with label
 `l`, from a C state `s`: a C step with the same label, to undefined
 behaviour, to a contract violation of the environment, or to a state
 that matches `t'` and has the invariants. -/
-def Matched (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
-  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MS EM ps us i' t' s' ∧ Inv ps s')
+def MatchedAt (fl : Bool) (E : C.EnvSpec) (log : List C.Event) (s : C.State) (l : Option C.Event) (t' : Lc.State) : Prop :=
+  ∃ s', C.Step (srcL ps) E log s l s' ∧ (s' = .wrong ∨ s' = .envWrong ∨ ∃ i', MSAt EM ps us fl i' t' s' ∧ InvAt fl ps s')
+
+/-- `MatchedAt` without the floats slice. -/
+abbrev Matched := MatchedAt EM ps us false
 
 end
 
@@ -223,8 +231,8 @@ abbrev MS.expr := @MSAt.expr EM ps us false
 abbrev MS.ret := @MSAt.ret EM ps us false
 
 /-- A state that has gone wrong is related to every target state. -/
-theorem Rel.bad {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
-    Rel EM ps us E i t s := ⟨ht, .inl h⟩
+theorem RelAt.bad {fl : Bool} {i t} {s : C.State × List C.Event} (ht : t.2 = s.2) (h : SilentBad (C.openLTS (srcL ps) E) s) :
+    RelAt EM ps us fl E i t s := ⟨ht, .inl h⟩
 
 theorem silentBad_wrong (log : List C.Event) : SilentBad (C.openLTS (srcL ps) E) (.wrong, log) :=
   ⟨_, .refl _, .inl trivial⟩
@@ -237,11 +245,11 @@ state with the invariants has a matched step for the target's step
 `t ⟶ t'`, then the related states' step is matched as `Sem.BSim.step`
 asks: C has gone wrong, or C takes at least one step, with the target's
 label, to a related state. -/
-theorem Rel.step {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
     {l : Option C.Event} {t' : Lc.State}
-    (h : Rel EM ps us E i (t, log) s)
-    (hm : ∀ s₁, MS EM ps us i t s₁ → Inv ps s₁ → Matched EM ps us E log s₁ l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', Rel EM ps us E i' (t', log ++ l.toList) s' ∧
+    (h : RelAt EM ps us fl E i (t, log) s)
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl ps s₁ → MatchedAt EM ps us fl E log s₁ l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
   · exact .inl hb
@@ -257,24 +265,24 @@ theorem Rel.step {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × L
 
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/
-theorem Rel.ub {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.ub {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hu : (Lc.lts us E).ub t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
 
 /-- The same for the environment's contract violations. -/
-theorem Rel.envBad {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
+theorem RelAt.envBad {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hu : (Lc.lts us E).envBad t) : SilentBad (C.openLTS (srcL ps) E) s := by
   obtain ⟨_, hb | ⟨s₁, _, hms, _⟩⟩ := h
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
 
 /-- **A trap of the target** is matched by C's. -/
-theorem Rel.trap {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (ht : (Lc.lts us E).trap t) :
+theorem RelAt.trap {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (ht : (Lc.lts us E).trap t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).trap s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb
@@ -287,8 +295,8 @@ theorem Rel.trap {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C
 /-- **Termination of the target** is matched: by the environment with no
 pending call (the stacks are related, so C's is empty too), or by a
 terminated process. -/
-theorem Rel.final {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
-    (h : Rel EM ps us E i t s) (hf : (Lc.lts us E).final t) :
+theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl E i t s) (hf : (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).final s' := by
   obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
   · exact .inl hb

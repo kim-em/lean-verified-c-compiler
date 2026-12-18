@@ -77,8 +77,9 @@ structure RawSection where
   bytes : ByteArray := .empty
 
 /-- A global or weak symbol of the produced image's symbol table, or a
-shared object's local definition the reader keeps
-(`Elf.File.rawSymbols`, `weak` false). `func` is an ELF type of a
+local definition of a shared object or a dynamically linked executable
+that the reader keeps, or a dynamic definition or PLT entry the reader
+adds (`Elf.File.rawSymbols`; a local one has `weak` false). `func` is an ELF type of a
 function (`STT_FUNC`), `obj` of an object (`STT_OBJECT`); neither is a
 symbol of no type (`STT_NOTYPE`, an assembly label). -/
 structure RawSym where

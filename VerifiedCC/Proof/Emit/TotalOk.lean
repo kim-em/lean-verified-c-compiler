@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Total
+import VerifiedCC.Proof.Emit.FrameFacts
 
 /-!
 # Towards `Emit.total`
@@ -17,8 +18,11 @@ the asm library). This file
 * states, declaratively, a sufficient condition `CheckOk p` for
   `p.check = []` on the fragment of programs emission produces, read off
   the checker's code and its module documentation
-  (`X86Asm/Program/Check.lean`): standard sections only, no `.loc`,
-  CFI, common symbols, thread-local symbols or relocation modifiers;
+  (`VerifiedAsm/Program/Check.lean`): standard sections only, no `.loc`,
+  common symbols, thread-local symbols or relocation modifiers, and CFI
+  directives only in `.text`, of the absolute forms emission writes with
+  operands in range (`CfiOk`), nested in each section (`cfiNest`: every
+  procedure closed, with its remembered states restored);
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
   fragment (`CheckSpec`, the request), `CheckOk` of the emitted program
@@ -29,7 +33,8 @@ the asm library). This file
   giving the label table's keys), so that `CheckSpec` reduces to the
   symbol and reference passes (`check_nil_of`);
 * proves the clauses of `CheckOk (emitUnit o m al).asm` about
-  sections, files and data items (`emitUnit_items`), leaving the code's
+  sections, files, data items and the emitted CFI (`emitUnit_items`,
+  `funcItems_cfi`, `emitUnit_cfiNested`), leaving the code's
   items and the label and symbol tables as `EmitResidual`;
 * states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
 -/
@@ -74,6 +79,77 @@ def LaterIn (p : Program x86_64) (n e : String) : Prop :=
 def StdSection (s : SectionName) : Prop :=
   s = .text ∨ s = .rodata ∨ s = .data ∨ s = .bss
 
+/-- The CFI directives emission writes, with the operands the checker
+accepts (`Check.itemErrors`): the absolute forms only, a non-negative
+CFA offset below `2 ^ 31`, a register save offset in `[-2 ^ 31, 2 ^ 31)`
+that is a multiple of the data alignment 8, registers below `2 ^ 16`. -/
+def CfiOk : VerifiedAsm.CfiDirective → Prop
+  | .startproc | .endproc | .rememberState | .restoreState => True
+  | .defCfaOffset o => 0 ≤ o ∧ o < 2 ^ 31
+  | .offset r o => r < 2 ^ 16 ∧ -2 ^ 31 ≤ o ∧ o < 2 ^ 31 ∧ o % 8 = 0
+  | .restore r => r < 2 ^ 16
+  | _ => False
+
+/-- The CFI directive of an item. -/
+def itemCfi : Item x86_64 → Option VerifiedAsm.CfiDirective
+  | .cfi c => some c
+  | _ => none
+
+/-- The procedure state after a CFI directive: `none` outside a
+procedure, `some d` inside one with `d` remembered states not yet
+restored; `none` (the outer option) when the checker reports the
+directive (unbalanced, or a restore without a remember), and, stricter
+than the checker, for a `.cfi_endproc` with a remembered state not
+restored. -/
+def cfiStep : Option Nat → VerifiedAsm.CfiDirective → Option (Option Nat)
+  | none, .startproc => some (some 0)
+  | some _, .startproc => none
+  | some 0, .endproc => some none
+  | some (_ + 1), .endproc => none
+  | none, _ => none
+  | some d, .rememberState => some (some (d + 1))
+  | some 0, .restoreState => none
+  | some (d + 1), .restoreState => some (some d)
+  | some d, _ => some (some d)
+
+/-- A section's CFI directives are nested, from the state `st`: every
+directive is allowed in its state (`cfiStep`), so that each procedure
+is closed with each of its remembered states restored, and the section
+ends outside a procedure. -/
+def cfiNest : Option Nat → List (Item x86_64) → Bool
+  | st, [] => st.isNone
+  | st, it :: its => match itemCfi it with
+    | none => cfiNest st its
+    | some c => match cfiStep st c with
+      | some st' => cfiNest st' its
+      | none => false
+
+/-- The procedure state after some items (`cfiStep`, ignoring errors). -/
+def cfiAfter : Option Nat → List (Item x86_64) → Option Nat
+  | st, [] => st
+  | st, it :: its => match itemCfi it with
+    | none => cfiAfter st its
+    | some c => cfiAfter ((cfiStep st c).getD st) its
+
+theorem cfiNest_append {st : Option Nat} {pre rest : List (Item x86_64)} (h : cfiNest st (pre ++ rest) = true) :
+    cfiNest (cfiAfter st pre) rest = true := by
+  induction pre generalizing st with
+  | nil => exact h
+  | cons it pre ih =>
+    simp only [List.cons_append, cfiNest] at h
+    simp only [cfiAfter]
+    split at h
+    · exact ih h
+    · split at h
+      · rename_i st' hs; rw [hs]; exact ih h
+      · cases h
+
+theorem cfiAfter_append (st : Option Nat) (xs ys : List (Item x86_64)) :
+    cfiAfter st (xs ++ ys) = cfiAfter (cfiAfter st xs) ys := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons it xs ih => simp only [List.cons_append, cfiAfter]; split <;> exact ih _
+
 /-- What the checker requires of one item of a section named `sec`, on
 emission's fragment. -/
 def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
@@ -89,7 +165,8 @@ def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
       l ∉ VerifiedAsm.Check.reservedNames
   | .zero n => n < 2 ^ 63
   | .align k _ => k ≤ VerifiedAsm.maxLog2Align
-  | .loc .. | .cfi _ | .comment _ | .comm _ => False
+  | .cfi c => sec = .text ∧ CfiOk c
+  | .loc .. | .comment _ | .comm _ => False
 
 /-- The section names a label or symbol may not take. -/
 def sectionNames (p : Program x86_64) : List String :=
@@ -99,7 +176,7 @@ def sectionNames (p : Program x86_64) : List String :=
 def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
   VerifiedAsm.Names.validName s.name = true ∧ s.name ∉ VerifiedAsm.Check.reservedNames ∧
     VerifiedAsm.Names.isLocalLabel s.name = false ∧ s.name ∉ sectionNames p ∧
-    s.visibility = .default ∧ s.type ≠ .tlsObject ∧
+    (s.visibility = .default ∨ (s.visibility = .hidden ∧ s.binding = .global)) ∧ s.type ≠ .tlsObject ∧
     match s.definition with
     | none => s.binding ≠ .local
     | some (.common ..) => False
@@ -118,6 +195,8 @@ structure CheckOk (p : Program x86_64) : Prop where
   sections : ∀ s ∈ p.sections, StdSection s.name
   files : p.files = []
   items : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it
+  /-- Each section's CFI directives are nested (`cfiNest`): each procedure closed, its remembered states restored. -/
+  cfiNested : ∀ s ∈ p.sections, cfiNest none s.items = true
   labelsNodup : ((labelsOf p).map (·.1)).Nodup
   labels : ∀ l ∈ (labelsOf p).map (·.1), VerifiedAsm.Names.validName l = true ∧
     l ∉ VerifiedAsm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames ∧
@@ -240,69 +319,6 @@ theorem sectionErrors_nil (p : Program x86_64) (h : ∀ s ∈ p.sections, StdSec
     obtain ⟨s, i⟩ := a
     have := h s (List.fst_mem_of_mem_zipIdx ha)
     rcases this with h1 | h1 | h1 | h1 <;> (obtain ⟨n, its⟩ := s; simp at h1; subst h1; rfl)
-/-- Standard sections and items as `CheckOk` requires: no item errors. -/
-theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSection s.name)
-    (h : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it) : VerifiedAsm.Check.itemErrors p = [] := by
-  unfold VerifiedAsm.Check.itemErrors
-  simp only [Id.run]
-  rw [forIn_id_fix]
-  · rfl
-  · intro a ha
-    obtain ⟨s, i⟩ := a
-    have hm := List.fst_mem_of_mem_zipIdx ha
-    have hstd := hs s hm
-    have hmerge : s.name.flags.merge = false := by
-      rcases hstd with h1 | h1 | h1 | h1 <;> simp [h1, SectionName.flags]
-    simp only [hmerge, Bool.false_and, Bool.false_eq_true, ite_false]
-    rw [forIn_id_fix]
-    · rfl
-    · intro b hb
-      obtain ⟨it, ii⟩ := b
-      have hit := h s hm it (List.fst_mem_of_mem_zipIdx hb)
-      obtain ⟨name, items⟩ := s
-      simp only at hit hstd ⊢
-      cases it with
-      | loc => exact hit.elim
-      | cfi => exact hit.elim
-      | comment => exact hit.elim
-      | comm => exact hit.elim
-      | zero n =>
-        have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
-        rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
-      | align k _ =>
-        have : ¬ k > VerifiedAsm.maxLog2Align := Nat.not_lt.mpr hit
-        rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
-      | kraken d =>
-        cases d with
-        | instr i' =>
-          obtain ⟨htext, hiss, -⟩ := hit
-          subst htext
-          (simp [SectionName.isNobits, SectionName.isCode, SectionName.flags, x86_64, hiss]; try rfl)
-        | label l => rcases hstd with rfl | rfl | rfl | rfl <;> (simp [SectionName.isNobits, SectionName.flags]; try rfl)
-        | byteArray b =>
-          rcases hstd with rfl | rfl | rfl | rfl
-          · rfl
-          · rfl
-          · rfl
-          · exact absurd rfl (hit : SectionName.bss ≠ SectionName.bss)
-        | word n e =>
-          rcases hstd with rfl | rfl | rfl | rfl
-          · rfl
-          · rfl
-          · rfl
-          · exact absurd rfl hit.1
-
-/-- `CheckOk` items include no `.loc`. -/
-theorem CheckOk.noLoc {p : Program x86_64} (h : CheckOk p) :
-    ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c := by
-  intro x hx f l c he
-  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
-  obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hit, rfl⟩ := hx
-  simp only at he
-  subst he
-  exact h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hit)
-
-
 /-- An invariant of a loop in `Id` whose body always continues. -/
 theorem forIn_id_inv {α β : Type} (P : List α → β → Prop) :
     ∀ (l pre : List α) (b : β) (f : α → β → Id (ForInStep β)), P pre b →
@@ -321,6 +337,137 @@ theorem forIn_id_inv' {α β : Type} (P : List α → β → Prop) (Q : β → P
     (hs : ∀ pre a suf b, l = pre ++ a :: suf → P pre b → ∃ b', f a b = .yield b' ∧ P (pre ++ [a]) b')
     (hQ : ∀ b, P l b → Q b) : Q (forIn l b f) :=
   hQ _ (by simpa using forIn_id_inv P l [] b f h0 (fun pre a suf b h => hs pre a suf b (by simpa using h)))
+
+theorem id_pure {α : Type} (a : α) : (pure a : Id α) = a := rfl
+theorem id_bind {α β : Type} (x : Id α) (f : α → Id β) : x >>= f = f x := rfl
+
+theorem id_bind_of {β γ : Type} {X : Id β} {k : β → Id γ} {c : γ} (Q : β → Prop) (hX : Q X)
+    (hk : ∀ b, Q b → k b = c) : (X >>= k) = c := hk _ hX
+/-- Standard sections and items as `CheckOk` requires: no item errors. -/
+theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSection s.name)
+    (h : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it)
+    (hc : ∀ s ∈ p.sections, cfiNest none s.items = true) : VerifiedAsm.Check.itemErrors p = [] := by
+  unfold VerifiedAsm.Check.itemErrors
+  simp only [Id.run]
+  rw [forIn_id_fix]
+  · rfl
+  · intro a ha
+    obtain ⟨s, i⟩ := a
+    have hm := List.fst_mem_of_mem_zipIdx ha
+    have hstd := hs s hm
+    have hmerge : s.name.flags.merge = false := by
+      rcases hstd with h1 | h1 | h1 | h1 <;> simp [h1, SectionName.flags]
+    simp only [hmerge, Bool.false_and, Bool.false_eq_true, ite_false]
+    refine id_bind_of (fun (r : Array VerifiedAsm.CheckError × Option Nat × Nat × VerifiedAsm.Cfi.State) =>
+      r.1 = #[] ∧ r.2.1 = none) ?_ ?_
+    · refine forIn_id_inv' (fun (pre : List (Item x86_64 × Nat))
+          (b : Array VerifiedAsm.CheckError × Option Nat × Nat × VerifiedAsm.Cfi.State) =>
+          b.1 = #[] ∧ b.2.1.map (fun _ => b.2.2.1) = cfiAfter none (pre.map (·.1)))
+        (fun (r : Array VerifiedAsm.CheckError × Option Nat × Nat × VerifiedAsm.Cfi.State) =>
+          r.1 = #[] ∧ r.2.1 = none) ?_ ?_ ?_
+      · exact ⟨rfl, rfl⟩
+      · intro pre a suf b hl hb
+        obtain ⟨hb1, hb2⟩ := hb
+        obtain ⟨it, ii⟩ := a
+        obtain ⟨e, o, d, cfa⟩ := b
+        simp only at hb1 hb2
+        subst hb1
+        have hit : ItemOk p s.name it := h s hm it (List.fst_mem_of_mem_zipIdx (by rw [hl]; simp : (it, ii) ∈ s.items.zipIdx))
+        have hn : cfiNest (o.map fun _ => d) (it :: suf.map (·.1)) = true := by
+          have h0 := hc s hm
+          rw [← List.zipIdx_map_fst 0 s.items, hl, List.map_append, List.map_cons] at h0
+          rw [hb2]; exact cfiNest_append h0
+        simp only [List.map_append, List.map_cons, List.map_nil, cfiAfter_append, ← hb2]
+        obtain ⟨name, items⟩ := s
+        simp only at hit hstd ⊢
+        cases it with
+        | loc => exact hit.elim
+        | comment => exact hit.elim
+        | comm => exact hit.elim
+        | cfi c =>
+          obtain ⟨rfl, hc'⟩ := hit
+          cases c with
+          | startproc | rememberState =>
+            cases o <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits, SectionName.isCode,
+              SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind] at hn ⊢ <;>
+              first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
+          | restoreState | endproc =>
+            cases o <;> (try cases d) <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits,
+              SectionName.isCode, SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind] at hn ⊢ <;>
+              first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
+          | defCfaOffset q =>
+            have f1 : ¬ (q < -2147483648 ∨ 2147483648 ≤ q) := by simp only [CfiOk] at hc'; omega
+            have f2 : ¬ q < 0 := by simp only [CfiOk] at hc'; omega
+            cases o <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits, SectionName.isCode,
+              SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind, f1, f2] at hn ⊢ <;>
+              first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
+          | offset r q =>
+            have f0 : ¬ 65536 ≤ r := by simp only [CfiOk] at hc'; omega
+            have f1 : ¬ (q < -2147483648 ∨ 2147483648 ≤ q) := by simp only [CfiOk] at hc'; omega
+            have f2 : q % 8 = 0 := by simp only [CfiOk] at hc'; omega
+            cases o <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits, SectionName.isCode,
+              SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind, f0, f1, f2] at hn ⊢ <;>
+              first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
+          | restore r =>
+            have f0 : ¬ 65536 ≤ r := by simp only [CfiOk] at hc'; omega
+            cases o <;> simp [cfiNest, itemCfi, cfiStep, cfiAfter, SectionName.isNobits, SectionName.isCode,
+              SectionName.flags, x86_64, VerifiedAsm.CfiDirective.isRelative, id_pure, id_bind, f0] at hn ⊢ <;>
+              first | exact ⟨_, _, _, ⟨_, rfl⟩, rfl, ⟨_, rfl⟩, rfl⟩ | exact ⟨_, _, rfl⟩
+          | _ => exact hc'.elim
+        | zero n =>
+          have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
+          rcases hstd with rfl | rfl | rfl | rfl <;> simp [this, SectionName.isNobits, SectionName.flags, cfiAfter, itemCfi] <;>
+            exact ⟨_, _, _, ⟨_, rfl⟩, rfl, rfl⟩
+        | align k _ =>
+          have : ¬ k > VerifiedAsm.maxLog2Align := Nat.not_lt.mpr hit
+          rcases hstd with rfl | rfl | rfl | rfl <;> simp [this, SectionName.isNobits, SectionName.flags, cfiAfter, itemCfi] <;>
+            exact ⟨_, _, _, ⟨_, rfl⟩, rfl, rfl⟩
+        | kraken d =>
+          cases d with
+          | instr i' =>
+            obtain ⟨htext, hiss, -⟩ := hit
+            subst htext
+            simp [SectionName.isNobits, SectionName.isCode, SectionName.flags, hiss, cfiAfter, itemCfi]
+            exact ⟨_, _, _, ⟨_, rfl⟩, rfl, rfl⟩
+          | label l =>
+            rcases hstd with rfl | rfl | rfl | rfl <;>
+              simp [SectionName.isNobits, SectionName.flags, cfiAfter, itemCfi] <;>
+              exact ⟨_, _, _, ⟨_, rfl⟩, rfl, rfl⟩
+          | byteArray b =>
+            rcases hstd with rfl | rfl | rfl | rfl
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact absurd rfl (hit : SectionName.bss ≠ SectionName.bss)
+          | word n e =>
+            rcases hstd with rfl | rfl | rfl | rfl
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact ⟨_, rfl, rfl, rfl⟩
+            · exact absurd rfl hit.1
+      · rintro ⟨e, o, d, cfa⟩ ⟨hb1, hb2⟩
+        refine ⟨hb1, ?_⟩
+        have h0 := hc s hm
+        rw [← List.zipIdx_map_fst 0 s.items] at h0
+        have h1 := cfiNest_append (rest := []) (by simpa using h0)
+        simp only [show (fun x : Item x86_64 × Nat => x.fst) = Prod.fst from rfl, List.zipIdx_map_fst] at hb2
+        rw [← hb2] at h1
+        cases o <;> simp_all [cfiNest]
+    · rintro ⟨e, o, d, cfa⟩ ⟨hb1, hb2⟩
+      simp only at hb1 hb2
+      subst hb1 hb2
+      rfl
+
+/-- `CheckOk` items include no `.loc`. -/
+theorem CheckOk.noLoc {p : Program x86_64} (h : CheckOk p) :
+    ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c := by
+  intro x hx f l c he
+  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
+  obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hit, rfl⟩ := hx
+  simp only at he
+  subst he
+  exact h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hit)
+
 
 /-- The label an item defines. -/
 def itemLabel : Item x86_64 → Option String
@@ -462,7 +609,7 @@ theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
   generalize hd : VerifiedAsm.Check.labelDefs p = d at hl hs hr
   obtain ⟨defs, errs⟩ := d
   simp only at hl hs hr ⊢
-  rw [sectionErrors_nil p h.sections, itemErrors_nil p h.sections h.items, hl, hs, hr,
+  rw [sectionErrors_nil p h.sections, itemErrors_nil p h.sections h.items h.cfiNested, hl, hs, hr,
     fileErrors_nil p h.files, locErrors_nil p h.noLoc]
   rfl
 
@@ -491,28 +638,30 @@ theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment)
     (emitUnit o m alloc).asm.files = [] := rfl
 theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {s : Section x86_64}
     (hs : s ∈ (emitUnit o m alloc).asm.sections) :
-    ∃ k es, s = { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem } ∧
-      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames m) fi f (alloc f))).flatMap
-          (fun (_, c) => EItem.ofCode c) ∨
-       k ≠ .text ∧ es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+    ∃ k es, s.name = secName k ∧
+      (k = .text ∧ s.items = .kraken (.label (startLabel o .text)) ::
+          m.funcs.zipIdx.flatMap (fun (f, fi) => funcItems o (funcNames m) fi f (alloc f)) ∨
+       k ≠ .text ∧ s.items = (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem ∧
+        es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
           (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
   simp only [emitUnit, List.mem_map, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hs
   obtain ⟨_, ⟨⟨k, es⟩, ⟨hk, -⟩, rfl⟩, rfl⟩ := hs
-  refine ⟨k, es, by simp [EItem.lower_fst], ?_⟩
+  refine ⟨k, es, rfl, ?_⟩
   rcases hk with h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h
-  · exact .inl ⟨rfl, rfl⟩
-  · exact .inr ⟨by decide, rfl⟩
-  · exact .inr ⟨by decide, rfl⟩
-  · exact .inr ⟨by decide, rfl⟩
+  · exact .inl ⟨rfl, by simp⟩
+  · exact .inr ⟨by decide, by simp [EItem.lower_fst], rfl⟩
+  · exact .inr ⟨by decide, by simp [EItem.lower_fst], rfl⟩
+  · exact .inr ⟨by decide, by simp [EItem.lower_fst], rfl⟩
 
 theorem wordShape_addr (l : String) (x : Int64) :
     X86Asm.X86.wordShape 8 (.add (.label l) (.int64 x)) = some (.abs l x.toInt) := rfl
 theorem wordShape_addr_sub (l : String) (x : Int64) :
     X86Asm.X86.wordShape 8 (.sub (.label l) (.int64 x)) = some (.abs l (-x.toInt)) := rfl
 
-theorem mem_names_undef {A : List Symbol} {R : List String} {n : String} (hn : n ∈ R) :
+theorem mem_names_undef {A : List Symbol} {R : List String} {v : String → VerifiedAsm.Visibility} {n : String}
+    (hn : n ∈ R) :
     n ∈ (A ++ (R.eraseDups.filter (· ∉ A.map (·.name))).map
-      (fun n => ({ name := n, binding := .global } : Symbol))).map (·.name) := by
+      (fun n => ({ name := n, binding := .global, visibility := v n } : Symbol))).map (·.name) := by
   by_cases h : n ∈ A.map (·.name)
   · simp only [List.map_append, List.mem_append]; exact .inl h
   · simp only [List.map_append, List.mem_append, List.map_map]
@@ -602,27 +751,300 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
       exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) hsize
     · cases he
 
+/-! ### The emitted CFI -/
+
+/-- The checker's procedure state after some items (`cfiStep`), or `none`
+if one of their CFI directives is not allowed in its state. -/
+def cfiRun : Option Nat → List (Item x86_64) → Option (Option Nat)
+  | st, [] => some st
+  | st, it :: its => match itemCfi it with
+    | none => cfiRun st its
+    | some c => (cfiStep st c).bind (cfiRun · its)
+
+theorem cfiRun_append (st : Option Nat) (xs ys : List (Item x86_64)) :
+    cfiRun st (xs ++ ys) = (cfiRun st xs).bind (cfiRun · ys) := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons it xs ih =>
+    simp only [List.cons_append, cfiRun]
+    split
+    · exact ih st
+    · cases cfiStep st _ <;> simp [ih]
+
+theorem cfiNest_of_run {st : Option Nat} {xs : List (Item x86_64)} (h : cfiRun st xs = some none) :
+    cfiNest st xs = true := by
+  induction xs generalizing st with
+  | nil => simp only [cfiRun, Option.some.injEq] at h; subst h; rfl
+  | cons it xs ih =>
+    simp only [cfiRun] at h
+    simp only [cfiNest]
+    split
+    · rename_i hc; simp only [hc] at h; exact ih h
+    · rename_i c hc
+      simp only [hc] at h
+      cases hs : cfiStep st c with
+      | none => rw [hs] at h; cases h
+      | some st' => rw [hs] at h; exact ih h
+
+/-- A CFI directive that leaves the procedure state as it is, inside a
+procedure. -/
+def CfiDirective.neutral : VerifiedAsm.CfiDirective → Prop
+  | .startproc | .endproc | .rememberState | .restoreState => False
+  | _ => True
+
+theorem cfiRun_neutral {d : Nat} {xs : List (Item x86_64)}
+    (h : ∀ it ∈ xs, ∀ c, itemCfi it = some c → CfiDirective.neutral c) : cfiRun (some d) xs = some (some d) := by
+  induction xs with
+  | nil => rfl
+  | cons it xs ih =>
+    simp only [cfiRun]
+    have ih' := ih (fun it' h' => h it' (List.mem_cons_of_mem _ h'))
+    split
+    · exact ih'
+    · rename_i c hc
+      have hn := h it List.mem_cons_self c hc
+      cases c <;> simp_all [CfiDirective.neutral, cfiStep]
+
+theorem cfiRun_kraken {st : Option Nat} {xs : List (Item x86_64)} (h : ∀ it ∈ xs, itemCfi it = none) :
+    cfiRun st xs = some st := by
+  induction xs with
+  | nil => rfl
+  | cons it xs ih =>
+    simp only [cfiRun, h it List.mem_cons_self]
+    exact ih (fun it' h' => h it' (List.mem_cons_of_mem _ h'))
+
+theorem cfiRun_flatMap {α : Type} (l : List α) (F : α → List (Item x86_64))
+    (h : ∀ x ∈ l, cfiRun none (F x) = some none) : cfiRun none (l.flatMap F) = some none := by
+  induction l with
+  | nil => rfl
+  | cons x l ih =>
+    rw [List.flatMap_cons, cfiRun_append, h x List.mem_cons_self]
+    exact ih (fun x' h' => h x' (List.mem_cons_of_mem _ h'))
+
+theorem mem_krItems {it : Item x86_64} {c : Code} (h : it ∈ krItems c) : ∃ d ∈ c, it = .kraken d := by
+  simp only [krItems, List.mem_map] at h
+  obtain ⟨d, hd, rfl⟩ := h
+  exact ⟨d, hd, rfl⟩
+
+theorem growCfi_mem (n cur : Nat) (it : Item x86_64) (h : it ∈ growCfi cur n) :
+    (∃ d, it = .kraken d) ∨ ∃ x : Nat, x ≤ cur + n ∧ it = .cfi (.defCfaOffset x) := by
+  induction n using Nat.strongRecOn generalizing cur with
+  | _ n ih =>
+  rw [growCfi] at h
+  split at h
+  · split at h
+    · cases h
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | h | h
+      · exact .inl ⟨_, h⟩
+      · exact .inr ⟨cur + n, Nat.le_refl _, h⟩
+      · exact .inl ⟨_, h⟩
+  · simp only [List.cons_append, List.mem_cons, List.nil_append] at h
+    rcases h with h | h | h | h
+    · exact .inl ⟨_, h⟩
+    · exact .inr ⟨cur + guardSize, by omega, h⟩
+    · exact .inl ⟨_, h⟩
+    · rcases ih (n - guardSize) (by unfold guardSize at *; omega) (cur + guardSize) h with h | ⟨x, hx, h⟩
+      · exact .inl h
+      · exact .inr ⟨x, by omega, h⟩
+
+theorem shrinkCfi_mem (n cur : Nat) (hn : n ≤ cur) (it : Item x86_64) (h : it ∈ shrinkCfi cur n) :
+    (∃ d, it = .kraken d) ∨ ∃ x : Int, 0 ≤ x ∧ x ≤ cur ∧ it = .cfi (.defCfaOffset x) := by
+  induction n using Nat.strongRecOn generalizing cur with
+  | _ n ih =>
+  rw [shrinkCfi] at h
+  split at h
+  · split at h
+    · cases h
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with h | h
+      · exact .inl ⟨_, h⟩
+      · exact .inr ⟨_, by omega, by omega, h⟩
+  · simp only [List.mem_cons] at h
+    rcases h with h | h | h
+    · exact .inl ⟨_, h⟩
+    · exact .inr ⟨_, by unfold shrinkMax at *; omega, by omega, h⟩
+    · rcases ih (n - shrinkMax) (by unfold shrinkMax at *; omega) (cur - shrinkMax) (by omega) h with h | ⟨x, hx0, hx, h⟩
+      · exact .inl h
+      · exact .inr ⟨x, hx0, by omega, h⟩
+
+theorem withEpilogues_mem (E : Code) (A : List (Item x86_64)) (code : Code) {it : Item x86_64}
+    (h : it ∈ withEpilogues E A code) : it ∈ A ∨ ∃ d, it = .kraken d := by
+  match code with
+  | [] => simp [withEpilogues] at h
+  | d :: ds =>
+    rw [withEpilogues] at h
+    split at h
+    · rename_i hE
+      have hpos : 0 < E.length := List.length_pos_iff.mpr hE.1
+      rcases List.mem_append.mp h with h | h
+      · exact .inl h
+      · exact withEpilogues_mem E A _ h
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact .inr ⟨d, rfl⟩
+      · exact withEpilogues_mem E A ds h
+termination_by code.length
+decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
+
+theorem cfiRun_withEpilogues (E : Code) (A : List (Item x86_64)) (hA : cfiRun (some 0) A = some (some 0))
+    (code : Code) : cfiRun (some 0) (withEpilogues E A code) = some (some 0) := by
+  match code with
+  | [] => simp [withEpilogues, cfiRun]
+  | d :: ds =>
+    rw [withEpilogues]
+    split
+    · rename_i hE
+      have hpos : 0 < E.length := List.length_pos_iff.mpr hE.1
+      rw [cfiRun_append, hA]
+      exact cfiRun_withEpilogues E A hA _
+    · simp only [cfiRun, itemCfi]
+      exact cfiRun_withEpilogues E A hA ds
+termination_by code.length
+decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
+
+theorem dwarfReg_lt (r : Reg64) : dwarfReg r < 2 ^ 16 := by cases r <;> decide
+
+/-- The items of a function with its CFI (`funcItems`): its code's
+directives, and CFI directives of the forms `CfiOk` allows, nested (`cfiRun` ends outside a procedure). -/
+theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    (∀ c, .cfi c ∈ funcItems o fns fi f a → CfiOk c) ∧ cfiRun none (funcItems o fns fi f a) = some none := by
+  let c := (SCtx.ofFunc o fns fi f a).toFCtx
+  have hfr : c.fr = Frame.ofFunc f a := rfl
+  have L := ofFunc_layout f a
+  have hsave : ∀ r o', (r, o') ∈ c.fr.saves → o' % 8 = 0 ∧ o' ≤ c.fr.size := by
+    intro r o' h
+    rw [hfr] at h ⊢
+    obtain ⟨i, -, rfl⟩ := L.saves r o' h
+    have := (save_at h).2
+    have := L.saveBase8; have := L.edgeEnd; rw [L.edgeBase] at *; omega
+  unfold funcItems
+  dsimp only
+  split
+  · rename_i hfit
+    simp only [cfiFits, cfiFitsN, Bool.and_eq_true, decide_eq_true_eq] at hfit
+    have hsz : c.fr.size < 2 ^ 31 := hfit.1
+    have h8 : 8 ≤ c.fr.size := L.size8
+    -- the prologue's and the epilogue's CFI
+    have hpro : ∀ it ∈ prologueCfi c f.params, (∃ d, it = .kraken d) ∨
+        (∃ x : Nat, x ≤ c.fr.size ∧ it = .cfi (.defCfaOffset x)) ∨
+        ∃ r o', (r, o') ∈ c.fr.saves ∧ it = .cfi (.offset (dwarfReg r) (-(o' : Int))) := by
+      intro it h
+      simp only [prologueCfi, List.mem_append, List.mem_flatMap] at h
+      rcases h with (h | ⟨⟨r, o'⟩, hro, h⟩) | h
+      · rcases growCfi_mem _ 8 _ h with h | ⟨x, hx, rfl⟩
+        · exact .inl h
+        · exact .inr (.inl ⟨x, by omega, rfl⟩)
+      · rcases h with h | h
+        · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+          exact .inr (.inr ⟨r, o', hro, h⟩)
+      · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
+    have hepi : ∀ it ∈ epilogueCfi c, (∃ d, it = .kraken d) ∨
+        (∃ x : Int, 0 ≤ x ∧ x ≤ c.fr.size ∧ it = .cfi (.defCfaOffset x)) ∨
+        (∃ r, it = .cfi (.restore (dwarfReg r))) ∨ it = .cfi .rememberState ∨ it = .cfi .restoreState := by
+      intro it h
+      simp only [epilogueCfi, List.mem_cons, List.mem_append, List.mem_flatMap, List.not_mem_nil,
+        or_false] at h
+      rcases h with ((h | ⟨⟨r, o'⟩, -, h | h⟩) | h) | h | h
+      · exact .inr (.inr (.inr (.inl h)))
+      · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
+      · exact .inr (.inr (.inl ⟨r, h⟩))
+      · rcases shrinkCfi_mem _ _ (by omega) _ h with h | ⟨x, hx0, hx, h⟩
+        · exact .inl h
+        · exact .inr (.inl ⟨x, hx0, hx, h⟩)
+      · exact .inl ⟨_, h⟩
+      · exact .inr (.inr (.inr (.inr h)))
+    have hepiRun : cfiRun (some 0) (epilogueCfi c) = some (some 0) := by
+      have hX : cfiRun (some 1) (c.fr.saves.flatMap (fun (r, o) =>
+          krItems (ldRsp r (c.fr.rspOff o)) ++ [.cfi (.restore (dwarfReg r))])) = some (some 1) := by
+        apply cfiRun_neutral
+        intro it hit c' hc'
+        simp only [List.mem_flatMap, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hit
+        obtain ⟨_, -, h | rfl⟩ := hit
+        · obtain ⟨d, -, rfl⟩ := mem_krItems h; cases hc'
+        · cases hc'; trivial
+      have hS : cfiRun (some 1) (shrinkCfi c.fr.size (c.fr.size - 8)) = some (some 1) := by
+        apply cfiRun_neutral
+        intro it hit c' hc'
+        rcases shrinkCfi_mem _ _ (by omega) _ hit with ⟨d, rfl⟩ | ⟨x, -, -, rfl⟩
+        · cases hc'
+        · cases hc'; trivial
+      rw [epilogueCfi, cfiRun_append, cfiRun_append]
+      simp only [cfiRun, itemCfi, cfiStep, Option.bind_some]
+      rw [hX, Option.bind_some, hS]
+      rfl
+    refine ⟨?_, ?_⟩
+    · intro d hd
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with ((((hd | hd) | hd) | hd) | hd)
+      · obtain ⟨_, -, h⟩ := mem_krItems hd; cases h
+      · cases hd; trivial
+      · rcases hpro _ hd with ⟨_, h⟩ | ⟨x, hx, h⟩ | ⟨r, o', hro, h⟩
+        · cases h
+        · cases h; simp only [CfiOk]; omega
+        · cases h
+          obtain ⟨h1, h2⟩ := hsave r o' hro
+          simp only [CfiOk]
+          exact ⟨dwarfReg_lt r, by omega, by omega, by omega⟩
+      · rcases withEpilogues_mem _ _ _ hd with hd | ⟨_, h⟩
+        · rcases hepi _ hd with ⟨_, h⟩ | ⟨x, hx0, hx, h⟩ | ⟨r, h⟩ | h | h
+          · cases h
+          · cases h; simp only [CfiOk]; omega
+          · cases h; exact dwarfReg_lt r
+          · cases h; trivial
+          · cases h; trivial
+        · cases h
+      · cases hd; trivial
+    · rw [cfiRun_append, cfiRun_append, cfiRun_append, cfiRun_append,
+        cfiRun_kraken (fun it h => by obtain ⟨d, -, rfl⟩ := mem_krItems h; rfl)]
+      simp only [Option.bind_some, cfiRun, itemCfi, cfiStep]
+      rw [cfiRun_neutral, Option.bind_some, cfiRun_withEpilogues _ _ hepiRun]
+      · rfl
+      · intro it hit c' hc'
+        rcases hpro it hit with ⟨d, rfl⟩ | ⟨x, -, rfl⟩ | ⟨r, o', -, rfl⟩
+        · cases hc'
+        · cases hc'; trivial
+        · cases hc'; trivial
+  · refine ⟨fun c' h => ?_, cfiRun_kraken fun it h => ?_⟩
+    · obtain ⟨_, -, h⟩ := mem_krItems h; cases h
+    · obtain ⟨d, -, rfl⟩ := mem_krItems h; rfl
+
 /-- Every item of the emitted program is as `CheckOk` requires, given that
 the items of the functions' code are (`text`, owed: the instruction forms
-and references of `Backend/X64/Seq.lean`'s sequences). -/
+and references of `Backend/X64/Seq.lean`'s sequences); the CFI directives
+emission adds are (`funcItems_cfi`). -/
 theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} (hn : NamesOk o m)
     (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o (funcNames m) fi f (alloc f),
       ItemOk (emitUnit o m alloc).asm .text (.kraken d)) :
     ∀ s ∈ (emitUnit o m alloc).asm.sections, ∀ it ∈ s.items, ItemOk (emitUnit o m alloc).asm s.name it := by
   intro s hs it hit
-  obtain ⟨k, es, rfl, hk⟩ := emitUnit_mem_sections hs
-  simp only [List.map_cons, List.mem_cons] at hit
-  rcases hit with rfl | hit
-  · exact trivial
-  rcases hk with ⟨rfl, rfl⟩ | ⟨-, rfl⟩
-  · simp only [List.mem_map, List.mem_flatMap, EItem.ofCode] at hit
-    obtain ⟨e, ⟨⟨f, c⟩, hfc, he⟩, rfl⟩ := hit
-    obtain ⟨⟨f', fi⟩, hf', hfc'⟩ := hfc
-    simp only [Prod.mk.injEq] at hfc'
-    obtain ⟨rfl, rfl⟩ := hfc'
-    obtain ⟨d, hd, rfl⟩ := he
-    exact text fi _ hf' d hd
-  · simp only [List.mem_map, List.mem_flatMap, List.mem_filter, List.mem_filterMap] at hit
+  obtain ⟨k, es, hname, hk⟩ := emitUnit_mem_sections hs
+  rw [hname]
+  rcases hk with ⟨rfl, hits⟩ | ⟨-, hits, rfl⟩
+  · rw [hits] at hit
+    simp only [List.mem_cons, List.mem_flatMap] at hit
+    rcases hit with rfl | ⟨⟨f, fi⟩, hf, hit⟩
+    · exact trivial
+    · cases it with
+      | cfi c => exact ⟨rfl, (funcItems_cfi o _ fi f (alloc f)).1 c hit⟩
+      | kraken d =>
+        have h' : Item.kraken d ∈ eraseCfi (funcItems o (funcNames m) fi f (alloc f)) :=
+          List.mem_filter.mpr ⟨hit, rfl⟩
+        rw [eraseCfi_funcItems] at h'
+        obtain ⟨d', hd', he⟩ := mem_krItems h'
+        injection he with he
+        subst he
+        exact text fi f hf _ hd'
+      | _ =>
+        have h' : _ ∈ eraseCfi (funcItems o (funcNames m) fi f (alloc f)) := List.mem_filter.mpr ⟨hit, rfl⟩
+        rw [eraseCfi_funcItems] at h'
+        obtain ⟨_, -, he⟩ := mem_krItems h'
+        cases he
+  · rw [hits] at hit
+    simp only [List.map_cons, List.mem_cons] at hit
+    rcases hit with rfl | hit
+    · exact trivial
+    simp only [List.mem_map, List.mem_flatMap, List.mem_filter, List.mem_filterMap] at hit
     obtain ⟨e, ⟨⟨g, items, kd⟩, ⟨⟨g', hg', hgi⟩, -⟩, he⟩, rfl⟩ := hit
     cases hi : g'.init with
     | none => rw [hi] at hgi; cases hgi
@@ -633,6 +1055,21 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
       obtain ⟨ha, hsz, hlen⟩ := hn.align g' hg' _ hi
       exact emitGlobal_itemOk ha hsz hlen
         (fun s off hd => ⟨emitUnit_ref_symbol hg' hi hd, hn.dataRefs g' hg' _ hi s off hd⟩) e he
+
+/-- The emitted program's CFI directives are nested (`cfiNest`). -/
+theorem emitUnit_cfiNested (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ s ∈ (emitUnit o m alloc).asm.sections, cfiNest none s.items = true := by
+  intro s hs
+  apply cfiNest_of_run
+  obtain ⟨k, es, -, hk⟩ := emitUnit_mem_sections hs
+  rcases hk with ⟨-, hits⟩ | ⟨-, hits, -⟩ <;> rw [hits]
+  · simp only [cfiRun, itemCfi]
+    exact cfiRun_flatMap _ _ fun x _ => (funcItems_cfi o _ x.2 x.1 (alloc x.1)).2
+  · apply cfiRun_kraken
+    intro it hit
+    simp only [List.mem_map] at hit
+    obtain ⟨e, -, rfl⟩ := hit
+    cases e <;> rfl
 
 /-- The clauses of `CheckOk` of the emitted program not yet proved from
 `NamesOk`: the items of the functions' code (instruction forms and
@@ -656,6 +1093,7 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} 
   sections := emitUnit_sections o m al
   files := emitUnit_files o m al
   items := emitUnit_items hn hr.text
+  cfiNested := emitUnit_cfiNested o m al
   labelsNodup := hr.labelsNodup
   labels := hr.labels
   symbolsNodup := hr.symbolsNodup
