@@ -2506,9 +2506,9 @@ else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: 
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fasynchronous-unwind-tables -fno-plt; do
   rm -f "$out/cg.o"
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
-    || { grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ] \
-         && pass "compile: $f refused with C input" || fail "compile: $f: $(head -3 "$out/s1.err")"; }
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
+  if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
+  then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
 for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -f "$out/cg.o"
@@ -2849,6 +2849,26 @@ lake_githash=8ace68f13a4e75a6379035dc8cb6366221ca8c1d
 lean_str() { local v=${1//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
 # A Lean array literal of the arguments, each a string literal.
 lean_arr() { local s="" f; for f in "$@"; do s="$s${s:+, }$(lean_str "$f")"; done; printf '#[%s]' "$s"; }
+# lake_tree DIR: the digest of an installed toolchain's tree (tests/MANIFEST,
+# tree:).
+lake_tree() {
+  python3 -I - "$1" <<'PY'
+import hashlib, os, sys
+root = os.path.realpath(sys.argv[1]); h = hashlib.sha256()
+for d, ds, fs in os.walk(root):
+    ds.sort()
+    for n in sorted(fs + [x for x in ds if os.path.islink(os.path.join(d, x))]):
+        p = os.path.join(d, n); r = os.path.relpath(p, root)
+        if os.path.islink(p):
+            h.update(b"l %s %s\n" % (r.encode(), os.readlink(p).encode()))
+        else:
+            f = hashlib.sha256()
+            with open(p, "rb") as fh:
+                for c in iter(lambda: fh.read(1 << 20), b""): f.update(c)
+            h.update(b"f %s %d %s\n" % (r.encode(), os.stat(p).st_mode & 0o111 != 0, f.hexdigest().encode()))
+print(h.hexdigest())
+PY
+}
 # A single-quoted sh word of $1.
 sh_word() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 lake_area() { # LK: the scratch directory, made by the caller
@@ -2861,8 +2881,11 @@ lake_area() { # LK: the scratch directory, made by the caller
   # so, with TMPDIR in the scratch tree, so that a compile cut short
   # leaves its scratch files there, and without an inherited shared
   # library path (a lake env's), which could load another Lean's.
+  # It runs in a session of its own (setsid), so that the trap can stop
+  # its whole process tree, and the watchdog kills what outlives its
+  # TERM by 30 seconds.
   lake_bg() {
-    env -u LD_LIBRARY_PATH TMPDIR="$lk/tmp" timeout 900 "$@" &
+    setsid env -u LD_LIBRARY_PATH TMPDIR="$lk/tmp" timeout -k 30 900 "$@" &
     lake_pid=$!; wait "$lake_pid"; local rc=$?; lake_pid=; return "$rc"; }
   # Throwaway builds: outputs stay in the scratch package, not Lake's
   # shared artifact cache. What would make Lake use another compiler,
@@ -2891,6 +2914,14 @@ lake_area() { # LK: the scratch directory, made by the caller
     if [ "$got_sum" != "$want_sum" ]; then
       fail "lake: the toolchain's $rel has sha256 '${got_sum:-unreadable}', not the recorded $want_sum (tests/MANIFEST)"; return; fi
   done < "$lk/files"
+  # The whole installed tree (lake_tree: every file, its path, whether it
+  # is executable and its sha256, and every symbolic link and its target,
+  # in path order), as the record's tree: line.
+  local want_tree got_tree
+  want_tree=$(awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^tree: /{print $2}' "$root/tests/MANIFEST")
+  got_tree=$(lake_tree "$lean_prefix") || got_tree=unreadable
+  if [ -z "$want_tree" ] || [ "$got_tree" != "$want_tree" ]; then
+    fail "lake: the installed toolchain's tree digest is '$got_tree', not the recorded '${want_tree:-none}' (tests/MANIFEST)"; return; fi
   local printed
   local q
   for q in "lean --githash:githash" "lean --print-prefix:prefix" "leanc --print-cflags:cflags"; do
@@ -2946,7 +2977,7 @@ EOF
     case $f in
       -fPIC|-fvisibility=hidden)
         why=$pic_why; [ "$f" = -fPIC ] || why=$vis_why
-        if [ "$r" -ne 0 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
+        if [ "$r" -eq 1 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
         then pass "lake: $f still refused, with its diagnostic"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
       *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
          else fail "lake: ${args[0]} (exit $r): $(head -1 "$lk/one.err")"; fi ;;
@@ -2993,8 +3024,10 @@ lean_lib Fx
 
 -- lean-cc (here, a launcher of it) for this target only, through
 -- buildO's compiler argument; the named file's digest is in the trace,
--- so a change of that digest (other bytes) rebuilds (Lake's default
--- mode; lake --old goes by modification times).
+-- so a change of that digest (other bytes) changes the object's
+-- dependency key (Lake's default mode; lake --old goes by modification
+-- times): with no artifact for the new key, as here, where the artifact
+-- cache is off, Lake recompiles.
 target fx.o pkg : FilePath := do
   let cc : FilePath := $(lean_str "$launcher")
   let srcJob ← inputTextFile <| pkg.dir / "c" / "fx.c"
@@ -3056,7 +3089,7 @@ EOF
   write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b4.log" 2>&1; r=$?
   if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
-  elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not with its build failure (1): a timeout or a signal"
+  elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not 1 (its build failure; 124 is the watchdog's timeout, above 128 a signal): $(tail -2 "$lk/b4.log" | tr '\n' ' ')"
   elif printf '%s\n' "$pic_why" > "$lk/pic.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/pic.err" "$ccl.err" \
        && args_are "${inc[@]}" "${exact[@]}" \
        && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
@@ -3074,7 +3107,10 @@ else
   lake_pid=
   lake_clean() { [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lake_dir"; }
   lake_sig() {
-    if [ -n "$lake_pid" ]; then kill -TERM "$lake_pid" 2>/dev/null; wait "$lake_pid" 2>/dev/null; fi
+    if [ -n "$lake_pid" ]; then
+      kill -TERM -- -"$lake_pid" 2>/dev/null; local i=0
+      while kill -0 -- -"$lake_pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+      kill -KILL -- -"$lake_pid" 2>/dev/null; wait "$lake_pid" 2>/dev/null; fi
     lake_clean; trap - HUP INT TERM; kill -"$1" $$; }
   trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
   # A shell exit inside the area (set -u, say) removes it too.

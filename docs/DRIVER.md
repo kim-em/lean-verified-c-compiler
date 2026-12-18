@@ -872,7 +872,14 @@ there or `cc` names a different one) means Lake builds the object
 unless it already has an artifact for that key (with Lake's artifact
 cache, switching back to an earlier compiler can reuse that compiler's
 object; `lake --old` falls back to modification times when a hash
-differs, `checkHashUpToDate'`). The `-I` path is a `weakArgs`, as Lake advises for
+differs, `checkHashUpToDate'`). The key holds the source's contents, not
+its path, so with the artifact cache on, an object built in one checkout
+can be reused for the same file in another: the path the object records
+(`__FILE__`, and the source path in its unit record,
+`.note.vcc.unit`) is then the first checkout's. A lakefile that needs
+the object's recorded path to be its own builds with
+`LAKE_ARTIFACT_CACHE=false`, or adds the path to the trace (an
+`extraDepTrace` of the path's text). The `-I` path is a `weakArgs`, as Lake advises for
 system-dependent paths: `weakArgs` contribute nothing to the trace, so
 the pattern treats the include path as a place for equivalent inputs,
 and pointing it at another directory with another header does not
@@ -1400,7 +1407,9 @@ compiler detection, and each is tested:
   for `-fPIC` and no `-fvisibility=hidden`, with any global `LEAN_CC`
   cleared; that an unchanged package is up to date (`lake --no-build
   build`), and that a compiler file whose bytes change, with its size
-  and modification time kept, recompiles the C file (the test's lakefile
+  and modification time kept, changes the object's dependency key and so recompiles the C file (the
+test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
+so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
   naming `lean-cc` itself, as above, traces `lean-cc`'s); and that with the exact
   set the build stops at the refusal of `-fPIC`, with its reason. Skipped

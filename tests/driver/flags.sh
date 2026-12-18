@@ -231,6 +231,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 cat > "$work/lay.c" <<'EOF'
 int g1 = 1;
 int g2 = 2;
+int *gp = &g1;
 static int s1;
 static int s2;
 static const int tbl[3] = {4, 5, 6};
@@ -298,42 +299,51 @@ for l in run("-SW").split("\n"):
         k, rest = l[1:].split("]", 1)
         if k.strip().isdigit(): secs[int(k)] = rest.split()[0]
 kinds = sorted(n for n in secs.values() if n.split(".")[1:2] and n.split(".")[1] in ("text", "rodata", "data", "bss"))
-if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit(1)
-want = {"helper": ".text", "fa": ".text", "loop": ".text", "big": ".text", "g1": ".data", "g2": ".data",
+if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit("its text and data sections are %s" % kinds)
+want = {"helper": ".text", "fa": ".text", "loop": ".text", "big": ".text", "g1": ".data", "g2": ".data", "gp": ".data",
         "s1": ".bss", "s2": ".bss", "tbl": ".rodata", "tbl2": ".rodata"}
 got = {}
 for l in run("-sW").split("\n"):
     f = l.split()
     if len(f) >= 8 and f[3] in ("FUNC", "OBJECT") and f[6].isdigit():
         got[f[7].rsplit(".", 1)[-1]] = secs.get(int(f[6]))
-sys.exit(0 if got == want else 1)
+if got != want:
+    sys.exit("symbols in other sections: %s" % sorted((k, got.get(k)) for k in set(got) | set(want) if got.get(k) != want.get(k)))
 PY
 }
 # code_of OBJECT OUT: its machine code and data, with their relocations
 # (objdump -d -r and -s of the four sections), without the file name,
 # then the four sections' headers (name, type, size, flags, alignment),
-# into OUT; fails if either tool does.
+# then every relocation (readelf -rW: its section, offset, type, symbol
+# and addend), into OUT; fails if either tool does.
 code_of() {
   LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" > "$2.raw" \
     && tail -n +3 "$2.raw" > "$2" && LC_ALL=C readelf -SW "$1" > "$2.sh" \
     && sed 's/^ *\[ *[0-9]*\] //' "$2.sh" | awk '$1 ~ /^\.(text|rodata|data|bss)$/ {print $1, $2, $5, $7, $(NF)}' >> "$2" \
-    && [ "$(grep -cE '^\.(text|rodata|data|bss) ' "$2")" = 4 ]
+    && [ "$(grep -cE '^\.(text|rodata|data|bss) ' "$2")" = 4 ] \
+    && LC_ALL=C readelf -rW "$1" > "$2.rel" \
+    && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
+    && has '^.\.rela\.data.$' < "$2"
 }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
-elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err" || ! sections_ok "$work/base.o"; then nop_ok=0; nop_err="the baseline has not one .text, .rodata, .data and .bss each"
-elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf)"
+elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(head -1 "$out/cg.err")"
+elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
+elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
     rm -f "$work/v.s" "$work/v.o" "$work/v.code"
     # shellcheck disable=SC2086
-    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err" \
-       || [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ] \
-       || ! cmp -s "$work/base.s" "$work/v.s" || ! sections_ok "$work/v.o" \
-       || ! code_of "$work/v.o" "$work/v.code" || ! cmp -s "$work/base.code" "$work/v.code"; then
-      nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
+    why=
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why=$(head -1 "$out/cg.err")
+    elif [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ]; then why="no assembly or no object"
+    elif ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why=$(tail -1 "$out/cg.err")
+    elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
+    elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
+    [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
   done
 fi
 [ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (one section of each kind; every frame step probed)" \
