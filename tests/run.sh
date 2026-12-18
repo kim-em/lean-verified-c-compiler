@@ -1469,7 +1469,7 @@ printf 'int unused(int);\nextern int unused_decl;\n' > "$out/stage/decl.c"; prin
 for ds in "decl.c" "decl.c decl2.c"; do
   args=(); for d in $ds; do args+=(--c-unit="$out/stage/$d"); done
   "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err"; drc=$?
-  [ "$drc" = 1 ] && grep -q "the given units have no code or data" "$out/stage.err" \
+  [ "$drc" = 1 ] && grep -q "the given units (--unit, --c-unit) have no code or data" "$out/stage.err" \
     && pass "--check-image --c-unit of declarations alone ($ds) is refused (nothing would be compared)" \
     || fail "--check-image --c-unit declarations alone ($ds): rc=$drc $(head -3 "$out/stage.err")"
 done
@@ -1491,7 +1491,7 @@ done
 #     and the ERE of the line its image check must then fail with (for
 #     .bss, whose zeros have no other value, a larger object that does
 #     not fit the image's section).
-while IFS='|' read -r dn ddef dext dbad dpat; do
+while IFS='|' read -r -u 3 dn ddef dext dbad dpat; do
   dd="$out/stage/dat-$dn"; mkdir -p "$dd"
   printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v[0]; }\n' "$dext" > "$dd/main.c"
   if ! { "$cc" -c "$dd/d.c" -o "$dd/d.o" && "${fcc[@]}" "$dd/main.c" -o "$dd/main.o" \
@@ -1513,7 +1513,7 @@ while IFS='|' read -r dn ddef dext dbad dpat; do
         && pass "--check-image compares a $dn-only unit's data beside declarations ($order; a changed definition is rejected)" \
         || fail "--check-image $dn mismatch ($order): rc=$drc $(head -3 "$dd/err")"; }
   done
-done <<'DATA'
+done 3<<'DATA'
 .data|int v[1] = {7};|extern int v[];|int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$
 .bss|int v[1];|extern int v[];|int v[4096];|^  unit .*/dat-\.bss/d\.c: the piece placed by __vcc_bss\..* is not inside the section its symbol names$
 .rodata|const int v[1] = {7};|extern const int v[];|const int v[1] = {8};|^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$

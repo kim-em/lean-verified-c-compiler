@@ -430,7 +430,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     -- leave nothing to compare either, as the image's records do above
     -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
-      return ← fail s!"lean-cc: {path}: the given units have no code or data, so nothing would be compared with a model"
+      return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)

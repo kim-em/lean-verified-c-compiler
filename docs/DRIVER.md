@@ -489,8 +489,8 @@ with the prototype is refused; PR 21's eleventh review). The given
 units are refused when none of them has code or data
 (`CUnit.hasCheckedBytes`; declarations alone, say), since nothing
 would be compared with the image (#447); one unit with code or data
-satisfies this guard, and every given C unit still takes part in the
-C link check. Like
+satisfies this guard, and, unless a `--unit` is also given, every
+given C unit still takes part in the C link check. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
