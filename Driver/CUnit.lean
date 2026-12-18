@@ -501,7 +501,7 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
 
 /-- The prototypes of the foreign functions the C units `srcs` call
 (`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
-C3: the link's arity gates replace this. -/
+C3: kept until PR C3 removes the arity-dependent checks. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List (String × Nat) :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
@@ -531,8 +531,8 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
 /-- The foreign functions the units `ps` call, with their contracts'
 arities: the prototyped, non-variadic declarations of external functions
 no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
-number of parameters (all integer arguments: the compiler refuses the
-others). C3: the link's arity gates replace this. -/
+number of parameters (INTEGER-class arguments, pointers included: the
+compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
     ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
