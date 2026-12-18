@@ -414,10 +414,12 @@ for m in -pie -no-pie; do
        && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" $flag 2>>"$out/fakepie/err" \
        && fp $other "$cc" --emit-c-unit="$out/fakepie/pc.c" $flag -o "$app.e.s" 2>>"$out/fakepie/err" \
        && python3 -I -c '
-import sys
-e, s = open(sys.argv[1]).read(), open(sys.argv[2]).read()
-i = s.index("\n\t.section .note.vcc.unit,")
-assert e and e == s[:i] and s.count("\t.section", i) == 1' "$app.e.s" "$app.s" \
+import re, sys
+e, s = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+i = s.index(b"\n\t.section .note.vcc.unit,")
+note = s[i:]
+assert e and e == s[:i]
+assert re.fullmatch(rb"\n\t\.section \.note\.vcc\.unit,\"\",@note\n(\t\.(balign|long|byte) [^\n]*\n)+", note), note[:200]' "$app.e.s" "$app.s" \
        && has -E '^\.Lv[^ ]*_a:' < "$app.e.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.e.s" \
        && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
@@ -453,13 +455,14 @@ for m in -pie -no-pie; do
 done
 # Either explicit -f[no-]semantic-interposition leaves the pic model's
 # aliases: the assembly is the plain -fPIC compile's.
-si_ok=1
+si_err=
 for si in -fsemantic-interposition -fno-semantic-interposition; do
   fp -pie "$cc" -fPIC $si -S "$out/fakepie/pc.c" -o "$out/fakepie/si.s" 2>"$out/fakepie/err" \
-    && cmp -s "$out/fakepie/si.s" "$out/fakepie/pc-pie-fPIC.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$out/fakepie/si.s" || si_ok=0
+    && cmp -s "$out/fakepie/si.s" "$out/fakepie/pc-pie-fPIC.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$out/fakepie/si.s" \
+    || si_err="$si_err [$si: $(head -1 "$out/fakepie/err")]"
 done
-[ $si_ok = 1 ] && pass "code model: -fPIC with -fsemantic-interposition or -fno-semantic-interposition gives the same aliases and assembly" \
-  || fail "code model: -fPIC with a semantic-interposition flag: $(head -3 "$out/fakepie/err")"
+[ -z "$si_err" ] && pass "code model: -fPIC with -fsemantic-interposition or -fno-semantic-interposition gives the same aliases and assembly" \
+  || fail "code model: -fPIC with a semantic-interposition flag:$si_err"
 # An explicit code-model flag needs no compile-default probe: a -fPIC
 # compile, --c-unit and --emit-c-unit with -fPIC, and the record-only
 # check make none (the wrapper logs each probe), where a bare compile
@@ -473,7 +476,7 @@ if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c"
    && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -c "$out/fakepie/pc.c" -o "$out/fakepie/np.o" 2>>"$out/fakepie/err" \
    && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
   pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
-else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' < "$out/fakepie/probes.log" 2>/dev/null)"; fi
+else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
 # The host preprocessing pass (-MD) follows the last code-model flag
 # and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
 # and -fPIC -U__PIC__ leaves __PIC__ undefined; the dependency file
@@ -525,7 +528,7 @@ app="$out/fakepie/pc-pie-fPIC"
 rm -f "$out/fakepie/pc-over" "$out/fakepie/pc-ctl"
 hsize() { LC_ALL=C readelf -sW "$1" | awk '$8 == "helper" {print $3}'; }
 if ! { gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
-       && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl" 2>"$out/fakepie/err"; }; then
+       && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl"; } 2>"$out/fakepie/err"; then
   fail "code model: the override control (gcc's link) failed: $(head -3 "$out/fakepie/err")"
 elif ! { "$out/fakepie/pc-ctl"; [ $? = 7 ]; } || [ -z "$(hsize "$out/fakepie/fh.o")" ] || [ -z "$(hsize "$app.o")" ] \
      || [ "$(hsize "$out/fakepie/fh.o")" = "$(hsize "$app.o")" ] || [ "$(hsize "$out/fakepie/pc-ctl")" != "$(hsize "$out/fakepie/fh.o")" ]; then
@@ -574,10 +577,10 @@ then
      && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$app.o" -o "$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
      && fp -pie "$cc" --check-image="$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
      && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$out/fakepie/st.o" -o "$out/fakepie/st-gcc" 2>>"$out/fakepie/err" \
-     && ! fp -pie "$cc" --check-image="$out/fakepie/st-gcc" 2>"$out/fakepie/err2" \
-     && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err2"; then
+     && ! fp -pie "$cc" --check-image="$out/fakepie/st-gcc" 2>"$out/fakepie/err3" \
+     && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err3"; then
     pass "code model: a -fPIC object whose note's assembly hash is stale is refused by the checked link and by --check-image of an eagerly bound gcc link, whose control (the fresh object) passes"
-  else fail "code model: the stale -fPIC note: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2" 2>/dev/null)"; fi
+  else fail "code model: the stale -fPIC note: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err3" 2>/dev/null)"; fi
 else fail "code model: the stale -fPIC note could not be made"; fi
 #     A recorded -U__PIE__ still applies at replay: the level seeds the
 #     macros, then the recorded options undefine __PIE__ (__PIC__ stays 2).

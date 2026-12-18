@@ -305,13 +305,15 @@ refused_by "no source.pic" "another source, directory, dialect, PIE or PIC level
 refused_by "source.pic \"2\"" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'r["source"]["pic"] = "2"'
 refused_by "a fractional source.pic" "another source, directory, dialect, PIE or PIC level" pc2.rec pc2.o 'r["source"]["pic"] = 2.5'
 # The PIC levels by value: 2.0 and 20e-1 are 2.
+rm -f r.log
 if mutate pc2.rec pcnum.rec 'pass' && py '
 s = open("pcnum.rec").read()
 for k, v in [("\"pic\":2,", "\"pic\":2.0,"), ("\"pic\":2,", "\"pic\":20e-1,")]:
     assert k in s, k; s = s.replace(k, v, 1)
 open("pcnum.rec","w").write(s)' && "$cc" --check-ast-record=pcnum.rec pc2.o > r.log 2>&1 && has "matches pc2.o" < r.log; then
   pass "check: the PIC levels spelled otherwise (2.0, 20e-1) pass"
-else fail "check: PIC levels by value ($(tail -2 r.log))"; fi
+elif [ -e r.log ]; then fail "check: PIC levels by value ($(tail -2 r.log))"
+else fail "check: PIC levels by value: the record could not be respelled (its \"pic\":2, members not found)"; fi
 # The PIE level missing from codegen: refused, not defaulted.
 refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
 # A string or Boolean level is not taken for 1.

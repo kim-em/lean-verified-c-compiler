@@ -26,7 +26,7 @@ Rejections have one of these reasons, each with its own message:
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
 | arrives in a later milestone | `-shared`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6's checked `-shared` link, PIC PR 6b, after its prerequisites, the reader and the library statement of PIC PRs 4 and 5; `-fpic` and `-fPIC` objects for executables are accepted); `-fstack-protector*`, `-fstack-clash-protection`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
-| not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (symbolic binding; libraries' checked local binding is 6b's `-Bsymbolic-functions` link, not `-symbolic`) |
+| not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
 | unknown | any other option: *rejected because it may change semantics* |
@@ -333,7 +333,7 @@ asks of the backend:
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
-| `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases (executables only), as follows. Under the `pic` model the unit's own calls target its local aliases whatever `semanticInterposition` says (GCC calls `f@PLT` under `-fPIC -fsemantic-interposition`): only executables are accepted, and a definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
+| `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases (executables only), as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; GCC calls `f@PLT` under `-fPIC -fsemantic-interposition` for a call of a default-visibility external definition that survives optimisation): only executables are accepted, and a definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
 | `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
 | `ident` | omit the `.ident` note when false |
 | `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) cannot change a program's meaning and are recorded only so that nothing is dropped unseen |
@@ -358,7 +358,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's own calls target its local aliases with either form, where GCC's `-fsemantic-interposition` calls `f@PLT`: the `semanticInterposition` row explains why that holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC), where GCC's `-fsemantic-interposition` calls `f@PLT` for such a call of a default-visibility external definition: the `semanticInterposition` row explains why that holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -513,10 +513,13 @@ another with `-fPIE`, say) cannot be given together this way, so their
 link is checked from the records alone (`--check-image=FILE` with no
 `--c-unit`); without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
-`--emit-c-unit=FILE.c [-o OUT]` too, whose `-fpie`, `-fPIE` or
+`--emit-c-unit=FILE.c [-o OUT]` too. `--emit-c-unit` takes no
+frontend option but the code-model flags: its `-fpie`, `-fPIE` or
 `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
 default (and `-fpic` or `-fPIC` likewise, `CheckImage.pieArgs`), so
-that a unit compiled at another PIE or PIC level gives its assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
+that it reproduces the assembly of a standalone compile at another PIE or PIC
+level whose other frontend settings are its defaults (a unit compiled
+with `-DVAL=2` is not reproduced this way); #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). The given

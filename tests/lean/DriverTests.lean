@@ -2694,6 +2694,36 @@ def headerIntake (hdr : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The code model `CUnit.compileCSrc` (the `--c-unit` replay's compile)
+selects, as its object's assembly shows it: for a unit whose `main`
+calls the external `helper` it defines, compiled with the driver options
+of `args`, whether `helper` has a local alias and the call targets it
+(`aliased`), does not (`plain`), or the compile fails. -/
+def cSrcModel (args : List String) : IO String := do
+  let d ← scratchDir "csrc"
+  try
+    IO.FS.writeFile (d ++ "/pc.c") "int helper(int v) { return v + 1; }\nint main(void) { return helper(2); }\n"
+    let some o := ok (args ++ [d ++ "/pc.c"]) | return "unparsed"
+    match ← CUnit.compileCSrc (d ++ "/pc.c") o with
+    | .ok (_, ob) =>
+      let ls := (ob.asm.print.splitOn "\n")
+      let def? := ls.any fun l => l.startsWith ".Lv" && l.endsWith "_a:"
+      let call? := ls.any fun l => l.startsWith "\tcall .Lv" && l.endsWith "_a"
+      return if def? && call? then "aliased" else if !def? && !call? then "plain" else "mixed"
+    | .error e => return s!"error: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- `--c-unit`'s compile is under the code model of its options: `pic`
+(aliases) at both PIC levels, not under `-fPIE` or `-fno-pie` (Codex
+round 4 on PR #470). -/
+theorem csrc_code_model : True := by
+  run_tac do expectEq (← cSrcModel ["-fPIC"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fpic"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fPIE"]) "plain"
+  run_tac do expectEq (← cSrcModel ["-fno-pie"]) "plain"
+  trivial
+
 /-- An unused static object of a system header, from C source (Codex's
 second review of PR #135): with `__attribute__((used))` it is kept by
 `Slice.prune` and refused for its attribute; without, the unit is
