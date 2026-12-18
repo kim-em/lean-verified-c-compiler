@@ -246,31 +246,38 @@ int big(int i) {
 EOF
 # probes_ok FILE: in every function, the prologue is a run of steps,
 # each a decrement of %rsp by at most 4096 bytes followed at once by its
-# probe; every return restores exactly that frame (addq of the total);
-# nothing else writes %rsp (a call's push aside); and big's frame takes
-# two full steps and covers its 12000-byte array.
+# probe; every ret follows at once an addq of exactly that total (and
+# none of a frameless one); no other instruction writes %rsp, push and
+# pop included (a call's own push aside); and big's frame takes two
+# full steps and covers its 12000-byte array.
 probes_ok() {
   python3 -I - "$1" <<'PY'
 import re, sys
 ls = open(sys.argv[1]).read().split("\n")
 step = re.compile(r"\tsubq \$(\d+), %rsp")
+restore = re.compile(r"\taddq \$(\d+), %rsp")
 probe = "\tcmpb $0, (%rsp)"
-writes = re.compile(r"\t[a-z]+ [^#]*, %rsp")
+writes = re.compile(r"\t([a-z]+ [^#]*, %rsp|push[a-z]* .*|pop[a-z]* .*|leave|enter .*)")
 label = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:")
 frames, cur, i = {}, None, 0
 while i < len(ls):
     l = ls[i]
     if label.fullmatch(l):
-        cur, total, i = l[:-1], 0, i + 1
+        cur, i = l[:-1], i + 1
+        frames[cur] = []
         while i + 1 < len(ls) and step.fullmatch(ls[i]) and ls[i + 1] == probe:
             n = int(step.fullmatch(ls[i])[1])
             if n > 4096: sys.exit(1)
-            frames.setdefault(cur, []).append(n); total += n; i += 2
-        frames.setdefault(cur, []); continue
+            frames[cur].append(n); i += 2
+        continue
     if re.fullmatch(r"\.Lv\w*_end:", l): cur = None
+    elif l == "\tret":
+        total = sum(frames.get(cur, [])) if cur else 0
+        m = restore.fullmatch(ls[i - 1])
+        if cur is None or (total and not (m and int(m[1]) == total)) or (not total and m): sys.exit(1)
     elif writes.fullmatch(l):
-        m = re.fullmatch(r"\taddq \$(\d+), %rsp", l)
-        if cur is None or not m or int(m[1]) != sum(frames[cur]) or not frames[cur]: sys.exit(1)
+        m = restore.fullmatch(l)
+        if cur is None or not m or ls[i + 1] != "\tret": sys.exit(1)
     i += 1
 big = frames.get("big", [])
 sys.exit(0 if big.count(4096) >= 2 and sum(big) >= 12000 else 1)
@@ -278,28 +285,34 @@ PY
 }
 # sections_ok OBJECT: the assembled object's text and data sections are
 # exactly one of each kind the unit populates (two live objects of each
-# data kind), whatever directive spelled them, and every function and
-# object symbol is in one of them.
+# data kind), whatever directive spelled them, and each function and
+# object symbol is in the section of its kind.
 sections_ok() {
-  python3 -I - "$1" <<'PY'
-import subprocess, sys
-env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
+  LC_ALL=C python3 -I - "$1" <<'PY'
+import os, subprocess, sys
+run = lambda *a: subprocess.run(["readelf", *a, sys.argv[1]], capture_output=True, text=True, check=True).stdout
 secs = {}
-for l in subprocess.run(["readelf", "-SW", sys.argv[1]], capture_output=True, text=True, env=env, check=True).stdout.split("\n"):
-    l = l.replace("[ ", "[")
-    if l.strip().startswith("[") and "]" in l:
-        k, rest = l.strip()[1:].split("]", 1)
+for l in run("-SW").split("\n"):
+    l = l.strip().replace("[ ", "[")
+    if l.startswith("[") and "]" in l:
+        k, rest = l[1:].split("]", 1)
         if k.strip().isdigit(): secs[int(k)] = rest.split()[0]
 kinds = sorted(n for n in secs.values() if n.split(".")[1:2] and n.split(".")[1] in ("text", "rodata", "data", "bss"))
 if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit(1)
-syms = 0
-for l in subprocess.run(["readelf", "-sW", sys.argv[1]], capture_output=True, text=True, env=env, check=True).stdout.split("\n"):
+want = {"helper": ".text", "fa": ".text", "loop": ".text", "big": ".text", "g1": ".data", "g2": ".data",
+        "s1": ".bss", "s2": ".bss", "tbl": ".rodata", "tbl2": ".rodata"}
+got = {}
+for l in run("-sW").split("\n"):
     f = l.split()
     if len(f) >= 8 and f[3] in ("FUNC", "OBJECT") and f[6].isdigit():
-        syms += 1
-        if secs.get(int(f[6])) not in kinds: sys.exit(1)
-sys.exit(0 if syms >= 10 else 1)
+        got[f[7].rsplit(".", 1)[-1]] = secs.get(int(f[6]))
+sys.exit(0 if got == want else 1)
 PY
+}
+# code_of OBJECT: its machine code and data, with their relocations
+# (objdump -d -r and -s of the four sections), without the file name.
+code_of() {
+  LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" | tail -n +3
 }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
@@ -311,7 +324,8 @@ else
     rm -f "$work/v.s"
     # shellcheck disable=SC2086
     if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err" \
-       || ! cmp -s "$work/base.s" "$work/v.s" || ! sections_ok "$work/v.o"; then
+       || ! cmp -s "$work/base.s" "$work/v.s" || ! sections_ok "$work/v.o" \
+       || ! cmp -s <(code_of "$work/base.o") <(code_of "$work/v.o"); then
       nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
   done
 fi

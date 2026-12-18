@@ -296,6 +296,16 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
   (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 #guard (cg ["-fdata-sections", "-ffunction-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+-- A disable with its companion off leaves the companion off.
+#guard (cg ["-ffunction-sections", "-fno-function-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, false)
+#guard (cg ["-fdata-sections", "-fno-data-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, false)
+-- Either stack-clash spelling after the section flags keeps them.
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fstack-clash-protection", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, false)
 #guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-data-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, false)
 #guard (cg ["-ffunction-sections", "-fno-data-sections", "-fdata-sections", "x.c"]).map

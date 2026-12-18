@@ -2881,8 +2881,8 @@ lake_area() { # LK: the scratch directory, made by the caller
   # passes as weakArgs, then the rest (traceArgs), each one argument.
   local lean_prefix cflags githash want_sum got_sum rel
   lean_prefix="${ELAN_HOME:-$HOME/.elan}/toolchains/$(printf '%s' "$lake_tc" | sed 's|/|--|; s|:|---|')"
-  if ! lake_bg elan toolchain install "$lake_tc" > "$lk/err" 2>&1; then
-    fail "lake: elan cannot install $lake_tc: $(tail -1 "$lk/err")"; return; fi
+  lake_bg elan toolchain install "$lake_tc" > "$lk/err" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: elan cannot install $lake_tc (exit $r): $(tail -1 "$lk/err")"; return; fi
   if ! awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^file: /{print $2, $3}' "$root/tests/MANIFEST" > "$lk/files" \
      || [ ! -s "$lk/files" ]; then
     fail "lake: cannot read the file: lines of tests/MANIFEST's [lean-toolchain-v4-37-0]"; return; fi
@@ -2892,9 +2892,12 @@ lake_area() { # LK: the scratch directory, made by the caller
       fail "lake: the toolchain's $rel has sha256 '${got_sum:-unreadable}', not the recorded $want_sum (tests/MANIFEST)"; return; fi
   done < "$lk/files"
   local printed
-  if ! lake_run lean --githash > "$lk/githash" 2> "$lk/err" || ! lake_run lean --print-prefix > "$lk/prefix" 2>> "$lk/err" \
-     || ! lake_run leanc --print-cflags > "$lk/cflags" 2>> "$lk/err"; then
-    fail "lake: the pinned $lake_tc cannot be run: $(head -1 "$lk/err")"; return; fi
+  local q
+  for q in "lean --githash:githash" "lean --print-prefix:prefix" "leanc --print-cflags:cflags"; do
+    # shellcheck disable=SC2086
+    lake_run ${q%%:*} > "$lk/${q##*:}" 2> "$lk/err"; r=$?
+    if [ "$r" -ne 0 ]; then fail "lake: the pinned $lake_tc's ${q%%:*} (exit $r): $(head -1 "$lk/err")"; return; fi
+  done
   githash=$(cat "$lk/githash"); printed=$(cat "$lk/prefix"); cflags=$(cat "$lk/cflags")
   if [ "$githash" != "$lake_githash" ]; then
     fail "lake: the toolchain's commit is $githash, not the recorded $lake_githash (tests/MANIFEST)"; return; fi
@@ -2946,12 +2949,13 @@ EOF
         if [ "$r" -ne 0 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
         then pass "lake: $f still refused, with its diagnostic"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
       *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
-         else fail "lake: ${args[0]}: $(head -1 "$lk/one.err")"; fi ;;
+         else fail "lake: ${args[0]} (exit $r): $(head -1 "$lk/one.err")"; fi ;;
     esac
   done
   rm -f "$lk/interim.o"
-  if lake_bg "$cc" -c "${inc[@]}" "${interim[@]}" "$src" -o "$lk/interim.o" 2> "$lk/one.err" && [ -s "$lk/interim.o" ]
-  then pass "lake: the interim set (${interim[*]}) accepted"; else fail "lake: the interim set: $(head -1 "$lk/one.err")"; fi
+  lake_bg "$cc" -c "${inc[@]}" "${interim[@]}" "$src" -o "$lk/interim.o" 2> "$lk/one.err"; r=$?
+  if [ "$r" -eq 0 ] && [ -s "$lk/interim.o" ]
+  then pass "lake: the interim set (${interim[*]}) accepted"; else fail "lake: the interim set (exit $r): $(head -1 "$lk/one.err")"; fi
   # The compiler the lakefile names: a launcher of lean-cc, which records
   # the arguments Lake passes (one a line), lean-cc's diagnostics and its
   # exit status (cc.args, cc.err, cc.rc), with a revision line, so that
@@ -2971,7 +2975,7 @@ got = open(sys.argv[1]).read().split("\n")[:-1]
 fxo, src, want = sys.argv[2], sys.argv[3], sys.argv[4:]
 same = lambda a, b: os.path.abspath(a) == os.path.abspath(b) or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
 ok = len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
-ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.dirname(os.path.abspath(got[2])) == os.path.dirname(fxo)
+ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirname(got[2])) == os.path.realpath(os.path.dirname(fxo))
 sys.exit(0 if ok and same(got[3], src) else 1)
 PY
   }
@@ -2989,7 +2993,8 @@ lean_lib Fx
 
 -- lean-cc (here, a launcher of it) for this target only, through
 -- buildO's compiler argument; the named file's digest is in the trace,
--- so a change of that digest (other bytes) rebuilds.
+-- so a change of that digest (other bytes) rebuilds (Lake's default
+-- mode; lake --old goes by modification times).
 target fx.o pkg : FilePath := do
   let cc : FilePath := $(lean_str "$launcher")
   let srcJob ← inputTextFile <| pkg.dir / "c" / "fx.c"
@@ -3017,9 +3022,10 @@ EOF
     || { fail "lake: cannot write the package"; return; }
   local run_rc=none
   rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
-  if ! lake_run lake build > "$lk/b1.log" 2>&1; then fail "lake: the package's build: $(grep -m1 -i error "$lk/b1.log")"
+  lake_run lake build > "$lk/b1.log" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: the package's build (exit $r): $(grep -m1 -i error "$lk/b1.log")"
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
-  elif ! readelf -S "$fxo" 2>&1 | has -F .note.vcc.unit; then fail "lake: the package's object has no .note.vcc.unit (not lean-cc's)"
+  elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   else
     lake_bg "$lk/pkg/.lake/build/bin/lakefx" > "$lk/got.txt"; run_rc=$?
     if [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got.txt" && args_are "${inc[@]}" "${interim[@]}"; then
@@ -3027,8 +3033,9 @@ EOF
     else fail "lake: the package (exit $run_rc; stdout $(od -c "$lk/got.txt" | head -2 | tr -s ' \n' ' '); lean-cc got: $(tr '\n' ' ' < "$ccl.args" 2>&1))"; fi
   fi
   # Unchanged, nothing is rebuilt: Lake finds every target up to date.
-  if lake_run lake --no-build build > "$lk/b2.log" 2>&1; then pass "lake: an unchanged package is up to date (lake --no-build build)"
-  else fail "lake: an unchanged package is not up to date: $(tail -2 "$lk/b2.log" | tr '\n' ' ')"; fi
+  lake_run lake --no-build build > "$lk/b2.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ]; then pass "lake: an unchanged package is up to date (lake --no-build build)"
+  else fail "lake: an unchanged package is not up to date (exit $r): $(tail -2 "$lk/b2.log" | tr '\n' ' ')"; fi
   # The compiler file (the launcher) with other bytes, its size and
   # modification time (to the nanosecond) kept, recompiles the C file:
   # its digest is in the trace.
@@ -3036,22 +3043,24 @@ EOF
   cp -p "$launcher" "$lk/stamp" && before=$(stat -c '%s %y' "$launcher") \
     && sed -i 's/^# revision 1$/# revision 2/' "$launcher" && touch -r "$lk/stamp" "$launcher" \
     && after=$(stat -c '%s %y' "$launcher"); r=$?
-  cmp -s "$lk/stamp" "$launcher"; local differ=$?
-  if [ "$r" -eq 0 ] && [ "$differ" -eq 1 ] && [ "$before" = "$after" ] \
-     && lake_run lake build > "$lk/b3.log" 2>&1 && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
+  cmp -s "$lk/stamp" "$launcher"; local differ=$? b3=none
+  if [ "$r" -eq 0 ] && [ "$differ" -eq 1 ] && [ "$before" = "$after" ]; then
+    lake_run lake build > "$lk/b3.log" 2>&1; b3=$?; fi
+  if [ "$b3" = 0 ] && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
     pass "lake: the traced compiler file with other bytes (same size and time) recompiles the C file"
-  else fail "lake: a changed compiler ($before / $after, cmp $differ): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
+  else fail "lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
   # With the exact set, Lake's build of the object stops at lean-cc's
   # refusal of the first gated flag, with its diagnostic, and no object.
   # This flips when the gates land (#243's exit).
   rm -rf "$lk/pkg/.lake/build/c"; rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
   write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
-  if lake_run lake build > "$lk/b4.log" 2>&1; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
+  lake_run lake build > "$lk/b4.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
   elif printf '%s\n' "$pic_why" > "$lk/pic.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/pic.err" "$ccl.err" \
        && args_are "${inc[@]}" "${exact[@]}" \
        && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
     pass "lake: with the exact leanc set, lean-cc refuses the object's job (exit 1, the -fPIC diagnostic alone) and Lake stops"
-  else fail "lake: the exact leanc set (lean-cc exit $(cat "$ccl.rc" 2>&1)): $(head -1 "$ccl.err" 2>&1)"; fi
+  else fail "lake: the exact leanc set (Lake exit $r, lean-cc exit $(cat "$ccl.rc" 2>&1)): $(head -1 "$ccl.err" 2>&1)"; fi
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
 elif ! lake_dir=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) || [ ! -d "$lake_dir" ]; then

@@ -425,9 +425,9 @@ upstream: https://github.com/leanprover/lean4
 revision: v4.37.0 (release, the x86_64-unknown-linux-gnu toolchain; lean --githash 8ace68f13a4e75a6379035dc8cb6366221ca8c1d; the release asset elan installs, lean-4.37.0-linux.tar.zst, sha256 7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43, as the GitHub release records it)
 licence: Apache-2.0 (Lean, Lake and leanc), with the bundled third-party components (clang, lld, the C runtime libraries) under the licences the toolchain's LICENSES file lists
 licence-evidence: LICENSE (the Apache License 2.0 text) and LICENSES (each bundled component with its licence) at the root of the installed toolchain, read by hand; their sha256 are recorded below
-redistributed: nothing; elan installs the release on demand (elan run --install), and the test writes and builds a scratch package under /var/tmp, which it deletes
+redistributed: nothing; elan installs the release on demand (elan toolchain install), and the test writes and builds a scratch package under /var/tmp, which it deletes unless VCC_KEEP_LAKE is set
 used-by: tests/run.sh, area lake (a Lake package whose extern_lib C file lean-cc compiles; docs/DRIVER.md, *Lean's Lake*)
-note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash is not the one recorded here, or any of whose files below (the licence files, and the executables the test runs: lean, lake, leanc, and Lake's clang, ld.lld and llvm-ar) has another sha256, before it builds anything. Paths are relative to the installed toolchain's root.
+note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash is not the one recorded here, or any of whose files below (the licence files, the executables the test runs: lean, lake, leanc, and Lake's clang, ld.lld and llvm-ar, and the shared libraries lean and lake load, which hold Lake's and Lean's code) has another sha256, before it builds anything. Paths are relative to the installed toolchain's root.
 file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
 file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
 file: d42bdbe506509e88ecadfef183c0df6f55ddb4dd0c7a9933cb224000c0688490 bin/lean
@@ -436,3 +436,9 @@ file: d89b2e86402c95183f2d4dd3d457fef652af778dd18c96618497829176b467ce bin/leanc
 file: 081aec8397d784a522f97e2a962df1c80f1599c6834f7addaa5e0df61fe1e47a bin/clang
 file: 03c59488d228f2e84daab31232ef159174bc976ae268cfea9887e8fcfcc38c2a bin/ld.lld
 file: ad1b18fd1a56959505a7610a238e1ffeaa077cc9637a44806b4c0bcf7ae27bf9 bin/llvm-ar
+file: ab4703efb66cc9961e2feb6a1f5f07f726051b200daaf3ee5fa2cd7cf1f3149c lib/lean/libLake_shared.so
+file: f2dbc06a2e94152ecd3a327c5a7c5bb5b0cf28a9cb99b14fcc02e1199d83c6dd lib/lean/libInit_shared.so
+file: e1ebdb237caa48af345e587f0856109a61e817d2bac4c34cc5e07b54de35d59e lib/lean/libleanshared.so
+file: 88b7e9c6d3d17f06fd97ca25c788afd1d9d7230c150f1a1bbdce453ba2b50ac1 lib/lean/libleanshared_1.so
+file: e6cff642c5c8e2d5e2a04074e26d80ca768b519c9d7d5845f71cbcef02ae7644 lib/lean/libleanshared_2.so
+file: ed13b646a0ee8ee6e5ad2f4563fd6ee28dc93a7cddb67b1b74747e72a93f4164 lib/lean/libleanshared_3.so

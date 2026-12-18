@@ -79,8 +79,8 @@ structure Codegen where
   pie : Option Nat := none
   visibility : Visibility := .default
   /-- `-ffunction-sections` and `-fdata-sections`: object-layout requests
-  (GCC puts each function it emits, and each eligible object of static
-  storage duration, in its own section, which lets the linker drop unused
+  (GCC puts each eligible function and object of static storage
+  duration in its own section, those given a section attribute aside, which lets the linker drop unused
   ones and can change which objects end up adjacent).
   The verified backend accepts them and leaves its layout as it is
   without them: at most one section of each kind per unit
