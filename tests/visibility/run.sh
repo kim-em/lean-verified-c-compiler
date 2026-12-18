@@ -512,8 +512,12 @@ for c in t-par t-pard t-ptr; do
       || fail "$c.c: gcc gave $(tr '\n' ' ' < "$out/gcc-$c.g")"
   else fail "$c.c: gcc"; fi
   if "$cc" $fl -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
-  else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
-    && pass "$c.c: a type-position attribute is refused (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
+  else
+    # After a '*' the placement scan refuses it first (Driver.PlacementAttr).
+    case $c in t-ptr) msg="the attribute 'visibility' is outside the slice"; by=Driver.PlacementAttr;;
+      *) msg="this visibility attribute is outside the verified subset"; by=Driver.VisAttr;; esac
+    has "$msg" < "$out/$c.err" \
+    && pass "$c.c: a type-position attribute is refused ($by)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
 done
 # Pragmas inside a specifier (round 5): the parser lifts _Pragma("clang
 # ...") out of the grammar, and the check reads the same tokens, so the

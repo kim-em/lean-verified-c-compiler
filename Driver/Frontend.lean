@@ -955,9 +955,16 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)"
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons. Every path below that returns a
+  -- unit returns `pa`'s rejections instead when there are any.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
   -- A visibility the elaborated unit does not show: the frontend keeps
-  -- the last one written, GCC the first (`Driver.VisAttr`).
-  if let some pos := (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? then
+  -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
+  -- `pa` refuses the unit already (a visibility after a pointer
+  -- declarator's `*` is refused there, with the slice's reasons).
+  if let some pos := if pa.isEmpty then (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? else none then
     return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of one string, at file scope and only where GCC and the frontend both give it to the declared entity: a GNU __attribute__ outside every parenthesis, not after a *, not on a tag (struct, union or enum, its name or its closing brace, qualifiers looked through) and not in a typedef. Refused besides: one nested in another attribute, one in a block, a specifier holding a pragma the parser keeps (#pragma GCC diagnostic), and an explicit hidden in a unit with a possible assembler label (an __asm__ after a declarator, or, counted conservatively, an asm statement after a parenthesis) (GCC 11 emits the undefined symbol of an asm-named declaration, int x __asm__(\"y\") with the storage-class keyword for external linkage and used, default whatever its attribute; refused for the whole unit, definitions included) (GCC keeps a symbol's first visibility, the frontend its last, and the frontend gives some attributes GCC ignores to the entity, so the elaborated unit could differ from GCC's; issue #245, docs/COMPLETENESS.md). To compile it, write each visibility attribute at the start of its declaration (__attribute__((visibility(\"hidden\"))) int x;), or remove one GCC ignores, and give every visibility attribute of the unit the same value. For definitions, keep LEAN_EXPORT's visibility(\"default\") and hide the other definitions with -fvisibility=hidden instead of visibility(\"hidden\"). A hidden declaration of a symbol defined elsewhere cannot be replaced by the flag (an undefined symbol stays default under -fvisibility=hidden): for this check alone it can move to a unit whose explicit visibility is hidden, but a checked link also needs the symbol's definition hidden in its own checked unit, so give the definition the hidden visibility there, or remove the declaration's attribute. (#pragma GCC visibility is refused by the frontend.)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
@@ -987,10 +994,6 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
-  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
-  -- refused with the slice's reasons.
-  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
-    queryRejections (← queriesRef.get)
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no
