@@ -351,6 +351,96 @@ check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart
       and gen.norm("'x' has type 'double'") == "'…' has type 'double'"
       and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
 
+# The decision-72 refusals (#279) reach their own unblockers, with no
+# earlier rule shadowing them: one message of each, both of slice.ptr-bytes.
+d72_msgs = [
+    ("slice.ptr-bytes", "a member access to a union of two or more members that holds a pointer: a pointer "
+     "could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.ptr-bytes", "a __builtin_memcpy that copies to or from an object holding a pointer, other than between "
+     "objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the "
+     "member within a structure or union holding a pointer: a pointer's bytes could come from an integer's "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
+     "an access through it from one to the representation of the union's other members, where C17 has distinct "
+     "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
+     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
+     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
+     "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
+     "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+    ("slice.call-order", "an expression with a call, and a write inside it with another access that may be to the "
+     "same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested "
+     "operator's own access included and the root's not, counted conservatively, any write inside it): the "
+     "semantics treats the two as unsequenced even when the call's body orders them, where C17 does not "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+]
+with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
+    slice_src_ = f.read()
+def lean_code_(src_):
+    # The source with its comments blanked, string literals kept.
+    out_, i_, n_, depth_ = [], 0, len(src_), 0
+    while i_ < n_:
+        if depth_ == 0 and src_[i_] == '"':
+            j_ = i_ + 1
+            while j_ < n_ and src_[j_] != '"':
+                j_ += 2 if src_[j_] == "\\" else 1
+            out_.append(src_[i_:j_ + 1]); i_ = j_ + 1
+        elif src_.startswith("/-", i_):
+            depth_ += 1; out_.append("  "); i_ += 2
+        elif depth_ > 0 and src_.startswith("-/", i_):
+            depth_ -= 1; out_.append("  "); i_ += 2
+        elif depth_ > 0:
+            out_.append("\n" if src_[i_] == "\n" else " "); i_ += 1
+        elif src_.startswith("--", i_):
+            j_ = src_.find("\n", i_)
+            j_ = n_ if j_ < 0 else j_
+            out_.append(" " * (j_ - i_)); i_ = j_
+        else:
+            out_.append(src_[i_]); i_ += 1
+    return "".join(out_)
+slice_code_ = lean_code_(slice_src_)
+LIT_ = r'"(?:[^"\\]|\\.)*"'
+LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
+# A message expression: string literals joined by ++, optionally in
+# parentheses; its value, or None for any other form.
+def str_value_(expr_):
+    e_ = expr_.strip()
+    while e_.startswith("(") and e_.endswith(")"):
+        e_ = e_[1:-1].strip()
+    m_ = re.fullmatch(LITS_, e_)
+    if not m_:
+        return None
+    return "".join(x_[1:-1] for x_ in re.findall(LIT_, e_))
+IDENT_ = r"[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*"
+def emitted_(code_, msg_):
+    # The message is the argument of a `reject "code" loc` call: written
+    # there (literals joined by ++, possibly parenthesised), or the String
+    # definition the call names, whose whole right-hand side must be such
+    # an expression.
+    arg_re_ = (r'reject\s+"' + re.escape(code_) + r'"\s+(?:\([^()]*\)|' + IDENT_ + r')\s+'
+               r'(\(\s*' + LITS_ + r'\s*\)|' + LITS_ + r'|' + IDENT_ + r'(?![A-Za-z0-9_\'!?.]))')
+    for m_ in re.finditer(arg_re_, slice_code_):
+        arg_ = m_.group(1)
+        if arg_.lstrip("(").lstrip().startswith('"'):
+            if str_value_(arg_) == msg_:
+                return True
+        else:
+            d_ = re.search(r"(?m)^def\s+" + re.escape(arg_) + r"\s*:\s*String\s*:=(.*?)(?=^\S|\Z)",
+                           slice_code_, re.S)
+            if d_ and str_value_(d_.group(1)) == msg_:
+                return True
+    return False
+check("lean_code_: comments blanked, strings with -- kept",
+      lean_code_('a -- c\n/- b /- n -/ -/ "x -- y" z') .split() == ["a", '"x', "--", 'y"', "z"])
+for code_, msg_, _ in d72_msgs:
+    check(f"classify: the {code_} fixture ({msg_[:40]}...) is the message Slice.lean's reject of {code_} emits",
+          emitted_(code_, msg_))
+for code_, msg_, want_ in d72_msgs:
+    got_ = gen.classify(code_, msg_, rules)
+    check(f"classify: {code_} ({msg_[:40]}...) is {want_}" + ("" if got_ == want_ else f" (got {got_})"),
+          got_ == want_)
+
 # Every intake diagnostic code of this repository has a rule without a
 # match (its catch-all), so no reason of ours is left unclassified.
 codes = set()
