@@ -693,12 +693,12 @@ witness = "bounds"
 
 [[program]]
 name = "popcount"
-title = "Population counts (-fvisibility=hidden)"
+title = "Population counts (-fvisibility=protected)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["popcount.c"]
-defs = ["-fvisibility=hidden"]
+defs = ["-fvisibility=protected"]
 link = true
 run = true
 witness = "pic"

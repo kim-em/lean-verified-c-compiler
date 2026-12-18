@@ -556,7 +556,7 @@ ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
 with a string literal is both `varargs-calls` and `strings`, so most
 demos print with `putchar` or `fputs`. A demo that needs a compiler
-option for its construct (`-fvisibility=hidden` for `pic`,
+option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
 `return-void-expr`) sets it in its row's `defs`. `trace.c`

@@ -2,12 +2,13 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/popcount.c: population counts by a byte
- * table, built with -fvisibility=hidden as code meant for a shared
+ * table, built with -fvisibility=protected as code meant for a shared
  * library is (software tracker, docs/TRACKER.md).
  *
- * The pic demo: its only obstacle is the -fvisibility=hidden option (a
- * symbol visibility other than default, milestone 6), so it needs no
- * other unblocker. It prints with putchar.
+ * The pic demo: its only obstacle is the -fvisibility=protected option
+ * (a symbol visibility other than default or hidden, which lean-cc
+ * honours since #469; milestone 6), so it needs no other unblocker. It
+ * prints with putchar.
  */
 #include <stdio.h>
 
