@@ -41,8 +41,10 @@ about*):
   values of the definitions it uses (and their `implemented_by` and
   `_unsafe_rec` implementations), no constant of the compiler's code
   modules (`--pipeline=`, module prefixes, comma-separated, except the
-  data modules `--data=`) is reached other than through `D` or a listed
-  check that produces no object (`--allow=`), and `D` is reached; and the
+  data modules `--data=`), nor `E` or `C` wherever they are defined, is
+  reached other than through `D` or a listed
+  check (`--allow=`, neither `E` nor `C`; that it produces no object is
+  for the manifest's review, not checked), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
   That the emission path's IO writes what `T` returns is not checked (a
   reference check cannot see data flow; docs/TRUST.md).
@@ -234,7 +236,10 @@ unsafe def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"check-statement-type: the pipeline names no module (--pipeline={pipe})"; ok := false
     let allowed := prefixes allow
     let modOf (n : Name) : Option Name := (env.getModuleIdxFor? n).map (env.header.moduleNames[·.toNat]!)
-    let inPipe (n : Name) : Bool := match modOf n with
+    -- The entry point and the compiler are forbidden wherever they live
+    -- (issue #110: moved out of the pipeline's modules, a direct call of
+    -- the entry point would otherwise pass).
+    let inPipe (n : Name) : Bool := n == e.toName || n == c.toName || match modOf n with
       | some m => pipeMods.any (·.isPrefixOf m) && !dataMods.any (·.isPrefixOf m)
       | none => false
     let stop (n : Name) : Bool := n == d.toName || allowed.contains n
@@ -247,6 +252,10 @@ unsafe def main (args : List String) : IO UInt32 := do
     else
       for a in allowed do
         unless env.contains a do IO.eprintln s!"check-statement-type: the allowed check {a} is not a constant of {mod}"; ok := false
+        -- An allowed check stops the walk, so neither the entry point nor
+        -- the compiler may be one (issue #110; Codex round 51 on PR #206).
+        if a == e.toName || a == c.toName then
+          IO.eprintln s!"check-statement-type: the allowed check {a} is the {if a == e.toName then "entry point" else "compiler"} itself, which no check may be"; ok := false
       match reach env exe.toName stop inPipe d.toName with
       | (some path, _) =>
         IO.eprintln s!"check-statement-type: the executable reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false
