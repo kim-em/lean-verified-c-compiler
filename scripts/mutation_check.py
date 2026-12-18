@@ -18054,7 +18054,7 @@ MUTATIONS += [
          hunks=[("    ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs\n", "    False\n")],
          test=(C_TESTS_CS, "h_admits_any")),
     dict(id="cs-admits-uncovered",
-         what="CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation",
+         what="CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation or has no step",
          file=C_CALLSPEC,
          hunks=[("    DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →\n", "    m.EnvOps E.imageArea ops m₁ →\n")],
          test=(C_TESTS_CS, "admits_uncovered")),
@@ -18073,6 +18073,16 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "CallerStack stk → Inv m →")],
          test=(C_TESTS_CS, "h_flag_not_eight")),
+    dict(id="cs-cimpl-callerstack-drop",
+         what="CImplementsFrom: a waiting stack with an internal frame on top is not excluded",
+         file=C_CALLSPEC,
+         hunks=[("∀ stk m log fa args ops, CallerStack stk → (∀ m₁", "∀ stk m log fa args ops, True → (∀ m₁")],
+         test=(C_TESTS_CS, "h_seven")),
+    dict(id="cs-cimpl-admits-drop",
+         what="CImplementsFrom: the admission condition is not assumed",
+         file=C_CALLSPEC,
+         hunks=[("spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →", "spec.pre ⟨log, args, ops, m.envView⟩ → True →")],
+         test=(C_TESTS_CS, "p_admits_used")),
 ]
 
 if __name__ == "__main__":

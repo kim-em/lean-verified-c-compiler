@@ -26,7 +26,7 @@ about the units' ASTs, which the C semantics gives their meaning.
   undefined behaviour nor stuck.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
   from a waiting configuration every outcome of whose call operations
-  satisfies the private-state invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
+  satisfies the memory invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
   at each event inside the invocation that yields to the environment
   with a callback admissible (`Yields`, those of nested callbacks
   included, whether or not the contract lets the environment call back
@@ -45,7 +45,8 @@ delimited on the trace, by the nesting of `callIn` and `retOut` events
 too, inside it. The entry `callIn`'s operations are environment activity
 before the call (with nothing pending, the environment's top-level
 activity is carried by its next event: when that is a call in, by its
-operations; it may also be a process end, `exit` with its operations):
+operations; it may also be a process end, `exit` or `abort` with its
+operations, where `E.topLevel` permits it):
 a call in's operations are part of the entry
 (`CallEntry`), not of the invocation's trace.
 
@@ -75,20 +76,27 @@ waiting configuration whose top frame is no internal one (`CallerStack`)
 and every memory after whose call operations satisfies `Inv` (every
 outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
-and what `KeepsInv` re-establishes. A function that reads or writes
-memory therefore needs a real `Inv` describing it; even one that does
-not needs the baseline `Mem.EnvClosed` (`CImplements`), since its return
-shares what the environment reaches, its result included (the live
-blocks reachable from them, transitively, in the memory the return step
-closes over).
+and what `KeepsInv` re-establishes. A proof therefore needs the facts
+about memory the function relies on, which may come from the
+precondition (which sees the memory before the call's operations, with
+no operations: all of it), from `Inv` (which may describe shared blocks
+as well as private ones), or from both; even a function that touches no
+memory needs the baseline `Mem.EnvClosed` (`CImplements`), since its
+return shares what the environment reaches, its result included
+(`Step.retOut`: the live blocks reachable from them, transitively, that
+are still private, in the memory the return step closes over; a result
+that is no pointer to a block, a null pointer for one, exposes
+nothing).
 
-There is no separate visibility configuration parameter (the per-unit
-profile is part of `Linked`, as `srcOf` copies it): the statements are about a supplied `Linked`
-under `openLTS`, and take no `Linked.WF` premise. The plain link
-`srcOf` takes no configuration and copies the units' ASTs, so it needs
-the plain-link conditions (`Linked.WF`, which plain `openInit` checks
-and which constrains the symbol attributes, `noFunAttrs`); units with attributes are linked through
-`Linked.Resolves`.
+There is no separate visibility configuration parameter: the per-unit
+profile is part of `Linked` (`srcOf` copies the units' ASTs and the
+profiles their options select, and takes no configuration). The
+statements are about a supplied `Linked` under `openLTS`, and take no
+`Linked.WF` premise. A `Linked` from the plain link `srcOf` starts
+only under the plain-link conditions plain `openInit` checks
+(`Linked.WF`, its symbol-attribute guards `noFunAttrs` and
+`noObjAttrs` included); for units with attributes, the `Linked` the
+statements are about is the resolved one (`Linked.Resolves`).
 -/
 
 namespace VerifiedCC.C
@@ -174,8 +182,11 @@ def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
 
 /-- **The scalar admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
-in to one that is not is `callInUncovered`, the environment's
-violation, unless an earlier operation of the call has no outcome), every successful decoding of the arguments after the
+in to one that is not is `callInUncovered`, which carries no arguments:
+the environment's violation where its operations have an outcome or a
+violation of their own, `Mem.EnvBadOps`, and no step where an operation
+has neither, such as a read that disagrees with memory), every
+successful decoding of the arguments after the
 operations binds the whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
 body). It says nothing where no call in reaches a covered
@@ -244,8 +255,10 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
 /-- An event that passes control to the environment with a callback
 admissible: an external call, or an `asm` block that may access memory
 beyond its operands (`asmMemory`: a `"memory"` clobber, or a non-empty
-basic `asm`; the only kind under which `asmRespOK` admits a call in). An
-`asm` block with only memory operands (`"+m"`) is no such event. The
+basic `asm`; the only kind under which `asmRespOK` admits a call in). A
+memory operand (`"+m"`) alone does not make one: an `asm` block whose
+only accesses are its operands, `asmMemory` false, is no such event,
+and one with a memory operand and a `"memory"` clobber is. The
 contract may still forbid every callback there. -/
 def Yields : Event → Prop
   | .extCall .. => True
@@ -289,9 +302,11 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
 (`Mem.Reachable` with no roots: an exposed block, or one a pointer in a
 shared block points to) is shared with it. A return to the environment
 converts the result to an ABI value (`ToAbiRet`, which exposes the
-block of a pointer result), frees the callee's scopes, then shares the
-live blocks the environment and the result reach, transitively
-(`Step.retOut`, `ExposeClosure`), and sharing a block needs a placement
+block a pointer result points to, if any: a null pointer has none),
+frees the callee's scopes, then shares the live blocks the environment
+and the result reach, transitively, that are still private
+(`Step.retOut`, `ExposeClosure`; `Mem.Reachable` follows only live
+blocks, and pointers stored whole in live shared ones), and sharing a block needs a placement
 for it (`Share`), which an arbitrary memory need not allow. Where this
 holds of the memory the closure starts from, nothing is left to share
 for a result that is no pointer; for `return &x` of a private static
@@ -307,8 +322,8 @@ def Mem.EnvClosed (m : Mem) : Prop :=
 with the baseline invariant `Mem.EnvClosed` only. With no invariant at
 all, almost no function would be provable: in an arbitrary memory its
 return (`Step.retOut`) may have no `ExposeClosure`. `CImplementsFrom`
-is for stronger invariants of the user's (a private `static` the
-function reads). -/
+is for invariants of the user's (the contents of a `static` the
+function reads, which the precondition may instead describe). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=
   CImplementsFrom L E Mem.EnvClosed sym spec
 
