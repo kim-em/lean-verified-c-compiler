@@ -241,7 +241,8 @@ theorem callDecl_of {ms : List Mx.Unit}
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-      ∃ d ∈ un.decls, d.name = f ∧ d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n) ∧
+      ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
+      (d.variadic = false → d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n)) ∧
         d.sig.ret.map (fun t => (Mx.width t).n) = ret.map (·.1.n) := by
   intro u un fn l b k f args ret hu hfn hb hk hint hfd
   have h := unitChecks_callDeclared (unitChecks_of he hlen hu) fn hfn (l, b) (block_mem hb) _
@@ -252,7 +253,11 @@ theorem callDecl_of {ms : List Mx.Unit}
   · exfalso
     have := List.find?_eq_none.1 hfd (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
-  · exact ⟨d, hd, hn, ha, hr⟩
+  · refine ⟨d, hd, hn, ?_, fun hv => ?_, hr⟩
+    · split at ha
+      · exact List.isPrefixOf_iff_prefix.1 ha
+      · rw [beq_iff_eq.1 ha]; exact List.prefix_refl _
+    · simpa [hv] using ha
 
 theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), (((lcs.map middle).map select).map prepare)[u]? = some un →

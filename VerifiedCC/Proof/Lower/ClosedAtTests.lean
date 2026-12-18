@@ -225,7 +225,7 @@ example : callSigsOf cLcs "f" = [⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩]
   rw [hc]
   intro sig hs
   rw [List.mem_singleton] at hs; subst hs
-  unfold Lc.ExtSigOK; decide +kernel
+  unfold Lc.ExtSigOK Lc.DeclSigOK; decide +kernel
 
 /-! ### A floating object at startup -/
 

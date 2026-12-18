@@ -730,7 +730,7 @@ them allocated. -/
 def mxUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
-  decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint } }]
+  decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint }, variadic := false }]
   funcs := [swapper, indy, brArgs, ldIdx]
 
 /-! ## The corpus -/

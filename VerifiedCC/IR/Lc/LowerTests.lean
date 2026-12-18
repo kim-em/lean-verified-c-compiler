@@ -1323,7 +1323,7 @@ may be, and the used one with the same fixed
 parameter and no ellipsis is accepted. -/
 theorem typed_decl_variadic :
     (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
-      Frontend.Typed.check (declsVariadic false "used")) = (false, true, true) := by
+      Frontend.Typed.check (declsVariadic false "used")) = (true, true, true) := by
   decide +kernel
 
 theorem typed_funType_proto :

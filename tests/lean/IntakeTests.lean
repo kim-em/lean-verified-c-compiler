@@ -1593,7 +1593,7 @@ theorem asm_shared_rejected :
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
-        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true)).rejections) =
+        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none

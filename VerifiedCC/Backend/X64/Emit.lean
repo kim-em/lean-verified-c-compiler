@@ -506,15 +506,18 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
 
 /-- A direct call of a function with external linkage the unit does not
 define calls one it declares, with the declaration's widths: its
-arguments' widths are the declaration's parameters', and its result's
-the declaration's result's (`IfaceMx.callDecl`). The
+arguments' widths are the declaration's parameters' (for a variadic
+declaration, they start with them: the trailing arguments follow), and
+its result's the declaration's result's (`IfaceMx.callDecl`). The
 lowering gives a direct call the signature of its function type
 (`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
 callee's declaration in the unit, and so of its lowered declaration's
 signature; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
-      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&
+      u.decls.any fun d => d.name == f &&
+        (if d.variadic then (d.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (args.map (·.w.n))
+         else d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n)) &&
         d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
   | _ => true
 

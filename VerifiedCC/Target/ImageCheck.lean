@@ -2386,14 +2386,17 @@ theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start :
   simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
     callTargetProblemsFast_eq]
 
-/-- The foreign functions linked C units declare with a prototype and
-not variadic, with external linkage, no unit defining them and some unit
-using them (as `Open.extNamesOf`), with their numbers of parameters: the
-prototypes `arityProblems` compares the contracts with. C3: kept until
-PR C3 removes the arity-dependent checks. -/
+/-- The foreign functions linked C units declare with a prototype, with
+external linkage, no unit defining them and some unit using them (as
+`Open.extNamesOf`), with their numbers of parameters (of a variadic one,
+`printf`, its named parameters': a call passes them and its trailing
+arguments, `Slice.callType`, and the open semantics reads a call's
+arguments from the machine state through `Abi.AbiMatch`, not by this
+number): the prototypes `arityProblems` compares the contracts with. C3:
+kept until PR C3 removes the arity-dependent checks. -/
 def protosOf (S : C.Linked) : List (Label × Nat) :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (f.symbol, f.type.params.length)
     else none

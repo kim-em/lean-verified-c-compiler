@@ -107,9 +107,10 @@ def unit1 : Mx.Unit where
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
     { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
   -- Of the calls' widths (`callDeclared`).
-  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none } },
+  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none }, variadic := false },
             { name := { name := "ext_small" },
-              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
+              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none },
+              variadic := false }]
   funcs := [add3, twice, sumto, ops]
 
 def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
@@ -207,7 +208,7 @@ def unit2 (fname : String) : Mx.Unit where
   globals := [{ name := { name := "p" }, size := 16, align := 8, readOnly := false,
                 init := some #[.addr "q" (-4), .addr "q" 12] },
               { name := { name := "q" }, size := 8, align := 8, readOnly := false, init := none }]
-  decls := [{ name := { name := fname }, sig := { params := [], ret := none } }]
+  decls := [{ name := { name := fname }, sig := { params := [], ret := none }, variadic := false }]
   funcs := [{ name := { name := "f" }, sig := { params := [], ret := none }, slots := [], params := [],
               entry := 0, blocks := [(0, callBlock fname)] }]
 
@@ -298,7 +299,7 @@ def badUnit (retW : VerifiedCC.IR.Bits) (body : List Mx.Instr) (decls : List Ver
 -- define (C17 6.9p3 forbids it; the link could not resolve its
 -- unit-qualified label) is refused; of an external one, accepted.
 def nothere (internal : Bool) : VerifiedCC.IR.SymRef := { name := "nothere", internal }
-def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none } }
+def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none }, variadic := false }
 #guard (emitUnit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).asm.check.isEmpty
 #guard (emit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) spillAll).toOption.isSome
@@ -418,7 +419,7 @@ most six parameters (`callArgsOk`, lane E6): seven are refused, directly
 or indirectly, although the asm library's checker accepts the program. -/
 def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
 def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
-  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none } }
+  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none }, variadic := false }
 
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
 #guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
@@ -591,7 +592,7 @@ def regsSwap : Mx.Func where
 def regsUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
-  decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) } }]
+  decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) }, variadic := false }]
   funcs := [regsInner, regsOuter, regsSix, regsViaCb, regsSwap]
 
 /-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/

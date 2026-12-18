@@ -85,7 +85,7 @@ Owner: lane A.
 namespace VerifiedCC.Frontend.Typed
 
 open LeanCFrontend LeanCFrontend.Ast
-open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy)
+open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy callType)
 
 /-- The context of a function body: the target, the unit, and the types
 of the function's objects. -/
@@ -205,6 +205,15 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
   | true => !f.variadic && f.prototyped &&
     f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
     ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+
+/-- A call passes as many arguments as the type it passes them as has
+parameters (`Slice.callType`: for a variadic type, at least its named
+parameters' number), and a call through a variadic type at most
+`Slice.maxCallArgs` (`Slice.checkVaArgs`; `Bounds` bounds the others
+through their callee's declaration). -/
+def callArity (fty : FunType) (args : Array Expr) : Bool :=
+  args.size == (callType fty args).params.length &&
+    (!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -439,8 +448,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .incDec _ _ l k ct _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l && qIsIntTy ct &&
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _, fl => lvalue X l fl && isPtr l && QualType.slice? ty == tyOf l
-  | .call fn args fty _, fl => callee X fn && funTypeOk fty fl && retMatches fty ty fl &&
-      args.size == fty.params.length && argList X args.toList fty.params fl && calleeCompat X fty fn
+  -- A call through a variadic type is typed at the type it passes its
+  -- arguments as (`callType`: the trailing ones at their own types).
+  | .call fn args fty _, fl => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
+      callArity fty args && argList X args.toList (callType fty args).params fl &&
+      calleeCompat X fty fn
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl => expr X e fl && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
@@ -820,8 +832,8 @@ the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
-declaration the unit uses is prototyped and not variadic (as `Slice`
-checks; the lowering's `decls`, `Lower.unit`, are those declarations;
+declaration the unit uses is prototyped (as `Slice` checks; it may be
+variadic; the lowering's `decls`, `Lower.unit`, are those declarations;
 `Target.Open.extNamesOf` lists only used ones), with a
 signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
@@ -840,7 +852,7 @@ def checkAt (floats : Bool) (p : Program) : Bool :=
     (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats
-    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) &&
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
   usedDeclsOk p floats
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`

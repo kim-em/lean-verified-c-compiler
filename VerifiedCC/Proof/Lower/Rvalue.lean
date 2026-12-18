@@ -654,6 +654,7 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (iha : IHA
   refine Succ.bind (Succ.pure (P := fun _ => True) trivial) fun _ _ => ?_
   refine Succ.bind (iha _ hargs) fun vs hvs => ?_
   refine Succ.bind (succ_sigOf hc.T hft) fun sig ⟨hsig, hps⟩ => ?_
+  rw [Frontend.Slice.callType_ret] at hsig
   have hp : vs.map (·.1) = sig.params := by
     unfold ArgsOk at hvs; exact Option.some.inj (hvs.symm.trans hps)
   cases hr : sig.ret with
