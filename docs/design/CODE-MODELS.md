@@ -1974,7 +1974,7 @@ Each PR is reported before it starts.
    refused, and the `--allow-multiple-definition` override refused by
    the image check.
    **6b**, the checked `-shared` link with its library fixtures and the
-   consumer relaxations below, waits for PRs 4b and 5 (4a has landed).
+   consumer relaxations below, waits for PR 5 (4a and 4b have landed).
    
    A checked library also carries its units' records (`.note.vcc.unit`,
    which GNU ld keeps in a shared object). Today a link that loads a
