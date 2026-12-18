@@ -160,7 +160,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return emitText path (uniqueTag [] (← canonical path)) VerifiedCC.C.Profile.base o.pieLevel p
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) VerifiedCC.C.Profile.base o.pieLevel o.codegen.hidden p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
