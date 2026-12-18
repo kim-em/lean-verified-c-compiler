@@ -2335,12 +2335,28 @@ theorem shared_relocs : True := by
   -- Name-wide: another entry of `.dynsym` defining the slot's name.
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Whatever the slot's own symbol's type or binding (`STT_NOTYPE`, weak).
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Two undefined entries of the name pass.
+  run_tac expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := 0, value := 0 } else d }) none
+  -- Across versions: in `sharedG`, the slot's `labs` has version index
+  -- 2 (a needed version) and a defined twin index 1.
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs", shndx := 0, value := 0 } else d })
+    none)
   -- Each of the six tags, repeated with two different values and with
   -- the same value.
   run_tac do
     for t in [12, 13, 25, 26, 27, 28] do
-      for v in [0x400058, 0x400050] do
+      for v in [0x400058, 0x400050, 0] do
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- A first value 0.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0), (t, v)])))
           (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
         -- Not adjacent: another of the six between the repetitions.
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (if t == 12 then 13 else 12, 0x400060), (t, v)])))

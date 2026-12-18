@@ -1341,9 +1341,10 @@ fi
 # Shared objects, PIC PR 4b (docs/design/CODE-MODELS.md, section 10):
 # the relocation rules, the slots and loader metadata on protected pages,
 # the initialiser and finaliser targets, and loaded runs. The writable
-# lookup metadata, a repeated initialiser tag, a missing size tag and an
-# unrelocated table entry are the Lean tests' (ImageTests.shared_meta,
-# shared_init_fini; ElfTests.shared_relocs).
+# lookup metadata, a repeated initialiser tag and an unrelocated table
+# entry are the Lean tests' (ImageTests.shared_meta, shared_init_fini;
+# ElfTests.shared_relocs); a missing size tag is both theirs and
+# initnosz.so's here.
 # `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
 # dynamic tag readelf names (NAME); fails on a failed read or an absent tag.
 dyntagval() {

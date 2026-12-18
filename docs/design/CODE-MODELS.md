@@ -991,9 +991,10 @@ names another, and that PR may refine, merge or replace them.
   normal process exit, when it finalises
   it)
   must lie on pages the loader actually protects, within the image's
-  single `PT_GNU_RELRO` range (`relroRanges`' page rounding), so that no foreign constructor can change a
-  slot after relocation and before glibc uses it (in the full check, for
-  the nonempty tables; an empty one has no entry). A link with
+  single `PT_GNU_RELRO` range (`relroRanges`' page rounding; in the
+  full check, for the nonempty tables, as an empty one has no entry).
+  The loader makes those pages read-only after relocation; that they
+  stay read-only is a premise (below). A link with
   `-z norelro`, or a layout that leaves them writable, is refused.
   Fixtures link with `-Wl,-init,f`, and change an array entry's
   relocation addend after linking so that it points at one of our

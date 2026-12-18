@@ -4464,8 +4464,9 @@ unprotected slot (`-z norelro`), the initialiser and finaliser targets
 (`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
 and `.fini_array` entry), the `R_X86_64_64` address word, the
 defined slot (`callplt`) and, under `--loader-only`, an unprotected
-`.dynamic` (`norelro`). The writable lookup and version tables, the
-`R_X86_64_COPY`, the repeated tags, a missing size tag and
+`.dynamic` (`norelro`), and a missing `DT_INIT_ARRAYSZ` (`initnosz`:
+refused by the full check, passed by `--loader-only`). The writable
+lookup and version tables, the `R_X86_64_COPY`, the repeated tags and
 an unrelocated entry are covered by the Lean tests alone.
 
 | Mutation | File | Change | Killed by | Also rejected by |
