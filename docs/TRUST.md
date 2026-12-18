@@ -127,9 +127,9 @@ C source, one trusts:
   (`Headers.materialiseIn`) and refuses the run if any other entry is
   there, naming it (`strangers`; an extra `site-length.h` is an error,
   not an include). The built-in preprocessor, the default, then answers a
-  lookup in the directory from its bundled headers in memory, never from
-  the disk, under any spelling of the directory: its own, a symbolic
-  link, `./` or `..` (`Env.frontendPath?`, `Env.onDiskIO`; the intake's
+  lookup by the directory's own name from its bundled headers in memory,
+  and reads nothing in the directory from the disk under any spelling: its
+  own, a symbolic link, `./` or `..` (`Env.frontendPath?`, `Env.onDiskIO`; the intake's
   host is `intakeCppHost`, tested by `intake_host_disk_guard`). So the
   bytes it reads from the directory are the bundled ones, whatever the
   directory holds. Which cache is selected (`XDG_CACHE_HOME`) can still
@@ -685,7 +685,7 @@ no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
 more forms that `Typed` does not cover (a compound assignment's
 conversion kinds and a byte swap's result type, which the judgement
 admits, and, defensively, `return e;` with a `void` `e`, which the
-judgement refuses too, `StmtWT.retSome`, and the frontend no longer gives
+judgement refuses too, `StmtWT.retSome`, and the frontend does not give
 from source; docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*; lean-c-frontend#138).
 
