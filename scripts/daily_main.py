@@ -190,10 +190,12 @@ class Normaliser:
         # .tmp.XXXXXX), a whole path component anywhere.
         s = re.sub(r"(/\.?tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
         # User-space addresses (ASLR): twelve hexadecimal digits from 0x55,
-        # 0x56 or 0x7f, and any value a sanitizer labels as an address or
-        # register. Other hexadecimal values are data and are kept.
+        # 0x56 or 0x7f, and, in a sanitizer's diagnostic, any value it
+        # labels as an address or register. Other hexadecimal values (link
+        # addresses, offsets, the ELF reader's) are data and are kept.
         s = re.sub(r"\b0x(?:55|56|7f)[0-9a-f]{10}\b", "0xADDR", s)
-        s = re.sub(r"\b((?:address|addr|pc|bp|sp) )0x[0-9a-f]{6,16}\b", r"\g<1>0xADDR", s)
+        if re.search(r"Sanitizer|runtime error:", s):
+            s = re.sub(r"\b((?:address|addr|pc|bp|sp) )0x[0-9a-f]{6,16}\b", r"\g<1>0xADDR", s)
         # The daily run's corpus cache (named by tests/MANIFEST's hash, also
         # in paths relative to the worktree) and CMake's probe directories.
         s = re.sub(r"\bbench-cache-[0-9a-f]{16}\b", "bench-cache-MANIFEST", s)
@@ -504,6 +506,8 @@ def report(args):
             covered = [num for num, hs in open_issue_hashes(args.slug) if hashes <= hs]
             if covered:
                 rep["issue"] = f"#{covered[0]} (open, already lists them)"
+                # Journaled as a filing is: a replay files none of them.
+                save(journal, sorted(done | set(keys)))
                 msg.append(f"{len(keys)} new failures, all listed in open issue #{covered[0]}: no issue filed")
             else:
                 n = len(keys)

@@ -186,8 +186,10 @@ try:
              (f"{wt}/tests/out/l/lean-cc.Zz9yQ1/gcc", "<wt>/tests/out/l/lean-cc.XXXXXX/gcc"),
              ("vcc-tracker-classic-ab_c1x9z", "vcc-tracker-classic-XXXXXX"),
              ("a work-around in lean-cc.o, inv.123456", "a work-around in lean-cc.o, inv.123456"),
-             ("load of misaligned address 0x62cd01234567 for type", "load of misaligned address 0xADDR for type"),
-             ("pc 0x000000401136 bp 0x7ffc00000010 sp 0x1234567 value 0xdeadbeef", "pc 0xADDR bp 0xADDR sp 0xADDR value 0xdeadbeef"),
+             ("a.c:3: runtime error: load of misaligned address 0x62cd01234567 for type", "a.c:3: runtime error: load of misaligned address 0xADDR for type"),
+             ("==1==ERROR: AddressSanitizer: SEGV on pc 0x000000401136 bp 0x7ffc00000010 sp 0x1234567 value 0xdeadbeef",
+              "==1==ERROR: AddressSanitizer: SEGV on pc 0xADDR bp 0xADDR sp 0xADDR value 0xdeadbeef"),
+             ("FAIL elf: address 0x401020 is not in its section .text", "FAIL elf: address 0x401020 is not in its section .text"),
              ("../bench-cache-0123456789abcdef/c-testsuite/00107.c", "../bench-cache-MANIFEST/c-testsuite/00107.c"),
              ("CMakeFiles/cmTC_a11b2.dir/src.c.o", "CMakeFiles/cmTC_XXXXX.dir/src.c.o"),
              (f"{state}/runs/R/tmp/selftest.Ab12Cd/outdirs.x9Y8z7/shim.YerpV1/cc: bad", "<run>/tmp/XXXXXX/outdirs.XXXXXX/shim.XXXXXX/cc: bad"),
@@ -412,6 +414,12 @@ try:
     r, rep = report(run)
     check("nor without its journal, when an open issue lists the batch",
           len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
+    try:
+        with open(os.path.join(run, "filed.json")) as f:
+            jc = json.load(f)
+    except (OSError, ValueError):
+        jc = None
+    check("a batch an open issue covers is journaled, as a filed one is", jc == ["tests: stopped: after filing"], jc)
     os.remove(os.path.join(run, "report.json"))
     with open(os.path.join(run, "filed.json"), "w") as f:
         f.write("")
