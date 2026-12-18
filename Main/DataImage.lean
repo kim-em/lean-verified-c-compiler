@@ -43,7 +43,7 @@ is its restriction, not the startup semantics' or this proof's.
 namespace VerifiedCC.Main
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
-open VerifiedCC.Proof.Lower (Pw srcL lower_ok unit_funcs func_name)
+open VerifiedCC.Proof.Lower (Pw srcL Profiles lower_ok unit_funcs func_name)
 
 namespace DataImageProof
 
@@ -332,7 +332,7 @@ theorem find?_filter_of {α : Type} {p k : α → Bool} (hk : ∀ x, p x = true 
 /-! ### Which symbol an initialiser's name is -/
 
 section
-variable {ps : List Ast.Program} {lcs : List Lc.Unit}
+variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit}
 
 /-- A symbol of internal linkage of unit `u` is defined there
 (`C.Linked.WF.localDef`), by an object or a function of that name. -/

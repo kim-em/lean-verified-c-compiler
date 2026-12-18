@@ -1,6 +1,7 @@
 import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
@@ -400,6 +401,7 @@ import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsQualCmp
+import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot

@@ -41,7 +41,7 @@ Owner: lane A.
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL func_inv)
+open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL Profiles func_inv)
 open VerifiedCC.Proof.Emit (IfaceMx abiOfSig abiOfSig_fitsRegs optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
@@ -80,7 +80,7 @@ theorem eq_of_nodup_map {α β : Type} {f : α → β} :
     · exact eq_of_nodup_map hn.2 hx' hy' he
 
 section
-variable {ps : List Ast.Program}
+variable {ps : List Ast.Program} [Profiles ps]
 
 theorem mem_syms {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym} (hs : s ∈ C.unitSyms u P) :
     s ∈ (srcL ps).syms := by
@@ -177,8 +177,9 @@ end
 
 /-! ### The setting -/
 
-variable {os : List Opts} {ps : List Ast.Program} {lcs : List Lc.Unit} {objs : List Obj}
+variable {os : List Opts} {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {objs : List Obj}
 
+omit [Profiles ps] in
 /-- Unit `u` of the allocated selected units, with its source and lowering. -/
 theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
     (hu : (((lcs.map middle).map select).map prepare)[u]? = some un) :
