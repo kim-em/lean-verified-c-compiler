@@ -1108,11 +1108,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   an intercepted external (`I.ext`; `Open.ForeignRet`, lane G3, found by
   lane E; see it, and TARGET-SEMANTICS.md, *Known gaps*, for the
   reason). Lane E's `RetNotExt` is
-  `ForeignRet`'s second half.
+  `ForeignRet`'s second half. (Since decision 50's PR C2c, `ForeignRet`
+  excludes the foreign function symbols and the addresses of the labels
+  our placed pieces mention (`ourRefs`) instead, and `RetNotExt`, `Image.ext`, `Open.extOf` and
+  `Open.extOf_lookup` are gone: docs/design/ABI-MATCH.md, section 3.)
 * The target's interface ties `Image.ext` to the units' declarations
   (lane G3): `Open.extOf` takes some of the units' declarations (see
   its definition), and `Open.extOf_lookup` gives, under its premises
-  (see it), the `Image.ext` entry of such a declaration. That a compiled call's
+  (see it), the `Image.ext` entry of such a declaration (until decision
+  50's PR C2c, which left only the names, `Iface.extNames`). That a compiled call's
   argument widths are its callee's declared parameter widths is the
   lowering's and selection's (lanes A, D, E: the chain from the C call
   through `Mx.callExt`'s `abiArgs`).

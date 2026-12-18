@@ -17,7 +17,9 @@ import VerifiedCC.Proof.Emit.EnvMirror
   mapped (`WaitFrames`: `waitFrames`, from `Pend` and `StackMapped`).
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
-  zero-extend them (`retRegs`).
+  zero-extend them (`retRegs`). The source's result is the low bits of
+  `rax` at the call's result width (`extRetVal`), which the machine
+  event's data holds (`RetAt`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -76,7 +78,7 @@ theorem Rest.reserved_above {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 �
     rcases hy with hy | hy
     · have := reserved_frame hr.frameOK hy; omega
     · have := Rest.reserved_above hr y hy; omega
-  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
     have := Pend.reserved_above hp y hy; omega
 
 /-- The reserved bytes of the pending calls and the frames below them lie
@@ -86,7 +88,7 @@ theorem Pend.reserved_above {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl 
     E.I.base.stackLo ≤ y ∧ Open.bound E.I ctl ≤ y ∧ y < E.I.base.top := by
   cases h with
   | nil => simp [Mx.stkReserved] at hy
-  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     have halign := sp_aligned hok
     rw [bound_ext, hsp]
@@ -105,32 +107,43 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
+/-- The source's result of a pending call with result `ret`, from the
+machine data `d` it returns with: the low bits of `rax` at the result's
+width. -/
+def extRetVal (ret : Option (Bits × Option Mx.VReg)) (d : MachineData) : Option C.AbiVal :=
+  ret.map fun p => .mk p.1.n (d.regs.rax.toBitVec.setWidth p.1.n)
+
+theorem retAt_extRetVal (ret : Option (Bits × Option Mx.VReg)) (d : MachineData) :
+    Abi.RetAt (extRetVal ret d) d := by
+  cases ret with
+  | none => trivial
+  | some p => exact AbiClassify.retAt_of_rax (bits_n_abi p.1) (by simp [BitVec.toNat_setWidth])
+
 /-- **The `extRet` field**, from `envMirror`. -/
 theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
-    ∀ s g sv ra w ctl h stk m sp hp v ops t',
-      Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
-      E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
-      ∃ s', Plus E.src (.wait stk m sp hp) [.extRet v ops] s' ∧ Match E t' s' := by
-  intro s g sv ra w ctl h stk m sp hp v ops t' hm hst
+    ∀ s sv ra dest ctl h stk m sp hp d ops t',
+      Match E (.wait s (.ext sv ra dest :: ctl) h) (.wait stk m sp hp) →
+      E.tgt.step (.wait s (.ext sv ra dest :: ctl) h) (some (.extRet d ops)) t' →
+      ∃ b s', LblBy E.EM (some (.extRet d ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
+  intro s sv ra dest ctl h stk m sp hp d' ops t' hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   cases hst with
-  | @extRet _ _ _ _ _ _ _ _ M' h' d' henv hd1 hholds hrsp hdf =>
+  | @extRet _ _ _ _ _ _ _ M' h' _ henv hd1 hholds hrsp hdf =>
   cases hpend with
-  | @pending c ret is t stk' _ l k _ _ _ w hok hcs hra hsp' hw hh hr =>
+  | @pending c ret is t stk' _ l k _ _ _ hok hcs hra hsp' hh hr =>
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
   subst hsp2
-  subst hw
-  have hfits : Mx.resultFits ret (Open.retVal ((ret.map (·.1.n)).map .int) d') = true := by
+  have hlbl : LblBy E.EM (some (.extRet d' ops)) [.extRet (extRetVal ret d') ops] :=
+    Abi.EvMatch.one ⟨rfl, retAt_extRetVal ret d'⟩
+  have hfits : Mx.resultFits ret (extRetVal ret d') = true := by
     cases ret with
-    | none => simp [Open.retVal, Open.abiOf, Mx.resultFits]
-    | some p =>
-      obtain ⟨w0, r⟩ := p
-      rw [Open.retVal_int]; simp [Open.abiOf, Mx.resultFits]
+    | none => rfl
+    | some p => simp [extRetVal, Mx.resultFits]
   obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, hfits, hbad⟩),
-      trivial⟩
+    exact ⟨_, .envWrong, hlbl,
+      plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .extRet (extRetVal ret d') ops) ⟨c, ret, is, t, stk', rfl, hfits, hbad⟩), trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have hin := hok.frameIn
   have halign := sp_aligned hok
@@ -138,17 +151,16 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
     have := sp_le_ra hok; have := hok.size8; have := hin.2.2.1; have := hin.2.2.2; omega
   -- the result
   have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret)) ret
-      (Open.retVal ((ret.map (·.1.n)).map .int) d') := by
+      (extRetVal ret d') := by
     match ret with
     | none => rfl
     | some (_, none) => rfl
     | some (w0, some r) =>
-      rw [Open.retVal_int]
       refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
-      simp only [Option.map_some, Open.abiOf, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
+      simp only [extRetVal, Option.map_some, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
         true_and] at hx
       rw [low_zext, ← hx]; rfl
-  refine ⟨_, plus_one (L := E.src) (l := some _) (Mx.Step.extRet hfits hresp hres), ?_⟩
+  refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.extRet hfits hresp hres), ?_⟩
   obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
   have hk' : k < bb.body.length := by
     rcases hcall with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ <;>
@@ -192,46 +204,49 @@ pending external call, from `envMirror`; the call stays pending on both
 sides, so the pending frames read only reserved bytes, which the
 environment keeps (`Pend.congrR`). -/
 theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
-    ∀ s g sv ra w ctl h stk m sp hp ops t',
-      Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
-      E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops)) t' →
-      ∃ s', Plus E.src (.wait stk m sp hp) [.envStep ops] s' ∧ Match E t' s' := by
-  intro s g sv ra w ctl h stk m sp hp ops t' hm hst
+    ∀ s sv ra dest ctl h stk m sp hp ops t',
+      Match E (.wait s (.ext sv ra dest :: ctl) h) (.wait stk m sp hp) →
+      E.tgt.step (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops)) t' →
+      ∃ b s', LblBy E.EM (some (.envStep ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
+  intro s sv ra dest ctl h stk m sp hp ops t' hm hst
+  have hlbl : LblBy E.EM (some (.envStep ops)) [.envStep ops] := Abi.EvMatch.one rfl
   have hwf := hWF _ _ _ _ _ _ _ hm
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hpend
   cases hst with
-  | @envStep _ _ _ _ _ _ _ _ M' h' henv =>
+  | @envStep _ _ _ _ _ _ _ M' h' henv =>
   rw [bound_ext] at hsp
   subst hsp
   obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, hbad⟩),
-      trivial⟩
+    exact ⟨_, .envWrong, hlbl,
+      plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .envStep ops) ⟨c, ret, is, t, stk', rfl, hbad⟩), trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
-  refine ⟨_, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
-  exact ⟨Pend.congrR hV hN hpend hkeep, hMA'.wait _, (bound_ext _ _ _ _ _ _).symm, hheap.symm⟩
+  refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
+  exact ⟨Pend.congrR hV hN hpend hkeep, hMA'.wait _, (bound_ext _ _ _ _ _).symm, hheap.symm⟩
 
 /-- **The `envEnd` field**: `exit` and `abort`, after the environment's
 operations, from `envMirror`. -/
 theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :
     ∀ s ctl h stk m sp hp l,
       Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
-      ∃ s', Plus E.src (.wait stk m sp hp) l.toList s' ∧ Match E .halted s' := by
+      ∃ b s', LblBy E.EM l b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E .halted s' := by
   intro s ctl h stk m sp hp l hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   obtain ⟨-, hMA, hsp, rfl⟩ := hm
   subst hsp
   cases hst with
-  | exit henv =>
+  | @exit _ _ _ st ops _ _ henv =>
+    have hlbl : LblBy E.EM (some (.exit st ops)) [.exit st ops] := Abi.EvMatch.one ⟨rfl, rfl⟩
     obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
-      exact ⟨.halted, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
-    · exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
-  | abort henv =>
+      exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
+    · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
+  | @abort _ _ _ ops _ _ henv =>
+    have hlbl : LblBy E.EM (some (.abort ops)) [.abort ops] := Abi.EvMatch.one rfl
     obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
-      exact ⟨.halted, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
-    · exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
+      exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
+    · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
 
 end VerifiedCC.Proof.Emit

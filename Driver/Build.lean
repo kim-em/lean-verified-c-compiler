@@ -236,11 +236,15 @@ inductive Step where
   `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C under
   `-save-temps` or `-H`, which writes no dependency file. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
-  /-- Copy a private file to its final place (`-` is standard output):
-  a dependency file, published once the compilation has succeeded (none
-  is planned when the dependency path names the object, compared as a
-  path when planned: GCC's object replaces it). -/
-  | copy (src dst : String)
+  /-- Copy private files, one after the other, to their final place (`-`
+  is standard output): a dependency file, published once the compilation
+  has succeeded, with the rules of every unit whose dependency file it is
+  (`shareDepFiles`). With `keep` (`-c`'s objects), nothing is copied if
+  `dst` is one of those files when the step runs (another name of it,
+  `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
+  dependency file written there before it; none is planned when the two
+  are the same path, `normPath`). -/
+  | copy (srcs : Array String) (dst : String) (keep : Array String := #[])
   deriving Repr, BEq, Inhabited
 
 structure Plan where
@@ -561,7 +565,9 @@ invocation fails. The dependency file is written privately and copied to
 its place only after the compilation and the assembly succeeded, the
 driver's own guarantee (GCC's preprocessor writes it as preprocessing
 ends, so GCC can leave one after a failed compilation or assembly); with `-c`, GCC's object replaces a
-dependency file of the same name, so none is copied then. -/
+dependency file of the same name, so none is copied then (none planned
+for the same path, and none made at run time to another name of the
+object, `Step.copy`'s `keep`). -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
     (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do
   let mut s : Array Step := #[]
@@ -586,7 +592,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
     -- `-MF -` is standard output, never the object's file, `./-` say
     -- (#385, a6).
     if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
-      publish := #[.copy depTmp (depFile o i)]
+      publish := #[.copy #[depTmp] (depFile o i) (if depFile o i == "-" then #[] else obj.toArray)]
   s := s.push (.compile i asmFile deps)
   if let some ob := obj then
     let gen ← generatedAsmArgs o
@@ -622,6 +628,66 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
         (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ out ++ #["-x", langFlag i.lang, i.path]))
   return p
 
+/-- One dependency file for every unit whose dependency file is the same
+path (`normPath`): several inputs with one `-MF`, a link of several
+inputs with `-o` (`-MD a.c b.c -o app`, whose units' files are all
+`app.d`), or two inputs with one stem (`-c -MD d1/x.S d2/x.S`, both
+`x.d`). GCC writes each unit's rule to it in turn, so only the last
+unit's survives and a change to a header only an earlier unit read can
+leave the output stale (where the dependency file is the build's only
+record of it); here each unit writes its own private file
+(a host step that preprocesses assembly given a last `-MF`, which gcc
+takes, `TMP/dep-N.d`; plain assembly writes no preprocessor dependency
+file) and one copy, after the
+last of them, publishes them all, in the order of the inputs (Make takes
+the prerequisites of every rule of a target). Standard output (`-MF -`)
+takes each unit's in turn already. -/
+def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat String) (guarded : Bool) :
+    Array Step := Id.run do
+  -- Each step's dependency file: a copy's destination, or the one a host
+  -- step that preprocesses assembly writes (`asmDeps`, by the step's
+  -- position, as `planBuild` names it), standard output and `/dev/null`
+  -- aside.
+  let dests : Array (Option String) := (List.range steps.size).toArray.map fun k =>
+    let d? := match steps[k]! with
+      | .copy #[_] dst _ => some dst
+      | .host .. => asmDeps.get? k
+      | _ => none
+    d?.filter fun d => d != "-" && d != "/dev/null"
+  -- How many units write each file (by `normPath`), and the last of them.
+  let mut count : Std.HashMap String Nat := {}
+  let mut last : Std.HashMap String Nat := {}
+  for k in [0:steps.size] do
+    if let some d := dests[k]! then
+      count := count.insert (normPath d) (count.getD (normPath d) 0 + 1)
+      last := last.insert (normPath d) k
+  let mut out : Array Step := #[]
+  -- Each file's sources so far, the last first.
+  let mut srcs : Std.HashMap String (List String) := {}
+  let mut n := 0
+  for k in [0:steps.size] do
+    let st := steps[k]!
+    let some d := dests[k]! | out := out.push st; continue
+    let key := normPath d
+    -- A file of one unit is published as it is, but with `guarded` (an
+    -- object to keep, `Step.copy`) one an assembly step writes is
+    -- published by a copy too, which checks it.
+    let lone := match st with | .host .. => !guarded | _ => true
+    if count.getD key 0 < 2 && lone then out := out.push st; continue
+    -- This unit's private file: a host step's last `-MF`, which gcc
+    -- takes, or the compilation's own.
+    let mut src := ""
+    match st with
+    | .host stg cmd args side =>
+      src := tmp ++ s!"/dep-{n}.d"
+      n := n + 1
+      out := out.push (.host stg cmd (args ++ #["-MF", src]) side)
+    | .copy ss _ _ => src := ss[0]!
+    | _ => out := out.push st
+    srcs := srcs.insert key (src :: srcs.getD key [])
+    if last.get? key == some k then out := out.push (.copy (srcs.getD key []).reverse.toArray d)
+  return out
+
 /-- The plan for `-S`, `-c` and linking. `tmp` is a private temporary
 directory. `linkOut`, if given, is where the link step writes instead of
 the output (`build`'s staging path, published only after the post-link
@@ -633,6 +699,19 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
   let ins := o.inputs
   let save := o.saveTemps.isSome
   let mut p : Plan := {}
+  -- The dependency file each host step that preprocesses assembly writes
+  -- (by the step's position), for `shareDepFiles`: with `-MD` or `-MMD`
+  -- given directly (then gcc ignores `DEPENDENCIES_OUTPUT` and
+  -- `SUNPRO_DEPENDENCIES`), and none forwarded with `-Wp,` or
+  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded one, so
+  -- that file is left to gcc).
+  let mut asmDeps : Std.HashMap Nat String := {}
+  let asmDep (i : Input) : Option String :=
+    if i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
+        !depNamesLinkOutput o i staged then some (depFile o i) else none
+  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, and a
+  -- link's saved ones (`-save-temps`).
+  let mut objs : Array String := #[]
   match o.mode with
   | .assemble =>
     let outs := ins.filter fun i => isCompilable i || i.lang == .asmCpp
@@ -650,23 +729,26 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
         -- to standard output; `-o` still names the dependency file and
         -- its target (`-S -MD x.S -o sub/e.s` writes `sub/e.d`, for
         -- `sub/e.s`).
+        if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
         p := p.push (.host "preprocess" "gcc" (#["-E"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++
           #["-x", langFlag i.lang, i.path]))
       else if i.lang != .asm then
         p := { p with warnings := p.warnings.push (unusedWarning i) }
   | .compile =>
-    let objs := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
-    if o.output.isSome && objs.size > 1 then
+    let objIns := ins.filter fun i => isCompilable i || i.lang == .asm || i.lang == .asmCpp
+    if o.output.isSome && objIns.size > 1 then
       throw "lean-cc: cannot specify -o with -c and multiple files"
     let mut n := 0
     for i in ins do
       let out := o.output.getD (stem i.path ++ ".o")
+      if isCompilable i || i.lang == .asm || i.lang == .asmCpp then objs := objs.push out
       if isCompilable i then
         let scratch := tmp ++ s!"/{n}-{stem i.path}"
         let asmFile := if save then auxBase o i ++ ".s" else scratch ++ ".s"
         n := n + 1
         for s in ← compileSteps o cpp i scratch asmFile (some out) do p := p.push s
       else if i.lang == .asm || i.lang == .asmCpp then
+        if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
         p := p.push (.host "assemble" "gcc"
           (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ o.asmArgs ++ saveTempsArgs o ++
             #["-x", langFlag i.lang, i.path, "-o", out]))
@@ -681,6 +763,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
       | .input i =>
         let scratch := tmp ++ s!"/{n}-{stem i.path}"
         let base := if save then auxBase o i else scratch
+        if save && (isCompilable i || i.lang == .asm || i.lang == .asmCpp) then objs := objs.push (base ++ ".o")
         if isCompilable i then
           n := n + 1
           for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) staged do
@@ -688,6 +771,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
           linkArgs := linkArgs.push (base ++ ".o")
         else if i.lang == .asm || i.lang == .asmCpp then
           n := n + 1
+          if let some d := asmDep i then asmDeps := asmDeps.insert p.steps.size d
           p := p.push (.host "assemble" "gcc"
             (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++
               (if depNamesLinkOutput o i staged then #["-MF", "/dev/null"] ++ depTargetDefault o i else depDefaults o i) ++
@@ -700,7 +784,13 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
     -- for every link but a pure linker query (Meson's `-Wl,--version`
     -- probe), and the staging path for a staged one.
     p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
-  return p
+  -- Every copy keeps every object (another unit's too: `-c -MD -MF a.o
+  -- a.c b.c`, where GCC's second preprocessor replaces `a.o`, a
+  -- departure from GCC).
+  let steps := (shareDepFiles tmp p.steps asmDeps (!objs.isEmpty)).map fun
+    | .copy ss d k => .copy ss d (if d == "-" || objs.isEmpty then k else objs)
+    | st => st
+  return { p with steps }
 
 /-- Quote one word as `-###` does. -/
 def quoteWord (s : String) : String :=
@@ -719,7 +809,7 @@ as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
   | .compile i out d => " " ++ " ".intercalate ((["lean-cc", "-cc1", i.path, "-o", out] ++ depWords d).map quoteWord)
   | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
-  | .copy src dst => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
+  | .copy srcs dst _ => " " ++ " ".intercalate ((["lean-cc", "-copy"] ++ srcs.toList ++ [dst]).map quoteWord)
 
 /-- The environment of the code-model probe (`hostPieLevel`): the dependency-output
 variables (`CUnit.replayClearedEnv`) unset, with which the host
@@ -830,6 +920,18 @@ structure CompileOut where
   asm : String
   reads : Option (Array String)
 
+/-- Whether the existing file `dst` is one of the files `keep` (device and
+inode, symbolic links followed, as `stat -L` reports them): one `stat` of
+`dst`, and, if it exists, one of all of `keep` (those that do not exist
+give no line). -/
+def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
+  if keep.isEmpty then return false
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
+  if d.exitCode != 0 then return false
+  let id := d.stdout.trimAscii.toString
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
+  return (ks.stdout.splitOn "\n").any (· == id)
+
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
 details (include search list, the linker command line) are reported as
@@ -853,8 +955,10 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileO
         let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads) d.phony
         CUnit.writeFileChecked d.file text.toUTF8
       writeOut out r.asm
-    | .copy src dst =>
-      let b ← IO.FS.readBinFile src
+    | .copy srcs dst keep =>
+      if ← isKeptFile dst keep then continue
+      let mut b := ByteArray.empty
+      for src in srcs do b := b ++ (← IO.FS.readBinFile src)
       if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args

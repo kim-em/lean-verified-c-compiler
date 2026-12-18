@@ -47,7 +47,7 @@ def calleeVars : Callee → List ATemp
 
 /-- The temporaries an instruction reads. -/
 def instrUses : Instr → List ATemp
-  | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprVars e
+  | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprVars e
   | .store p v _ | .init p v _ => exprVars p ++ exprVars v
   | .ptrAdd _ p k _ _ => exprVars p ++ exprVars k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprVars p ++ exprVars q
@@ -56,7 +56,7 @@ def instrUses : Instr → List ATemp
 /-- The temporary an instruction writes, if any. -/
 def instrDef : Instr → Option ATemp
   | .set (t := t) x _ => some ⟨t, x⟩
-  | .load (t := t) x _ _ => some ⟨t, x⟩
+  | .load (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAdd x .. => some ⟨.ptr, x⟩
   | .ptrCmp x .. => some ⟨.cint, x⟩
   | .ptrDiff x .. => some ⟨.offset, x⟩

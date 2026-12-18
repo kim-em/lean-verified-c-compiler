@@ -263,8 +263,9 @@ the offset of the structure, which must be a live object, in bounds and
 aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
 read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
 `reg_save_area`, read as pointers (`VaPtrField`). A `gp_offset` that is
-indeterminate, as before `va_start` and after `va_end`, has no value, so
-there is no reading. The pointers are checked where they are used:
+indeterminate, as before `va_start` and after `va_end` while its bytes
+stay so (a character read picks them, `Mem.LoadChar.pick`), has no
+value, so there is no reading. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.

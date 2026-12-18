@@ -20,6 +20,7 @@ parts from register facts:
   every argument;
 * `argsAt_of_regs`: `ArgsAt vs d top` when the low `w` bits of each
   argument register are the argument's value (`argGpr`);
+* `argsInAt_of_regs`: likewise `ArgsInAt vs d top`, for a call in;
 * `alOk_of_al_zero`: `AlOk vs d` when `%al` is `0` (as the emitter's
   `alZero` leaves it before every call, `Proof.Emit.al_zero_of_rax`);
 * `retAt_of_rax`: `RetAt (some (.mk w v)) d` when the low `w` bits of
@@ -189,6 +190,32 @@ theorem argsAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
   | .mk w x, hw =>
     have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hw
     have hX := hreg i w x hv
+    simp only [argBytes, piecesBytes, regVal_intArgReg d hlt]
+    have hsz : w / 8 ≤ 8 := by omega
+    simp [hsz, valBytes_of_low hw hX, valWidth]
+
+/-- **`ArgsInAt` of the slice's arguments**: at most six INTEGER
+scalars, each the low bits of its argument register (`argGpr`), are a
+call in's arguments, all passed (registers are always readable). -/
+theorem argsInAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hint : ∀ v ∈ vs, IntArg v) (hlen : vs.length ≤ 6)
+    (hreg : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.mk w x) → argGpr d i % 2 ^ w = x.toNat) :
+    ArgsInAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_ints hint
+  obtain ⟨-, hl, hi⟩ := classify_ints hm hint hlen
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, -⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  have hlt : i < 6 := by
+    have := (List.getElem?_eq_some_iff.mp hv).1; omega
+  have hiv := hint v (List.mem_of_getElem? hv)
+  refine .inr ?_
+  match v, hiv with
+  | .mk w x, hw =>
+    have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hw
+    have hX := hreg i w x hv
+    refine ⟨rfl, trivial, ?_⟩
     simp only [argBytes, piecesBytes, regVal_intArgReg d hlt]
     have hsz : w / 8 ≤ 8 := by omega
     simp [hsz, valBytes_of_low hw hX, valWidth]

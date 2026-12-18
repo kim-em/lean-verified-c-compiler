@@ -88,7 +88,7 @@ def lowVal (e : Ast.Expr) (truth : Int := 1) : Option (Sty × C.Val) :=
     let run := st.out.toList.foldlM (init := Cfg.Temps.init) fun ρ s =>
       match s with
       | .instr (.set (t := t') d v) => (v.eval G ρ).map fun w => ρ.set ⟨t', d⟩ w
-      | .instr (.load (t := t') d _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
+      | .instr (.load (t := t') d _ _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
       | .instr (.ptrTruth d _) => some (ρ.set ⟨.cint, d⟩ (.int truth))
       | _ => none
     run.bind fun ρ => (x.eval G ρ).map fun v => (t, v)
