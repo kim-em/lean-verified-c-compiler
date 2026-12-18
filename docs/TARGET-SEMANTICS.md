@@ -843,7 +843,7 @@ storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
 segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissions, which grant what its flags ask
 for; an executable's entry point executable (a shared object's
-`e_entry` is not read);
+`e_entry` is not validated as a startup address);
 read-only notes and the dynamic linking metadata left out (loader
 metadata, `File.dynMeta`), as is lld's `.relro_padding` under the
 conditions of `File.relroPadding`: the notes and metadata only where
@@ -1467,7 +1467,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   weak references, and no PLT or RELRO as
   section kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
-  them in an eagerly bound executable: a PLT entry is a foreign call
+  them in an eagerly bound executable or shared object (a shared
+  object's import slots on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,
+  *Shared objects*): a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
   executables*), and the pages `PT_GNU_RELRO` protects are checked to meet none of our
   pieces, no code and no object our units mention (its extent, or, of

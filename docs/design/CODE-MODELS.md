@@ -520,8 +520,8 @@ the driver's, so it is gcc's own, and the check reads the kind from the
 image: its ELF type and its marker `DF_1_PIE` (in `DT_FLAGS_1`). An
 `ET_DYN` image with the marker is a PIE; an `ET_EXEC` image without it
 is not; an `ET_DYN` image without it is refused as an executable (a
-shared object is read by section 10's rules since PIC PR 4a, but the
-driver does not link one before PR 6), and
+shared object is read by section 10's rules since PIC PR 4a, and the
+driver links one only under `-shared`, PIC PR 6b's separate path), and
 so is a fixed-address `-pie` link, which GNU ld makes an `ET_EXEC` with
 the marker (`docs/DRIVER.md`; #187's sixth, twenty-eighth and
 twenty-ninth reviews). A `specs` file
@@ -984,12 +984,14 @@ names another, and that PR may refine, merge or replace them.
   glibc calls it. So each direct tag's address and each slot's target
   must be a callable CRT entry (PR 4b checks only that each is in
   foreign executable code outside our pieces). As implemented in PR 6b,
-  the driver checks that each target is in an authenticated CRT
-  object's input section in an executable output section, by the link
-  map, and gets the entry from the link's options rather than from a
-  symbol test: `-init` and `-fini` are refused, so `DT_INIT` and
-  `DT_FINI` are `crti.o`'s `_init` and `_fini`, and the tables are the
-  CRT's own input sections, whose entries the CRT's relocations fix. A
+  the driver checks by the link map that the output `.init` and `.fini`
+  are `crti.o`'s part then `crtn.o`'s, alone, with `DT_INIT` and
+  `DT_FINI` at their start, and that each table entry is in an
+  authenticated CRT object's input section in an executable output
+  section; the link takes only the linker options the driver lists
+  (no `-init`, `-fini`, `--defsym` or multiple definitions), so the
+  tables are the CRT's own input sections, whose entries the CRT's
+  relocations fix, rather than a symbol test. A
   refusal fixture's target is foreign data. The whole linked CRT
   routine counts, not only its entry: a custom linker script could add
   bytes to the output `.init` without a foreign input, and `_init`
@@ -2037,8 +2039,8 @@ Each PR is reported before it starts.
    replays, a `-fPIC` unit with a `-fPIE` or `-fno-pie` one in one
    executable, a stale `-fPIC` note refused, the AST record's PIC level
    (and its boundaries, `tests/driver/ast-record.sh`), `-fPIC -shared`
-   refused (until 6b), and the `--allow-multiple-definition` override
-   refused by the image check.
+   refused (6a's fixture, which 6b replaced with its own), and the
+   `--allow-multiple-definition` override refused by the image check.
    **6b**, the checked `-shared` link (#660; docs/DRIVER.md, *Shared
    objects*), is implemented. The driver's `-shared` adds `-z now`,
    `--emit-relocs`, `-z relro` and `-Bsymbolic-functions`, takes only
@@ -2049,9 +2051,14 @@ Each PR is reported before it starts.
    real path against the host gcc's own, found with no option of the
    invocation and the search variables cleared, with `-B`, `--sysroot`,
    `-nostartfiles`, `-nostdlib`, a linker script of the link's own and
-   the variables refused; each file with records is exactly its units'
-   pieces; and the initialiser and finaliser targets are in the CRT's
-   code (`CheckImage.sharedProvenanceProblems`).
+   the variables refused, each of the four once; each file with records
+   is exactly its units' pieces; the output `.init` and `.fini` are
+   `crti.o`'s then `crtn.o`'s, with `DT_INIT` and `DT_FINI` at their
+   start, and the table entries are in the CRT's code
+   (`CheckImage.sharedProvenanceProblems`). The link takes only the
+   linker options and `-z` keywords the driver lists
+   (`Build.sharedLdOptions`, `Build.sharedZKeywords`), and no input
+   given to the linker itself.
    `VerifiedCC/Target/LibLink.lean` relates the check's link to PR 5's
    `.lib` profile: a link that succeeds under either profile succeeds
    under `.lib`, with the same pieces. Tests (`tests/run.sh`, the driver
@@ -2069,8 +2076,11 @@ Each PR is reported before it starts.
    `GCC_EXEC_PREFIX`, `-nostartfiles`, a linker script, `-z lazy`,
    `-z norelro`, `-Bsymbolic`, `-nostdlib`, `-static`, `-pie`,
    `-no-pie`, the linker's `-pie`, `-r`, a link with no lean-cc unit,
-   the linker's own `-shared`, and `-init` naming a checked function,
-   which the image check refuses).
+   the linker's own `-shared`, `-init`, `-fini`, `--remap-inputs`,
+   `--defsym`, `-z muldefs`, an input given to the linker itself, and
+   `-z nodlopen`, which the image check refuses after the link, leaving
+   an earlier output as it was), with `-nodefaultlibs`, `-nolibc` and
+   `--gc-sections` links checked.
    **6c**, the consumer relaxations below: a checked link against a
    checked library.
    

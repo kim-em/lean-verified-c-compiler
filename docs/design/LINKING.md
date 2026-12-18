@@ -560,8 +560,10 @@ docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
-inputs and no C compiled in the invocation gets a note, and is refused
-under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+inputs and no C compiled in the invocation gets a note in an
+executable's link, and is refused under `-fvcc-require-image-check`
+(PR 21's ninth and tenth reviews), or always under `-shared`
+(docs/DRIVER.md, *Shared objects*).
 `--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
 from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
 from the given sources. The record-based check reads `FILE` once and
@@ -910,7 +912,9 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
   and the image gets a TLS block per thread.
 * Shared objects: `pre` from `CodeModel.indirectName`, interposition
-  (`LinkModel.interpose`), RELRO (read-only after relocation). PIEs are
+  (`LinkModel.interpose`), RELRO (read-only after relocation) as a
+  section kind; the import slots' protection is already checked of a
+  shared object (docs/design/CODE-MODELS.md, section 10). PIEs are
   done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
   the run-time addresses (`Linked.rebase β`), our address words are the
   loader's bias relocations (`R_X86_64_RELATIVE`, and the

@@ -335,9 +335,11 @@ the files with unit records and `crt` of GCC's authenticated CRT objects
   between them;
 * an initialiser's or finaliser's target (`initFiniTargets`) is not in a
   nonempty input section of a CRT object placed in an executable output
-  section. -/
+  section;
+* the output `.init` or `.fini` is not `crti.o`'s part then `crtn.o`'s
+  right after it, alone, with `DT_INIT` or `DT_FINI` at its start. -/
 def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked)
-    (rows : Array UnitRecord.MapRow) (recorded crt : String → Bool) : List String :=
+    (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
   if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
   let outSec (r : UnitRecord.MapRow) := r.out.bind fun o => f.sections.find? fun s => s.name == o && s.alloc
   let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
@@ -353,19 +355,32 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
       some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
     else none
   let crtCode (a : Nat) := rows.any fun r =>
-    r.size > 0 && crt r.owner && r.addr ≤ a && a < r.addr + r.size &&
+    r.size > 0 && (crt r.owner).isSome && r.addr ≤ a && a < r.addr + r.size &&
       match outSec r with
       | some s => s.exec
       | none => false
   let targets := (initFiniTargets f).filterMap fun (nm, a) =>
     if crtCode a then none
     else some s!"link.shared.foreign: the target {VerifiedCC.Target.Elf.hex a} of {nm} is not in the code of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o), the only initialiser and finaliser code a checked shared object may have"
-  cover ++ targets
+  -- The CRT routines `_init` and `_fini` (`crti.o`'s prologue, then
+  -- `crtn.o`'s epilogue): the output `.init` and `.fini` are those two
+  -- nonempty input sections alone, `crti.o`'s first and `crtn.o`'s
+  -- right after it, and `DT_INIT` and `DT_FINI` name their start.
+  let routine (sec : String) (tag : Nat) (nm : String) : List String :=
+    let rs := rows.toList.filter fun r => r.size > 0 && r.out == some sec
+    match rs.filter (fun r => crt r.owner == some "crti.o"), rs.filter (fun r => crt r.owner == some "crtn.o") with
+    | [i], [n] =>
+      if rs.length != 2 then [s!"link.shared.foreign: the output {sec} has input sections other than crti.o's and crtn.o's"]
+      else if n.addr != i.addr + i.size then [s!"link.shared.foreign: in the output {sec}, crtn.o's part does not follow crti.o's"]
+      else if f.tag tag != some i.addr then [s!"link.shared.foreign: {nm} is not the start of crti.o's {sec}"]
+      else []
+    | _, _ => [s!"link.shared.foreign: the output {sec} does not have exactly one nonempty input section of crti.o and one of crtn.o"]
+  cover ++ targets ++ routine ".init" 12 "DT_INIT" ++ routine ".fini" 13 "DT_FINI"
 
 /-- `sharedProvenanceProblems` of the linked file `path` with our
 `units`, or why the image cannot be read. -/
 def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (rows : Array UnitRecord.MapRow) (recorded crt : String → Bool) : IO (List String) := do
+    (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : IO (List String) := do
   let b ← IO.FS.readBinFile path
   match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => return [s!"the image cannot be read: {e}"]

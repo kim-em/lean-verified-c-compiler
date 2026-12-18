@@ -766,15 +766,36 @@ printf 'INPUT(-lm)\n' > "$shd/extra.ld"
 shref "a linker script as an input" "neither an ELF file nor an archive" -fPIC -shared "$shd/d1g.c" "$shd/extra.ld"
 shref "the linker's -pie" "the linker's -pie" -fPIC -shared -Wl,-pie "$shd/d1g.c"
 shref "-init" "'-init' is not supported" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
+shref "-fini" "'-fini' is not supported" -fPIC -shared -Wl,-fini,g "$shd/d1g.c"
+# Only the linker options the driver lists (Driver.sharedLdOptions):
+# others can change the inputs or definitions the link uses.
+shref "--remap-inputs" "'--remap-inputs' is not supported" -fPIC -shared '-Wl,--remap-inputs=*crtn.o=/dev/null' "$shd/d1g.c"
+shref "--defsym" "'--defsym' is not supported" -fPIC -shared -Wl,--defsym,_init=_fini "$shd/d1g.c"
+shref "-z muldefs" "'-z muldefs' is not supported" -fPIC -shared -Wl,-z,muldefs "$shd/d1g.c"
+shref "a script given to the linker itself" "an input given to the linker itself" -fPIC -shared -Wl,"$shd/extra.ld" "$shd/d1g.c"
 # A refusal of the shared-object check itself, after the link.
 shref "-z nodlopen (the image check)" "DT_FLAGS_1 0x41" -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c"
+# A refusal after the link leaves an earlier output as it was.
+printf 'sentinel\n' > "$shd/keep.so"
+if ! scc -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c" -o "$shd/keep.so" 2>/dev/null && [ "$(cat "$shd/keep.so")" = "sentinel" ]; then
+  pass "shared: a refused link leaves an earlier output as it was"
+else fail "shared: a refused link changed an earlier output"; fi
+# --gc-sections: a checked shared link with a kept unit.
+if shared_ok "--gc-sections" "$shd/libgc.so" -fPIC -shared -Wl,--gc-sections "$shd/d1f.c" "$shd/d1g.c"; then
+  pass "shared: a --gc-sections link is checked"
+fi
 # Without the default libraries: checked, and no libc dependency.
-for f in -nodefaultlibs -nolibc; do
-  if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared "$f" "$shd/d1g.c"; then
-    if readelf -dW "$shd/libnolibc.so" | has -F 'libc.so'; then fail "shared: $f: a libc dependency"
-    else pass "shared: $f links a checked library with no C library dependency"; fi
-  fi
-done
+# The control, with --no-as-needed, has the dependency the options drop.
+if shared_ok "default libraries, control" "$shd/libwlibc.so" -fPIC -shared -Wl,--no-as-needed "$shd/d1g.c" \
+   && readelf -dW "$shd/libwlibc.so" > "$shd/dyn" && has -F 'libc.so' < "$shd/dyn"; then
+  for f in -nodefaultlibs -nolibc; do
+    if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared -Wl,--no-as-needed "$f" "$shd/d1g.c" \
+       && readelf -dW "$shd/libnolibc.so" > "$shd/dyn"; then
+      if has -F 'libc.so' < "$shd/dyn"; then fail "shared: $f: a libc dependency"
+      else pass "shared: $f links a checked library with no C library dependency"; fi
+    fi
+  done
+else fail "shared: default libraries control: no libc dependency"; fi
 # The plan -### shows is the checked shared link, with the driver's flags.
 if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl,--emit-relocs" "-shared" "-Wl,-z,relro" "-Wl,-Bsymbolic-functions"'; then
   pass "shared: -### shows the checked shared link's flags"

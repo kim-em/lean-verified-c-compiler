@@ -905,15 +905,20 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- objects alone (`sharedCrtObjects`), so the foreign code the check
         -- trusts as the environment's, the initialiser and finaliser
         -- targets included (`ImageCheck.initFiniProblems`), is GCC's.
-        let mut crtOwners : Std.HashSet String := {}
+        let mut crtOwners : Std.HashMap String String := {}
         if o.shared then
           let crts ← sharedCrtObjects
           for n in owners do
             if (recsOf.getD n []).isEmpty then
               let rp ← try pure (← IO.FS.realPath n).toString catch _ => pure n
-              unless crts.contains rp do
-                die s!"lean-cc: {out}: link.shared.foreign: the shared object has input sections from '{n}', which is neither a lean-cc unit nor one of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) as the host gcc finds them with no options; a checked shared object holds no other foreign object (docs/design/CODE-MODELS.md section 10)"
-              crtOwners := crtOwners.insert n
+              let some (k, _) := crts.find? (·.2 == rp)
+                | die s!"lean-cc: {out}: link.shared.foreign: the shared object has input sections from '{n}', which is neither a lean-cc unit nor one of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) as the host gcc finds them with no options; a checked shared object holds no other foreign object (docs/design/CODE-MODELS.md section 10)"
+              if let some (m, _) := crtOwners.toList.find? (·.2 == k) then
+                die s!"lean-cc: {out}: link.shared.foreign: GCC's {k} is in the link twice, as '{m}' and as '{n}'; a checked shared object has each CRT object once, as gcc links it"
+              crtOwners := crtOwners.insert n k
+          for (k, _) in crts do
+            unless crtOwners.toList.any (·.2 == k) do
+              die s!"lean-cc: {out}: link.shared.foreign: the link has no input section from GCC's {k}; a checked shared object has each of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) once, as gcc links it"
         -- Each input section of unit records the map lists, one by one
         -- (#467's eighth to tenth reviews): one a linker script discarded
         -- (`/DISCARD/`) or placed in another output section, where it is
@@ -1088,7 +1093,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .ok rs => pure rs
               | .error e => die s!"lean-cc: {out}: the linker's map cannot be read: {e}"
             let ps ← CheckImage.sharedProvenance path (us.map fun u => CUnit.unitOfObj u.path u.obj)
-              (CUnit.foreignOf (us.map (·.prog))) rows (fun n => !(recsOf.getD n []).isEmpty) crtOwners.contains
+              (CUnit.foreignOf (us.map (·.prog))) rows (fun n => !(recsOf.getD n []).isEmpty) (crtOwners[·]?)
             unless ps.isEmpty do
               die (String.intercalate "\n" (s!"lean-cc: {out}: the shared object is not one lean-cc checks:" :: ps.map fun p => s!"  {p}"))
           -- The freestanding startup's call reaches the checked main, not

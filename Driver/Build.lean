@@ -1659,6 +1659,27 @@ def uncheckedFinalLink (o : Options) : Bool :=
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
 
+/-- The linker options a `-shared` link takes (by name without its
+leading dashes, so with one dash or two), beside those it refuses with
+their own reason (`sharedRefusal`): a checked shared object's link is
+GCC's default one with these alone (D1). An option outside the list
+(`--remap-inputs`, `--defsym`, `--allow-multiple-definition`, …) can
+change which inputs or which definitions the link uses, so it is
+refused. -/
+def sharedLdOptions : List String :=
+  ["soname", "h", "rpath", "rpath-link", "as-needed", "no-as-needed", "gc-sections", "no-gc-sections",
+   "build-id", "hash-style", "O", "no-undefined", "version-script", "emit-relocs", "z", "Map",
+   "push-state", "pop-state", "start-group", "end-group", "(", ")", "whole-archive", "no-whole-archive",
+   "Bstatic", "Bdynamic", "dn", "dy", "call_shared", "non_shared", "l", "library", "L", "library-path",
+   "Bsymbolic-functions", "eh-frame-hdr", "no-eh-frame-hdr", "fatal-warnings", "no-fatal-warnings",
+   "no-copy-dt-needed-entries", "compress-debug-sections", "S", "strip-debug"]
+
+/-- The `-z` keywords a `-shared` link takes (the part before any `=`),
+beside `lazy` and `norelro`, which it refuses with their own reason. -/
+def sharedZKeywords : List String :=
+  ["now", "relro", "defs", "text", "noexecstack", "separate-code", "noseparate-code", "max-page-size",
+   "common-page-size", "nodlopen", "nodelete", "origin"]
+
 /-- GNU ld's options that give the link a script of the user's (beside
 `-T` and `--script`, `UnitRecord.linkScripts`): a default script, an MRI
 script, a section-ordering script, each with one dash or two (D1). A
@@ -1711,6 +1732,14 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
     else if let some n := ld.find? (fun n => sharedBindingOptions.contains n ||
         ((n.startsWith "-Bsymbolic" || n.startsWith "--Bsymbolic") && n != "-Bsymbolic-functions" && n != "--Bsymbolic-functions")) then
       some (rejectMsg n "it changes the binding the driver's -Bsymbolic-functions gives the library's functions, or which functions the library's own calls of them reach (D1, docs/design/CODE-MODELS.md section 10)")
+    else if let some n := (ldArgs o.items).findSome? (fun a => a.name?.filter fun n => !sharedLdOptions.contains (n.dropWhile (· == '-')).toString) then
+      some (rejectMsg n "a checked shared object is linked by GCC's default link with only the linker options the driver lists (Driver.sharedLdOptions; D1, docs/design/CODE-MODELS.md section 10): others can change which inputs or definitions the link uses")
+    else if (ldArgs o.items).any (fun a => match a with
+        | .operand w => !w.startsWith "-l" && !o.inputs.any (·.path == w)
+        | _ => false) then
+      some (rejectMsg "-shared" "an input given to the linker itself (-Wl, or -Xlinker) is not one the driver sees: give it to lean-cc directly")
+    else if let some k := (zKeywords items).find? (fun k => !sharedZKeywords.contains ((k.splitOn "=").headD k)) then
+      some (rejectMsg s!"-z {k}" "a checked shared object is linked with only the -z keywords the driver lists (Driver.sharedZKeywords; D1, docs/design/CODE-MODELS.md section 10)")
     else if !(o.inputs.any (·.lang == .c) || records) then some "lean-cc: -shared: a link with no C compiled in this invocation and no lean-cc unit record in its inputs: the driver checks the shared objects it links, and has no unit to check this one with; link it with gcc"
     else none
 
@@ -1801,9 +1830,9 @@ as the host gcc finds it with no option of the invocation and with
 `crtSearchVars` cleared (`-print-file-name`), by its real path. gcc uses
 `-B` both to choose the `crti.o` it links and to answer the query, so a
 query with the user's options would compare a replacement with itself
-(D1); `sharedRefusal` refuses those options. A name gcc does not find is
-left out. -/
-def sharedCrtObjects : IO (List String) := do
+(D1); `sharedRefusal` refuses those options. Each is given with its name;
+a name gcc does not find is left out. -/
+def sharedCrtObjects : IO (List (String × String)) := do
   let mut out := []
   for n in ["crti.o", "crtbeginS.o", "crtendS.o", "crtn.o"] do
     let env : Array (String × Option String) := (crtSearchVars.map fun v => (v, none)).toArray
@@ -1813,7 +1842,7 @@ def sharedCrtObjects : IO (List String) := do
       die s!"lean-cc: the host gcc failed to answer '-print-file-name={n}' (exit status {r.exitCode})"
     let p := r.stdout.trimAscii.toString
     if p.startsWith "/" then
-      try out := out ++ [(← IO.FS.realPath p).toString] catch _ => pure ()
+      try out := out ++ [(n, (← IO.FS.realPath p).toString)] catch _ => pure ()
   return out
 
 def usage : String :=

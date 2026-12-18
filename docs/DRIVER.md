@@ -860,7 +860,8 @@ objects*). With `-c`, `-S` or `-E` it changes nothing. The driver adds
 its linker flags: the dynamic link's `-z now` and `--emit-relocs`, then
 `-shared -z relro -Bsymbolic-functions` (`Build.sharedLinkArgs`). What
 the check establishes does not rest on the flags alone: it requires
-eager binding and the import slots in the `PT_GNU_RELRO` range, and
+eager binding and the import slots wholly on the pages `PT_GNU_RELRO`
+protects, and
 refuses an `R_X86_64_JUMP_SLOT` for a name the library's `.dynsym`
 defines, so a call of ours that `-Bsymbolic-functions` failed to bind
 locally is refused (D1). Every unit must be compiled as PIC (`-fpic` or
@@ -872,24 +873,24 @@ the link map (`link.shared.foreign`):
   `crtendS.o` and `crtn.o`, as the host gcc names them with no option of
   the invocation and with `GCC_EXEC_PREFIX`, `COMPILER_PATH` and
   `LIBRARY_PATH` cleared (`Build.sharedCrtObjects`), compared by real
-  path, not by name. Any other object that gives an input section (gcc's,
-  assembly, a member of `libgcc.a` or `libc_nonshared.a` the link takes)
-  is refused;
+  path, not by name, each of the four once. Any other object that gives
+  an input section, kept or discarded (gcc's, assembly, a member of
+  `libgcc.a` or `libc_nonshared.a` the link takes), is refused;
 * each nonempty input section that a file with records gives to an
   allocated output section is exactly the pieces of its units in the
   model, one after another from its first byte to its last
   (`CheckImage.sharedProvenanceProblems`). So a partial link (`-r`) of a
-  lean-cc unit with code or data of another object, or with a common
-  symbol alone, is refused; one with an object that adds no allocated
-  bytes (a unit of typedefs) is not, as nothing of that object reaches
-  the image. A partial link of lean-cc's units alone, with no padding
+  lean-cc unit with another object's bytes that the link places in the
+  image, or with a common symbol's storage, is refused; one whose other
+  bytes the link does not place (a unit of typedefs, a section
+  `--gc-sections` discards) is not, as nothing of them reaches the
+  image. A partial link of lean-cc's units alone, with no padding
   between them, passes this rule (the other rules of a partial link
   still apply: *Checking separate links*);
-* the targets of `DT_INIT`, `DT_FINI`, `DT_INIT_ARRAY` and
-  `DT_FINI_ARRAY` are in a CRT object's input sections in executable
-  output sections. With `-init` and `-fini` refused they are `crti.o`'s
-  `_init` and `_fini` and the CRT's own table entries; the rule is the
-  check of that;
+* the output `.init` and `.fini` are `crti.o`'s part then `crtn.o`'s
+  right after it, alone, with `DT_INIT` and `DT_FINI` at their start,
+  and the entries of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` are in a CRT
+  object's input sections in executable output sections;
 * the output is a shared object (`ET_DYN` without `PT_INTERP`).
 
 The check has no start symbol, and the environment's return label is
@@ -897,7 +898,8 @@ The check has no start symbol, and the environment's return label is
 the standalone `--check-image` takes `__vcc_env_ret` when the image
 defines it).
 Refused with `-shared`, each with no new image published (an earlier
-output of the name is left as it was; *Staging*):
+output of the name is left as it was, though an auxiliary output the
+user names, such as `--time-report=`, is still written: *Staging*):
 * what changes which CRT objects or linker gcc uses: `-nostdlib`,
   `-nostartfiles`, `-B`, `--sysroot`, and `GCC_EXEC_PREFIX`,
   `COMPILER_PATH` or `LIBRARY_PATH` set (the first and last change
@@ -908,7 +910,15 @@ output of the name is left as it was; *Staging*):
   file nor an archive (GNU ld reads it as a script). The scripts the
   link finds itself, as `-lc` finds the C library's `libc.so`, are
   read;
-* what changes the binding or the initialisers: the linker's
+* any linker option not in the driver's list (`Build.sharedLdOptions`:
+  `-soname`, `-rpath`, `--as-needed`, `--gc-sections`, `--build-id`,
+  `--version-script`, `-Map`, the library and group options, …) and any
+  `-z` keyword not in `Build.sharedZKeywords`, as they can change which
+  inputs or definitions the link uses (`--remap-inputs`, `--defsym`,
+  `--allow-multiple-definition`, `-z muldefs`), and an input given to
+  the linker itself (`-Wl,FILE`, `-Xlinker FILE`) rather than to the
+  driver;
+* among those, with reasons of their own: the linker's
   `-Bsymbolic` (it also binds data references locally, which the model
   does not cover) and every other `-Bsymbolic` variant but
   `-Bsymbolic-functions`, `-Bno-symbolic`, the `--dynamic-list`
@@ -924,10 +934,11 @@ output of the name is left as it was; *Staging*):
 
 GCC's default link passes the C library (`-lc`); whether the library
 keeps a dependency on it is the linker's choice (with `--as-needed`, not
-when it calls none of its functions), and `-nolibc` and `-nodefaultlibs`
-leave the default libraries out. Under `-###` the plan shown is the
-checked shared link, which the link gets only if its inputs have
-records. A link against such a library (the consumer side) is PIC PR
+when it calls none of its functions). `-nolibc` leaves out the C
+library and keeps libgcc (`-lgcc`, `-lgcc_s`), and `-nodefaultlibs`
+leaves out both. Under `-###` the plan shown is the checked shared link;
+for an invocation that compiles no C it is conditional on the inputs'
+records, which `-###` does not read. A link against such a library (the consumer side) is PIC PR
 6c's; until then a link whose inputs include a shared library with
 records is refused, as below. `-fvisibility=` stays refused (#245).
 
@@ -1521,8 +1532,9 @@ discarded whole is listed, not compared, and its declarations are not
 checked against the kept units. The output is published only
 if the check passes. A link that included none of the recorded units (an
 archive of which it took no member), or whose units have no code or data
-(declarations alone, `CUnit.hasCheckedBytes`), checks nothing: it gets a
-note, and `-fvcc-require-image-check` refuses it after the link,
+(declarations alone, `CUnit.hasCheckedBytes`), checks nothing: in an
+executable's link it gets a note (under `-shared` it is refused, *Shared
+objects*), and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as

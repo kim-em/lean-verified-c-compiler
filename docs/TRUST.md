@@ -2708,9 +2708,10 @@ recorded here.
     default version) finds an export where the hash walk the check
     models finds it, `STB_GLOBAL` and of a type glibc looks up, as for
     a PIE's own objects (*The dynamic loader*).
-  - **The environment's return label** of the check (`--env-ret`'s
-    label if given, else `__vcc_env_ret` if the image defines it, else
-    `_fini`, `CheckImage.sharedEnvRet`) is a placeholder for the
+  - **The environment's return label** of the standalone check
+    (`--env-ret`'s label if given, else `__vcc_env_ret` if the image
+    defines it, else `_fini`, `CheckImage.sharedEnvRet`; the driver's
+    `-shared` passes `_fini` whatever the image defines) is a placeholder for the
     guarantee: the check uses it as it does an executable's (`Link.link`
     places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
     foreign function's address fails), but no guarantee about a shared
@@ -2789,15 +2790,18 @@ recorded here.
     allocated output section is exactly its units' pieces in the model,
     one after another: such a file holds no other code or data (a
     partial link with a foreign object, a common symbol alone);
-  - the targets of `DT_INIT`, `DT_FINI` and the entries of
+  - each of GCC's four CRT objects gives the link input sections and is
+    in it once (by real path); the output `.init` and `.fini` are
+    `crti.o`'s part then `crtn.o`'s right after it, alone, and
+    `DT_INIT` and `DT_FINI` name their start; the entries of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lie in a CRT object's input
-    sections in executable output sections. That they are the entries
-    of the CRT's own functions follows from the link, not this test:
-    `-init` and `-fini` are refused, so `DT_INIT` and `DT_FINI` name
-    `crti.o`'s `_init` and `_fini` (another definition of either name
-    does not link), and the tables are the CRT's input sections (the
-    files with records hold none, by the rule above), whose entries the
-    CRT's relocations fix;
+    sections in executable output sections. The link takes only the
+    linker options the driver lists (`Build.sharedLdOptions`,
+    `Build.sharedZKeywords`; `--defsym`, `--allow-multiple-definition`,
+    `-z muldefs`, `--remap-inputs`, `-init` and `-fini` are not among
+    them), so the tables are the CRT's input sections (the files with
+    records hold none, by the rule above), whose entries the CRT's
+    relocations fix;
   - the image is a shared object.
   Trusted: that GNU ld's map lists every input section the link placed,
   with its file, address and size, consistent with the image's sections
@@ -2807,16 +2811,18 @@ recorded here.
   contents); that a file with records adds no symbol that matters
   beyond its pieces (the rule above reads sections, not symbol tables;
   the export check reads the image's `.dynsym`); and that bytes the link adds
-  of its own (the PLT, GOT, dynamic tables, and the data statements of
-  a linker script the link loads, such as the C library's `libc.so`)
-  are reached by nothing the check accepts but the loader's and the
-  CRT's own uses. Every unit is compiled as PIC, and the link has
+  of its own, beyond the import stubs and slots the reader models and
+  the checks above establish (a PLT entry our call reaches, its GOT
+  slot, *Relocations, protection and initialisers*), and the data
+  statements of a linker script the link finds itself (the C library's
+  `libc.so`), are reached by nothing the check accepts but the loader's
+  and the CRT's own uses. Every unit is compiled as PIC, and the link has
   `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
   binding the library's calls of its own functions; options that would
   undo the binding (`-Bno-symbolic`, `--dynamic-list`, the other
   `-Bsymbolic` variants) are refused. The outcome needs no trust in the
   flags: the shared-object check itself requires eager binding, the
-  import slots in the `PT_GNU_RELRO` range, and no `R_X86_64_JUMP_SLOT`
+  import slots wholly on the pages `PT_GNU_RELRO` protects, and no `R_X86_64_JUMP_SLOT`
   for a name the library's `.dynsym` defines (D1, above), and the byte
   comparison checks where each modelled call of ours goes. The CRT's
   own references (`crti.o`'s `__gmon_start__`) are the exception D1
@@ -2954,7 +2960,8 @@ or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
 every `-shared` link, which is refused instead of linked unchecked
 (docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
 makes an object, not an executable, and is checked when it is linked
-into one. Not checked, and said so on standard error, never silently: a
+into one. Not checked, and said so on standard error, never silently, in
+an executable's link (under `-shared` each is refused): a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
 includes none of the recorded units, or units with no code or data.
@@ -3212,9 +3219,10 @@ None of them is used by `spike_correct`:
   primitives;
 - the remaining linker and loader facts: TLS (but another object's
   `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
-  lazy binding, and the shared-object correctness statement and
-  driver delivery (PIC PRs 5 and 6; what the standalone shared-object
-  check already relies on is under *Shared objects* above) (milestone 3 models static non-PIC
+  lazy binding, and the shared-object statement beyond its start (the
+  start-only library statement, PIC PR 5, and the checked `-shared`
+  delivery, PIC PR 6b, are in use: their trusted facts are under
+  *Shared objects* above; the work after the start is #645) (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);
