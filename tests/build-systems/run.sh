@@ -357,7 +357,7 @@ else
     w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-4\x00"):].split(b"\x00")[8].decode())
 PY
 )
     if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
@@ -501,7 +501,7 @@ if real inih inih-r58 meson ninja; then
     else clean_failure "inih: the build" "$LEANCC_INVOCATIONS" "$brc"; fi
     objects_by_lean inih "$d/lean" $(( brc == 0 ? 1 : 0 )) "$inv_cfg" "$LEANCC_INVOCATIONS"
     tool_logs_ok inih "$d/lean" "$d/lean-setup.log" "$d/lean-build.log"
-    # What its source waits for, beyond the refused option.
+    # What its source waits for (its -fvisibility=hidden is honoured, #245).
     new_invocations "$d" inv-syntax
     timeout 600 "$lcc" -fsyntax-only -I"$d/src" "$d/src/ini.c" > "$d/syntax.log" 2>&1; src=$?
     # Its record is judged on success too (PR 50's third review).
