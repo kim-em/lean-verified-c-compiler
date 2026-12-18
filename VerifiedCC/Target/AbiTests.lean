@@ -580,6 +580,16 @@ theorem not_abiMatch_retOut_snapshot :
   have h0 := congrFun h 0
   revert h0; decide +kernel
 
+/-- A snapshot that differs from the machine's only by a byte at `2 ^ 64`,
+past the address space (where `X64.byte` is `none`), is no match: the
+whole snapshot is compared, not only its 64-bit addresses. -/
+theorem not_abiMatch_retOut_past_space :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 2 ^ 64 then some 0 else X64.byte dRax1.dmem a)
+      (.retOut dRax1) := by
+  rintro ⟨-, h⟩
+  have h0 := congrFun h (2 ^ 64)
+  simp [X64.byte] at h0
+
 /-- The machine data of a return of `1` in `%rax`, with `0x5A` at
 address 16. -/
 def dRax1m : MachineData := { regs := { rax := 1 }, dmem := (∅ : DataMem).insert (16 : BitVec 64) (0x5A : UInt8) }

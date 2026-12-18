@@ -6055,6 +6055,8 @@ was run once and killed by its named test.
 | `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
 | `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
 | `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
 
 ## Issue #440: a pointer's bytes rewritten through a character view

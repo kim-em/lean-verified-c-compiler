@@ -1022,8 +1022,10 @@ its boundary assumes of the other code in the process:
   a return the source witness actually matches (one before the source's
   trace is cut off, by undefined behaviour or by an environment
   violation) has a source return whose snapshot
-  satisfies `C.Mem.SnapOK` (each byte of a live shared object, its
-  value where defined; #36's snapshot part, decision 61:a). That fixes
+  satisfies `C.Mem.SnapOK`: every byte of a live shared object is
+  mapped, even one with no value in the source, and agrees with the
+  source's byte wherever `intByte` defines one (#36's snapshot part,
+  decision 61:a). That fixes
   the bytes at the boundary; later environment activity is in a trace
   only as the operations of a later event that carries them, and
   top-level activity that no such event follows is in none.

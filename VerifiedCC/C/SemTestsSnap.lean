@@ -38,7 +38,9 @@ relates to the memory after the return's sharing closure
   object (`int_return_reveals_nothing`);
 * that a callback's return puts its snapshot in the pending call's
   history, with the wait memory the snapshot's memory
-  (`callback_snapshot_in_hist`), and in no outer call's history
+  (`callback_snapshot_in_hist`), with a suspended caller's shared
+  objects (`callback_return_after_free`,
+  `not_snapOK_callback_omits_caller`), and in no outer call's history
   (`nested_call_own_hist`), and that the closed semantics forwards
   it, whatever frame it resumes (`closed_callback_retOut`,
   `closed_callback_retOut_any`);
@@ -488,6 +490,34 @@ theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act
     exact .done fun b blk _ hb => mL_free_shared hb
   exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
 
+/-- **The same return, as a callback, keeps its caller's objects**:
+read block 0 as an automatic `unsigned char y = 3` of a C caller that
+passed `&y` to the foreign `g`, which called `f` back. While `g` is
+pending, `y`'s activation is suspended and `y` is alive (C17 6.2.4p6),
+so `f`'s return to `g` takes the snapshot after `x` dies and with `y`'s
+byte, and the return is recorded in `g`'s history. -/
+theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
+    (ha : a.fn.type.ret.ty.nonAtomic = .void) (g : String) (args : List AbiVal) (hist : List Event)
+    (rt : LeanCFrontend.Ast.QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) :
+    Step L E log (.ret .void (.endBlock [1] .stop) a (.pending g args hist rt e c k' a' :: stk) mL)
+      (some (.retOut none snapL))
+      (.wait (.pending g args (hist ++ [.retOut none snapL]) rt e c k' a' :: stk) (mL.free 1 xLBlk)) := by
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
+    rw [ha]; exact .void
+  have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
+  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
+    rw [hfree]
+    exact .done fun b blk _ hb => mL_free_shared hb
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
+
+/-- ... and a snapshot without the caller's `y` is none: it may omit the
+dead `x` and the fragment's value, not `y`'s byte at 16. -/
+theorem not_snapOK_callback_omits_caller :
+    ¬ (mL.free 1 xLBlk).SnapOK (fun y => if y = 48 then some 0xAB else none) := fun h => by
+  obtain ⟨v, hv, -⟩ := h 16 0 gBlk 16 ⟨by simp [Mem.free, Mem.update, mL], rfl, rfl, rfl, rfl, Nat.le_refl _,
+    by decide⟩
+  simp at hv
+
 /-! ## Taking the snapshot reveals nothing -/
 
 theorem toAbi_int_same {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
@@ -557,10 +587,10 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
   cases h with
   | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 
-/-- **A nested external call's events go to its own history only**: a
-callback of the outer call `g`, through an internal call, calls `f`;
-while `f` is pending, an event (here its callback's return) is recorded
-in `f`'s history and `g`'s is unchanged. So `g`'s history holds its own
+/-- **A callback's return while a nested external call is pending is
+recorded for that call only**: a callback of the outer call `g`, through
+an internal call, calls `f`; while `f` is pending, its callback's return
+is recorded in `f`'s history and `g`'s is unchanged. So `g`'s history holds its own
 responses and the events of the callbacks it runs, but not those of
 the calls they make: it is not a suffix of the trace. -/
 theorem nested_call_own_hist (f g : String) (args args' : List AbiVal) (hf hg : List Event) (rt rt' : LeanCFrontend.Ast.QualType)

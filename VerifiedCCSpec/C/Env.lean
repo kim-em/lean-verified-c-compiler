@@ -268,13 +268,15 @@ source semantics. It has two parts:
   given the trace of the whole execution so far (`log`: every event
   before the response, so the earlier calls and their responses too: an
   `exit` can see the handlers that `atexit` calls registered, and in
-  which order), the call's arguments, and everything that has happened
-  during the call so far (`hist`: the earlier responses, `callIn` events,
-  the units' `retOut` events of the callbacks, and the volatile accesses
-  the units make in the callbacks and the functions they call, each in
-  the nearest pending external call's `hist` only, `Step.recordEv`: the
-  ordered events recorded for that pending frame, which omit those of
-  any external call nested in its callbacks, so not in general a suffix
+  which order), the call's arguments, and the call's history (`hist`:
+  the ordered events recorded for that pending frame, `Step.recordEv`:
+  its earlier `envStep` responses, and, while it is the innermost
+  pending frame, its callbacks' `callIn` and `retOut` events, the
+  volatile accesses the units make in them and the functions they call,
+  and the start and end of an `asm` block they run; each event goes to
+  the innermost pending frame only, an external call or an `asm` block,
+  so `hist` omits the events recorded while an external call or `asm`
+  block nested in a callback is pending, and is not in general a suffix
   of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
