@@ -1234,7 +1234,7 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   pending call's later phase on it (C17 does not
   say whether the overwritten object still represents one, 7.1.4p1),
   as is a call on a byte copy of one before an initialisation (7.26.1p4),
-  and a write into or end of one's storage while CONCURRENCY.md 2.2 counts a call on it pending;
+  and a write into or end of one's storage while CONCURRENCY.md 2.2 counts a call on it pending, and a relock after a bare `mtx_destroy` (2.2);
   blocking, on #414, which relaxes it only if a real program needs it.
 - planned (milestone 10, #149): the model keeps the pinned glibc's `errno` accesses in the
   allocator calls, which 7.22.3p2 leaves out of race determination, so a race

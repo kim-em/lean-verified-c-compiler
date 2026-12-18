@@ -1143,8 +1143,8 @@ environment, during the call, start a new thread whose first action, for a compi
      decrement and its own `threadEnd` when the count reaches zero; it
      stays live, may finish with its `threadEnd` and join release while
      the handlers run, and its TLS lives until then. The ended thread's
-     synchronisation state (clock, views, `acqPend`) carries over to the
-     handlers, while its automatic and thread-local objects are retired.
+     synchronisation state (clock, views) carries over to the
+     handlers, with `acqPend` emptied (its relaxed reads are sequenced before no handler evaluation, 5.1.2.3p3, so a handler's acquire fence takes none of them, 7.17.4p4; nor does a worker it creates, through `spawn`), while its automatic and thread-local objects are retired.
      In exit processing the environment may call in the `atexit`
      handlers (7.22.4.4p3), on the ended thread's identifier with a
      fresh empty stack and no thread-local objects; its TSS state is the
@@ -2441,7 +2441,7 @@ gives:
   such as `fileno`, `flockfile`, `getline`, `fmemopen`,
   `open_memstream` and `__fsetlocking`); a call to, or the address of,
   any function that reads or writes a standard stream it is not passed
-  (the rule; C6 enumerates the pinned libc's), among them `printf`, `scanf`, `vprintf`, `vscanf`, `getchar`, `putchar`, `puts`,
+  (the rule, process termination excepted: `exit`'s flush is 2.1's exit contract; C6 enumerates the pinned libc's), among them `printf`, `scanf`, `vprintf`, `vscanf`, `getchar`, `putchar`, `puts`,
   `perror`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf`, `getwchar`,
   `putwchar`, POSIX `getchar_unlocked`, `putchar_unlocked`, `psignal`
   and `psiginfo`, `getpass`, GNU `getwchar_unlocked`, `putwchar_unlocked` and the `argp` functions, GNU `fcloseall`, `_flushlbf`, `error` and
@@ -4716,7 +4716,7 @@ agree with it**: `Conc.LinkLoaded` (the concurrent statements' loader
 predicate: `Open.LinkLoaded` plus the checks below, so the sequential
 statements' premise is unchanged, 6.1) checks that every
 `R_X86_64_TPOFF64` slot the units' initial-exec accesses load holds
-the template offset of the symbol it names (and `Tso.Private` excludes those slots' bytes until `Event.exit`, so no environment step changes or unmaps one after the check), and that every local-exec
+the template offset of the symbol it names (and `Tso.Private` excludes those slots' bytes until `Event.exit`, so no silent step changes or unmaps one after the check, and a listed environment write or unmapping of one is `envBad`), and that every local-exec
 access's loaded offset-bearing field (a `%fs` displacement, a `lea`
 displacement after a `%fs:0` load, or the immediate of an initial-exec
 `mov` a linker relaxation produced) equals its symbol's, so a byte check of the template cannot
@@ -5250,7 +5250,7 @@ once, which the per-thread proofs plug into:
      published. That checks 7.17.3p6 and p9–11 against this S. Show each
      other sync event's read is allowed by 3.4–3.5 in the same way: this
      is the mapping argument of 7.1. Tests: deferred to PR C7d.
-   - (c) Show that every target read, and every source read whose value
+   - (c) Show that every target read that represents a source read (a retry loop's samples and failed `cmpxchg` reads take step 2's and 7.1's obligations), and every source read whose value
      the simulation needs, reads matching values (a read the target
      eliminated has no target access, and a coalesced one reuses the
      earlier value, 7.3), unless the source execution has a race before it. If
@@ -5836,6 +5836,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
+- Round 152: 2.3 says `spawn` journals a new worker's `errno` initialisation and the initial thread's zero is the startup image's (7.5p3); `getpass` is listed under the pinned glibc's legacy interfaces; 2.2's pre-publication creation failure is "before the handle write" (stack or TLS setup); the no-waiter regression places its representation read before the call and checks the pending-call exclusion separately.
 - Round 151: `tss_create`'s "on success" covers the registry insertion; `tss_set`'s success gets its own sentence; exit-list selection is "before the handler body begins" (`callIn` for compiled handlers); C4c states a no-waiter `cnd_signal`/`cnd_broadcast` returns `thrd_success` (7.26.3.4p2); the `assert` exception is to the stream gate, not the statement-expression gate; the census points to 2.6's `unsigned char` test-and-set rule; C17-PROFILE's #428 verdict points to 3.3's attribution.
 - Round 150, part 2 #6: C6 states the admission dependency of `thrd_create`, `call_once`, `tss_create` with a destructor and exit-handler registration on the slice's function-pointer gate and of `thrd_exit` on its `_Noreturn` gate, with the stage boundary between callback arguments and calls through foreign addresses (decision 50:b); round 150's other P3s (the `free`-restore-free private `errno` read fixture, `threads_tls.c`'s adaptation, the `atomic_init` node assertion, "evaluates" in C-SEMANTICS, SOURCES' two destructor routes, the mutex and broadcast-destroy examples' qualifications).
 - Round 145, part 1 #2; round 149, part 1 #4: #428 covers every allocator-call `errno` access (round 149); 2.2's zero-size sentence says an otherwise valid access to the reserved byte is the one the model defines (C17 7.22.3p1 forbids it).

@@ -145,7 +145,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
   the refused forms; the round-139 ruling): calls to, and the address
   of, every function with a `FILE *` parameter or result and every
-  function that reads or writes a standard stream it is not passed,
+  function that reads or writes a standard stream it is not passed (process termination excepted, 2.6),
   any use of `stdin`, `stdout` or `stderr`, and an lvalue of type `FILE`, which C17 defines (a stream function or stream storage reached through a foreign-supplied pointer is a `docs/TRUST.md` premise);
   docs/design/CONCURRENCY-STDIO.md plans the model that lifts it;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
