@@ -916,6 +916,14 @@ theorem envPlace_needs_wait :
   rintro ⟨stk, m, ev, ops, h0, -⟩
   cases h0
 
+/-- **A silent step is no environment placement failure**
+(`EnvPlaceStep`'s label clause), even from a waiting memory in which a
+read fails for want of a placement (`mFr_read_fails`): the failing
+operations must be the step's own label's. -/
+theorem envPlace_needs_label : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []) none := by
+  rintro ⟨stk, m, ev, ops, -, hl, -⟩
+  cases hl
+
 /-- A shared integer byte 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some (Mem.addrBound - 8),
@@ -1334,6 +1342,49 @@ theorem pU_decode : OfAbiList LP.target (LP.comps 0) (LP.enums 0) pUMem
 theorem pU_callInUB (log : List Event) :
     Step LP EnvSpec.any log (.wait [] pUMem) (some (.callIn 64 [.mk 32 7] [])) .wrong :=
   .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil pU_decode pU_no_bind
+
+/-- `void pv(void *n)`. -/
+def vpTy : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def pvP : Param := ⟨{ name := "n", type := vpTy, align := 8, loc := default }, vpTy, false, none⟩
+def pvBody : FunctionBody := { params := #[pvP], locals := #[], knr := false, body := .ret none }
+def pvF : FunctionDecl := { fd "pv" .external .external (some pvBody) with type := .mk (.mk .void {} none) [vpTy] false true }
+def LPV : Linked := { LH with units := [{ unitH with functions := #[pvF] }] }
+
+/-- `pv`'s block at 64, and a recorded comparison that puts the next
+block (1) at 65. -/
+def pvMem : Mem := { fnMem "pv" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
+
+/-- A null argument decodes as the null pointer (no object is at 0),
+and the decoding bumps the ambiguity counter (`OfAbi.ptr`): it changes
+the memory. -/
+theorem pv_decode : OfAbiList LPV.target (LPV.comps 0) (LPV.enums 0) pvMem
+    (pvBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 64 0] pvMem.bumpAmb [.ptr (.addr 0)] :=
+  .cons (OfAbi.ptr (fun _ h => nomatch h) (.none fun b blk _ ⟨hb, _, ho, _⟩ => by
+    obtain ⟨rfl, rfl⟩ := fnMem_block hb; exact absurd ho (by decide))) .nil
+
+/-- After the decoding, `n`'s object (block 1, alignment 8) cannot be
+placed at 65. -/
+theorem pv_no_bind {vs} :
+    ¬ ∃ a' m₃ bs, BindParams LPV (Act.start 0 pvF pvBody) pvMem.bumpAmb pvBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, ¬ Mem.Consistent (pvMem.bumpAmb.alloc n pvP.var.align vr k).1 pl := by
+    intro n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem, fnMem, mem1]; rfl)).1
+    have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, Mem.bumpAmb, pvMem])
+    simp [Mem.locOf, pvP] at h1 h2
+    omega
+  cases hb with
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+
+/-- **`CallAdmits` binds after a decoding that changes the memory**: a
+null argument to `pv` decodes (`pv_decode`, bumping the ambiguity
+counter), and its parameter cannot be placed (`pv_no_bind`), so the call
+is not admitted. Asked only of decodings that leave the memory alone, it
+would hold. -/
+theorem pv_not_admits : ¬ CallAdmits LPV EnvSpec.any pvMem 64 [.mk 64 0] [] := fun h => pv_no_bind
+  (h 0 pvF pvBody pvMem _ _ ⟨0, _, "pv", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil pv_decode)
 
 /-- **Binding is from the memory after the operations** (`CallAdmits`
 decodes in `m₁`): in `pUMem`, the environment's allocation of one byte
@@ -2339,6 +2390,41 @@ no placement, the block would be the units' fallback
 `Step.asmS0PlaceUB` instead). -/
 theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
   hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
+
+theorem x_runs_trap :
+    Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo []]
+      (.trapped, [hCall, .asm xInfo []]) := by
+  have h1 : (openLTS LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  have h2 : (openLTS LX EnvSpec.any).step
+      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"),
+        [hCall, .asm xInfo []]) := by
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
+    · have : asmMemory xInfo = false := by decide
+      exact this ▸ .none
+  have h3 : (openLTS LX EnvSpec.any).step
+      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"), [hCall, .asm xInfo []])
+      none (.trapped, [hCall, .asm xInfo []]) :=
+    ⟨Step.asmTrap trivial, by simp⟩
+  simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
+
+/-- A specification that allows every outcome of `x` but a trap. -/
+def noTrapSpec : CallSpec where
+  pre _ := True
+  post _ _ _ _ := True
+  ends _ _ := True
+  trap _ _ := False
+
+/-- **A trap after a visible event is rejected** too (`CallInTotal.trap`
+asks of every trace of the invocation, not only an empty one): the
+block's contract (`EnvSpec.any`) permits it to trap, after its `.asm`
+event. -/
+theorem x_trap_rejected : ¬ CallInTotal LX EnvSpec.any noTrapSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
+  hT.trap [.asm xInfo []] _ x_runs_trap (by simp [InCall, invDepth]) rfl
 
 theorem x_runs_abort :
     Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo [], .abort []]

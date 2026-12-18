@@ -322,8 +322,9 @@ operations), it derives the call-safety premise and the image guarantee,
 except where a permitted environment response takes the placement
 fallback (`Step.envPlaceUB`, which `CallInTotal.safe` excuses and
 `Sem.Safe` does not): `SafeAt` needs a further premise, for #240, that
-no reachable environment response, at an entry or between invocations,
-takes it (an invariant can hold throughout while a permitted read
+no reachable source response from a matching start takes it, at an
+entry, between invocations, or during one (an `envStep` of an external
+call the invocation made) (an invariant can hold throughout while a permitted read
 cannot place an unrevealed block, `mFr_read_fails`).
 A function whose safety depends on a private divisor set by an earlier
 call keeps its proof at the image. With only #36's snapshot part, there

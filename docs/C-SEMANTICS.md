@@ -86,6 +86,7 @@ summarised here, not re-argued.
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `CallSpec.lean` (in `VerifiedCCSpec/C/`) | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
+| `MInv.lean` (in `VerifiedCCSpec/C/`) | the memory invariant `MInv` that the function specifications assume of an entry memory |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
@@ -10112,7 +10113,8 @@ are about the open semantics `openLTS` in an environment `E`.
   the premise, and is the units' divergence. A callback that computes for ever in the
   units leaves its pending operation no further turn, so its divergence
   is the units'. The depth of a state is the length of its stack
-  (`State.depth`), its turns the waiting states (`State.IsWait`).
+  (`State.depth`; a state with pending events, `.emit`, has the depth of
+  the state after them and is no turn; a terminal state has depth 0), its turns the waiting states (`State.IsWait`).
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
   where `sym`'s one definition is the only eligible target in every
   outcome of the call's operations (`SymAddr`: the `callIn` steps judge
