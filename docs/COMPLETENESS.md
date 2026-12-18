@@ -144,6 +144,27 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+* the reading of the linker map of the driver's own checked links
+  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
+  restriction, refused rather than read, is any map shape the reader does
+  not fully understand. A link whose linker script discards, moves or
+  renames an input `.note.vcc.unit` section (of any file, a foreign note
+  of that name included), whose map has a line the reader cannot parse,
+  or that leaves the discarded input sections out of its map
+  (`--no-print-map-discarded`) is refused. So is an input object with
+  more than one input section `.note.vcc.unit` and records (a partial
+  link, `ld -r`, that kept them apart with `--unique`, or that combined a
+  foreign note of that name with a recorded object): the map gives one
+  row per input section, and the reader, which counts the object's
+  records once per row, cannot tell those rows from two copies of the
+  object, so the image appears to lack copies (#467's eleventh review).
+  Accepted: the driver's own GNU ld links, PIE and non-PIE, with
+  `--gc-sections` and `--emit-relocs`. Links the driver does not make
+  (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
+  reads the image's records with no map (docs/DRIVER.md, *Units the link
+  discarded*). That path still refuses what the image check refuses, for
+  example an lld layout the model cannot describe, or Lake's link of a
+  Lean executable (docs/DRIVER.md, *Lean's Lake*);
 * host resource limits.
 
 ## Current behaviour
@@ -224,3 +245,28 @@ while keeping the unit well typed (#368).
   renames `__initv.N`, the temporaries' form, is refused with it
   (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
   not pass for a temporary's; the identifier is reserved (C17 7.1.3).
+* **A unit that only queries a refused attribute name**
+  (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
+  a driver refusal outside `compileUnit`). A `__has_attribute`,
+  `__has_cpp_attribute` or `__has_c_attribute` query that the built-in
+  preprocessor evaluates (not one in a skipped group or a bypassed
+  `#elif`) on a name the
+  driver refuses (`noinit`, `persistent`, `retain`, and the symbol
+  attributes refused after a pointer declarator's `*`), unscoped or under
+  `gnu::` or `__gnu__::`, is refused even when no branch the unit selects uses the
+  attribute. GCC can accept such units (`pa-q3.c`; a well-formed query can
+  still select a `#error` under GCC that the frontend skips; the
+  driver can also refuse a malformed one that GCC rejects, such as
+  `__has_attribute(ret ain)`; `Driver/PlacementAttr.lean`). The only exception is a plain
+  `__has_attribute(a)` that the frontend answers 1, as GCC 11.5 and 14
+  do in every dialect (glibc's `__has_attribute (__used__)`). The
+  refusal is conservative and covers the whole set, including queries
+  both answer alike (`__has_c_attribute(retain)`, 0 in both): the
+  frontend's preprocessor answers some queries of the set differently
+  from GCC, depending on GCC's version and dialect
+  (`__has_attribute(noinit)`: 0, GCC 11.5 and 14: 1), so a unit could
+  select a different branch
+  (`tests/run.sh`: `pa-q3.c` for this query-only example, `pa-q-*` for
+  strict C17; docs/C-SEMANTICS.md, *Restrictions of the
+  supported domain*). Lifting it means answering each query as the
+  pinned GCC does.

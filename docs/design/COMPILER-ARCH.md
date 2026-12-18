@@ -848,7 +848,10 @@ permitted fault after a source prefix.
 
 **Corollary (whole program).** With the foreign components the C
 library and the startup files, the closed target (`Open.closedLTS`, the
-startup's one `callIn main`, `retOut v` as `exit v`; lane G) refines
+startup's one `callIn main`; the open event `.retOut (some r) sn`,
+with the memory snapshot `sn`, becomes the closed event
+`.extCall "exit" [r]`, the wrapper consuming `sn` with the open return's
+premise; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are
 the arguments the target was started with (`ProgArgs.OK`), placed in
 the source memory as the startup placed them on the target (`ArgsMem`:

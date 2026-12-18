@@ -71,7 +71,7 @@ theorem toplevel_zero_envBad :
     Step LD divSpec log (.wait [] mD) (some call0) .envWrong ∧
       ∀ s', Step LD divSpec log (.wait [] mD) (some call0) s' → s' = .envWrong := by
   have hc : ¬ ContractOK LD divSpec log [] call0 := fun h => h 64 _ [] rfl rfl
-  refine ⟨.envBad ⟨.inr ⟨0, _, _, callIn_f, by decide, rfl⟩, .inr ⟨mD, .nil, .inl hc⟩⟩, fun s' h => ?_⟩
+  refine ⟨.envBad (.inr ⟨mD, .nil, .inr ⟨0, _, _, callIn_f, by decide, rfl⟩, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc

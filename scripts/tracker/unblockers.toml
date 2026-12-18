@@ -240,9 +240,9 @@ title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
 order = 33
 plan = "the-source-semantics"
 milestone = ""
-prs = [457]
+prs = []
 issues = [440]
-note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 PR 2 (#494) defines the relational comparisons of separately decoded ambiguous pointers that were the gap behind it, and #440 PR 3 lifts the guard. #457 supplied the earlier pointer-byte tests and docs"
 
 [[unblocker]]
 id = "d72-unions"
@@ -672,6 +672,10 @@ code = "slice.attribute"
 unblocker = "attributes"
 
 [[rule]]
+code = "slice.placement-attribute"
+unblocker = "attributes"
+
+[[rule]]
 code = "slice.align"
 unblocker = "attributes"
 
@@ -760,8 +764,9 @@ code = "driver.option"
 match = "^'-fcommon' "
 unblocker = "common"
 
-# -fpic and -fPIC: position-independent code arrives in milestone 6
-# (Driver/Flags.lean, whyPic), not refused by design.
+# -fpic and -fPIC: refused by binaries from before milestone 6's PIC
+# compile side (PIC PR 6a, #243), which accepts them; position-independent
+# code was planned work, not refused by design.
 [[rule]]
 code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "
