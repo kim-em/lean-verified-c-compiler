@@ -33,12 +33,16 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   calls back (`callIn`, from a block with `asmMemory`: `asmRespOK`),
   terminates the process, or traps (docs/C-SEMANTICS.md, *Inline
   assembly*);
-* while it has control, the environment may call any function shared
-  with it, and read, write, allocate and free memory as `EnvOps` allows
-  (in a block's own responses, as its permissions allow, `Mem.AsmOps`);
-  external contracts (`EnvSpec`) restrict its responses to each external
-  call and each `asm` block. Breaking a contract leads to `envWrong`
-  (`Sem.Beh.envBad`), not to undefined behaviour.
+* while it has control, the environment may call functions shared
+  with it (`CallInTarget`, within the ABI relation's domain,
+  `DefCovered`), and read, write, allocate and free memory as `EnvOps`
+  allows (in a block's own responses, as its permissions allow,
+  `Mem.AsmOps`); external contracts (`EnvSpec`) restrict its responses
+  to each external call and each `asm` block. Breaking a contract leads
+  to `envWrong` (`Sem.Beh.envBad`), not to undefined behaviour, for a
+  response whose operations are possible: one whose read disagrees with
+  memory before any violation has no step (`EnvViolation`,
+  `AsmViolation`).
 -/
 
 namespace VerifiedCC.C
@@ -1119,15 +1123,16 @@ def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
       args.map (fun a => some a.shape)
 
 /-- **The shape rule for a return** (decision 50, docs/design/ABI-MATCH.md,
-section 4): the result `r` the environment returns from the innermost
-pending call, with the stack `stk`, has the shape of the call's result
+section 4): the result `r` the environment returns from the
+pending call at the head of the stack `stk` has the shape of the call's result
 type: none for `void`, otherwise a value of the type's shape
 (`tyShape`, with the calling unit's tables). A result is never
 `unread`: the results the ABI relation covers come in registers, which
 are always readable, and for the others (an aggregate result, which SysV
 may return through memory the caller provides) `unread` is excluded
 because it is reserved for a call in's arguments. Any other
-result fits when no call is pending: such a return is a violation
+result fits when no call is at the head (nothing pending, or an `asm`
+block): such a return is a violation
 whatever it carries. -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
@@ -1946,8 +1951,8 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
         (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   -- The environment.
-  /-- The innermost external call returns, after the environment's
-  operations, as its contract allows. The call's operands are settled,
+  /-- The external call at the head of the waiting stack returns, after
+  the environment's operations, as its contract allows. The call's operands are settled,
   by the call, with the first operands of the sequenced operators it is
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
@@ -1997,7 +2002,8 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait stk m) (some (.exit s ops)) .halted
   | abort {stk m ops m₁} : ContractOK L E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
-  /-- During an external call, the environment may compute without
+  /-- During an external call at the head of the waiting stack (for an
+  `asm` block, `asmIdle`), the environment may compute without
   interacting, for a while or for ever (so a call that never returns
   diverges), whatever the contract of the call says: computing for a
   while before a response is never a violation, and computing for ever
@@ -2011,7 +2017,8 @@ inductive Step : State → Option Event → State → Prop
   (PR 21's second review). -/
   | envIdle {f args hist rt e c k a stk m} :
       Step (.wait (.pending f args hist rt e c k a :: stk) m) none (.wait (.pending f args hist rt e c k a :: stk) m)
-  /-- During an external call, the environment makes operations (on
+  /-- During an external call at the head of the waiting stack (for an
+  `asm` block, `asmStep`), the environment makes operations (on
   memory, and observable I/O) and keeps control, as the contract of the
   call allows: the call stays pending, so a function that writes a byte
   and then computes for ever has the byte in its trace before it
@@ -2235,7 +2242,7 @@ inductive Step : State → Option Event → State → Prop
   /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
   evaluable position: its read's and write's events, pending
   (`State.emit`), recorded in that order for the contract of the
-  innermost pending external call or `asm` block (`recordEv`, as
+  innermost pending external call or `asm` block, if any (`recordEv`, as
   `Step.vol`). Its read conflicts with no
   unsequenced access (`rmwAfterRead`: the expression after the read
   alone, at the same position, `Plug2`, has no conflict, nor with an
@@ -2360,7 +2367,8 @@ end Semantics
 
 /-- The open semantics of linked units `L` in an environment specified
 by `E`. Its states are a `State` and the trace so far (the environment's
-state, which its contracts see: `Contract.allowed`), each step extending
+state, which its contracts see: `Contract.allowed`, `AsmContract.allowed`
+and `EnvSpec.topLevel`), each step extending
 the trace with its event. The units are quiescent, and may stop, when the
 environment has control and nothing is pending (`.wait []`: no external
 call and no `asm` block); a terminated process is final too. -/

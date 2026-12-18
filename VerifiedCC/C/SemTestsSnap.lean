@@ -36,8 +36,8 @@ relates to the memory after the return's sharing closure
 * the return of `&x` itself (`return_addr_step`), and that returning an
   integer changes no block, so taking the snapshot reveals no pointer's
   object (`int_return_reveals_nothing`);
-* that a callback's return puts its snapshot in the pending call's
-  history, with the wait memory the snapshot's memory
+* that a callback's return puts its snapshot in the pending external
+  call's history (for a block's, see `SemTestsAsm.asm_callback_return`), with the wait memory the snapshot's memory
   (`callback_snapshot_in_hist`), with a suspended caller's shared
   objects (`callback_return_after_free`,
   `not_snapOK_callback_omits_caller`), and in no outer call's history

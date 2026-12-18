@@ -5517,9 +5517,10 @@ which is also recorded in the history of the innermost pending frame
 (an external call or an `asm` block), past the frames of internal calls
 above it (an access in a
 callback, or in a function a callback calls, happens during the
-external call or block: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
-only the nearest pending frame records it, `vol_step_event_nearest`;
-a block's frame records the events made during it, `asm_record`).
+external call or block: `recordEv`; the tests `vol_step_event`,
+`vol_step_event_internal` and `vol_step_event_nearest`, that only the
+nearest pending frame records it, use external calls, and `asm_record`
+shows `recordEv` giving an event to a block's frame).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
 non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 `vol_store_not_silent`).
@@ -5545,10 +5546,11 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   the unsequenced-access checks. A read sees the object's bytes in the
   modelled memory: the last value stored by the units or by the
   environment's modelled writes (`EnvOp.write` to a shared object, in
-  its responses during an external call or an `asm` block, a block's
-  own `asmStep` and `asmRet` included, or in the operations of the
-  event that ends its turn at the top level: a call in, `callIn fa args
-  ops`, `exit` or `abort`). Changes outside the modelled steps (6.7.3p7: a
+  its responses during an external call or an `asm` block, or in the
+  operations of the event that ends its turn at the top level: a call
+  in, `callIn fa args ops`, `exit` or `abort`; and, in a block's own
+  `asmStep` and `asmRet`, a write to memory the block may access,
+  which includes its memory operands, shared or not, `Mem.AsmOps`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md): a program that relies on them has no guarantee about
@@ -5979,7 +5981,8 @@ has), and such a step is made in two parts:
   order C makes the accesses, are pending, before the state `s` the step
   reached. Its events are recorded in `s`'s frames at once, in the same
   order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
-  contract of the innermost pending external call or `asm` block.
+  contract of the innermost pending external call or `asm` block, if
+  any.
 * **The drain.** `Step.emitCons` makes the next pending event, one per
   step, and `Step.emitNil` resumes `s` once none is left
   (`emit_drain`). These are the only steps of a state with pending
@@ -5997,9 +6000,10 @@ accesses (the read, then the write). Their recording in the frames is
 made at the step, but no step looks at the frames of `s` before the
 drain ends (the drain's are the only steps of `.emit evs s`), and by
 then the trace has every event. The events are recorded in the frame
-of the innermost pending external call or `asm` block (`recordEv`), the
-history its contract sees, in the same order as the trace has them
-(`vol_add_step_trace`). That history is not the global trace: it has
+of the innermost pending external call or `asm` block, if any
+(`evs.foldl recordEv stk`), the history its contract sees, in the same
+order as the trace has them (`vol_add_step_trace`, with an external
+call's frame). That history is not the global trace: it has
 only the events recorded for that frame, while the trace also has every
 earlier one, those of enclosing calls and blocks included.
 
@@ -7044,7 +7048,8 @@ is the main thread's instance: an exported thread-local object is
 shared, exposed and revealed at startup as any exported object
 (`ExportReach.sym`; `exported_tls_shared`), and the environment reads and
 writes it with its ordinary operations (`EnvOp.read`, `EnvOp.write`),
-during a call as before. The instance's address is the main thread's: in
+as any shared object (during an external call, during an `asm` block
+that may access it, or in the operations of a top-level response). The instance's address is the main thread's: in
 the loaded image it is inside the static TLS block that the loader places
 next to the thread control block, not at a link-time address. The
 semantics chooses it at run time and asserts nothing more about it:
@@ -7195,21 +7200,30 @@ environment has control (`State.wait`), it may:
   (`output_then_diverge`; an `envStep` the contract forbids is a
   violation, `envStep_contract_checked`).
 
-While an `asm` block is the innermost pending frame, the block's own
-responses take the place of `extRet`, `envIdle` and `envStep`: it ends
-(`asmRet`), makes operations (`asmStep`), computes silently (`asmIdle`)
-or traps (`asmTrap`), and a callback, `exit` or `abort` is checked
-against the block's contract and permissions (*Inline assembly*).
+When the environment has control with an `asm` block at the head of
+the waiting stack (`State.wait` with a `Frame.asm` first), the block's
+own responses take the place of the successful `extRet`, `envIdle` and
+`envStep`: it ends (`asmRet`), makes operations (`asmStep`), computes
+silently (`asmIdle`) or traps (`asmTrap`), and a callback, `exit` or
+`abort` is checked against the block's contract and permissions
+(*Inline assembly*). An `extRet` or `envStep` there is a violation
+(`EnvViolation`), as an `asmRet` or `asmStep` is with an external call
+at the head (`AsmViolation`).
 
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
-environment's state across calls, which the contracts see
-(`Contract.allowed`, `Contract.diverge`), so a completed call (an
+environment's state across calls and blocks, which the contracts see
+(`Contract.allowed`, `Contract.diverge`, `AsmContract.allowed`,
+`EnvSpec.topLevel`), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
 handler; `exit_sees_atexit`, `open_step_logs`, `closed_step_logs`).
 
 Its memory operations (`EnvOp`) are part of its responses, in order, so
-what it observes and changes is in the trace: reads and writes of live
+what it observes and changes is in the trace. Outside an `asm` block's
+own responses (`asmStep`, `asmRet`, whose operations are checked
+against the block's permissions instead, `Mem.AsmOps`: its memory
+operands, and with `asmMemory` also what `Mem.EnvOps` permits;
+*Inline assembly*) they are checked as `Mem.EnvOps` has it: reads and writes of live
 shared objects (writes to writable ones only), allocations of objects of
 its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
@@ -7686,7 +7700,8 @@ review). While nothing is pending (no external call and no `asm`
 block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
 `EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
-the responses during a call are against the call's `allowed`: a response
+the responses during a call are against the call's `allowed` and those
+during a block against the block's: a response
 it forbids is the environment's contract violation (`Step.envBad`, to
 `envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
 never a stuck state. The default allows everything, so `EnvSpec.any` is
@@ -8089,7 +8104,9 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   block's history. Only the nearest
   pending frame records an event: if an external call's callback starts
   block A, and A's callback starts block B, then A's history gets B's
-  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
+  start (`Event.asm`, recorded before B's frame is pushed) and its
+  successful end (`Event.asmRet`, recorded after the pop: an end that
+  is undefined, `Step.asmStoreUB`, records nothing), with the callback's
   `callIn` and `retOut` and the volatile accesses made outside B, but
   not B's operations (`Event.asmStep`, in B's own history only), and the
   external call's history gets none of them. An external call made in a
@@ -10044,9 +10061,10 @@ rest of the process:
 * the remaining external functions (the C library) behave as their
   contracts allow, and never violate them; nothing else calls into the
   units, other than as callbacks during an external call or during an
-  `asm` block for which `asmMemory` holds, as the call's or block's
-  contract allows (`CStep.step` refuses only a call in with nothing
-  pending).
+  `asm` block for which `asmMemory` holds: a callback the open semantics
+  allows (by the call's or block's contract and, for a block, its
+  permissions, `asmRespOK`) is kept, and `CStep.step` drops a call in
+  only with nothing pending, besides every contract violation.
 
 The start state of the closed program is the startup memory with the
 program's arguments (`CState.start m args`); `closedInit` allows every
@@ -10816,9 +10834,11 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort`; during an external call
+   (`callIn fa args ops`), `exit` or `abort` (during a C `asm` block,
+   with input and output only, `asmRespOK`); during an external call
    also `envStep` and `extRet`; in the source, during a pending C `asm`
-   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
+   block, also its assembly responses `asmStep` and `asmRet`, which
+   carry its memory operations. With nothing pending
    (before the first call in, between top-level calls, after the last
    return) there is no allowed `envStep`, and the state is final
    (`Open.lts`, `C.openLTS`). The source also labels a violation with
@@ -10853,8 +10873,9 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`; with an external call pending, `envStep`
-   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   call in, `exit` or `abort`, I/O only during an `asm` block; with an
+   external call pending, `envStep` or `extRet`; with an `asm` block
+   pending, its `asmStep` or `asmRet`);
    successful top-level activity that no such event follows is in no
    trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
@@ -13261,7 +13282,8 @@ the event, pointer accesses that expose nothing, misaligned accesses,
 placement-dependent undefined behaviour, indeterminate stores, conflicts
 and the comma's order, initialisation (in list order, and of a whole
 array by `= {}`), the trace of parameter entry, and events in callbacks
-and the functions they call (the nearest pending call only), and the
+and the functions they call (the nearest pending frame only, tested
+with two external calls; a block's frame is the same `recordEv`), and the
 undefined non-volatile access to a volatile object (a read that `Red` would
 make, a write, a character read; not the volatile access, nor the entry
 read of a volatile parameter, an access to a volatile member's bytes but
@@ -13328,7 +13350,9 @@ receives (register and memory operands, a block without operands), its
 precondition, the stores of its register outputs, output values that
 are not of their types, labels, memory permissions with and without
 `"memory"` (callbacks included), input and output, its operations and
-silent steps, the events recorded for a pending call, its contract, and
+silent steps, the events recorded in the block's history (a callback's
+return) and the block's own start in an enclosing external call's,
+the block's contract, and
 undefined behaviour at its start and after its end;
 `SemTestsAsmFrontend.lean` checks the AST the frontend gives a block:
 register and memory operands, read-write outputs, clobbers, basic and

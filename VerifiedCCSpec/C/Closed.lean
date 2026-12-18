@@ -121,7 +121,8 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
   nothing is pending (`.wait []`: no external call and no `asm` block; a
-  callback during either is allowed, as its contract allows), a return
+  callback during either is a step the open semantics already allows,
+  by the contract and, for a block, its permissions, `asmRespOK`), a return
   from `exit` (C11 7.22.4.4p6), or the return of `main`. -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
       (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
