@@ -1152,7 +1152,9 @@ each:
   ends (today it is lost while the byte still holds the fragment, once
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character, `_Bool` and wider integer loads (a resolved `_Bool` byte
+  character, `_Bool`, wider integer and floating loads (every decode
+  through `Mem.intBytes`; floating code is kept out of the compiler's
+  default intake today, `slice.type`; a resolved `_Bool` byte
   of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
   the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,

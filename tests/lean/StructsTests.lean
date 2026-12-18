@@ -729,6 +729,7 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.pun"]
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, &((unsigned char *)&p)[0], 1); return 0; }" ==
   some ["slice.pun"]
+#guard accepted "unsigned char saved; int f(void) { { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, &*q, 1); } return saved; }"
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
   some ["slice.expr"]
 -- A whole copy between pointer objects of one type stays in.

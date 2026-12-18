@@ -67,19 +67,21 @@ times are not those of an execution).
   else;
 * `bool_dead`: with a `_Bool flag` holding a copy of `p`'s byte 7 (0),
   the load of `flag` once `local` is dead gives `undef`, and nothing
-  else.
+  else;
+* `float_dead`: with a `float` as the copy's destination, its load once
+  `local` is dead gives a `mixed` value, and nothing else.
 
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: an integer read of a
 pointer-fragment byte, at any width, live or dead, yields that byte of
 the pointer's address under the run's placement). When C2 lands,
-`own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bool_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
+`own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bool_dead`, `float_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison, of the boundary's agreement (a foreign read of `saved`
-accepts `0x34` and rejects `0x35`) and of the wider and `_Bool` loads. The replacements of `own_bytes_dead`
-and `own_copy_dead` should also cover a pointee that had no address
-when it died (`localBlk0` here has one).
+accepts `0x34` and rejects `0x35`) and of the wider, `_Bool` and floating loads. The replacements of `own_bytes_dead`,
+`own_copy_dead`, `wide_dead` and `bool_dead` should also cover a pointee
+that had no address when it died (`localBlk0` here has one).
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -736,6 +738,84 @@ theorem bool_dead :
     rw [hbytes] at hd'
     obtain rfl := hdec _ _ hd'
     exact ⟨_, rfl⟩
+  | _ => first | contradiction | simp_all
+
+/-! ### A floating load of the copy (`c17-143`)
+
+`float f = 0.0f;` in place of `u`, with `__builtin_memcpy(&f, q, 1)`:
+on the pinned binary32 target the copied low byte leaves zero or a
+subnormal, a value of `float` C17 keeps (6.2.6.1p4, 7.24.2.1p2). Here,
+once `local` is dead, the load of `f` gives a `mixed` value (`Decode.flt`
+needs every byte's integer value). The compiler's default intake keeps
+floating code out today (`slice.type`); this pins the semantics. -/
+
+/-- `float`. -/
+def fltQT : QualType := .mk (.float .float) {} none
+
+/-- `f` as an lvalue. -/
+def fL : Ast.Expr := .mk (.var (.local "f")) fltQT .lvalue default
+
+/-- The lvalue conversion of `f` (block 1, as in `wideDead`). -/
+def fltR : RExpr := .op (.conv .lvalue fL false false) fltQT [.loc (.blk 1 0) []]
+
+/-- **A floating load once `local` is dead** gives a `mixed` value, and
+nothing else. This flips when C2 of #267's indeterminate-read fix lands
+(C2 resolves the fragment's byte for every decode through
+`Mem.intBytes`, floating ones included). -/
+theorem float_dead :
+    (∃ r m', Red ctxA fltR wideDead r m') ∧
+      ∀ r m', Red ctxA fltR wideDead r m' → ∃ bs fp, r = .val (.mixed bs) fp := by
+  have hnl : ¬ Mem.LivePtr wideDead (wideDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [wideDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hbytes : Mem.getBytes uBlk 0 4 = [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] := by
+    simp [uBlk, objN, Mem.getBytes, List.range, List.range.loop]
+  have hnone : wideDead.intBytes [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] = none := by decide +kernel
+  have hex : ∀ m', Mem.ExposeFrags wideDead [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] m' → m' = wideDead := by
+    intro m' h
+    cases h with
+    | fragLive hl _ _ => exact absurd hl hnl
+    | other hne _ => exact absurd rfl (hne _ _)
+    | fragDead _ h =>
+      cases h with
+      | other _ h =>
+        cases h with
+        | other _ h =>
+          cases h with
+          | other _ h => cases h; rfl
+  have hdec : ∀ m' v, Mem.Decode wideDead (.flt .f32) [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] m' v →
+      ∃ bs, v = .mixed bs := by
+    intro m' v hd
+    cases hd with
+    | flt he hi => have := hex _ he; subst this; rw [hnone] at hi; cases hi
+    | indet _ _ he _ => exact ⟨_, by simp only [Chunk.isByte, Chunk.size, FFmt.bytes]; rfl⟩
+  have hd : Mem.Decode wideDead (.flt .f32) [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0] wideDead
+      (.mixed ([.frag (.blk 2 0) 0, .int 0, .int 0, .int 0].map wideDead.intAByte)) := by
+    have h := Mem.Decode.indet (c := .flt .f32) (by decide) (by decide)
+      (.fragDead (i := 0) hnl (.other (by simp) (.other (by simp) (.other (by simp) .nil)))) hnone
+    simpa [Chunk.isByte, Chunk.size, FFmt.bytes] using h
+  have hblk : wideDead.blocks 1 = some uBlk := by simp [wideDead, Mem.update]
+  have hl : Mem.Load wideDead (.flt .f32) 4 (.blk 1 0) 1 0 wideDead
+      (.mixed ([.frag (.blk 2 0) 0, .int 0, .int 0, .int 0].map wideDead.intAByte)) :=
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+      hblk (by
+        show Mem.Decode wideDead (.flt .f32) (Mem.getBytes uBlk 0 4) _ _
+        rw [hbytes]; exact hd)
+  refine ⟨⟨_, _, .load (c := .flt .f32) (al := 4) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, fltQT, fL, fltFmt] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    rw [hblk] at hb; cases hb
+    change Mem.Decode wideDead _ (Mem.getBytes uBlk 0 4) _ _ at hd'
+    rw [hbytes] at hd'
+    obtain ⟨bs, rfl⟩ := hdec _ _ hd'
+    exact ⟨_, _, rfl⟩
   | _ => first | contradiction | simp_all
 
 end VerifiedCC.C.SemTestsLostFrag
