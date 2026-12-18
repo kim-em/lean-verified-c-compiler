@@ -288,7 +288,9 @@ theorem revealFrags_id {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs 
   | fragDead _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
   | other _ _ ih => exact ih (fun p' i' hm => hk p' i' (by simp [hm]))
 
-/-- The fragments of `pStored` are all of `&x`. -/
+/-- Every fragment of `pStored` is of a pointer that normalises to a
+block pointer into a block with a revealed address (they are of `&x`,
+which the proof reads off, but the statement asserts only this). -/
 theorem stored_frags (M : Mem) (X : Block) (hX : M.blocks 0 = some X) (hx : X.addr = some 0x1000)
     (p : Ptr) (i : Nat) (h : (.frag p i : AByte) ∈ Mem.getBytes (pBlk pStored) 0 8) :
     ∃ b o blk a, M.norm p = .blk b o ∧ M.blocks b = some blk ∧ blk.addr = some a := by
@@ -307,8 +309,9 @@ theorem ints_frags (M : Mem) (p : Ptr) (i : Nat) (h : (.frag p i : AByte) ∈ Me
   obtain ⟨j, -, hj⟩ := h
   simp [pBlk, pInts] at hj
 
-/-- The bytes `v[7] = v[7]` or `v[7] = 0` leaves reveal nothing more, as
-`x` is revealed. -/
+/-- A witness: revealing the bytes `v[7] = v[7]` or `v[7] = 0` leaves
+can change nothing, as `x` is revealed (`revealFrags_id` with
+`stored_frags` gives that every reveal changes nothing). -/
 theorem revealFrags_stored (M : Mem) (X : Block) (hX : M.blocks 0 = some X) (hx : X.addr = some 0x1000)
     (hl : X.alive = true) : Mem.RevealFrags M (Mem.getBytes (pBlk pStored) 0 8) M := by
   have hL : Mem.LivePtr M (.blk 0 0) := ⟨_, hX, hl⟩
@@ -374,7 +377,9 @@ theorem x_only_cand (b : BlockId) (blk : Block) (a : Nat) :
     · subst h1; simp [pm] at hb; subst hb; simp [pBlk] at ha
     · simp [pm, h0, h1] at hb
 
-/-- The integer value of `p`'s bytes, converted to a pointer, is `&x`. -/
+/-- The integer `0x1000`, converted to a pointer, is `&x`; that it is
+the value of `p`'s bytes is checked by the reloads that use it
+(`charcopy_keeps_access`, `charcopy_reload_every`). -/
 theorem cast_x : (pm (xBlk true) pStored).IntToPtr (BitVec.ofNat 64 (natOfBytes [0, 0x10, 0, 0, 0, 0, 0, 0]))
     (.blk 0 0) :=
   Mem.IntToPtr.one (v := BitVec.ofNat 64 0x1000) x_cand x_only_cand
@@ -775,7 +780,8 @@ theorem lower_only_reload_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
 with `x` unexposed and `y` exposed, in every execution, then the reload
 (every one is `y`'s one-past pointer, `lower_only_reload_every`). The
 bytes still spell the boundary address `0x1000`; a store that changes the
-address (`4` into the low byte, `0x1004`) would not reload past `y`. -/
+address (`4` into the low byte, `0x1004`) would not reload past `y`, an
+untested consequence of `Mem.Cand`. -/
 theorem lower_only_chain :
     (qm false 0 pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (qm false 0 pStored) ∧
       (∀ b off m', (qm false 0 pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) b off m' →

@@ -1238,7 +1238,8 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 *The profile and its costs*' less-defined table): among them a
 `__builtin_memcpy` through a pointer read from an object or returned by
 a call, aimed past a member of a
-structure or union holding a pointer (the direct forms are
+structure or union holding a pointer, where the gap is a later
+relational comparison of the reloaded pointers (the direct forms are
 `slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
 relational comparisons of distinct unresolved ambiguous pointers that
 share a candidate under which the comparison is defined, which

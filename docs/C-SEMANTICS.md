@@ -10377,7 +10377,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out* |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
@@ -10784,7 +10784,8 @@ over-approximation, and refuses more than the programs it is for:
   operand checks still govern admission: the type rule above on each
   operand's pointee type (so `&zero` for an `unsigned char zero`
   passes, and `&q` for an `int *q` does not), and the other operand's
-  chain and the size rules (*Not yet kept out*: the gap is a later
+  chain, its range check (`Slice.memcpyRangeOk`) and the size rules
+  (*Not yet kept out*: the gap is a later
   relational comparison of distinct unresolved ambiguous pointers that
   share a candidate under which it is defined, #440). The type
   rule is checked at every type the operand is computed through, down
@@ -10962,7 +10963,11 @@ profile refusal):
   unsigned long tag; int *p; } s` reaches `s.p` with integer bytes
   (restriction 3), as the direct `&s.tag` form that `slice.ptr-bytes`
   refuses does; the pointer's target is not visible to a syntactic
-  check. Keeping it out means refusing copies through pointers that may
+  check. The copy itself is defined (7.24.2.1p2); the gap is a later
+  relational comparison of reloads of `s.p` that are distinct
+  unresolved ambiguous pointers sharing a candidate under which it is
+  defined (*Byte, member and union views through converted pointers*,
+  #440). Keeping it out means refusing copies through pointers that may
   point into a structure or union holding a pointer.
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
@@ -11012,7 +11017,8 @@ profile refusal):
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
   past, one array object, or to members of one structure, later-declared members comparing greater,
-  or of one union, comparing equal; a subtraction of them, under 6.5.6p9's
+  or of one union, comparing equal; a subtraction of them, under
+  6.5.6p3's complete object types and 6.5.6p9's
   same-array requirement, is the same gap in the semantics only: the intake
   refuses an `int *` subtraction by `slice.expr`, one of variably
   modified pointers by `slice.vla`). Ambiguities with no common
@@ -11092,9 +11098,11 @@ profile refusal):
     reload of the bytes, no longer one pointer's fragments in order, is
     the integer-to-pointer conversion of their value
     (`Mem.Decode.ptrInts`). The read is a character access, which 6.5p7
-    allows to any object, of byte 7, the high byte of the pinned 8-byte
-    little-endian representation (6.2.6.1p4), and the store follows the
-    operand's value computation (6.5.16p3). Where `x` is the only
+    allows to any object, of byte 7, which the converted character
+    pointer reaches (6.3.2.3p7), of the pointer's byte representation
+    (6.2.6.1p4); on the pinned target the representation is 8 bytes,
+    little-endian, so byte 7 is the high byte; and the store follows the
+    value computations of both operands (6.5.16p3). Where `x` is the only
     candidate of the address, the reload is the original offset in `x`
     (`Mem.IntToPtr.one`; for `p = &a[1]`, `&a[1]` in the array's block,
     `interior_chain`). For a scalar `x` revealed at a fixed address,
@@ -11117,7 +11125,9 @@ profile refusal):
     from the fragment, `v[7] = 0` (the same value), or a
     `__builtin_memcpy(v + 7, &zero, 1)` copying an integer byte from a
     separate source object into `p` (7.24.2.1p2) through `v` or
-    through a local `id((char *)&p)` returning its argument, exposes
+    through a local `char *id(char *)` returning its argument
+    (`__builtin_memcpy(id((char *)&p) + 7, &zero, 1)`, with `unsigned
+    char zero = 0`), exposes
     nothing (`Red.memcpy` itself exposes nothing; an `id` of the
     environment would share `p`, the call's sharing closure would
     expose `x`, `Mem.ExposeClosure`, and the bytes and live candidates
@@ -11130,7 +11140,7 @@ profile refusal):
     the reconstructed bytes are determinate, the reload of `p` has
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,
-    `charwrite_unrevealed_no_access`, `addr_no_access`). With an
+    `charwrite_unrevealed_no_access`, `addr_no_access`). With a
     live, exposed object `y` just below an unexposed `x` at the time of
     the reload, and bytes that
     still spell `x`'s address, the reload is `y`'s one-past pointer,
@@ -11145,7 +11155,8 @@ profile refusal):
   Keeping the `void *` form out by a cast restriction, where the
   union's origin is no longer visible, would mean refusing `void *` to
   `T *` conversions of loaded pointers and of call results, such as
-  `int *p = malloc(n)`; a guard on the relational comparison itself
+  `int **slots = malloc(n * sizeof *slots)` (the hidden origin being
+  `void *base = &u; int **slot = base;`); a guard on the relational comparison itself
   would leave those conversions available.
 
 And restrictions that make programs stuck or unlinkable rather than
