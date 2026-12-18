@@ -67,7 +67,7 @@ Every results file records the CPU model, kernel, OS, libc, the pinned CPU
 and the load average at start and end, so a result from another machine is
 recognisable.
 
-## The baseline compiler and flags
+## The baseline compilers and flags
 
 - **GCC 14.2.1** (`gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)`,
   package `gcc14-14.2.1-7.amzn2023.0.3`), run as `gcc14-gcc`
@@ -183,7 +183,8 @@ before protocol 5, and its `-O1` run reproduced each of them;
 `coremark@target` (the target-mode CoreMark run, whose `crcfinal` depends
 on the iteration count) was recorded with GCC 11.5 at `-O1` and
 reproduced at `-O0`. Every protocol-5 baseline run (GCC 14 and Clang 20,
-`-O0` to `-O3`) reproduces every one of them. Independently of GCC, the Benchmarks
+`-O0` to `-O3`, all in target mode) reproduces every one of them that
+target mode checks (`coremark@target`, not smoke mode's `coremark`). Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
 check their own results, and speedtest1 and the Lua scripts are checked for
@@ -755,7 +756,10 @@ most 0.90 and ended with every one at most 1.10:
 
 - `gcc-O1.json`: the baseline (`gcc14-gcc -O1`), full run in target
   mode. `compare.py --targets` of the baseline against itself gives a
-  verdict, so it is protocol-grade.
+  verdict in a checkout of the measurement commit, so it is
+  protocol-grade; in a checkout whose `tests/MANIFEST` differs (any later
+  edit, also of a record that is not a benchmark input) it gives none
+  (stale fingerprints) until the baseline is re-measured.
 - `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
   other baseline levels.
 - `gcc-Os-size.json`: `gcc14-gcc -Os`, sizes only (`--size-only`).
@@ -799,13 +803,14 @@ compiles `sqlite3.c` in 0.35x the time (3.22 s against 9.18 s).
 Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
 `clang -O0` to `-O3` 1.94x, 0.84x, 0.79x and 0.77x; Clang compiles
 `sqlite3.c` at `-O1` in 1.39x `gcc -O1`'s time. `gcc -Os` against
-`gcc -O1`: total loadable size 0.92x, object `.text` 0.72x.
+`gcc -O1`: total loadable size 0.91x, object `.text` 0.72x.
 
 Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
 little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
 compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s. The two also
 differ in their default target (`-march=x86-64` against `x86-64-v2`,
-above), so these differences are not GCC 14's alone.
+above), so this comparison cannot separate the effect of the compiler
+version from that of the default target.
 
 ## TODO
 

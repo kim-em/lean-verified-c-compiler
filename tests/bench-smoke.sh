@@ -648,13 +648,30 @@ sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import compare, run
 fps = None
 canon = [w["name"] for w in run.WORKLOADS]
+g1host = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))["host"]
 bad, names = [], set()
 for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     n = os.path.basename(p)[:-5]
     names.add(n)
     d = json.load(open(p))
     h, pr = d["host"], d["protocol"]
-    fps = pr["inputs"] if fps is None else fps
+    ok_fp = isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict) \
+        and len(str(pr["inputs"].get("manifest_sha256"))) == 64
+    if not ok_fp:
+        bad.append(n + ": no input fingerprints")
+    fps = pr["inputs"] if fps is None and ok_fp else fps
+    # The configuration the file name says: compiler level, mode, sizes only or timed.
+    lvl = "-" + n.split("-")[-2 if n.endswith("-size") else -1]
+    want_cflags = (["--no-default-config"] if n.startswith("clang-") else []) + [lvl]
+    if (d["cflags"], d["ldflags"], pr["mode"], pr["size_only"], h["pinned_cpu"], h["cpu_model"]) != \
+            (want_cflags, [], "target", n.endswith("-size"), compare.PINNED_CPU_NUMBER, g1host["cpu_model"]):
+        bad.append(n + ": not the configuration its name says, or another CPU")
+    meas = [k for k, w in d["workloads"].items() if "size" not in w or (not n.endswith("-size") and "runtime" not in w)]
+    if meas:
+        bad.append(n + ": workloads without their measurements: " + ", ".join(meas))
+    if n.startswith("lean-cc-") and (sorted(d["workloads"]) != ["fib", "hanoi"]
+                                     or sorted(d.get("failures") or {}) != sorted([c for c in canon if c not in ("fib", "hanoi")] + ["compile-time"])):
+        bad.append(n + ": lean-cc does not measure exactly the classics, the rest recorded as failed")
     if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
         bad.append(n + ": protocol version or inputs")
     if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sorted(canon)):

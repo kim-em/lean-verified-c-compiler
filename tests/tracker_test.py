@@ -2106,7 +2106,7 @@ try:
     check("generate: static files copied",
           all(os.path.isfile(os.path.join(outdir, "static", f)) for f in gen.STATIC)
           and os.path.isfile(os.path.join(outdir, ".nojekyll")))
-    check("generate: clang columns explained when clang is missing", "clang: not available" in text["index.html"])
+    check("generate: clang columns explained when clang is missing", "clang: unavailable during collection" in text["index.html"])
     check("generate: the varargs unblocker is listed with its plan link",
           'id="u-varargs-calls"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
     check("generate: an unmapped frontend code goes to the frontend unblocker", 'id="u-frontend"' in text["index.html"])
