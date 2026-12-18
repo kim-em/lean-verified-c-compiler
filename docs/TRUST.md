@@ -1324,7 +1324,7 @@ its boundary assumes of the other code in the process:
 docs/design/CONCURRENCY.md specifies these; they enter the trusted base
 with the concurrency statements.
 
-- **Foreign atomic operations follow the target mapping** (CONCURRENCY.md 5.2, 6.2): an atomic operation a foreign component performs on a shared object, inside `libatomic` or not, has the effects and ordering on the hardware of the target mapping: 7.1's for an inline operation, 5.2's locked operation for a call to a pinned `libatomic` helper, and 7.1's or a stronger one for an opaque component's own atomics (GCC's code is one implementation that does; a non-temporal store is outside the premise).
+- **Foreign atomic operations follow the target mapping** (CONCURRENCY.md 5.2, 6.2): an atomic operation a foreign component performs on a shared object, inside `libatomic` or not, has the effects and ordering on the hardware of the target mapping: 7.1's for an inline operation, 5.2's per-helper mapping for a call to a pinned `libatomic` helper (a locked operation, or a plain `mov` for `__atomic_load_N`), and 7.1's or a stronger one for an opaque component's own atomics (GCC's code is one implementation that does; a non-temporal store is outside the premise).
 - **Platform premises of the store-buffer model** (CONCURRENCY.md, 2.2, 5.2, 5.4). Thread creation drains the creating thread's buffer before the child runs, and a thread's end drains its buffer before its `threadEnd` release; unmapping a page happens only after every pending store to it has reached memory, and the unmapping call drains the unmapping thread's whole store buffer; a thread stopped on one processor and resumed on another has its earlier stores visible to every processor before it runs again, and no store buffer is shared by two threads; and glibc's lock elision is disabled (`glibc.elision.enable` unset, the default), since a transactional critical section is outside the TSO model. These are platform facts, not derived from the SDM.
 - **Mappings change only by whole pages, and permissions are fixed after
   loading** (CONCURRENCY.md 2.4, 5.2): the environment maps and unmaps
@@ -1361,7 +1361,7 @@ with the concurrency statements.
 - **Foreign components register an allocation before granting its
   deallocation** (CONCURRENCY.md 2.2; the round-129 ruling): a foreign
   component whose contract lets a unit free or reallocate a
-  `malloc`-compatible block registers it first (`EnvOp.mallocBlock`); a
+  block from `malloc`, `calloc`, `realloc` or `aligned_alloc` registers it first (`EnvOp.mallocBlock`; the round-118 ruling: a `posix_memalign` block is lent, not registered); a
   block it only lends stays unregistered, and a unit's `free` or
   `realloc` of it is `wrong`; a foreign response that grants
   deallocation of an unregistered block is `envBad`.
