@@ -678,7 +678,8 @@ theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x
   ⟨rfl, rfl, argsInAt_stack⟩
 
 /-- A call in with bundled operations still has its arguments checked:
-a write to a shared byte and a readable seventh `long` ... -/
+a write and a readable seventh `long` (a synthetic event pair testing
+the relation alone: `stkMd`'s `rsp` is not an aligned entry) ... -/
 theorem abiMatch_callIn_ops_args :
     AbiMatch X (.callIn 0x2000 (eight.take 7) [.write 0x5000 1]) (.callIn 0x2000 stkMd 0x1010 [.write 0x5000 1]) := by
   refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
@@ -1531,13 +1532,36 @@ theorem not_accsMatch_vol_none : ¬ AccsMatch X false [.write 0x3000 4 none] [.v
 
 /-- Whether an access touches a range is decided by its address and
 width, not its bytes: an unmatched access of undetermined bytes to the
-static volatile object does not match ... -/
+static volatile object does not match the empty block ... -/
 theorem not_accsMatch_unmatched_none : ¬ AccsMatch X false [.read 0x3002 1 none] [] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
-/-- ... one elsewhere does. -/
+/-- ... nor does one of two bytes from below the range, which overlaps
+it by its declared width (a write granted before a fault) ... -/
+theorem not_accsMatch_straddle_none : ¬ AccsMatch X false [.write 0x2fff 2 none] [] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+theorem accsMatch_forbidden_straddle_none : AccsMatch X false [.write 0x2fff 2 none] [.forbidden] :=
+  .forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... whatever its bytes: a payload shorter than the width. -/
+theorem touches_short_payload : Touches X.volRanges (.write 0x2fff 2 (some [0])) :=
+  ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- A volatile read's bytes must be determined (a read after a write in
+an instruction that faults has none). -/
+theorem not_accsMatch_vol_read_none : ¬ AccsMatch X false [.read 0x3000 4 none] [.vol false 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ _ _ hb => cases hb
+
+/-- An unmatched access of undetermined bytes outside the volatile range
+does match the empty block. -/
 theorem accsMatch_skip_none : AccsMatch X false [.write 0x3004 4 none] [] := by
   refine .skip ?_ .nil
   rintro ⟨r, hr, -, -, h1, h2⟩
@@ -1638,6 +1662,14 @@ theorem accsMatch_xchg_vol :
     AccsMatch X true [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
       [.vol false 0x3000 (.mk 32 7), .vol true 0x3000 (.mk 32 1)] :=
   .vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide)
+
+/-- A tagged read alone (its write refused, read-only memory) is no
+volatile write, even with the bytes of the value. -/
+theorem not_accsMatch_xchg_no_write :
+    ¬ AccsMatch X true [.read 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- The joint match is followed by the rest of the accesses: after the
 pair, a read touching the range ends the block ... -/

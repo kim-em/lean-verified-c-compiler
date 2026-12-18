@@ -42,8 +42,9 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   address gives no range); a structure's or union's volatile member is
   not looked at, and the slice has none), or ends its block with `C.Event.forbidden`, which no
   C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
-  matched part of a trace, every access to an address in a range of
-  `volRanges` performs a source volatile access at that address, in
+  matched part of a trace, every access whose span overlaps a range of
+  `volRanges` performs a source volatile access, at the access's
+  starting address, in
   order (an `xchg`'s read and write of one span together performing one
   volatile write), and none is missing; an unmatched access to one ends
   the matched part (`forbidden`). The ranges are addresses: until #29
@@ -87,8 +88,8 @@ structure Ctx where
 /-- The classifier's type of a C-level ABI value: an INTEGER value of 1,
 2, 4, 8 or 16 bytes (its signedness does not change its class), or an SSE
 value of 4 or 8 bytes; none for an aggregate. An argument the
-environment did not pass (`AbiVal.unread`) has the type of its class and
-width, so that a call in's arguments are classified with the layout of
+environment did not pass (`AbiVal.unread`) has the type of its class at
+the same supported widths (none at any other width), so that a call in's arguments are classified with the layout of
 the event's own shapes whatever the environment passed (`ArgsInAt`).
 The callee's definition is not consulted here. For a call in to a
 covered definition the C semantics may call in to (`C.CallInTarget`,

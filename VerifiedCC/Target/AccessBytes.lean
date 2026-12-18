@@ -45,7 +45,9 @@ theorem mapM_isSome {α β : Type} (f : α → Option β) :
     simp [List.mapM_cons, hb, hbs]
 
 /-- One access's bytes are determined, under the hypotheses of
-`liftAccesses_isSome`, for `before` a prefix of the step's accesses. -/
+`liftAccesses_isSome`, for accesses `before` that write each byte at
+most as often as the step's accesses do (`writesAt before x ≤ writesAt
+all x`, which a prefix of them gives). -/
 theorem liftAccess_isSome {m m'' : DataMem} {all before : List DataAccess} {a : DataAccess}
     (hmem : a ∈ all) (hpre : ∀ x, writesAt before x ≤ writesAt all x)
     (htwice : ∀ x, writesAt all x ≤ 1)

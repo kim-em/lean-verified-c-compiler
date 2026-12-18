@@ -96,6 +96,7 @@ is (`mapM` over the span):
   is;
 - a byte unmapped in the memory the rules above select (before the
   step for such a read, after it otherwise) is `none`.
+
 `liftAccesses_isSome` (`VerifiedCC/Target/AccessBytes.lean`) is the
 lemma: a step that ends in a successor state, writes no byte twice and
 has every accessed byte mapped before and after it has every access's
@@ -244,7 +245,9 @@ because `AbiMatch` uses the classifier directly.
   an arity can already escape the `externs` half of the check when
   placed in `.data`; today the external-entry guard gives a jump there
   no call-out event, but C2c's address-based rule would make it a
-  `callOut`, not a failed fetch, so the check must cover it from C3 on
+  `callOut` (when its other conditions hold: not the innermost call in's
+  return address, the return slot mapped, the stack bounds), not a
+  failed fetch, so the check must cover it from C3 on
   (Codex's eighth review of PR #230).
   The check also keeps its source-derived half, without arity: every
   function our units declare and call externally must be placed in
