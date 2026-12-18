@@ -251,7 +251,11 @@ def match_open(toks, k):
 NESTED_SPECIFIERS = {"int", "char", "void", "unsigned", "signed", "short", "long", "_Bool", "float",
                      "double", "struct", "union", "enum", "const", "volatile", "restrict", "register",
                      "static", "extern", "auto", "typedef", "inline", "_Atomic", "_Alignas",
-                     "_Thread_local", "_Noreturn", "__attribute__"}
+                     "_Thread_local", "_Noreturn", "__attribute__",
+                     # GNU type spellings that are not `__` keywords.
+                     "_Float16", "_Float32", "_Float32x", "_Float64", "_Float64x", "_Float128",
+                     "_Float128x", "_Decimal32", "_Decimal64", "_Decimal128", "_Complex",
+                     "_Imaginary", "typeof"}
 
 
 CONTROL_KEYWORDS = {"if", "while", "for", "switch"}

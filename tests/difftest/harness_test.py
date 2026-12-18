@@ -1017,6 +1017,13 @@ def run(d):
                                 ("ints", "strinit"))
       and not check_slice.check('char a[3] = "ab"; char a[3];' + M, ("ints", "strinit"))
       and not check_slice.check('int g(int a, int b); char a[] = "ab";' + M, ("ints", "strinit")))
+    # GNU type spellings that are not `__` keywords start a declaration
+    # too: a block prototype or a shadowing declarator so spelled gets no
+    # allowance.
+    t("lexical slice check: --allow strinit takes nothing from a _FloatN block prototype or shadow",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int main(void) { _Float32 helper(int x); char s[] = \"x\"; return s[0] != 120; }\n",
+          "char a[] = \"x\"; int main(void) { _Float64x a = 0; return a != 0; }\n")))
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
     # `??/` is a backslash, so it splices the comment's line and hides the
     # `}` after it. Any trigraph withholds the allowance.

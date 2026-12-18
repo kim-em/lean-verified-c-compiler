@@ -2299,8 +2299,8 @@ else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
 so="$out/accept-string-init/lean.o"
 if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
   # The section and binding of the symbol named exactly `s`, or with `q`
-  # of `TAG.s`, TAG the unit's tag (`CUnit.tagOf`: the stem, `_`, the
-  # path's hash in hexadecimal).
+  # of `TAG.s`, TAG the unit's tag (see `CUnit.tagOf`: here
+  # `string_init_` then a hexadecimal hash).
   sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
   # The tags of the two qualified symbols: one shared tag of the expected
   # shape, which the unit's static function `sum` (a text label,

@@ -575,8 +575,8 @@ units retained for the destination, see `LeanCFrontend.Elab.toStatic`;
 the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
-(brace elision into a nested member) is removed by `prune`, so the unit
-passes. For an automatic array's `InitStep.string` see
+(brace elision into a nested member) is removed by `prune`; for the
+unit's verdict see `Slice.prune` and `Slice.compInitStep`. For an automatic array's `InitStep.string` see
 `Slice.compInitStep` and `Slice.strArrOk` (the rule is
 `C.Step.initString`); for a static array's `StaticInit.string` see
 `Slice.checkStaticInit` and `Slice.checkGlobal`. -/

@@ -982,7 +982,7 @@ place the literal's block at its label, which the main statements'
   takes `initString` from `Typed.strStep_facts`.
 * Tests: `tests/intake/accept/string-init.c` and
   `tests/intake/accept-env/string-init.c` (end to end, against gcc: the
-  forms above but a definition after an `extern` declaration, `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
+  forms above, without the `extern` redeclaration examples, and `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
   re-initialisation in a loop, arrays passed as `char *` and `unsigned
   char *` to functions compiled by gcc, one of which writes a copied and
   a zero-filled byte through the pointer, `sizeof` of ordinary and wide
