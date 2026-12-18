@@ -4042,6 +4042,12 @@ if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && 
        && "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
       pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, image checked) is gcc's"
     else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' < "$uo/lcc.txt" 2>/dev/null)"; fi
+    # The image keeps our units' .eh_frame and its relocations against
+    # .text (the link's retained relocations), and --check-image, from
+    # the units' records, accepts it.
+    if LC_ALL=C readelf -SW "$uo/lcc" | has ' \.rela\.eh_frame ' && "$cc" --check-image="$uo/lcc" 2>"$uo/ci.err"; then
+      pass "unwind: --check-image accepts the $lvl $pie image with our .eh_frame and its relocations"
+    else fail "unwind: --check-image of the $lvl $pie image: $(head -2 "$uo/ci.err")"; fi
   done; done
   if "$cc" -O1 -S "$uw/chain.c" -o "$uo/chain.s" && grep -v '\.cfi_' "$uo/chain.s" > "$uo/nocfi.s" \
      && gcc -no-pie "$uo/nocfi.s" "$uw/bt.c" -o "$uo/nocfi" && "$uo/nocfi" > "$uo/nocfi.txt" \

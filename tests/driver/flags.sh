@@ -266,7 +266,9 @@ EOF
 probes_ok() {
   python3 -I - "$1" <<'PY'
 import re, sys
-ls = open(sys.argv[1]).read().split("\n")
+# The CFI directives (docs/TRUST.md, *Call frame information*) put no
+# bytes in the code: the probes are checked on the instructions alone.
+ls = [l for l in open(sys.argv[1]).read().split("\n") if not l.startswith("\t.cfi_")]
 step = re.compile(r"\tsubq \$(\d+), %rsp")
 restore = re.compile(r"\taddq \$(\d+), %rsp")
 probe = "\tcmpb $0, (%rsp)"
